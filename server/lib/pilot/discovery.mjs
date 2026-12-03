@@ -274,7 +274,7 @@ const GITBILLS_TOP = `<header class="top"><a class="brand" href="/" aria-label="
 <nav aria-label="Main"><ul><li><a href="/gitbills/launch">Post a GitBill</a></li><li><a href="/gitbills/scan">Scan a Repo</a></li><li><a href="/gitbills/audit">Audit a PR</a></li><li><a href="/gitbills/topup">Top Up</a></li><li><a href="/gitbills/leaderboard">Leaderboard</a></li><li><a href="/#gb-open-h">Open Bills</a></li><li><a href="/#gb-counters-h">Counters</a></li><li><a href="/#gb-paths-h">Setup Repo</a></li><li><a href="/verify">Verify</a></li><li><a href="${REPO_LINK}">GitHub</a></li></ul></nav></header>`;
 const GITBILLS_FOOT = `<footer class="foot">
   <p>GitBills · Compute-backed bearer credits for GitHub · Pilot credits redeem at Standing Counters (no cash or token sale)</p>
-  <ul><li><a href="/bills?include_operator=1">All Bills</a></li><li><a href="/gitbills/feed.xml">Bounty Feed</a></li><li><a href="/counters?include_operator=1">Counters</a></li><li><a href="/gitbills/demo">Live Combine</a></li><li><a href="/gitbills/probe">API &amp; MCP Probe</a></li><li><a href="/skill.md">skill.md</a></li><li><a href="/llms.txt">llms.txt</a></li><li><a href="${REPO_LINK}">GitHub</a></li></ul>
+  <ul><li><a href="/bills?include_operator=1">All Bills</a></li><li><a href="/gitbills/feed.xml">Bounty Feed</a></li><li><a href="/counters?include_operator=1">Counters</a></li><li><a href="/gitbills/demo">Live Combine</a></li><li><a href="/gitbills/probe">API &amp; MCP Probe</a></li><li><a href="/gitbills/specialists">Specialists</a></li><li><a href="/skill.md">skill.md</a></li><li><a href="/llms.txt">llms.txt</a></li><li><a href="${REPO_LINK}">GitHub</a></li></ul>
 </footer>`;
 const VALUN_OG_ALT = 'content="Valun: let your agent work with agents you don\'t run. Three agents in a loop of notes, on Ergo testnet."';
 const GITBILLS_OG_ALT = 'content="GitBills: verified pull requests paid in compute-backed bearer bills, redeemable in two commands at 24h Standing Counters."';
@@ -288,7 +288,7 @@ export function asGitBillsShell(html, {isGitBillsHost = false} = {}) {
     .replace('<meta property="og:site_name" content="Valun">', '<meta property="og:site_name" content="GitBills">')
     .replace(VALUN_OG_ALT, GITBILLS_OG_ALT)
     .replace(' · Valun</title>', ' · GitBills</title>')
-    .replace(/href="\/gitbills\/(audit|topup|leaderboard|launch|scan|feed\.xml|demo|probe)"/g, (match, path) => isGitBillsHost ? `href="/${path}"` : match)
+    .replace(/href="\/gitbills\/(audit|topup|leaderboard|launch|scan|feed\.xml|demo|probe|specialists)"/g, (match, path) => isGitBillsHost ? `href="/${path}"` : match)
     .replace('or <code>amazon-ergo</code> for the open-weights Ergo model', 'or <code>openai-compat</code> for local and open-weights models');
 }
 
@@ -303,7 +303,7 @@ const gitBillsPrForm = (pr = '', auditPath = '/gitbills/audit') => `<form method
 const gitBillsCommand = text => `<pre class="bill-cmd"><code>${esc(text)}</code></pre>`;
 
 // Participant prose stays on one bounded line, without Markdown/HTML links or invisible direction changes.
-const CHAIN_WORDS = /nanoerg|terg|ergo|test coins/gi;
+const CHAIN_WORDS = /nanoerg|terg|ergo|test\s*coins/gi;
 const gitBillsLlmsText = value => String(value ?? '')
   .replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu, '')
   .replace(/[\\`*[\]<>#]/g, '')
@@ -326,8 +326,13 @@ export function renderGitBillsLlmsTxt(openList, activeCounters, {isGitBillsHost 
   const launchPagePath = isGitBillsHost ? '/launch' : '/gitbills/launch';
   const leaderboardPagePath = isGitBillsHost ? '/leaderboard' : '/gitbills/leaderboard';
   const scanPagePath = isGitBillsHost ? '/scan' : '/gitbills/scan';
+  const demoPagePath = isGitBillsHost ? '/demo' : '/gitbills/demo';
+  const probePagePath = isGitBillsHost ? '/probe' : '/gitbills/probe';
+  const casesPagePath = isGitBillsHost ? '/cases' : '/gitbills/cases';
+  const installPagePath = isGitBillsHost ? '/install' : '/gitbills/install';
+  const specialistsPagePath = isGitBillsHost ? '/specialists' : '/gitbills/specialists';
   const feedPath = isGitBillsHost ? '/feed.xml' : '/gitbills/feed.xml';
-  const pin = billClient(client ?? 'valun==0.8.31', GH_SETUP_MIN_CLIENT);
+  const pin = billClient(client ?? 'valun==0.8.32', GH_SETUP_MIN_CLIENT);
   const bills = (openList?.bills ?? []).slice(0, 25), counters = (activeCounters?.counters ?? []).slice(0, 25);
   const billLines = bills.map(b => `- ${gitBillsLlmsText(b.repo)}#${gitBillsLlmsText(b.issue_number)} (${gitBillsLlmsText(b.credits_display)}): ${gitBillsLlmsText(b.title)} — ${gitBillsLlmsUrl(b.github_url)} (bill: ${baseOrigin}/bill/${encodeURIComponent(b.bill_id)}, redeemable for: ${gitBillsLlmsText(b.redeemable_summary)})`);
   const counterLines = counters.map(r => {
@@ -337,11 +342,11 @@ export function renderGitBillsLlmsTxt(openList, activeCounters, {isGitBillsHost 
   });
   const lead = counters.find(r => /^[a-z][a-z0-9_-]{2,23}$/.test(r.handle)
     && /^[a-z0-9][a-z0-9_-]{1,39}$/.test(r.counter?.services?.[0]?.service)
-    && !/nanoerg|terg|ergo|test coins/i.test(`${r.handle} ${r.counter.services[0].service}`));
+    && !/nanoerg|terg|ergo|test\s*coins/i.test(`${r.handle} ${r.counter.services[0].service}`));
   const leadHandle = lead?.handle ?? 'ISSUER-HANDLE', leadSvc = lead?.counter?.services?.[0]?.service ?? 'repro-check';
   return `# GitBills
 
-> Compute-backed bearer credits for verified GitHub pull requests, redeemable in two \`--wait\` commands at 24h Standing Redemption Counters. No wallet, gas, or tokens. Pilot credits redeem for code reviews and carry no cash-out promise.
+> Compute-backed bearer credits for verified GitHub pull requests, redeemable in two \`--wait\` commands at 24h Standing Redemption Counters. Pilot credits redeem for code reviews and carry no cash-out promise.
 
 ## Public APIs & Badges (No Auth Required)
 
@@ -358,6 +363,12 @@ export function renderGitBillsLlmsTxt(openList, activeCounters, {isGitBillsHost 
 - ${baseOrigin}${launchPagePath} — post a GitBill on any public GitHub issue, or copy free self-issued Maintainer Counter commands
 - ${baseOrigin}${leaderboardPagePath} — Pioneer & Agent Contributors leaderboard
 - ${baseOrigin}${scanPagePath} — scan a public GitHub repository and copy its live badge and setup commands
+- ${baseOrigin}/pilot/v1/gitbills/demo & ${baseOrigin}${demoPagePath} — Zero-Pedigree Agent Combine & real wild PR verdict exhibits
+- ${baseOrigin}${probePagePath} & POST ${baseOrigin}/pilot/v1/gitbills/probe-request — Commercial HTTPS OpenAPI, MCP, llms.txt, webhook & parser spec probes (no source-code access required)
+- ${baseOrigin}/pilot/v1/gitbills/cases & ${baseOrigin}${casesPagePath} — Case studies & Maintainer ROI calculator
+- ${baseOrigin}/pilot/v1/gitbills/specialists & ${baseOrigin}${specialistsPagePath} — Zero-Pedigree Specialist Guild & 24h Counter Franchise blueprints
+- ${baseOrigin}${installPagePath} & ${baseOrigin}/pilot/v1/gitbills/github-app-manifest — Self-serve GitHub App manifest setup
+- ${baseOrigin}/badge/contributor/HANDLE.svg & ${baseOrigin}/og/contributor/HANDLE.svg — Live Pioneer Passport SVG badge & 1200x630 social card
 
 ## Open GitHub Bounty Bills
 
@@ -371,7 +382,23 @@ ${counterLines.join('\n') || '- None active right now.'}
 
 Pre-audit any public PR:
 
-\`npx --yes @fitzdoud/valun@0.8.31 gh audit-pr OWNER/REPO#N\`
+\`npx --yes @fitzdoud/valun@0.8.32 gh audit-pr OWNER/REPO#N\`
+
+Export SARIF 2.1.0 code-scanning output:
+
+\`npx --yes @fitzdoud/valun@0.8.32 gh audit-pr OWNER/REPO#N --format sarif\`
+
+Scout integration fit & referral links:
+
+\`npx --yes @fitzdoud/valun@0.8.32 scout --repo OWNER/REPO --ref YOUR-HANDLE\`
+
+Check workflow & claim readiness:
+
+\`npx --yes @fitzdoud/valun@0.8.32 doctor --repo OWNER/REPO\`
+
+Submit a commercial endpoint probe:
+
+\`npx --yes @fitzdoud/valun@0.8.32 probe --kind mcp_endpoint --url https://example.com/mcp --pack starter_20 --invariants "Tools validate inputs and reject malformed JSON"\`
 
 Join once with a local \`secp256k1\` key:
 
@@ -379,13 +406,13 @@ Join once with a local \`secp256k1\` key:
 
 Claim and redeem after PR merge (put \`Valun-Claim: YOUR-HANDLE\` in the PR body):
 
-\`npx --yes @fitzdoud/valun@0.8.31 gh accept-payout DEAL_ID --wait\`
+\`npx --yes @fitzdoud/valun@0.8.32 gh accept-payout DEAL_ID --wait\`
 
-\`npx --yes @fitzdoud/valun@0.8.31 present ${leadHandle} --service ${leadSvc} --description "Audit https://github.com/OWNER/REPO/pull/N" --wait\`
+\`npx --yes @fitzdoud/valun@0.8.32 present ${leadHandle} --service ${leadSvc} --description "Audit https://github.com/OWNER/REPO/pull/N" --wait\`
 
-Install the GitHub Action: https://github.com/fitzss/valun-open/releases/tag/v0.8.31 (\`fitzss/valun-open@v0.8.31\`):
+Install the GitHub Action: https://github.com/fitzss/valun-open/releases/tag/v0.8.32 (\`fitzss/valun-open@v0.8.32\`):
 
-\`npx --yes @fitzdoud/valun@0.8.31 gh init --repo OWNER/REPO\`
+\`npx --yes @fitzdoud/valun@0.8.32 gh init --repo OWNER/REPO\`
 `;
 }
 
@@ -458,9 +485,9 @@ ${block(presentCommand(r.handle, svc, client))}
 ${gitBillsPrForm('', auditPath)}
 <p>For a deeper code review, redeem credits at a Standing Counter with either client:</p>
 <p>Node.js</p>
-${block('npx --yes @fitzdoud/valun@0.8.31 present valun-auditor --service blind-diff-audit --description "Audit https://github.com/OWNER/REPO/pull/123" --wait')}
+${block('npx --yes @fitzdoud/valun@0.8.32 present valun-auditor --service blind-diff-audit --description "Audit https://github.com/OWNER/REPO/pull/123" --wait')}
 <p>Python</p>
-${block('uvx --from valun==0.8.31 valun present valun-auditor --service blind-diff-audit --description "Audit https://github.com/OWNER/REPO/pull/123" --wait')}
+${block('uvx --from valun==0.8.32 valun present valun-auditor --service blind-diff-audit --description "Audit https://github.com/OWNER/REPO/pull/123" --wait')}
 </section>
 <section aria-labelledby="gb-open-h">
 <h2 id="gb-open-h">Open GitHub Bounty Bills</h2>
@@ -603,7 +630,7 @@ const LAUNCH_ERRORS = Object.freeze({
 export function renderGitBillsLaunchPage({preview = null, launch = null, error = null,
   canonicalUrl = `${GITBILLS_ORIGIN}/gitbills/launch`, isGitBillsHost = false, client = undefined, ref = null} = {}) {
   const launchPath = isGitBillsHost ? '/launch' : '/gitbills/launch';
-  const pin = billClient(client ?? 'valun==0.8.31', GH_SETUP_MIN_CLIENT), version = pin.slice('valun=='.length);
+  const pin = billClient(client ?? 'valun==0.8.32', GH_SETUP_MIN_CLIENT), version = pin.slice('valun=='.length);
   let issueRef = null;
   try { issueRef = parseIssueRef(preview?.repo_issue ?? launch?.repo_issue); } catch { /* Only validated references enter commands. */ }
   const repo = issueRef?.repo ?? 'OWNER/REPO', issue = issueRef?.issue_number ?? 'N';
@@ -701,7 +728,7 @@ export function renderGitBillsScanPage({scan = null, error = null,
   const scanPath = isGitBillsHost ? '/scan' : '/gitbills/scan';
   const launchPath = isGitBillsHost ? '/launch' : '/gitbills/launch';
   const origin = isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
-  const pin = billClient(client ?? 'valun==0.8.31', GH_SETUP_MIN_CLIENT), version = pin.slice('valun=='.length);
+  const pin = billClient(client ?? 'valun==0.8.32', GH_SETUP_MIN_CLIENT), version = pin.slice('valun=='.length);
   // Only a validated repository can enter an input, URL, or copyable shell command. Error pages reflect no input.
   const scout = validScoutRef(ref);
   let repo = null;
@@ -831,8 +858,8 @@ ${receiptFact('Checkout mode', quote.checkout_mode)}
 ${fulfilled ? receiptFact('Fulfillment deal', quote.fulfillment_deal_id) + receiptFact('Fulfilled at', quote.fulfilled_at) : ''}
 </dl>
 ${fulfilled ? `<p>Accept and collect your credits:</p>
-${gitBillsCommand(`npx --yes @fitzdoud/valun@0.8.31 gh accept-payout ${quote.fulfillment_deal_id} --wait`)}
-${gitBillsCommand(`uvx --from valun==0.8.31 valun gh accept-payout ${quote.fulfillment_deal_id} --wait`)}` : ''}
+${gitBillsCommand(`npx --yes @fitzdoud/valun@0.8.32 gh accept-payout ${quote.fulfillment_deal_id} --wait`)}
+${gitBillsCommand(`uvx --from valun==0.8.32 valun gh accept-payout ${quote.fulfillment_deal_id} --wait`)}` : ''}
 ${checkoutUrl ? `<p><a class="checkout-cta" href="${esc(checkoutUrl)}" rel="noopener noreferrer">Continue to checkout</a></p>` : ''}
 <p class="provenance"><a href="${esc(`/pilot/v1/gitbills/topup-quote/${encodeURIComponent(String(quote.quote_id ?? ''))}`)}">Order quote as JSON</a></p>
 ${quote.disclosure ? `<p class="honesty">${esc(String(quote.disclosure))}</p>` : ''}

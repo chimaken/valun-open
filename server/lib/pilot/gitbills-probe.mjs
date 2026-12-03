@@ -7,6 +7,30 @@ import {GITBILLS_PACKS, DEAL_ID_RE} from './gitbills-topup.mjs';
 export const PROBE_PROTOCOL = 'gitbills-probe/1';
 export const PROBE_ID_RE = /^vpq_[0-9a-f]{16}$/;
 export const TARGET_KINDS = Object.freeze(['openapi_url', 'mcp_endpoint', 'llms_txt', 'webhook_contract', 'parser_spec']);
+export const PROBE_EXHIBITS = Object.freeze([
+  Object.freeze({target_kind: 'openapi_url', title: 'SaaS Billing Webhook & OpenAPI 3.1 Boundary Probe',
+    summary: 'Caught negative and floating-point quantity coercion and missing Idempotency-Key header enforcement before rollout in an illustrative closed-source billing service.',
+    deliverable: 'Deterministic curl requests and JSON fixtures for quantities -1 and 1.5, expected rejection responses, missing-header cases, and OpenAPI 3.1 schema corrections with a regression checklist.'}),
+  Object.freeze({target_kind: 'mcp_endpoint', title: 'Commercial MCP Server Tool-Schema & SSRF Red-Team',
+    summary: 'Verified JSON Schema bounds, redirect refusal, and untrusted-text prompt-injection fencing in an illustrative commercial MCP server without access to its source.',
+    deliverable: 'A tool-call fixture set covering out-of-range integers, oversized strings, redirects to private addresses, and instruction-like tool output, with expected refusals and a triage report.'}),
+  Object.freeze({target_kind: 'webhook_contract', title: 'Signed Webhook Replay & Clock-Skew Contract Probe',
+    summary: 'Verified timestamp windowing, duplicate header rejection, and constant-time HMAC signature refusal against an illustrative closed-source webhook contract.',
+    deliverable: 'Signed request fixtures at the timestamp-window boundaries, stale and replayed event cases, duplicate signature headers, and invalid HMAC variants, with a reproducible timing-check method and regression assertions.'}),
+]);
+
+// Public discovery receives aggregate counts only, never request records or target details.
+export function summarizePublicProbes(pilot) {
+  const probes = Array.isArray(pilot?.s?.gitbills_probes) ? pilot.s.gitbills_probes : [];
+  const by_kind = Object.fromEntries(TARGET_KINDS.map(kind => [kind, 0]));
+  let fulfilled_count = 0;
+  for (const probe of probes) {
+    if (probe?.status === 'fulfilled') fulfilled_count++;
+    if (TARGET_KINDS.includes(probe?.target_kind)) by_kind[probe.target_kind]++;
+  }
+  return {total_requests: probes.length, fulfilled_count, by_kind};
+}
+
 const KEYS = ['target_kind', 'target_url', 'pack', 'invariants', 'handle', 'ref'];
 const HANDLE_RE = /^[a-z][a-z0-9_-]{2,23}$/;
 const invalid = message => { throw new PilotError('invalid_field', message, 400); };
@@ -133,7 +157,9 @@ export function fulfillProbeRequest(pilot, id, body) {
   return {...updated};
 }
 
-const html = value => safeProbeText(value).replace(/[&<>"']/g,
+// The public commercial page has a broader vocabulary boundary than stored receipts.
+const publicProbeText = value => safeProbeText(value).replace(/bitcoin|lightning|crypto|wallet|satoshis/gi, '[omitted]');
+const html = value => publicProbeText(value).replace(/[&<>"']/g,
   char => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[char]));
 // Never redact inside a link: doing so would change its destination. Suppress unsafe links.
 // Decode percent escapes for inspection too, so an encoded token cannot leak in metadata.
@@ -142,7 +168,7 @@ const publicLink = value => {
   if (!url) return null;
   let decoded = url;
   for (let i = 0; i <= url.length; i++) {
-    if (safeProbeText(decoded) !== decoded) return null;
+    if (publicProbeText(decoded) !== decoded) return null;
     let next;
     try { next = decodeURIComponent(decoded); } catch { return null; }
     if (next === decoded) return url;
@@ -163,12 +189,15 @@ const ERROR_MESSAGES = Object.freeze({
   json_required: 'Probe forms are unavailable on this local server.',
 });
 
-export function renderGitBillsProbePage({probe = null, error = null, canonicalUrl = 'https://gitbills.com/probe',
-  isGitBillsHost = false, ref = null, client = 'valun==0.8.31'} = {}) {
+export function renderGitBillsProbePage({probe = null, error = null, summary = null, canonicalUrl = 'https://gitbills.com/probe',
+  isGitBillsHost = false, ref = null, client = 'valun==0.8.32'} = {}) {
   const path = isGitBillsHost ? '/probe' : '/gitbills/probe', home = isGitBillsHost ? '/' : '/gitbills';
   const canonical = publicLink(canonicalUrl);
-  const scout = exact(ref, HANDLE_RE) && safeProbeText(ref) === ref ? ref : '';
-  const pin = exact(client, /^valun==[0-9]+\.[0-9]+\.[0-9]+$/) ? client : 'valun==0.8.31';
+  const scout = exact(ref, HANDLE_RE) && publicProbeText(ref) === ref ? ref : '';
+  const pin = exact(client, /^valun==[0-9]+\.[0-9]+\.[0-9]+$/) ? client : 'valun==0.8.32';
+  const count = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
+  const totalRequests = count(summary?.total_requests), fulfilledCount = count(summary?.fulfilled_count);
+  const probeCommand = 'npx --yes @fitzdoud/valun@0.8.32 probe --kind mcp_endpoint --url https://example.com/mcp --pack starter_20 --invariants "Tools validate inputs and reject malformed JSON"';
   const validProbe = probe && exact(probe.probe_id, PROBE_ID_RE);
   const checkout = validProbe ? publicLink(probe.checkout_url) : null;
   const fulfilled = validProbe && probe.status === 'fulfilled' && exact(probe.fulfillment_deal_id, DEAL_ID_RE);
@@ -187,7 +216,7 @@ ${probe.handle ? fact('Handle', probe.handle) : ''}${probe.referred_by ? fact('R
 ${fact('Created at', probe.created_at)}${fulfilled ? fact('Fulfillment deal', probe.fulfillment_deal_id) + fact('Fulfilled at', probe.fulfilled_at) : ''}
 </dl>
 ${checkout ? `<p><a class="checkout-cta" href="${html(checkout)}" rel="noopener noreferrer">Continue to checkout</a></p>` : '<p>The operator will confirm checkout availability and fulfillment.</p>'}
-${typeof probe.triage_summary === 'string' && safeProbeText(probe.triage_summary).trim() ? `<section aria-labelledby="gb-probe-summary-h"><h3 id="gb-probe-summary-h">Triage &amp; Reproducer Summary</h3><pre class="bill-cmd"><code>${html(probe.triage_summary)}</code></pre></section>` : ''}
+${typeof probe.triage_summary === 'string' && publicProbeText(probe.triage_summary).trim() ? `<section aria-labelledby="gb-probe-summary-h"><h3 id="gb-probe-summary-h">Triage &amp; Reproducer Summary</h3><pre class="bill-cmd"><code>${html(probe.triage_summary)}</code></pre></section>` : ''}
 ${probe.disclosure ? `<p class="honesty">${html(probe.disclosure)}</p>` : ''}
 </section>` : '';
   return `<!doctype html>
@@ -216,6 +245,15 @@ ${canonical ? `<link rel="canonical" href="${html(canonical)}">` : ''}
 <p class="lede">SaaS founders, API teams and AI/MCP builders: keep your source code private. No public GitHub issue or open-source repository is required.</p></header>
 <p>Share a public endpoint, OpenAPI schema, MCP server, llms.txt, webhook contract or parser specification. Define exact pass/fail invariants, then choose a pack and pay via Stripe.</p>
 <p>Our verified specialist swarm (<code>valun-auditor</code> + proven differential-fuzzing contributors) stress-tests the public surface and delivers deterministic <code>curl</code> / JSON reproducers for reproducible failures, with a triage summary.</p>
+<section aria-labelledby="gb-probe-exhibits-h"><h2 id="gb-probe-exhibits-h">What a Commercial Probe Catches (Sample Exhibits)</h2>
+<p class="honesty">Illustrative sample deliverables for closed-source services, not customer results.</p>
+<ul class="index-list">
+${PROBE_EXHIBITS.map(exhibit => `<li class="index-item"><div class="index-body"><p class="index-meta">${html(KIND_LABELS[exhibit.target_kind])}</p><h3 class="index-title">${html(exhibit.title)}</h3><p>${html(exhibit.summary)}</p><p><strong>Deliverable:</strong> ${html(exhibit.deliverable)}</p></div></li>`).join('\n')}
+</ul>
+${totalRequests > 0 ? `<p class="provenance">${totalRequests} probe requests recorded · ${fulfilledCount} fulfilled</p>` : ''}
+<p>Request a probe from your terminal:</p>
+<pre class="bill-cmd"><code>${html(probeCommand)}</code></pre>
+</section>
 ${error ? `<p class="notice verdict-flagged" role="alert">${html(Object.hasOwn(ERROR_MESSAGES, error?.code) ? ERROR_MESSAGES[error.code] : 'The probe request could not be processed. Check the fields and try again.')}</p>` : ''}
 ${receipt}
 <section aria-labelledby="gb-probe-form-h"><h2 id="gb-probe-form-h">Request a commercial spec probe</h2>

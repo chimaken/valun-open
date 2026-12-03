@@ -3795,7 +3795,7 @@ remain unchanged. `HEAD` returns the same headers without a body. The GitBills d
 starts with `# GitBills`, is `text/plain; charset=utf-8`, and permits public reads with
 `Access-Control-Allow-Origin: *`. It lists up to 25 open bills and 25 active counters,
 including operator issuers, public audit/badge APIs, the Marketplace Action, and client
-0.8.31 quickstart commands. Dynamic prose is flattened, stripped of unsafe invisible and
+0.8.32 quickstart commands. Dynamic prose is flattened, stripped of unsafe invisible and
 Markdown link syntax, and limited to 160 characters. The document contains no chain jargon.
 Both host variants use separate public read cache entries, invalidated by saved state;
 every request, including a cache hit, consumes the per-address read budget (`429 rate_limited`).
@@ -3828,7 +3828,7 @@ same receipt without rewriting state or its timestamp. Failed saves restore the 
 quote array. Legacy quote reads normalize these fields without writing. The public quote
 lookup and `/topup?quote={vq}` (or `/gitbills/topup?quote={vq}`) display the durable receipt;
 fulfilled receipts include both npx and uvx `gh accept-payout {vd} --wait` commands pinned
-to 0.8.31. Fulfillment records an existing deal; it does not itself mint credits or verify
+to 0.8.32. Fulfillment records an existing deal; it does not itself mint credits or verify
 an external payment.
 
 ## Wave 44: Impulse Pack, contributor leaderboard, and reputation badges
@@ -4004,7 +4004,7 @@ and requests carrying an Authorization header. If the pilot is unavailable, both
   `redeemable_summary`, `issuer_handle`, `who_runs`, `posted_at`, `expires_at`,
   `bill_url`, `github_url`, `badge_svg_url`, and `claim_trailer: "Valun-Claim: YOUR-HANDLE"`.
   The hunting command is
-  `npx --yes @fitzdoud/valun@0.8.31 bills --state open --include-operator`.
+  `npx --yes @fitzdoud/valun@0.8.32 bills --state open --include-operator`.
 
 `GET` / `HEAD /gitbills/feed.xml` (also `/feed.xml` on the branded hosts) returns the same
 newest open bounties as Atom 1.0, with `application/atom+xml; charset=utf-8` and CORS `*`.
@@ -4205,6 +4205,25 @@ passport_preview, three_doors}`. It permits public CORS (`Access-Control-Allow-O
 including for requests carrying an `Authorization` header. Query validation and error
 responses match the HTML page. Available without a pilot from the pure helpers. `HEAD`
 returns the same status and headers without a body.
+
+### Zero-Pedigree Specialist Guild & Counter Franchise
+
+`/gitbills/specialists` serves the HTML page on every host. `/specialists` serves the same
+page on `gitbills.com` and `www.gitbills.com`. Both support `GET` and `HEAD`. The page lists
+active 24h Standing Redemption Counters (separating `operator_and_team_counters` from
+`independent_counters`), curated verified Combine pioneers (`verified_combine_pioneers`),
+and turnkey 2-command counter franchise blueprints (`counter_franchise_blueprints`). Optional
+`specialty` (`fuzz`, `openapi`, `mcp` or `sarif`) and `ref` (`[a-z][a-z0-9_-]{2,23}`) query
+parameters filter results and attach referral links; unknown keys, duplicates and invalid
+values return `400` HTML without reflecting untrusted input. Response headers match `/demo`
+(`SPECIALISTS_CSP`, `Cache-Control: public, max-age=60`, `X-Content-Type-Options: nosniff`,
+`Referrer-Policy: no-referrer`).
+
+`/pilot/v1/gitbills/specialists` (relative API route `/gitbills/specialists`) is the JSON
+endpoint (`{protocol: "gitbills-specialists/1", pilot_origin, client, operator_and_team_counters,
+independent_counters, verified_combine_pioneers, counter_franchise_blueprints, referral_links,
+evidence_honesty_notice}`), with public CORS (`Access-Control-Allow-Origin: *`) and the same
+per-address read budget and query validation as `/gitbills/specialists`.
 
 ### Commercial Spec / API / MCP Probe Engine
 

@@ -40,7 +40,8 @@ import {createTopupQuote, getTopupQuote, fulfillTopupQuote, parseTopupFormBody} 
 import {parseLeaderboardQuery, buildLeaderboard, contributorSummary} from './gitbills-leaderboard.mjs';
 import {parseIssueRef, fetchPublicIssuePreview, createLaunchRequest, getLaunchRequest, parseLaunchFormBody, activateLaunchRequest, attachLaunchBlueprint} from './gitbills-launch.mjs';
 import {createCombineDemoResponse} from './gitbills-demo.mjs';
-import {createProbeRequest, getProbeRequest, fulfillProbeRequest, parseProbeFormBody, renderGitBillsProbePage, PROBE_ID_RE} from './gitbills-probe.mjs';
+import {createProbeRequest, getProbeRequest, fulfillProbeRequest, parseProbeFormBody, renderGitBillsProbePage, summarizePublicProbes, PROBE_ID_RE} from './gitbills-probe.mjs';
+import {createSpecialistsResponse} from './gitbills-specialists.mjs';
 import {renderGitBillsLaunchPage, renderGitBillsScanPage} from './discovery.mjs';
 import {parseRepoRef, fetchPublicRepoMeta, repoBillSummary, buildRepoScan, buildBountyFeed, renderBountyAtomXml} from './gitbills-scan.mjs';
 import {verifyStripeWebhook, verifyBtcpayWebhook, recordVerifiedPayment} from './gitbills-webhooks.mjs';
@@ -615,6 +616,12 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       const r = createCombineDemoResponse({format: 'json', query: url.searchParams,
         pilotOrigin: PUBLIC_ORIGIN, gitbillsHost: GITBILLS_ORIGIN, isGitBillsHost: gitBillsHost(req), client: CLIENT});
       return send(res, r.status, r.body, r.headers['Content-Type'], {...r.headers, 'Access-Control-Allow-Origin': '*'});
+    }
+    if (R && p === '/gitbills/specialists') {
+      readBudget(req, clientIp);
+      const gHost = gitBillsHost(req);
+      const r = createSpecialistsResponse(url.searchParams, {pilot, origin: gHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost: gHost, client: CLIENT});
+      return send(res, r.status, r.json, undefined, {...r.jsonHeaders, 'Access-Control-Allow-Origin': '*'});
     }
     if (R && p === '/gitbills/github-app-manifest') {
       readBudget(req, clientIp);
@@ -1712,15 +1719,21 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       pilotOrigin: PUBLIC_ORIGIN, gitbillsHost: GITBILLS_ORIGIN, isGitBillsHost, client: CLIENT});
     return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
   };
+  handle.gitBillsSpecialistsPage = async (req, res, url, send, clientIp, {isGitBillsHost = false} = {}) => {
+    readBudget(req, clientIp);
+    const r = createSpecialistsResponse(url.searchParams, {pilot, origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, client: CLIENT});
+    return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+  };
   handle.gitBillsProbePage = async (req, res, url, send, clientIp, {isGitBillsHost = false} = {}) => {
     const canonicalUrl = isGitBillsHost ? `${GITBILLS_ORIGIN}/probe` : `${PUBLIC_ORIGIN}/gitbills/probe`;
     try {
       readBudget(req, clientIp);
       const probe = url.searchParams.has('id') ? getProbeRequest(pilot, url.searchParams.get('id')) : null;
-      return send(res, 200, renderGitBillsProbePage({probe, isGitBillsHost, canonicalUrl, ref: url.searchParams.get('ref') ?? null, client: CLIENT}), HTML);
+      const summary = summarizePublicProbes(pilot);
+      return send(res, 200, renderGitBillsProbePage({probe, summary, isGitBillsHost, canonicalUrl, ref: url.searchParams.get('ref') ?? null, client: CLIENT}), HTML);
     } catch (error) {
       if (!(error instanceof PilotError)) throw error;
-      return send(res, error.status, renderGitBillsProbePage({error, isGitBillsHost, canonicalUrl}), HTML,
+      return send(res, error.status, renderGitBillsProbePage({error, summary: summarizePublicProbes(pilot), isGitBillsHost, canonicalUrl}), HTML,
         error.status === 429 ? {'Retry-After': String(Math.ceil((error.extra?.retry_after_ms ?? 60_000) / 1000))} : {});
     }
   };

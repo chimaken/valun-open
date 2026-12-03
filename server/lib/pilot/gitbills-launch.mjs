@@ -29,7 +29,7 @@ export const safeLaunchText = value => String(value ?? '')
   .replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu, '')
   .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/gi, '[REDACTED]')
   .replace(/AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-(?:proj-)?[A-Za-z0-9_-]{20,}|sk_live_[A-Za-z0-9]{16,}/gi, '[REDACTED]')
-  .replace(/nanoerg|terg|ergo|test coins/gi, '[omitted]');
+  .replace(/nanoerg|terg|ergo|test\s*coins/gi, '[omitted]');
 
 const unavailable = () => new PilotError('github_unavailable', 'GitHub could not return this public issue. Try again shortly.', 502);
 const invalidResponse = () => new PilotError('github_invalid_response', 'GitHub returned an invalid issue response.', 502);

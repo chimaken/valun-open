@@ -16,6 +16,7 @@ import {renderBountyAtomXml, parseRepoRef} from './pilot/gitbills-scan.mjs';
 import {createCasesAndRoiResponse} from './pilot/gitbills-cases.mjs';
 import {createCombineDemoResponse} from './pilot/gitbills-demo.mjs';
 import {renderGitBillsProbePage} from './pilot/gitbills-probe.mjs';
+import {createSpecialistsResponse} from './pilot/gitbills-specialists.mjs';
 import {buildGitHubAppManifest} from './pilot/gitbills-github-app.mjs';
 import {OG_HEADERS, OG_TYPE} from './pilot/gitbills-og.mjs';
 import {A2A_PATHS, LOCAL_MCP, CLIENT} from './a2a.mjs';
@@ -307,6 +308,11 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
         pilotOrigin: PUBLIC_ORIGIN, gitbillsHost: GITBILLS_ORIGIN, isGitBillsHost, client: CLIENT});
       return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
     }
+    if (GH && (p === '/gitbills/specialists' || (p === '/specialists' && isGitBillsHost))) {
+      if (pilotRoutes?.gitBillsSpecialistsPage) return pilotRoutes.gitBillsSpecialistsPage(req, res, url, send, clientIp, {isGitBillsHost});
+      const r = createSpecialistsResponse(url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, client: CLIENT});
+      return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+    }
     if (GH && (p === '/gitbills/install' || (p === '/install' && isGitBillsHost))) {
       if (pilotRoutes?.gitBillsInstallPage) return pilotRoutes.gitBillsInstallPage(req, res, url, send, clientIp, {isGitBillsHost});
       const r = gitBillsInstallResponse(url, {isGitBillsHost});
@@ -485,6 +491,10 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
         pilotOrigin: PUBLIC_ORIGIN, gitbillsHost: GITBILLS_ORIGIN, isGitBillsHost, client: CLIENT});
       return send(res, r.status, r.body, r.headers['Content-Type'], {...r.headers, 'Access-Control-Allow-Origin': '*'});
     }
+    if (!pilotRoutes && GH && p === '/pilot/v1/gitbills/specialists') {
+      const r = createSpecialistsResponse(url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, client: CLIENT});
+      return send(res, r.status, r.json, undefined, {...r.jsonHeaders, 'Access-Control-Allow-Origin': '*'});
+    }
     if (!pilotRoutes && GH && p === '/pilot/v1/gitbills/github-app-manifest')
       return send(res, 200, buildGitHubAppManifest({origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN}),
         undefined, {'Cache-Control': 'public, max-age=60', 'Access-Control-Allow-Origin': '*'});
@@ -532,7 +542,7 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
         || p === '/pilot/v1/gitbills/launch-issue' || p.startsWith('/pilot/v1/gitbills/launch-request/')
         || p === '/pilot/v1/gitbills/repo-scan' || p === '/pilot/v1/gitbills/feed'
         || p === '/pilot/v1/gitbills/cases' || p === '/pilot/v1/gitbills/github-app-manifest'
-        || p === '/pilot/v1/gitbills/demo' || p.startsWith('/pilot/v1/gitbills/probe-request/'))
+        || p === '/pilot/v1/gitbills/demo' || p === '/pilot/v1/gitbills/specialists' || p.startsWith('/pilot/v1/gitbills/probe-request/'))
       && p.startsWith('/pilot/v1/') ? {'Access-Control-Allow-Origin': '*'} : null;
   }
 

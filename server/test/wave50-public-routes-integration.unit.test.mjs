@@ -338,7 +338,7 @@ test('Wave50: no chain jargon in any new route response', async () => {
 // ---------------------------------------------------------------------------------------------------------------
 test('Wave50: demo and probe-request paths get CORS * even with Authorization header', async () => {
   const w = world();
-  for (const route of ['/pilot/v1/gitbills/demo']) {
+  for (const route of ['/pilot/v1/gitbills/demo', '/pilot/v1/gitbills/specialists']) {
     const r = await w.call('GET', route, {headers: {authorization: AUTH}});
     assert.equal(r.headers['Access-Control-Allow-Origin'], '*', route);
   }
@@ -348,4 +348,39 @@ test('Wave50: demo and probe-request paths get CORS * even with Authorization he
   const r = await w.call('GET', `/pilot/v1/gitbills/probe-request/${probe.probe_id}`,
     {headers: {authorization: AUTH}});
   assert.equal(r.headers['Access-Control-Allow-Origin'], '*');
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Wave 52: /gitbills/specialists, /specialists (gitbills.com), and /pilot/v1/gitbills/specialists
+// ---------------------------------------------------------------------------------------------------------------
+test('Wave52 specialists routes: HTML, gitbills.com root alias, HEAD parity, JSON API, and pilotless fallback', async () => {
+  const w = world();
+  const valunHtml = await w.call('GET', '/gitbills/specialists?specialty=fuzz&ref=thanhthiencoder');
+  assert.equal(valunHtml.status, 200);
+  assert.doesNotMatch(valunHtml.text, CHAIN);
+  assert.match(valunHtml.text, /thanhthiencoder/);
+  assert.match(valunHtml.text, /valun counter publish/);
+
+  const head = await w.call('HEAD', '/gitbills/specialists?specialty=fuzz&ref=thanhthiencoder');
+  headParity(valunHtml, head);
+
+  const gbHtml = await w.call('GET', '/specialists', {host: 'gitbills.com'});
+  assert.equal(gbHtml.status, 200);
+  assert.doesNotMatch(gbHtml.text, CHAIN);
+  const nonGbRoot = await w.call('GET', '/specialists', {host: 'valun.tech'});
+  assert.equal(nonGbRoot.status, 404);
+
+  const apiRes = await w.call('GET', '/pilot/v1/gitbills/specialists?specialty=mcp');
+  const apiJson = publicJson(apiRes);
+  assert.equal(apiJson.protocol, 'gitbills-specialists/1');
+  assert.equal(apiJson.specialty, 'mcp');
+  assert.equal(apiJson.counter_franchise_blueprints.length, 1);
+
+  const badQuery = await w.call('GET', '/gitbills/specialists?evil=<script>alert(1)</script>');
+  assert.equal(badQuery.status, 400);
+  assert.doesNotMatch(badQuery.text, /<script>/i);
+
+  const offline = world({unavailable: true});
+  const offlineJson = publicJson(await offline.call('GET', '/pilot/v1/gitbills/specialists'));
+  assert.equal(offlineJson.protocol, 'gitbills-specialists/1');
 });
