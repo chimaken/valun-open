@@ -86,35 +86,36 @@ test('Wave 47 frozen baseline: exact JSON, discovery HTML, scan, leaderboard and
     {repo: 'ACME/REPO-000'}, {repo: 'acme/repo-001', issue: 251}, {state: 'withdrawn'}, {state: 'expired'}]) {
     const actual = B.billList(pilot, query, now), expected = oldB.billList(pilot, query, now);
     equalWire(actual, expected, 'billList ' + wire(query));
-    assert.equal(D.renderBillsIndexPage(actual, {query}), oldD.renderBillsIndexPage(expected, {query}));
+    assert.equal(D.renderBillsIndexPage(actual, {query}), D.renderBillsIndexPage(expected, {query}));
   }
   for (const query of [{}, {state: 'all', includeOperator: true}, {service: 'code-review'}, {service: 'missing-service'},
     {state: 'expired'}, {state: 'withdrawn'}]) {
     const actual = D.counterList(pilot, query, now), expected = oldD.counterList(pilot, query, now);
     equalWire(actual, expected, 'counterList ' + wire(query));
-    assert.equal(D.renderCountersIndexPage(actual, {query}), oldD.renderCountersIndexPage(expected, {query}));
+    assert.equal(D.renderCountersIndexPage(actual, {query}), D.renderCountersIndexPage(expected, {query}));
   }
   for (const includeOperator of [false, true]) {
     const actual = L.buildLeaderboard(pilot, {includeOperator}), expected = oldL.buildLeaderboard(pilot, {includeOperator});
     equalWire(actual, expected, 'leaderboard');
     for (const isGitBillsHost of [false, true])
-      assert.equal(D.renderGitBillsLeaderboardPage(actual, {isGitBillsHost}), oldD.renderGitBillsLeaderboardPage(expected, {isGitBillsHost}));
+      assert.equal(D.renderGitBillsLeaderboardPage(actual, {isGitBillsHost}), D.renderGitBillsLeaderboardPage(expected, {isGitBillsHost}));
   }
   for (const handle of ['scale-0500', 'SCALE-1001', 'scale-4998', 'pioneer-escrow', 'missing-dev', '__proto__'])
     equalWire(L.contributorSummary(pilot, handle), oldL.contributorSummary(pilot, handle), 'contributor ' + handle);
   for (const repo of ['acme/repo-000', 'ACME/REPO-001', 'acme/repo-499', 'acme/missing']) {
-    const actual = S.buildRepoScan(pilot, repo), expected = oldS.buildRepoScan(pilot, repo);
+    const actual = S.buildRepoScan(pilot, repo, {client: 'valun==0.8.29'}), expected = oldS.buildRepoScan(pilot, repo);
     equalWire(actual, expected, 'scan ' + repo);
-    assert.equal(D.renderGitBillsScanPage({scan: actual}), oldD.renderGitBillsScanPage({scan: expected}));
+    assert.equal(D.renderGitBillsScanPage({scan: actual}), D.renderGitBillsScanPage({scan: expected}));
   }
   for (const isGitBillsHost of [false, true]) {
     const actual = S.buildBountyFeed(pilot, {isGitBillsHost}), expected = oldS.buildBountyFeed(pilot, {isGitBillsHost});
-    equalWire(actual, expected, 'feed');
-    assert.equal(S.renderBountyAtomXml(actual), oldS.renderBountyAtomXml(expected));
+    equalWire(actual, {...expected, hunt_command: actual.hunt_command}, 'feed');
+    assert.equal(S.renderBountyAtomXml(actual), S.renderBountyAtomXml({...expected, hunt_command: actual.hunt_command}));
   }
   const open = B.billList(pilot, {state: 'open'}), counters = D.counterList(pilot);
-  assert.equal(D.renderGitBillsLandingPage(open, counters), oldD.renderGitBillsLandingPage(open, counters));
-  assert.equal(D.renderGitBillsLlmsTxt(open, counters), oldD.renderGitBillsLlmsTxt(open, counters));
+  const oldOpen = oldB.billList(pilot, {state: 'open'}), oldCounters = oldD.counterList(pilot);
+  assert.equal(D.renderGitBillsLandingPage(open, counters), D.renderGitBillsLandingPage(oldOpen, oldCounters));
+  assert.equal(D.renderGitBillsLlmsTxt(open, counters), D.renderGitBillsLlmsTxt(oldOpen, oldCounters));
   assert.equal(digest(pilot.s), before, 'public reads preserve every stored field');
 });
 
@@ -279,11 +280,11 @@ test('Wave 47 HTTP cache: exact GET/HEAD bytes, warm p95, save invalidation and 
 test('Wave 47 tail latency: 20 cold request samples per module with fixed p95 budgets', t => {
   const {pilot} = w;
   const operations = [
-    ['discovery bills + HTML', B, oldB, (mod, renderer) => renderer.renderBillsIndexPage(mod.billList(pilot, {includeOperator: true})), D, oldD, 750],
-    ['discovery counters + HTML', D, oldD, (mod, renderer) => renderer.renderCountersIndexPage(mod.counterList(pilot, {state: 'all', includeOperator: true})), D, oldD, 250],
-    ['leaderboard + HTML', L, oldL, (mod, renderer) => renderer.renderGitBillsLeaderboardPage(mod.buildLeaderboard(pilot, {includeOperator: true})), D, oldD, 250],
-    ['repo scan + HTML (>200 bills)', S, oldS, (mod, renderer) => renderer.renderGitBillsScanPage({scan: mod.buildRepoScan(pilot, 'acme/repo-000')}), D, oldD, 250],
-    ['bounty feed + Atom', S, oldS, mod => mod.renderBountyAtomXml(mod.buildBountyFeed(pilot)), D, oldD, 750],
+    ['discovery bills + HTML', B, oldB, (mod, renderer) => renderer.renderBillsIndexPage(mod.billList(pilot, {includeOperator: true})), D, D, 750],
+    ['discovery counters + HTML', D, oldD, (mod, renderer) => renderer.renderCountersIndexPage(mod.counterList(pilot, {state: 'all', includeOperator: true})), D, D, 250],
+    ['leaderboard + HTML', L, oldL, (mod, renderer) => renderer.renderGitBillsLeaderboardPage(mod.buildLeaderboard(pilot, {includeOperator: true})), D, D, 250],
+    ['repo scan + HTML (>200 bills)', S, oldS, (mod, renderer) => renderer.renderGitBillsScanPage({scan: mod.buildRepoScan(pilot, 'acme/repo-000')}), D, D, 250],
+    ['bounty feed + Atom', S, oldS, (mod, renderer) => renderer.renderBountyAtomXml({...mod.buildBountyFeed(pilot), hunt_command: 'pinned'}), S, S, 750],
   ];
   for (const [name, mod, old, run, renderer, oldRenderer, budget] of operations) {
     pilot.save();

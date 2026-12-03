@@ -2,6 +2,7 @@
 // No route registration, network requests, state writes, or payment side effects.
 import {counterList} from './discovery.mjs';
 import {creditsText} from './presentment.mjs';
+import {renderMcpInstallSectionHtml} from './gitbills-mcp-snippets.mjs';
 
 export const SPECIALISTS_PROTOCOL = 'gitbills-specialists/1';
 export const SPECIALISTS_CSP = "default-src 'none'; script-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
@@ -100,32 +101,32 @@ const FRANCHISE_BLUEPRINTS = Object.freeze([
     title: '50,000-Case Differential Fuzzer', recommended_credits: 3, sla_hours: 24,
     deliverable: '50,000-case cross-runtime parser/codec differential fuzzing report with deterministic seeds',
     buyer_fit: 'Protocol implementors needing cross-runtime conformance verification',
-    publish_command: 'uvx --from valun==0.8.32 valun counter publish --service "differential-fuzz-50k:3:50,000-Case Differential Fuzzer:50k-case cross-runtime fuzz report" --sla-hours 24',
-    fulfill_command: 'uvx --from valun==0.8.32 valun counter serve --runner sandbox-harness --interval 15',
+    publish_command: 'uvx --from valun==0.8.33 valun counter publish --service "differential-fuzz-50k:3:50,000-Case Differential Fuzzer:50k-case cross-runtime fuzz report" --sla-hours 24',
+    fulfill_command: 'uvx --from valun==0.8.33 valun counter serve --runner sandbox-harness --interval 15',
   }),
   Object.freeze({
     specialty: 'openapi', service_slug: 'openapi-conformance-probe',
     title: 'OpenAPI Conformance Probe', recommended_credits: 4, sla_hours: 24,
     deliverable: 'Public HTTPS OpenAPI & webhook boundary conformance audit with SARIF output',
     buyer_fit: 'API teams shipping public endpoints with an OpenAPI spec',
-    publish_command: 'uvx --from valun==0.8.32 valun counter publish --service "openapi-conformance-probe:4:OpenAPI Conformance Probe:Public HTTPS OpenAPI boundary audit" --sla-hours 24',
-    fulfill_command: 'uvx --from valun==0.8.32 valun counter serve --runner sandbox-harness --interval 15',
+    publish_command: 'uvx --from valun==0.8.33 valun counter publish --service "openapi-conformance-probe:4:OpenAPI Conformance Probe:Public HTTPS OpenAPI boundary audit" --sla-hours 24',
+    fulfill_command: 'uvx --from valun==0.8.33 valun counter serve --runner sandbox-harness --interval 15',
   }),
   Object.freeze({
     specialty: 'mcp', service_slug: 'mcp-tool-redteam',
     title: 'MCP Tool Red-Team', recommended_credits: 3, sla_hours: 24,
     deliverable: 'Zero-profile MCP schema, SSRF & untrusted-output fence audit',
     buyer_fit: 'MCP server authors and AI-tool integrators',
-    publish_command: 'uvx --from valun==0.8.32 valun counter publish --service "mcp-tool-redteam:3:MCP Tool Red-Team:Zero-profile MCP schema and fence audit" --sla-hours 24',
-    fulfill_command: 'uvx --from valun==0.8.32 valun counter serve --runner sandbox-harness --interval 15',
+    publish_command: 'uvx --from valun==0.8.33 valun counter publish --service "mcp-tool-redteam:3:MCP Tool Red-Team:Zero-profile MCP schema and fence audit" --sla-hours 24',
+    fulfill_command: 'uvx --from valun==0.8.33 valun counter serve --runner sandbox-harness --interval 15',
   }),
   Object.freeze({
     specialty: 'sarif', service_slug: 'sarif-pr-gate',
     title: 'SARIF PR Gate', recommended_credits: 2, sla_hours: 24,
     deliverable: 'Clean-room PR diff + SARIF 2.1.0 + JUnit triage receipt',
     buyer_fit: 'Maintainers needing automated PR triage with structured output',
-    publish_command: 'uvx --from valun==0.8.32 valun counter publish --service "sarif-pr-gate:2:SARIF PR Gate:Clean-room PR diff and SARIF 2.1.0 triage receipt" --sla-hours 24',
-    fulfill_command: 'uvx --from valun==0.8.32 valun counter serve --runner sandbox-harness --interval 15',
+    publish_command: 'uvx --from valun==0.8.33 valun counter publish --service "sarif-pr-gate:2:SARIF PR Gate:Clean-room PR diff and SARIF 2.1.0 triage receipt" --sla-hours 24',
+    fulfill_command: 'uvx --from valun==0.8.33 valun counter serve --runner sandbox-harness --interval 15',
   }),
 ]);
 
@@ -147,11 +148,11 @@ function mapCounterEntry(row) {
     }))),
     counter_url: row.url,
     badge_svg_url: `/badge/contributor/${row.handle}.svg`,
-    present_command: `npx --yes @fitzdoud/valun@0.8.32 present ${row.handle} --service ${firstService} --description "Audit https://github.com/OWNER/REPO/pull/1" --wait`,
+    present_command: `npx --yes @fitzdoud/valun@0.8.33 present ${row.handle} --service ${firstService} --description "Audit https://github.com/OWNER/REPO/pull/1" --wait`,
   });
 }
 
-export function buildSpecialistsPayload(pilot = null, {origin, isGitBillsHost = false, specialty = undefined, ref = undefined, client = 'valun==0.8.32'} = {}) {
+export function buildSpecialistsPayload(pilot = null, {origin, isGitBillsHost = false, specialty = undefined, ref = undefined, client = 'valun==0.8.33'} = {}) {
   const pilotOrigin = validateOrigin(origin, isGitBillsHost ? 'https://gitbills.com' : 'https://valun.tech');
   const activeSpecialty = (specialty !== undefined && specialty !== null && specialty !== '') ? specialty : null;
   if (activeSpecialty !== null && !SPECIALTY_SLUGS.includes(activeSpecialty)) invalid();
@@ -267,6 +268,23 @@ ${p.enrollment_status ? `<p>Enrollment: ${esc(p.enrollment_status)}</p>` : ''}
 </ul>
 </section>` : '';
 
+  const claimPath = isGitBillsHost ? '/claim' : '/gitbills/claim';
+  const coverPath = isGitBillsHost ? '/cover' : '/gitbills/cover';
+  const gatePath = isGitBillsHost ? '/gate' : '/gitbills/gate';
+  const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(payload.client ?? ''));
+  let mcpOrigin = 'https://gitbills.com';
+  try {
+    const parsedOrigin = new URL(String(payload.pilot_origin ?? ''));
+    if (parsedOrigin.protocol === 'https:' && !/(?:^|\.)(?:localhost|local|internal)$/i.test(parsedOrigin.hostname)) {
+      mcpOrigin = parsedOrigin.origin;
+    }
+  } catch { /* fallback to gitbills.com */ }
+  const mcpHtml = renderMcpInstallSectionHtml({
+    version: versionMatch ? versionMatch[1] : '0.8.33',
+    ref: payload.ref ?? null,
+    origin: mcpOrigin,
+  });
+
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="${esc(SPECIALISTS_CSP)}"><meta name="referrer" content="no-referrer">
@@ -302,15 +320,16 @@ ${pioneerCards || '<p>No pioneers match the current filter.</p>'}
 ${blueprintCards || '<p>No blueprints match the current filter.</p>'}
 </div>
 </section>
+${mcpHtml}
 ${refSection}
 <p class="honesty">${esc(payload.evidence_honesty_notice)}</p>
-<p class="provenance"><a href="${esc(auditPath)}">Audit</a> · <a href="${esc(demoPath)}">Demo</a> · <a href="${esc(launchPath)}">Launch</a> · <a href="${esc(probePath)}">Probe</a> · <a href="${esc(topupPath)}">Top Up</a> · <a href="${esc(leaderboardPath)}">Leaderboard</a> · ${SPECIALISTS_PROTOCOL}</p>
+<p class="provenance"><a href="${esc(claimPath)}">Claim</a> · <a href="${esc(coverPath)}">Portable Cover</a> · <a href="${esc(gatePath)}">PR Gate</a> · <a href="${esc(auditPath)}">Audit</a> · <a href="${esc(demoPath)}">Demo</a> · <a href="${esc(launchPath)}">Launch</a> · <a href="${esc(probePath)}">Probe</a> · <a href="${esc(topupPath)}">Top Up</a> · <a href="${esc(leaderboardPath)}">Leaderboard</a> · ${SPECIALISTS_PROTOCOL}</p>
 </article></main>
 <footer><p>GitBills · Inspect the record behind every claim.</p></footer>
 </body></html>`;
 }
 
-export function createSpecialistsResponse(searchParams, {pilot = null, origin, isGitBillsHost = false, client = 'valun==0.8.32'} = {}) {
+export function createSpecialistsResponse(searchParams, {pilot = null, origin, isGitBillsHost = false, client = 'valun==0.8.33'} = {}) {
   const jsonHeaders = Object.freeze({...SPECIALISTS_HEADERS, 'Content-Type': 'application/json; charset=utf-8'});
   try {
     let specialty, ref;

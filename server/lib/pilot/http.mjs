@@ -42,6 +42,10 @@ import {parseIssueRef, fetchPublicIssuePreview, createLaunchRequest, getLaunchRe
 import {createCombineDemoResponse} from './gitbills-demo.mjs';
 import {createProbeRequest, getProbeRequest, fulfillProbeRequest, parseProbeFormBody, renderGitBillsProbePage, summarizePublicProbes, PROBE_ID_RE} from './gitbills-probe.mjs';
 import {createSpecialistsResponse} from './gitbills-specialists.mjs';
+import {createClaimResponse} from './gitbills-claim.mjs';
+import {createGateResponse} from './gitbills-gate.mjs';
+import {createPortableCoverResponse} from './gitbills-cover.mjs';
+import {createProbePreviewResponse} from './gitbills-probe-preview.mjs';
 import {renderGitBillsLaunchPage, renderGitBillsScanPage} from './discovery.mjs';
 import {parseRepoRef, fetchPublicRepoMeta, repoBillSummary, buildRepoScan, buildBountyFeed, renderBountyAtomXml} from './gitbills-scan.mjs';
 import {verifyStripeWebhook, verifyBtcpayWebhook, recordVerifiedPayment} from './gitbills-webhooks.mjs';
@@ -621,6 +625,37 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       readBudget(req, clientIp);
       const gHost = gitBillsHost(req);
       const r = createSpecialistsResponse(url.searchParams, {pilot, origin: gHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost: gHost, client: CLIENT});
+      return send(res, r.status, r.json, undefined, {...r.jsonHeaders, 'Access-Control-Allow-Origin': '*'});
+    }
+    if (R && p === '/gitbills/claim-lookup') {
+      readBudget(req, clientIp);
+      const gHost = gitBillsHost(req);
+      const r = createClaimResponse(url.searchParams, {pilot, isGitBillsHost: gHost, format: 'json'});
+      return send(res, r.status, r.json, undefined, {...r.headers, 'Access-Control-Allow-Origin': '*'});
+    }
+    if (R && p === '/gitbills/gate') {
+      readBudget(req, clientIp);
+      const gHost = gitBillsHost(req);
+      const r = createGateResponse(url.searchParams, {isGitBillsHost: gHost, format: 'json', client: CLIENT});
+      return send(res, r.status, r.json, undefined, {...r.headers, 'Access-Control-Allow-Origin': '*'});
+    }
+    if (R && p === '/gitbills/cover') {
+      readBudget(req, clientIp);
+      const gHost = gitBillsHost(req);
+      const r = createPortableCoverResponse(url.searchParams, {pilot, origin: gHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost: gHost, format: 'json'});
+      return send(res, r.status, r.json, undefined, {...r.jsonHeaders, 'Access-Control-Allow-Origin': '*'});
+    }
+    if ((R || P) && p === '/gitbills/probe-preview') {
+      readBudget(req, clientIp);
+      const gHost = gitBillsHost(req);
+      const body = P ? await readJson(req, 16_384) : null;
+      const r = createProbePreviewResponse({
+        query: R && !url.searchParams.size ? {target_kind: 'mcp_endpoint', target_url: 'https://api.example.com/mcp'} : url.searchParams,
+        body,
+        isGitBillsHost: gHost,
+        origin: GITBILLS_ORIGIN,
+        format: 'json',
+      });
       return send(res, r.status, r.json, undefined, {...r.jsonHeaders, 'Access-Control-Allow-Origin': '*'});
     }
     if (R && p === '/gitbills/github-app-manifest') {
@@ -1724,13 +1759,72 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
     const r = createSpecialistsResponse(url.searchParams, {pilot, origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, client: CLIENT});
     return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
   };
+  handle.gitBillsClaimPage = async (req, res, url, send, clientIp, {isGitBillsHost = false} = {}) => {
+    readBudget(req, clientIp);
+    const r = createClaimResponse(url.searchParams, {pilot, isGitBillsHost, format: 'html'});
+    return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+  };
+  handle.gitBillsGatePage = async (req, res, url, send, clientIp, {isGitBillsHost = false} = {}) => {
+    readBudget(req, clientIp);
+    const r = createGateResponse(url.searchParams, {isGitBillsHost, format: 'html', client: CLIENT});
+    return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+  };
+  handle.gitBillsCoverPage = async (req, res, url, send, clientIp, {isGitBillsHost = false} = {}) => {
+    readBudget(req, clientIp);
+    const r = createPortableCoverResponse(url.searchParams, {pilot, origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, format: 'html'});
+    return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+  };
+  handle.gitBillsProbePreviewPage = async (req, res, url, send, clientIp, {isGitBillsHost = false} = {}) => {
+    readBudget(req, clientIp);
+    const q = url.searchParams.size ? url.searchParams : {target_kind: 'mcp_endpoint', target_url: 'https://api.example.com/mcp'};
+    const r = createProbePreviewResponse({query: q, isGitBillsHost, origin: GITBILLS_ORIGIN, format: 'html'});
+    return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+  };
+  handle.gitBillsProbePreviewSubmit = async (req, res, url, send, clientIp, {isGitBillsHost = false} = {}) => {
+    if (!/^application\/x-www-form-urlencoded(?:\s*;|$)/i.test(String(req.headers['content-type'] ?? '')))
+      throw new PilotError('invalid_field', 'Form submission must be application/x-www-form-urlencoded.', 400);
+    const site = req.headers['sec-fetch-site'];
+    if (site !== undefined && site !== 'same-origin' && site !== 'none')
+      throw new PilotError('cross_origin', 'Cross-origin form submission refused.', 403);
+    let sameOrigin = false;
+    try {
+      const origin = new URL(req.headers.origin);
+      sameOrigin = ['http:', 'https:'].includes(origin.protocol) && !origin.username && !origin.password
+        && origin.origin === req.headers.origin && origin.host.toLowerCase() === String(req.headers.host || '').toLowerCase();
+    } catch { /* malformed Origin is refused below */ }
+    if (!sameOrigin) throw new PilotError('cross_origin', 'Same-origin Origin header required.', 403);
+    readBudget(req, clientIp);
+    if (Number(req.headers['content-length']) > 16_384) throw new PilotError('too_large', 'request body too large', 413);
+    let size = 0;
+    const chunks = [];
+    for await (const chunk of req) {
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      size += bytes.length;
+      if (size > 16_384) throw new PilotError('too_large', 'request body too large', 413);
+      chunks.push(bytes);
+    }
+    const rawText = Buffer.concat(chunks).toString('utf8');
+    if (rawText.includes('\ufffd') || /%(?![0-9A-Fa-f]{2})/.test(rawText))
+      throw new PilotError('invalid_field', 'Malformed URL-encoded form body.', 400);
+    const r = createProbePreviewResponse({query: url.searchParams, body: rawText, isGitBillsHost, origin: GITBILLS_ORIGIN, format: 'html'});
+    return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+  };
   handle.gitBillsProbePage = async (req, res, url, send, clientIp, {isGitBillsHost = false} = {}) => {
     const canonicalUrl = isGitBillsHost ? `${GITBILLS_ORIGIN}/probe` : `${PUBLIC_ORIGIN}/gitbills/probe`;
     try {
       readBudget(req, clientIp);
       const probe = url.searchParams.has('id') ? getProbeRequest(pilot, url.searchParams.get('id')) : null;
       const summary = summarizePublicProbes(pilot);
-      return send(res, 200, renderGitBillsProbePage({probe, summary, isGitBillsHost, canonicalUrl, ref: url.searchParams.get('ref') ?? null, client: CLIENT}), HTML);
+      return send(res, 200, renderGitBillsProbePage({
+        probe,
+        summary,
+        isGitBillsHost,
+        canonicalUrl,
+        ref: url.searchParams.get('ref') ?? null,
+        targetKind: url.searchParams.get('target_kind') ?? null,
+        targetUrl: url.searchParams.get('target_url') ?? null,
+        client: CLIENT,
+      }), HTML);
     } catch (error) {
       if (!(error instanceof PilotError)) throw error;
       return send(res, error.status, renderGitBillsProbePage({error, summary: summarizePublicProbes(pilot), isGitBillsHost, canonicalUrl}), HTML,

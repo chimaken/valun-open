@@ -133,7 +133,7 @@ for (const noPilot of [false, true]) {
     assert.ok(data.three_doors.commercial_teams.probe_path);
     assert.ok(data.three_doors.oss_maintainers.launch_path);
     assert.ok(data.three_doors.agents_and_builders.hunt_command);
-    assert.equal(data.exhibits.length, 4);
+    assert.equal(data.exhibits.length, 5);
   });
 }
 

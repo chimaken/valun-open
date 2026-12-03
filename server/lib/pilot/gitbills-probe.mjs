@@ -3,6 +3,7 @@
 import {randomBytes} from 'node:crypto';
 import {PilotError} from './core.mjs';
 import {GITBILLS_PACKS, DEAL_ID_RE} from './gitbills-topup.mjs';
+import {renderMcpInstallSectionHtml} from './gitbills-mcp-snippets.mjs';
 
 export const PROBE_PROTOCOL = 'gitbills-probe/1';
 export const PROBE_ID_RE = /^vpq_[0-9a-f]{16}$/;
@@ -190,14 +191,18 @@ const ERROR_MESSAGES = Object.freeze({
 });
 
 export function renderGitBillsProbePage({probe = null, error = null, summary = null, canonicalUrl = 'https://gitbills.com/probe',
-  isGitBillsHost = false, ref = null, client = 'valun==0.8.32'} = {}) {
+  isGitBillsHost = false, ref = null, targetKind = null, targetUrl = null, client = 'valun==0.8.33'} = {}) {
   const path = isGitBillsHost ? '/probe' : '/gitbills/probe', home = isGitBillsHost ? '/' : '/gitbills';
+  const previewPath = `${path}/preview`;
   const canonical = publicLink(canonicalUrl);
   const scout = exact(ref, HANDLE_RE) && publicProbeText(ref) === ref ? ref : '';
-  const pin = exact(client, /^valun==[0-9]+\.[0-9]+\.[0-9]+$/) ? client : 'valun==0.8.32';
+  const selectedKind = TARGET_KINDS.includes(targetKind) ? targetKind : 'openapi_url';
+  const prefilledUrl = typeof targetUrl === 'string' && publicLink(targetUrl) ? targetUrl : '';
+  const pin = exact(client, /^valun==[0-9]+\.[0-9]+\.[0-9]+$/) ? client : 'valun==0.8.33';
+  const mcpHtml = renderMcpInstallSectionHtml({version: pin.slice(7), ref: scout || null, origin: 'https://gitbills.com'});
   const count = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
   const totalRequests = count(summary?.total_requests), fulfilledCount = count(summary?.fulfilled_count);
-  const probeCommand = 'npx --yes @fitzdoud/valun@0.8.32 probe --kind mcp_endpoint --url https://example.com/mcp --pack starter_20 --invariants "Tools validate inputs and reject malformed JSON"';
+  const probeCommand = 'npx --yes @fitzdoud/valun@0.8.33 probe --kind mcp_endpoint --url https://example.com/mcp --pack starter_20 --invariants "Tools validate inputs and reject malformed JSON"';
   const validProbe = probe && exact(probe.probe_id, PROBE_ID_RE);
   const checkout = validProbe ? publicLink(probe.checkout_url) : null;
   const fulfilled = validProbe && probe.status === 'fulfilled' && exact(probe.fulfillment_deal_id, DEAL_ID_RE);
@@ -251,7 +256,7 @@ ${canonical ? `<link rel="canonical" href="${html(canonical)}">` : ''}
 ${PROBE_EXHIBITS.map(exhibit => `<li class="index-item"><div class="index-body"><p class="index-meta">${html(KIND_LABELS[exhibit.target_kind])}</p><h3 class="index-title">${html(exhibit.title)}</h3><p>${html(exhibit.summary)}</p><p><strong>Deliverable:</strong> ${html(exhibit.deliverable)}</p></div></li>`).join('\n')}
 </ul>
 ${totalRequests > 0 ? `<p class="provenance">${totalRequests} probe requests recorded · ${fulfilledCount} fulfilled</p>` : ''}
-<p>Request a probe from your terminal:</p>
+<p>Request a probe from your terminal, or <a href="${previewPath}?target_kind=mcp_endpoint&amp;target_url=https%3A%2F%2Fapi.example.com%2Fmcp${scout ? `&amp;ref=${html(scout)}` : ''}">run an instant 3-finding static preview first</a>:</p>
 <pre class="bill-cmd"><code>${html(probeCommand)}</code></pre>
 </section>
 ${error ? `<p class="notice verdict-flagged" role="alert">${html(Object.hasOwn(ERROR_MESSAGES, error?.code) ? ERROR_MESSAGES[error.code] : 'The probe request could not be processed. Check the fields and try again.')}</p>` : ''}
@@ -259,11 +264,11 @@ ${receipt}
 <section aria-labelledby="gb-probe-form-h"><h2 id="gb-probe-form-h">Request a commercial spec probe</h2>
 <form method="POST" action="${path}" class="topup-form probe-form">
 <label for="gb-probe-kind">Target kind</label><select id="gb-probe-kind" name="target_kind" required>
-${TARGET_KINDS.map(kind => `<option value="${kind}">${KIND_LABELS[kind]}</option>`).join('\n')}
+${TARGET_KINDS.map(kind => `<option value="${kind}"${kind === selectedKind ? ' selected' : ''}>${KIND_LABELS[kind]}</option>`).join('\n')}
 </select>
 <label for="gb-probe-url">Public HTTPS target URL</label>
-<input id="gb-probe-url" name="target_url" type="url" maxlength="256" placeholder="https://api.example.com/openapi.json" autocomplete="off" aria-describedby="gb-probe-url-help" required>
-<p id="gb-probe-url-help">Use a public domain you are authorized to test. Keep private code, credentials and API tokens out of the URL and request.</p>
+<input id="gb-probe-url" name="target_url" type="url" maxlength="256" value="${html(prefilledUrl)}" placeholder="https://api.example.com/openapi.json" autocomplete="off" aria-describedby="gb-probe-url-help" required>
+<p id="gb-probe-url-help">Use a public domain you are authorized to test. Keep private code, credentials and API keys out of the URL and request.</p>
 <label for="gb-probe-invariants">Exact pass/fail invariants</label>
 <input id="gb-probe-invariants" name="invariants" type="text" maxlength="360" placeholder="Any 5xx status or OpenAPI response schema mismatch reproducible with curl" aria-describedby="gb-probe-invariants-help" required>
 <p id="gb-probe-invariants-help">Describe what constitutes a reproducible failure (1 to 360 characters).</p>
@@ -281,6 +286,7 @@ ${TARGET_KINDS.map(kind => `<option value="${kind}">${KIND_LABELS[kind]}</option
 <ol><li>Define the public target and precise failure conditions.</li><li>Choose Starter ($10, 20 Credits) or Maintainer ($25, 50 Credits) and continue to Stripe checkout.</li><li>After payment confirmation, specialists test in a sandbox. Receive deterministic curl / JSON reproducers and a triage summary, including when no reproducible failure is found.</li></ol>
 <p class="honesty">Submitting records a request only. Payment and service fulfillment require operator confirmation. Credits purchase services and carry no cash-out right. Source code stays private; only the public target and your stated invariants are needed.</p>
 </section>
+${mcpHtml}
 <p class="provenance">Agent client: <code>${html(pin)}</code> · Protocol: <code>${PROBE_PROTOCOL}</code></p>
 </article></main>
 <footer class="foot"><p>GitBills · Credits for verified specialist work</p><ul><li><a href="/cases">Cases</a></li><li><a href="/llms.txt">llms.txt</a></li></ul></footer>

@@ -17,6 +17,10 @@ import {createCasesAndRoiResponse} from './pilot/gitbills-cases.mjs';
 import {createCombineDemoResponse} from './pilot/gitbills-demo.mjs';
 import {renderGitBillsProbePage} from './pilot/gitbills-probe.mjs';
 import {createSpecialistsResponse} from './pilot/gitbills-specialists.mjs';
+import {createClaimResponse, renderClaimClientScript, CLAIM_SCRIPT_HEADERS} from './pilot/gitbills-claim.mjs';
+import {createGateResponse} from './pilot/gitbills-gate.mjs';
+import {createPortableCoverResponse} from './pilot/gitbills-cover.mjs';
+import {createProbePreviewResponse} from './pilot/gitbills-probe-preview.mjs';
 import {buildGitHubAppManifest} from './pilot/gitbills-github-app.mjs';
 import {OG_HEADERS, OG_TYPE} from './pilot/gitbills-og.mjs';
 import {A2A_PATHS, LOCAL_MCP, CLIENT} from './a2a.mjs';
@@ -313,6 +317,37 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
       const r = createSpecialistsResponse(url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, client: CLIENT});
       return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
     }
+    if (GH && (p === '/gitbills/claim.js' || (p === '/claim.js' && isGitBillsHost))) {
+      return send(res, 200, renderClaimClientScript(), CLAIM_SCRIPT_HEADERS['Content-Type'], CLAIM_SCRIPT_HEADERS);
+    }
+    if (GH && (p === '/gitbills/claim' || (p === '/claim' && isGitBillsHost))) {
+      if (pilotRoutes?.gitBillsClaimPage) return pilotRoutes.gitBillsClaimPage(req, res, url, send, clientIp, {isGitBillsHost});
+      const r = createClaimResponse(url.searchParams, {isGitBillsHost, format: 'html'});
+      return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+    }
+    if (GH && (p === '/gitbills/gate' || (p === '/gate' && isGitBillsHost))) {
+      if (pilotRoutes?.gitBillsGatePage) return pilotRoutes.gitBillsGatePage(req, res, url, send, clientIp, {isGitBillsHost});
+      const r = createGateResponse(url.searchParams, {isGitBillsHost, format: 'html', client: CLIENT});
+      return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+    }
+    if (GH && (p === '/gitbills/cover' || (p === '/cover' && isGitBillsHost))) {
+      if (pilotRoutes?.gitBillsCoverPage) return pilotRoutes.gitBillsCoverPage(req, res, url, send, clientIp, {isGitBillsHost});
+      const r = createPortableCoverResponse(url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, format: 'html'});
+      return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+    }
+    if (p === '/gitbills/probe/preview' || (p === '/probe/preview' && isGitBillsHost)) {
+      if (GH) {
+        if (pilotRoutes?.gitBillsProbePreviewPage) return pilotRoutes.gitBillsProbePreviewPage(req, res, url, send, clientIp, {isGitBillsHost});
+        const r = createProbePreviewResponse({query: url.searchParams.size ? url.searchParams : {target_kind: 'mcp_endpoint', target_url: 'https://api.example.com/mcp'}, isGitBillsHost, origin: GITBILLS_ORIGIN, format: 'html'});
+        return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+      }
+      if (req.method === 'POST') {
+        if (pilotRoutes?.gitBillsProbePreviewSubmit) return pilotRoutes.gitBillsProbePreviewSubmit(req, res, url, send, clientIp, {isGitBillsHost});
+        const raw = await readBody(req, 16_384);
+        const r = createProbePreviewResponse({query: url.searchParams, body: raw, isGitBillsHost, origin: GITBILLS_ORIGIN, format: 'html'});
+        return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+      }
+    }
     if (GH && (p === '/gitbills/install' || (p === '/install' && isGitBillsHost))) {
       if (pilotRoutes?.gitBillsInstallPage) return pilotRoutes.gitBillsInstallPage(req, res, url, send, clientIp, {isGitBillsHost});
       const r = gitBillsInstallResponse(url, {isGitBillsHost});
@@ -537,12 +572,16 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
     let p = '';
     try { p = new URL(req.url, 'http://x').pathname; } catch { return null; }
     if (p.startsWith('/pilot/v1/admin/') || GITBILLS_WEBHOOK_PATHS.has(p)) return null;
-    return (req.method === 'GET' || req.method === 'HEAD')
+    return ((req.method === 'GET' || req.method === 'HEAD')
       && (!req.headers.authorization || p === '/pilot/v1/gitbills/leaderboard' || p === '/pilot/v1/gitbills/audit-pr' || p.startsWith('/pilot/v1/gitbills/topup-quote/')
         || p === '/pilot/v1/gitbills/launch-issue' || p.startsWith('/pilot/v1/gitbills/launch-request/')
         || p === '/pilot/v1/gitbills/repo-scan' || p === '/pilot/v1/gitbills/feed'
         || p === '/pilot/v1/gitbills/cases' || p === '/pilot/v1/gitbills/github-app-manifest'
-        || p === '/pilot/v1/gitbills/demo' || p === '/pilot/v1/gitbills/specialists' || p.startsWith('/pilot/v1/gitbills/probe-request/'))
+        || p === '/pilot/v1/gitbills/demo' || p === '/pilot/v1/gitbills/specialists'
+        || p === '/pilot/v1/gitbills/claim-lookup' || p === '/pilot/v1/gitbills/gate'
+        || p === '/pilot/v1/gitbills/cover' || p === '/pilot/v1/gitbills/probe-preview'
+        || p.startsWith('/pilot/v1/gitbills/probe-request/'))
+      || (req.method === 'POST' && p === '/pilot/v1/gitbills/probe-preview'))
       && p.startsWith('/pilot/v1/') ? {'Access-Control-Allow-Origin': '*'} : null;
   }
 

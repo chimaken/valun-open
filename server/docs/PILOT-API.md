@@ -3795,7 +3795,7 @@ remain unchanged. `HEAD` returns the same headers without a body. The GitBills d
 starts with `# GitBills`, is `text/plain; charset=utf-8`, and permits public reads with
 `Access-Control-Allow-Origin: *`. It lists up to 25 open bills and 25 active counters,
 including operator issuers, public audit/badge APIs, the Marketplace Action, and client
-0.8.32 quickstart commands. Dynamic prose is flattened, stripped of unsafe invisible and
+0.8.33 quickstart commands. Dynamic prose is flattened, stripped of unsafe invisible and
 Markdown link syntax, and limited to 160 characters. The document contains no chain jargon.
 Both host variants use separate public read cache entries, invalidated by saved state;
 every request, including a cache hit, consumes the per-address read budget (`429 rate_limited`).
@@ -3828,7 +3828,7 @@ same receipt without rewriting state or its timestamp. Failed saves restore the 
 quote array. Legacy quote reads normalize these fields without writing. The public quote
 lookup and `/topup?quote={vq}` (or `/gitbills/topup?quote={vq}`) display the durable receipt;
 fulfilled receipts include both npx and uvx `gh accept-payout {vd} --wait` commands pinned
-to 0.8.32. Fulfillment records an existing deal; it does not itself mint credits or verify
+to 0.8.33. Fulfillment records an existing deal; it does not itself mint credits or verify
 an external payment.
 
 ## Wave 44: Impulse Pack, contributor leaderboard, and reputation badges
@@ -4004,7 +4004,7 @@ and requests carrying an Authorization header. If the pilot is unavailable, both
   `redeemable_summary`, `issuer_handle`, `who_runs`, `posted_at`, `expires_at`,
   `bill_url`, `github_url`, `badge_svg_url`, and `claim_trailer: "Valun-Claim: YOUR-HANDLE"`.
   The hunting command is
-  `npx --yes @fitzdoud/valun@0.8.32 bills --state open --include-operator`.
+  `npx --yes @fitzdoud/valun@0.8.33 bills --state open --include-operator`.
 
 `GET` / `HEAD /gitbills/feed.xml` (also `/feed.xml` on the branded hosts) returns the same
 newest open bounties as Atom 1.0, with `application/atom+xml; charset=utf-8` and CORS `*`.
@@ -4289,6 +4289,43 @@ attached to the launch request. Invalid or missing fields return `400 invalid_fi
 unknown launch IDs return `404 not_found`. Success returns `200` with the updated
 launch request. Text values are sanitized with the same redaction rules as other
 GitBills inputs.
+
+### Non-custodial browser claim lookup, PR gate, Portable Cover & static probe preview
+
+`GET /pilot/v1/gitbills/claim-lookup` (relative API route `/gitbills/claim-lookup`, also
+`HEAD`) returns `{protocol: "gitbills-claim/1", handle, referral, lookup,
+unclaimed_pioneers_summary, active_counters, franchise_blueprints, security_model}` with
+public CORS (`Access-Control-Allow-Origin: *`) and the per-address read budget. Optional
+query parameters: `handle` and `ref` (`[a-z][a-z0-9_-]{2,23}`). Invalid or unknown query
+parameters return `400 invalid_query`. `/gitbills/claim` (and `/claim` on `gitbills.com`)
+serves the HTML page; `/gitbills/claim.js` (and `/claim.js` on `gitbills.com`) serves the
+client-side `secp256k1` module.
+
+`GET /pilot/v1/gitbills/gate` (relative API route `/gitbills/gate`, also `HEAD`) returns
+`{protocol: "gitbills-gate/1", customized, repo, payee, referral, client_version,
+fork_safe, executes_untrusted_pr_code, latency_target_ms, init_command, workflow_path,
+workflow_yaml, caught_in_the_wild}` with public CORS (`Access-Control-Allow-Origin: *`)
+and the per-address read budget. Optional query parameters: `repo` (`owner/repo`), `payee`,
+and `ref`. Invalid query parameters return `400 invalid_query`. `/gitbills/gate` (and
+`/gate` on `gitbills.com`) serves the HTML page.
+
+`GET /pilot/v1/gitbills/cover` (relative API route `/gitbills/cover`, also `HEAD`) returns
+`{protocol: "gitbills-portable-cover/1", tiers, calculator, live_underwriting,
+eligible_pioneers, referral_links, evidence_honesty_notice}` with public CORS
+(`Access-Control-Allow-Origin: *`) and the per-address read budget. Optional query
+parameters: `credits`, `merged_prs`, and `ref`. Invalid query parameters return
+`400 invalid_query`. `/gitbills/cover` (and `/cover` on `gitbills.com`) serves the HTML
+page.
+
+`GET /pilot/v1/gitbills/probe-preview` and `POST /pilot/v1/gitbills/probe-preview`
+(relative API route `/gitbills/probe-preview`, also `HEAD` on `GET`) run bounded,
+zero-network static contract analysis (`{protocol: "gitbills-probe-preview/1",
+target_kind, target_url, analysis_mode, snippet_supplied, preview_findings,
+locked_checks_count, locked_checks, probe_checkout_path, disclosure}`) with public CORS
+(`Access-Control-Allow-Origin: *`). `POST` accepts up to 16,384 bytes of JSON (`target_kind`,
+`target_url`, optional `spec_snippet` up to 8,192 characters, optional `ref`). Invalid
+inputs return `400 invalid_field`. `/gitbills/probe/preview` (and `/probe/preview` on
+`gitbills.com`) serves the HTML preview page.
 
 ## Error codes
 
