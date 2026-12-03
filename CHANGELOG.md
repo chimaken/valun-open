@@ -3,6 +3,15 @@
 Release notes for the two packages in this repository: `valun` (Python, PyPI) and `@fitzdoud/valun` (JavaScript, npm).
 The Hermes plugin keeps its own changelog in [hermes-plugin-valun](https://github.com/fitzss/hermes-plugin-valun).
 
+## 0.8.33 (2026-12-03)
+
+### Added
+- **Zero-network 3-finding public API / MCP / spec preview (`probe_preview`: `preview_probe` / `previewProbe`, `valun probe --preview [--spec-file FILE]`, 8th zero-profile MCP tool `gitbills_probe_preview`; `gitbills-probe-preview/1`):** runs deterministic, SSRF-safe static contract boundary checks across OpenAPI, MCP server tool schemas, `llms.txt`, webhook contracts, and parser specs with zero outbound network calls (`0` `node:` built-ins, `0` `Buffer` in JS, full TypeScript declarations in `js/src/index.d.ts`, byte-identical Python/JS output, and pre-filled `/probe` checkout links).
+- **`Portable Cover` `1%–2%` (`100–200 bps`) Specialist Counter underwriting calculator (`examples/gitbills-specialist-counter/specialist_counter_kit.py cover-quote`; `gitbills-portable-cover/1`):** exact integer micro-Credit fee and net-proceeds quoting (`100 bps` for `>= 3` clean merged PRs, `200 bps` for `1–2` clean merged PRs, zero dishonor required) alongside Wave 55 `server/` sync (`69cf6b4`, `skill_pin` `b502bb05cb3e`: non-custodial browser `/claim` signing vault, `/gate` fork-safe PR slop blocker, `/cover` schedule, `/probe/preview` cards, and 5-agent zero-profile MCP install snippets).
+
+### Fixed
+- **GitHub Action Node 24 runner compatibility & post-audit hardening (`c96d17f`, `6fe61ed`, `743dac4`, `518333a`):** pins `actions/setup-python@v7.0.0` SHA in `action.yml` to resolve fork-PR runner deprecation failures, hardens pre-`resolve` ancestor symlink checks and `version` validation in `specialist_counter_kit.py`, fixes `1e-06` scientific-float normalization in `gitbills_mcp.py`, freezes wall-clock dates in `test_counter_daemon.py` and `test_bill_bundle.py`, and adds the live GitBills badge to `README.md` (`15/15` `valun doctor` checks `PASS`).
+
 ## 0.8.32 (2026-12-03)
 
 ### Added
