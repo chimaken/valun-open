@@ -37,6 +37,179 @@ def unbox(value):
     return json.loads(body)
 
 
+def specialist_fixtures(add):
+    """Independent expected guilds, shared by both runtimes through --fixtures."""
+    keys = ('operator_and_team_counters', 'independent_counters',
+            'verified_combine_pioneers', 'counter_franchise_blueprints')
+    empty = {key: [] for key in keys}
+    blank_counter = dict(handle='', counter_id='', who_runs='', present_command='',
+                         response_sla_hours=0, honored_presentments=0, dishonored_presentments=0, services=[])
+    blank_service = dict(service='', title='', deliverable='', price_credits='')
+    blank_pioneer = dict(handle='', summary='', specialties=[], verified_clean_prs=0,
+                         queued_bounty_credits=0, offered_bounty_credits=0, earned_credits=0,
+                         enrollment_status=None)
+    blank_blueprint = dict(specialty='', service_slug='', title='', deliverable='', buyer_fit='',
+                           publish_command='', fulfill_command='', recommended_credits=0, sla_hours=0)
+    counter = dict(handle='team-one', counter_id='counter-1', who_runs='operator and team',
+                   present_command='gitbills present counter-1', response_sla_hours=24,
+                   honored_presentments=7, dishonored_presentments=2,
+                   services=[dict(service='fuzz', title='Differential fuzzing', deliverable='Corpus', price_credits='10')])
+    pioneer = dict(handle='pioneer-one', summary='Verified clean contribution', specialties=['fuzz', 'mcp'],
+                   verified_clean_prs=3, queued_bounty_credits=11, offered_bounty_credits=17,
+                   earned_credits=5, enrollment_status='enrolled')
+    blueprint = dict(specialty='fuzz', service_slug='fuzz-review', title='Review a parser',
+                     deliverable='Regression corpus', buyer_fit='Parser maintainers',
+                     publish_command='gitbills counter publish', fulfill_command='gitbills deliver',
+                     recommended_credits=13, sla_hours=48)
+    expected = {
+        'operator_and_team_counters': [counter],
+        'independent_counters': [dict(counter, handle='independent-one'), blank_counter],
+        'verified_combine_pioneers': [pioneer, blank_pioneer, dict(blank_pioneer, handle='pioneer-three')],
+        'counter_franchise_blueprints': [blueprint, blank_blueprint, blank_blueprint, blank_blueprint],
+    }
+    document = dict(protocol='gitbills-specialists/1', **copy.deepcopy(expected))
+    # Counts are derived from rows, and unknown response fields never enter the guild.
+    document.update(operator_and_team_count=100, independent_count=200, pioneers_count=300,
+                    blueprints_count=400, extra=HOSTILE)
+    for rows in (document[key] for key in keys):
+        for row in rows:
+            row['unknown'] = HOSTILE
+    document['operator_and_team_counters'][0]['services'][0]['unknown'] = HOSTILE
+
+    def success(label, args=None, data=None, guild=None, query='', **kw):
+        guild = copy.deepcopy(expected if guild is None else guild)
+        checks = dict(protocol='gitbills-specialists/1', source='server_statement',
+                      operator_and_team_count=len(guild[keys[0]]), independent_count=len(guild[keys[1]]),
+                      pioneers_count=len(guild[keys[2]]), blueprints_count=len(guild[keys[3]]),
+                      limitations=m.LIMITATIONS[:])
+        add('specialists ' + label, 'gitbills_specialists', args,
+            [{'json': copy.deepcopy(document if data is None else data)}], checks=checks,
+            expected_guild=guild, calls=1, expected_requests=[{
+                'url': BASE + '/pilot/v1/gitbills/specialists' + query,
+                'accept': 'application/json', 'method': 'GET'}], **kw)
+
+    def invalid(label, data):
+        add('specialists ' + label, 'gitbills_specialists', responses=[{'json': data}],
+            error='bad_response', calls=1)
+
+    success('no arguments preserves distinct measures')
+    for specialty in ('fuzz', 'openapi', 'mcp', 'sarif'):
+        success('specialty ' + specialty, {'specialty': specialty}, query='?specialty=' + specialty)
+    for ref in ('abc', 'scout_one-2', 'a' * 24):
+        success('ref ' + ref, {'ref': ref}, query='?ref=' + ref)
+    success('query order ignores argument insertion order', {'ref': 'scout-one', 'specialty': 'mcp'},
+            query='?specialty=mcp&ref=scout-one')
+    success('empty guild', data=dict(protocol='gitbills-specialists/1', **empty), guild=empty)
+
+    for key, values in {
+        'specialty': ['', 'Fuzz', 'FUZz', 'fuzz\n', 'fuzz&ref=evil', 'unknown', 'x' * 17,
+                      None, False, 1, ['fuzz'], {}],
+        'ref': ['', 'ab', 'a' * 25, 'BadRef', '1abc', 'abc\n', 'abc?x=y', 'abc&specialty=fuzz',
+                '../abc', 'a/b', 'abc%20', 'abc\u00e9', None, False, 1, [], {}],
+    }.items():
+        for value in values:
+            add('specialists bad ' + key + ' ' + repr(value), 'gitbills_specialists',
+                {key: value}, error='bad_arguments', calls=0)
+    for key, value in (('handle', 'scout-one'), ('limit', 1), ('include_operator', True),
+                       ('repo', 'acme/demo'), ('extra', HOSTILE)):
+        add('specialists extra argument ' + key, 'gitbills_specialists', {key: value},
+            error='bad_arguments', calls=0)
+    for value in ([], True, 1, 'fuzz'):
+        add('specialists arguments type ' + repr(value), 'gitbills_specialists', value,
+            error='bad_arguments', calls=0)
+
+    for protocol in ('wrong/1', '', None, 1):
+        invalid('bad protocol ' + repr(protocol), dict(document, protocol=protocol))
+    invalid('missing protocol', {key: [] for key in keys})
+    for key, cap in zip(keys, (50, 50, 50, 20)):
+        invalid('missing ' + key, {k: v for k, v in document.items() if k != key})
+        for value in (None, {}, '', 1, True):
+            invalid('non-array ' + key + ' ' + repr(value), dict(document, **{key: value}))
+        for value in (None, [], '', 1, True):
+            invalid('invalid row ' + key + ' ' + repr(value), dict(document, **{key: [value]}))
+        invalid('over cap ' + key, dict(document, **{key: [{}] * (cap + 1)}))
+    cap_guild = {keys[0]: [blank_counter] * 50, keys[1]: [blank_counter] * 50,
+                 keys[2]: [blank_pioneer] * 50, keys[3]: [blank_blueprint] * 20}
+    cap_data = dict(protocol='gitbills-specialists/1', **{key: [{}] * len(rows) for key, rows in cap_guild.items()})
+    success('all row caps accepted', data=cap_data, guild=cap_guild)
+
+    for key in keys[:2]:
+        for value in (None, {}, '', 1, True, [None], [[]], ['bad'], [1], [False], [{}] * 21):
+            invalid('invalid services ' + key + ' ' + repr(value), dict(document, **{key: [{'services': value}]}))
+        services_guild = dict(empty, **{key: [dict(blank_counter, services=[blank_service] * 20)]})
+        success('services cap accepted ' + key,
+                data=dict(protocol='gitbills-specialists/1', **dict(empty, **{key: [{'services': [{}] * 20}]})),
+                guild=services_guild)
+
+    normalized_input = dict(protocol='gitbills-specialists/1', **{
+        keys[0]: [dict(handle=1, counter_id=False, who_runs={}, present_command=None,
+                      response_sla_hours='24', honored_presentments=True, dishonored_presentments=-1,
+                      services=[dict(service=1, title=None, deliverable=[], price_credits=10)])],
+        keys[1]: [{}],
+        keys[2]: [dict(handle=[], summary=3, specialties=[None, 1, False, {}, [], 'fuzz', 'mcp'] +
+                      ['specialty-' + str(i) for i in range(10)], verified_clean_prs=1.5,
+                      queued_bounty_credits='11', offered_bounty_credits=False, earned_credits=None,
+                      enrollment_status={}), dict(specialties='fuzz', enrollment_status='')],
+        keys[3]: [dict(specialty=None, service_slug=False, title=1, deliverable={}, buyer_fit=[],
+                      publish_command=4, fulfill_command=True, recommended_credits=-4, sla_hours=1.5)],
+    })
+    normalized_guild = {
+        keys[0]: [dict(blank_counter, services=[blank_service])], keys[1]: [blank_counter],
+        keys[2]: [dict(blank_pioneer, specialties=['fuzz', 'mcp'] + ['specialty-' + str(i) for i in range(8)]),
+                  dict(blank_pioneer, enrollment_status='')], keys[3]: [blank_blueprint],
+    }
+    success('normalizes types and filters specialties before cap', data=normalized_input, guild=normalized_guild)
+
+    metric_fields = ((keys[0], ('response_sla_hours', 'honored_presentments', 'dishonored_presentments'), blank_counter),
+                     (keys[1], ('response_sla_hours', 'honored_presentments', 'dishonored_presentments'), blank_counter),
+                     (keys[2], ('verified_clean_prs', 'queued_bounty_credits', 'offered_bounty_credits', 'earned_credits'), blank_pioneer),
+                     (keys[3], ('recommended_credits', 'sla_hours'), blank_blueprint))
+    for value, expected_value in [(None, 0), (True, 0), (False, 0), (-1, 0), (1.5, 0), ('2', 0),
+                                  ({}, 0), ([], 0), (0, 0), (7.0, 7), (9007199254740991, 9007199254740991)]:
+        data = {'protocol': 'gitbills-specialists/1'}
+        guild = {}
+        for key, fields, blank in metric_fields:
+            data[key] = [{field: value for field in fields}]
+            guild[key] = [dict(blank, **{field: expected_value for field in fields})]
+        success('count normalization ' + repr(value), data=data, guild=guild)
+    invalid('unsafe metric rejected before normalization', dict(document, verified_combine_pioneers=[{'earned_credits': 9007199254740992}]))
+
+    attack = '<script>alert("x")</script>&' + HOSTILE
+    attack_counter = {key: attack for key in ('handle', 'counter_id', 'who_runs', 'present_command')}
+    attack_counter['services'] = [{key: attack for key in blank_service}]
+    attack_pioneer = dict(handle=attack, summary=attack, specialties=[attack], enrollment_status=attack)
+    attack_blueprint = {key: attack for key in ('specialty', 'service_slug', 'title', 'deliverable',
+                                               'buyer_fit', 'publish_command', 'fulfill_command')}
+    attack_guild = {
+        keys[0]: [dict(blank_counter, **attack_counter)], keys[1]: [dict(blank_counter, **attack_counter)],
+        keys[2]: [dict(blank_pioneer, **attack_pioneer)], keys[3]: [dict(blank_blueprint, **attack_blueprint)],
+    }
+    success('fences every external string once', data=dict(protocol='gitbills-specialists/1', **attack_guild), guild=attack_guild)
+
+    raw_empty = json.dumps(dict(protocol='gitbills-specialists/1', **empty), separators=(',', ':'))
+    for status in (301, 302, 303, 307, 308):
+        add('specialists redirect status ' + str(status), 'gitbills_specialists',
+            responses=[{'status': status, 'json': document}], error='redirect_refused', calls=1)
+    add('specialists final URL redirect', 'gitbills_specialists',
+        responses=[{'json': document, 'final_url': 'https://evil.example/specialists'}], error='redirect_refused', calls=1)
+    invalid_utf8 = (raw_empty[:-1] + ',"extra":"').encode('utf-8') + b'\xff"}'
+    add('specialists invalid UTF8', 'gitbills_specialists', responses=[{'hex': invalid_utf8.hex()}],
+        error='bad_response', calls=1)
+    add('specialists excessive JSON depth', 'gitbills_specialists',
+        responses=[{'raw': raw_empty[:-1] + ',"extra":' + '[' * 70 + '0' + ']' * 70 + '}'}],
+        error='bad_response', calls=1)
+    for label, response in (
+        ('declared size', {'headers': {'Content-Length': str(m.MAX_RESPONSE_BYTES + 1)}, 'json': document}),
+        ('streamed size', {'repeat': ['x', m.MAX_RESPONSE_BYTES + 1]}),
+        ('UTF8 byte size', {'repeat': ['\u20ac', m.MAX_RESPONSE_BYTES // 3 + 1]}),
+    ):
+        add('specialists rejects oversized ' + label, 'gitbills_specialists', responses=[response], error='too_large', calls=1)
+    add('specialists exact 2 MiB accepted', 'gitbills_specialists', responses=[{
+        'repeat': [' ', m.MAX_RESPONSE_BYTES - len(raw_empty)], 'suffix': raw_empty}],
+        checks={'operator_and_team_count': 0, 'independent_count': 0, 'pioneers_count': 0, 'blueprints_count': 0},
+        expected_guild=empty, calls=1)
+
+
 def fixtures():
     cases = []
     def add(label, tool='gitbills_hunt', args=None, responses=(), error=None, checks=None, **kw):
@@ -190,6 +363,7 @@ def fixtures():
     add('combine demo catalog', 'gitbills_combine', {'handle': 'veriton-dev', 'ref': 'cys666270'}, [{'json': combine_doc}],
         checks={'protocol': 'gitbills-demo/1', 'source': 'server_statement'})
     add('combine malformed protocol', 'gitbills_combine', {}, [{'json': {'protocol': 'wrong'}}], error='bad_response')
+    specialist_fixtures(add)
     # Existing reference vectors cover parser edge cases without inventing expectations.
     audit = json.loads((ROOT / 'spec/vectors/wave35-patch-audit.json').read_text(encoding='utf-8'))
     for v in audit['audit']:
@@ -247,13 +421,24 @@ CASES = fixtures()
 class GitBillsTests(unittest.TestCase):
     def test_schema_annotations_and_fresh_copies(self):
         first = m.gitbills_mcp_tools()
-        self.assertEqual(len(first), 6)
+        self.assertEqual([spec['name'] for spec in first], [
+            'gitbills_hunt', 'gitbills_audit_pr', 'gitbills_repo_scan', 'gitbills_leaderboard',
+            'gitbills_scout', 'gitbills_combine', 'gitbills_specialists'])
+        self.assertEqual(len(first), 7)
         for spec in first:
             self.assertTrue(spec['annotations']['readOnlyHint'])
             self.assertFalse(spec['annotations']['destructiveHint'])
             self.assertFalse(spec['inputSchema']['additionalProperties'])
+        self.assertEqual(first[-1]['inputSchema'], {
+            'type': 'object', 'properties': {
+                'specialty': {'type': 'string', 'enum': ['fuzz', 'openapi', 'mcp', 'sarif'], 'maxLength': 16},
+                'ref': {'type': 'string', 'pattern': '^[a-z][a-z0-9_-]{2,23}$', 'maxLength': 24}},
+            'required': [], 'additionalProperties': False})
         first[0]['inputSchema']['properties'].clear()
         self.assertIn('repo', m.gitbills_mcp_tools()[0]['inputSchema']['properties'])
+        first[-1]['inputSchema']['properties']['specialty']['enum'].clear()
+        self.assertEqual(m.gitbills_mcp_tools()[-1]['inputSchema']['properties']['specialty']['enum'],
+                         ['fuzz', 'openapi', 'mcp', 'sarif'])
 
     def test_profile_free_offline_audit(self):
         with mock.patch.object(client.Client, '__init__', side_effect=AssertionError('profile client constructed')):
@@ -261,6 +446,14 @@ class GitBillsTests(unittest.TestCase):
         report = unbox(result['structuredContent']['report'])
         self.assertEqual(report, gh.audit_pull_request(diff_text=CLEAN))
         self.assertTrue(harness.verify_harness_result(report['patch_audit'])['ok'])
+
+    def test_profile_free_specialists(self):
+        case = next(case for case in CASES if case['tool'] == 'gitbills_specialists' and case['error'] is None)
+        with mock.patch.object(client.Client, '__init__', side_effect=AssertionError('profile client constructed')):
+            outcome = run_case(case)
+        self.assertFalse(outcome['result']['isError'])
+        self.assertEqual(unbox(outcome['result']['structuredContent']['guild']), case['expected_guild'])
+        self.assertEqual(outcome['requests'], case['expected_requests'])
 
     def test_redirect_handler_refuses_before_following(self):
         with self.assertRaises(m._Failure) as caught:
@@ -278,7 +471,10 @@ class GitBillsTests(unittest.TestCase):
         self.assertEqual(len(js['outcomes']), len(CASES))
         for case, outcome in zip(CASES, js['outcomes']):
             with self.subTest(case['label']):
-                self.assertEqual(run_case(case), outcome)
+                python = run_case(case)
+                self.assertEqual(python, outcome)
+                self.assertEqual(python['result']['content'][0]['text'].encode('utf-8'),
+                                 outcome['result']['content'][0]['text'].encode('utf-8'))
 
 
 def install_case(case, index):
@@ -292,6 +488,8 @@ def install_case(case, index):
         self.assertTrue(all(outcome['closed']))
         if 'calls' in case:
             self.assertEqual(len(outcome['requests']), case['calls'])
+        if 'expected_requests' in case:
+            self.assertEqual(outcome['requests'], case['expected_requests'])
         for path, expected in case['checks'].items():
             value = data
             for key in path.split('.'):
@@ -313,6 +511,14 @@ def install_case(case, index):
             if 'badge_markdown' in data:
                 self.assertIn('/badge/repo/', unbox(data['badge_markdown']))
                 unbox(data['repo_meta'])
+            if case['tool'] == 'gitbills_specialists':
+                self.assertEqual(set(data), {'protocol', 'operator_and_team_count', 'independent_count',
+                                           'pioneers_count', 'blueprints_count', 'guild', 'source', 'limitations'})
+                self.assertEqual(data['protocol'], 'gitbills-specialists/1')
+                self.assertEqual(data['source'], 'server_statement')
+                self.assertEqual(data['limitations'], m.LIMITATIONS)
+                self.assertEqual(data['guild'].count(chr(96) * 3), 2)
+                self.assertEqual(unbox(data['guild']), case['expected_guild'])
     check.__doc__ = case['label']
     setattr(GitBillsTests, 'test_case_%03d' % index, check)
 
