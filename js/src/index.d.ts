@@ -4298,3 +4298,24 @@ export function decodeValunZcashMemo(memoBase64Url: string): Record<string, any>
 export function buildZcashZip321Uri(input: Record<string, any>): Record<string, any>;
 export function parseZcashZip321Uri(uri: string, options?: {allowTestnet?: boolean}): Record<string, any>;
 export function evaluateZcashSettlementReceipt(receipt: Record<string, any>): Record<string, any>;
+
+export namespace microtask {
+  const MICROTASK_PROTOCOL: 'valun-microtask/1';
+  const MICROTASK_GRADE_PROTOCOL: 'valun-microtask-grade/1';
+  const MICROTASK_CLASSES: readonly string[];
+  const MAX_MICROTASK_DIFF_BYTES: 65536;
+  const CURATED_VALUN_MICROTASKS: readonly Record<string, any>[];
+  function evaluateReputationTier(input?: Record<string, any>): Record<string, any>;
+  function simulateMicrotaskEconomy(input?: Record<string, any>): Record<string, any>;
+  function gradeMicrotaskSubmission(input: Record<string, any>): Record<string, any>;
+  function buildRepoMicrotaskStarter(input?: Record<string, any>): Record<string, any>;
+}
+export const MICROTASK_PROTOCOL: 'valun-microtask/1';
+export const MICROTASK_GRADE_PROTOCOL: 'valun-microtask-grade/1';
+export const MICROTASK_CLASSES: readonly string[];
+export const MAX_MICROTASK_DIFF_BYTES: 65536;
+export const CURATED_VALUN_MICROTASKS: readonly Record<string, any>[];
+export function evaluateReputationTier(input?: Record<string, any>): Record<string, any>;
+export function simulateMicrotaskEconomy(input?: Record<string, any>): Record<string, any>;
+export function gradeMicrotaskSubmission(input: Record<string, any>): Record<string, any>;
+export function buildRepoMicrotaskStarter(input?: Record<string, any>): Record<string, any>;

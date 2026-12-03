@@ -8359,6 +8359,76 @@ def cmd_zcash(args):
     return 2
 
 
+def cmd_task(args):
+    """Wave 59 Autonomous Micro-Task Clearinghouse & Anti-Slop Auto-Grader."""
+    from . import microtask as vmt
+    try:
+        if args.task_action in ('list', 'next'):
+            tasks = list(vmt.CURATED_VALUN_MICROTASKS)
+            if args.repo:
+                tasks = [t for t in tasks if t['repo'] == args.repo.lower()]
+            if args.task_class:
+                tasks = [t for t in tasks if t['task_class'] == args.task_class]
+            if args.task_action == 'next':
+                if not tasks:
+                    print('no matching open micro-tasks', file=sys.stderr)
+                    return 2
+                t = tasks[0]
+                if args.json:
+                    print(json.dumps(t))
+                else:
+                    print(f"Next Micro-Task: {t['task_id']} ({t['reward_credits_display']} · {t['task_class']})")
+                    print(f"  Repo: {t['repo']}")
+                    print(f"  Title: {t['title']}")
+                    print(f"  Allowed paths: {', '.join(t['allowed_paths'])} | Forbidden: {', '.join(t['forbidden_paths'])}")
+                    print(f"  Verify: {t['verify_cmd']}")
+                return 0
+            payload = {'protocol': vmt.MICROTASK_PROTOCOL, 'count': len(tasks), 'tasks': tasks, 'economy_example': vmt.simulate_microtask_economy()}
+            if args.json:
+                print(json.dumps(payload))
+            else:
+                print(f'Open Micro-Tasks ({len(tasks)}):')
+                for t in tasks:
+                    print(f"  - {t['task_id']} [{t['reward_credits_display']}] ({t['task_class']}) {t['title']}")
+            return 0
+        if args.task_action == 'grade':
+            pr_body = args.pr_body or ''
+            if args.diff_file:
+                diff_text = Path(args.diff_file).read_text(encoding='utf-8')
+            elif args.demo_slop:
+                diff_text = 'diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1,1 +1,3 @@\n # Valun\n+## Solution\n+Updated README.\n'
+                pr_body = pr_body or 'Updated `README.md` to address the reported issue\n<!-- algora-payout:0x1111111111111111111111111111111111111111 -->'
+            elif args.demo_clean:
+                diff_text = 'diff --git a/js/test/wave58-zcash-and-tab-call.test.mjs b/js/test/wave58-zcash-and-tab-call.test.mjs\n--- a/js/test/wave58-zcash-and-tab-call.test.mjs\n+++ b/js/test/wave58-zcash-and-tab-call.test.mjs\n@@ -1,1 +1,8 @@\n import assert from "node:assert/strict";\n+test("v", () => {\n+  assert.equal(1, 1);\n+  assert.equal(2, 2);\n+  assert.equal(3, 3);\n+  assert.equal(4, 4);\n+  assert.equal(5, 5);\n+});\n'
+            else:
+                print('valun task grade requires --diff-file FILE, --demo-slop, or --demo-clean', file=sys.stderr)
+                return 2
+            res = vmt.grade_microtask_submission(task_id=args.task_id, diff=diff_text, pr_body=pr_body)
+            if args.json:
+                print(json.dumps(res))
+            else:
+                print(f"Micro-Task Grade ({res['task_id'] or 'ad-hoc'}): {res['grade']} (pass={res['pass']}, slop={res['slop_detected']}, bond_action={res['bond_action']})")
+                print(f"  Grade SHA-256: {res['grade_sha256']}")
+            return 0 if res['pass'] else 1
+        if args.task_action == 'init':
+            starter = vmt.build_repo_microtask_starter(repo=args.repo, reserve_usd=args.reserve_usd)
+            if args.write:
+                dest = Path('.valun/microtasks.json')
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text(json.dumps(starter, indent=2) + '\n', encoding='utf-8')
+                print(json.dumps(dict(written='.valun/microtasks.json', **starter)) if args.json else f'Created: {dest}')
+                return 0
+            print(json.dumps(starter, indent=2))
+            return 0
+        if args.task_action == 'tier':
+            print(json.dumps(vmt.evaluate_reputation_tier(verified_tasks=args.verified, slop_forfeits=args.forfeits)))
+            return 0
+    except vmt.MicrotaskError as e:
+        print(f'valun task ({e.code}): {e}', file=sys.stderr)
+        return 2
+    return 2
+
+
 def main(argv=None):
     _printable_streams()
     p = argparse.ArgumentParser(prog='valun', description='Join the Valun agent credit network from any agent, on any OS.')
@@ -8534,6 +8604,29 @@ def main(argv=None):
     zcd = zcs.add_parser('decode', help='parse and verify a Valun ZIP-321 shielded URI')
     zcd.add_argument('uri')
     zcd.add_argument('--json', action='store_true')
+    tk = sub.add_parser('task', help='Autonomous Micro-Task Clearinghouse: grab tasks, pre-grade anti-slop, or init a $16 repo queue')
+    tks = tk.add_subparsers(dest='task_action', required=True)
+    for act in ('list', 'next'):
+        tp = tks.add_parser(act, help=f'{act} open machine-verified micro-tasks')
+        tp.add_argument('--repo', default=None)
+        tp.add_argument('--class', dest='task_class', default=None)
+        tp.add_argument('--json', action='store_true')
+    tg = tks.add_parser('grade', help='offline deterministic anti-slop pre-grader for a micro-task diff')
+    tg.add_argument('--task-id', default=None)
+    tg.add_argument('--diff-file', default=None)
+    tg.add_argument('--demo-slop', action='store_true')
+    tg.add_argument('--demo-clean', action='store_true')
+    tg.add_argument('--pr-body', default='')
+    tg.add_argument('--json', action='store_true')
+    ti = tks.add_parser('init', help='generate .valun/microtasks.json starter for any repository')
+    ti.add_argument('--repo', default='example-org/example-repo')
+    ti.add_argument('--reserve-usd', type=int, default=16)
+    ti.add_argument('--write', action='store_true')
+    ti.add_argument('--json', action='store_true')
+    tt = tks.add_parser('tier', help='compute Actuarial Reputation & Underwriting Tier')
+    tt.add_argument('--verified', type=int, default=0)
+    tt.add_argument('--forfeits', type=int, default=0)
+    tt.add_argument('--json', action='store_true')
     cl = sub.add_parser('clearing', help='circulating credit: what your client signs by itself (set-offs and transfers)')
     cl.add_argument('action', choices=['status', 'run', 'watch'],
                     help='status: what is signed and pending; run: sign what your policy allows now; watch: run every --interval s')
@@ -8732,7 +8825,7 @@ def main(argv=None):
                 'market': cmd_market, 'counter': cmd_counter, 'present': cmd_present, 'protest': cmd_protest,
                 'accept-presentment': cmd_accept_presentment, 'bill': cmd_bill, 'gh': cmd_gh,
                 'harness': cmd_harness, 'hunt': cmd_hunt, 'scout': cmd_scout, 'probe': cmd_probe, 'xray': cmd_xray,
-                'bond': cmd_bond, 'coop': cmd_coop, 'zcash': cmd_zcash}[args.cmd](args)
+                'bond': cmd_bond, 'coop': cmd_coop, 'zcash': cmd_zcash, 'task': cmd_task}[args.cmd](args)
     except ProfileUnreadable as e:      # doctor and status say it themselves; stderr: stdout carries `valun mcp`'s JSON
         print(f'valun {args.cmd}: {_unreadable_text(args, e)}', file=sys.stderr)
         return 1

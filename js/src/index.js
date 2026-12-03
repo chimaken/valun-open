@@ -199,3 +199,9 @@ export {
   encodeBech32Address, decodeBech32Address, validateZcashShieldedAddress, formatZatoshiToZec, parseZecToZatoshi,
   encodeValunZcashMemo, decodeValunZcashMemo, buildZcashZip321Uri, parseZcashZip321Uri, evaluateZcashSettlementReceipt,
 } from './zcash.js';
+// Wave 59: Autonomous Micro-Task Clearinghouse & Anti-Slop Auto-Grader
+export * as microtask from './microtask.js';
+export {
+  MICROTASK_PROTOCOL, MICROTASK_GRADE_PROTOCOL, MICROTASK_CLASSES, MAX_MICROTASK_DIFF_BYTES, CURATED_VALUN_MICROTASKS,
+  evaluateReputationTier, simulateMicrotaskEconomy, gradeMicrotaskSubmission, buildRepoMicrotaskStarter,
+} from './microtask.js';

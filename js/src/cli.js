@@ -21,6 +21,7 @@ import {createTabChallenge, withValunTab, TabClient, signTabVoucher, encodeTabHe
 import {COOP_CAPABILITIES, OFF_PEAK_WINDOWS, matchCoopCycles} from './coop.js';
 import {dispatchFlagshipMcpTool} from './flagship_mcp.js';
 import {buildZcashZip321Uri, parseZcashZip321Uri} from './zcash.js';
+import {CURATED_VALUN_MICROTASKS, evaluateReputationTier, simulateMicrotaskEconomy, gradeMicrotaskSubmission, buildRepoMicrotaskStarter} from './microtask.js';
 import {canonical, sha256} from './engine_common.js';
 
 const PACKAGE_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -34,6 +35,11 @@ Public / offline commands (no local profile required):
   tab call <URL> [--diff-file FILE | --demo-diff] [--handle H] [--zcash-address ADDR] [--json]
   zcash uri --address ADDR --zatoshi N --ref-id ID --commitment HEX [--kind K] [--label TEXT] [--json]
   zcash decode <URI> [--json]
+  task next [--repo OWNER/REPO] [--class CLASS] [--json]
+  task list [--repo OWNER/REPO] [--class CLASS] [--json]
+  task grade --task-id ID (--diff-file FILE | --demo-slop | --demo-clean) [--pr-body TEXT] [--json]
+  task init --repo OWNER/REPO [--reserve-usd N] [--write] [--json]
+  task tier --verified N [--forfeits M] [--json]
   coop capabilities [--json]
   coop match [--offer CAP] [--want CAP] [--handle H] [--members-file FILE] [--json]
   doctor [--dir DIR] [--repo OWNER/REPO] [--server URL] [--now-ms N] [--json]
@@ -277,8 +283,8 @@ export async function runCli(argv, {client, out = console.log, err = console.err
   let errorExitCode;
   try {
     const args = [...argv], positional = [], opts = {};
-    const flags = new Set(['--wait', '--json', '--markdown', '--allow-late', '--force', '--include-operator', '--exclude-operator', '--preview', '--write', '--demo-diff', '--version', '-V', '--help', '-h']);
-    const values = new Set(['--timeout', '--output', '-o', '--service', '--description', '--description-file', '--origin-deal', '--issuer', '--credits', '--repo', '--payee', '--counter-handle', '--min-bond', '--min-credits', '--limit', '--dir', '--state', '--issue', '--server', '--claimant', '--github-author', '--now-ms', '--diff-file', '--format', '--ref', '--base-url', '--kind', '--url', '--pack', '--invariants', '--handle', '--id', '--spec-file', '--manifest-file', '--maintainer', '--input', '--price', '--cap', '--offer', '--want', '--members-file', '--address', '--zatoshi', '--ref-id', '--commitment', '--label', '--zcash-address']);
+    const flags = new Set(['--wait', '--json', '--markdown', '--allow-late', '--force', '--include-operator', '--exclude-operator', '--preview', '--write', '--demo-diff', '--demo-slop', '--demo-clean', '--version', '-V', '--help', '-h']);
+    const values = new Set(['--timeout', '--output', '-o', '--service', '--description', '--description-file', '--origin-deal', '--issuer', '--credits', '--repo', '--payee', '--counter-handle', '--min-bond', '--min-credits', '--limit', '--dir', '--state', '--issue', '--server', '--claimant', '--github-author', '--now-ms', '--diff-file', '--format', '--ref', '--base-url', '--kind', '--url', '--pack', '--invariants', '--handle', '--id', '--spec-file', '--manifest-file', '--maintainer', '--input', '--price', '--cap', '--offer', '--want', '--members-file', '--address', '--zatoshi', '--ref-id', '--commitment', '--label', '--zcash-address', '--task-id', '--class', '--pr-body', '--reserve-usd', '--verified', '--forfeits']);
     while (args.length) {
       const a = args.shift();
       if (flags.has(a)) opts[a] = true;
@@ -555,6 +561,86 @@ export async function runCli(argv, {client, out = console.log, err = console.err
       errorExitCode = 2;
       const parsed = parseZcashZip321Uri(positional[2]);
       out(JSON.stringify(parsed));
+      return 0;
+    }
+    if (positional[0] === 'task' && (positional[1] === 'list' || positional[1] === 'next') && positional.length === 2) {
+      errorExitCode = 2;
+      let tasks = [...CURATED_VALUN_MICROTASKS];
+      if (opts['--repo']) tasks = tasks.filter(t => t.repo === opts['--repo'].toLowerCase());
+      if (opts['--class']) tasks = tasks.filter(t => t.task_class === opts['--class']);
+      if (positional[1] === 'next') {
+        if (!tasks.length) throw new Error('no matching open micro-tasks');
+        const t = tasks[0];
+        if (opts['--json']) out(JSON.stringify(t));
+        else {
+          out(`Next Micro-Task: ${t.task_id} (${t.reward_credits_display} · ${t.task_class})`);
+          out(`  Repo: ${t.repo}`);
+          out(`  Title: ${t.title}`);
+          out(`  Allowed paths: ${t.allowed_paths.join(', ')} | Forbidden: ${t.forbidden_paths.join(', ')}`);
+          out(`  Min assertions: ${t.min_test_assertions} | Max diff lines: ${t.max_diff_lines}`);
+          out(`  Verify: ${t.verify_cmd}`);
+          out(`  Pre-grade: valun task grade --task-id ${t.task_id} --diff-file my.patch`);
+        }
+        return 0;
+      }
+      const payload = {protocol: 'valun-microtask/1', count: tasks.length, tasks, economy_example: simulateMicrotaskEconomy({reserve_usd: 16, task_cents: 2, velocity: 5})};
+      if (opts['--json']) out(JSON.stringify(payload));
+      else {
+        out(`Open Micro-Tasks (${tasks.length}):`);
+        for (const t of tasks) out(`  - ${t.task_id} [${t.reward_credits_display}] (${t.task_class}) ${t.title}`);
+      }
+      return 0;
+    }
+    if (positional[0] === 'task' && positional[1] === 'grade' && positional.length === 2) {
+      errorExitCode = 2;
+      let diffText = '';
+      let prBody = opts['--pr-body'] ?? '';
+      if (opts['--diff-file']) {
+        const p = path.resolve(cwd, opts['--diff-file']);
+        const st = fs.lstatSync(p);
+        if (st.isSymbolicLink() || !st.isFile() || st.size > 65_536) throw new Error('--diff-file must be a regular file <= 65536 bytes');
+        diffText = fs.readFileSync(p, 'utf8');
+      } else if (opts['--demo-slop']) {
+        diffText = 'diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1,1 +1,3 @@\n # Valun\n+## Solution\n+Updated README.\n';
+        prBody = prBody || 'Updated `README.md` to address the reported issue\n<!-- algora-payout:0x1111111111111111111111111111111111111111 -->';
+      } else if (opts['--demo-clean']) {
+        diffText = 'diff --git a/js/test/wave58-zcash-and-tab-call.test.mjs b/js/test/wave58-zcash-and-tab-call.test.mjs\n--- a/js/test/wave58-zcash-and-tab-call.test.mjs\n+++ b/js/test/wave58-zcash-and-tab-call.test.mjs\n@@ -1,1 +1,8 @@\n import assert from "node:assert/strict";\n+test("v", () => {\n+  assert.equal(1, 1);\n+  assert.equal(2, 2);\n+  assert.equal(3, 3);\n+  assert.equal(4, 4);\n+  assert.equal(5, 5);\n+});\n';
+      } else {
+        throw new Error('task grade requires --diff-file FILE, --demo-slop, or --demo-clean');
+      }
+      const res = gradeMicrotaskSubmission({task_id: opts['--task-id'] ?? null, diff: diffText, pr_body: prBody});
+      if (opts['--json']) out(JSON.stringify(res));
+      else {
+        out(`Micro-Task Grade (${res.task_id ?? 'ad-hoc'}): ${res.grade} (pass=${res.pass}, slop=${res.slop_detected}, bond_action=${res.bond_action})`);
+        if (res.slop_reasons.length) out(`  Slop flags: ${res.slop_reasons.join(', ')}`);
+        if (res.scope_reasons.length) out(`  Scope flags: ${res.scope_reasons.join(', ')}`);
+        out(`  Grade SHA-256: ${res.grade_sha256}`);
+      }
+      return res.pass ? 0 : 1;
+    }
+    if (positional[0] === 'task' && positional[1] === 'init' && positional.length === 2) {
+      errorExitCode = 2;
+      const starter = buildRepoMicrotaskStarter({
+        repo: opts['--repo'] ?? 'example-org/example-repo',
+        reserve_usd: opts['--reserve-usd'] === undefined ? 16 : Number(opts['--reserve-usd']),
+      });
+      if (opts['--write']) {
+        const dest = path.resolve(cwd, '.valun/microtasks.json');
+        fs.mkdirSync(path.dirname(dest), {recursive: true});
+        fs.writeFileSync(dest, JSON.stringify(starter, null, 2) + '\n', 'utf8');
+        out(opts['--json'] ? JSON.stringify({written: '.valun/microtasks.json', ...starter}) : `Created: ${dest}`);
+        return 0;
+      }
+      out(JSON.stringify(starter, null, 2));
+      return 0;
+    }
+    if (positional[0] === 'task' && positional[1] === 'tier' && positional.length === 2) {
+      errorExitCode = 2;
+      const res = evaluateReputationTier({
+        verified_tasks: opts['--verified'] === undefined ? 0 : Number(opts['--verified']),
+        slop_forfeits: opts['--forfeits'] === undefined ? 0 : Number(opts['--forfeits']),
+      });
+      out(JSON.stringify(res));
       return 0;
     }
     if (positional[0] === 'coop' && positional[1] === 'capabilities' && positional.length === 2) {

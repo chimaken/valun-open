@@ -3,6 +3,11 @@
 Release notes for the two packages in this repository: `valun` (Python, PyPI) and `@fitzdoud/valun` (JavaScript, npm).
 The Hermes plugin keeps its own changelog in [hermes-plugin-valun](https://github.com/fitzss/hermes-plugin-valun).
 
+## 0.9.2 (2026-12-03)
+
+### Added
+- **Autonomous Micro-Task Clearinghouse & Deterministic Anti-Slop Auto-Grader (`microtask`: `valun-microtask/1`, `valun-microtask-grade/1`, `@fitzdoud/valun/microtask`, `valun.microtask`, `valun task next|list|grade|init|tier`, `/tasks`):** browser-safe JS & stdlib-only Python micro-task engine with byte-identical cross-runtime grading (`grade_sha256`), 10 curated machine-verifiable micro-tasks on `fitzss/valun-open` (`0.02`–`0.15 Credits`), automatic detection of AI-slop bounty-farmer patterns (`algora-payout` / `issuehunt-payout` tags, forbidden `README.md`-only diffs, skipped tests, secret leaks, missing assertions), the 4-tier Actuarial Reputation & Underwriting Ladder (`tier_0_unverified` -> `tier_3_counter` with PR-bond vouching capacity), an illustrative `$16` reserve velocity simulator, and Wave 59 `server/` sync (`c0f0414`, `skill_pin` `42bc13ab8eca`).
+
 ## 0.9.1 (2026-12-03)
 
 ### Added
