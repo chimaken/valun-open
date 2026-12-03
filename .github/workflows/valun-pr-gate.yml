@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Verify Valun PR bond or Standing Counter presentment
-        uses: fitzss/valun-open@v0.8.28
+        uses: fitzss/valun-open@c96d17f2f7883604a03bc60a1aeaa6a3cf9a931b
         with:
           mode: gate-pr
           payee: 'valun-auditor'
