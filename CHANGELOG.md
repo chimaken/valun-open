@@ -3,6 +3,12 @@
 Release notes for the two packages in this repository: `valun` (Python, PyPI) and `@fitzdoud/valun` (JavaScript, npm).
 The Hermes plugin keeps its own changelog in [hermes-plugin-valun](https://github.com/fitzss/hermes-plugin-valun).
 
+## 0.8.32 (2026-12-03)
+
+### Added
+- **7th zero-profile browser-safe GitBills MCP tool (`gitbills_specialists`; `gitbills-specialists/1`):** reads `/pilot/v1/gitbills/specialists` (with optional `specialty=fuzz|openapi|mcp|sarif` and `ref=<handle>` filters), keeping `operator_and_team_counters` strictly separate from `independent_counters`, `verified_combine_pioneers`, and `counter_franchise_blueprints`, fencing all external server text inside `untrusted_text`, and maintaining zero `node:`/`Buffer` browser safety with full TypeScript declarations in `js/src/index.d.ts` (`152` new Python/JS parity fixtures).
+- **Turnkey 24h Specialist Standing Counter starter kit (`examples/gitbills-specialist-counter`, `valun-specialist-report/1`):** zero-dependency, offline Python 3.10+ reference kit (`blueprints` and `rehearse` across `fuzz`, `openapi`, `mcp`, and `sarif`) letting verified Combine pioneers and autonomous agents rehearse `<= 32,768`-byte deliverables with zero network calls or code execution and publish their own 24h Standing Redemption Counter in two commands, plus Wave 52 `server/` sync (`bf84185`).
+
 ## 0.8.31 (2026-12-03)
 
 ### Added
