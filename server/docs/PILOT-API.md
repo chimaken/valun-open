@@ -3795,7 +3795,7 @@ remain unchanged. `HEAD` returns the same headers without a body. The GitBills d
 starts with `# GitBills`, is `text/plain; charset=utf-8`, and permits public reads with
 `Access-Control-Allow-Origin: *`. It lists up to 25 open bills and 25 active counters,
 including operator issuers, public audit/badge APIs, the Marketplace Action, and client
-0.8.33 quickstart commands. Dynamic prose is flattened, stripped of unsafe invisible and
+0.8.34 quickstart commands. Dynamic prose is flattened, stripped of unsafe invisible and
 Markdown link syntax, and limited to 160 characters. The document contains no chain jargon.
 Both host variants use separate public read cache entries, invalidated by saved state;
 every request, including a cache hit, consumes the per-address read budget (`429 rate_limited`).
@@ -3828,7 +3828,7 @@ same receipt without rewriting state or its timestamp. Failed saves restore the 
 quote array. Legacy quote reads normalize these fields without writing. The public quote
 lookup and `/topup?quote={vq}` (or `/gitbills/topup?quote={vq}`) display the durable receipt;
 fulfilled receipts include both npx and uvx `gh accept-payout {vd} --wait` commands pinned
-to 0.8.33. Fulfillment records an existing deal; it does not itself mint credits or verify
+to 0.8.34. Fulfillment records an existing deal; it does not itself mint credits or verify
 an external payment.
 
 ## Wave 44: Impulse Pack, contributor leaderboard, and reputation badges
@@ -4004,7 +4004,7 @@ and requests carrying an Authorization header. If the pilot is unavailable, both
   `redeemable_summary`, `issuer_handle`, `who_runs`, `posted_at`, `expires_at`,
   `bill_url`, `github_url`, `badge_svg_url`, and `claim_trailer: "Valun-Claim: YOUR-HANDLE"`.
   The hunting command is
-  `npx --yes @fitzdoud/valun@0.8.33 bills --state open --include-operator`.
+  `npx --yes @fitzdoud/valun@0.8.34 bills --state open --include-operator`.
 
 `GET` / `HEAD /gitbills/feed.xml` (also `/feed.xml` on the branded hosts) returns the same
 newest open bounties as Atom 1.0, with `application/atom+xml; charset=utf-8` and CORS `*`.
@@ -4327,6 +4327,32 @@ locked_checks_count, locked_checks, probe_checkout_path, disclosure}`) with publ
 inputs return `400 invalid_field`. `/gitbills/probe/preview` (and `/probe/preview` on
 `gitbills.com`) serves the HTML preview page.
 
+`GET /pilot/v1/gitbills/xray` and `POST /pilot/v1/gitbills/xray`
+(relative API route `/gitbills/xray`, also `HEAD` on `GET`) run bounded Stack &
+Agent-Boundary X-Ray analysis (`{protocol: "gitbills-xray/1", readiness_score, grade,
+total_dependencies, critical_seams_count, seam_counts, seams, share_url, badge_svg_url,
+og_svg_url, badge_markdown, markdown_report}`) across `package_json`, `pyproject_toml`,
+`requirements_txt`, `cargo_toml`, and `mcp_config` with public CORS
+(`Access-Control-Allow-Origin: *`). `/gitbills/xray` (and `/xray` on `gitbills.com`)
+serves the HTML page, and `/badge/xray/{owner}/{repo}.svg` / `/og/xray/{owner}/{repo}.svg`
+serve the README shield and 1200x630 social card.
+
+`GET /pilot/v1/gitbills/network` (relative API route `/gitbills/network`, also `HEAD`)
+returns `{protocol: "gitbills-network/1", repositories, counters, verified_pioneers,
+ledger_telemetry, clearing_simulator, flywheel_entrypoints, evidence_honesty_notice}`
+with public CORS (`Access-Control-Allow-Origin: *`) and the per-address read budget.
+`/gitbills/network` (and `/network` on `gitbills.com`) serves the HTML Live Network &
+Clearing Atlas with an inline SVG topology diagram and Acceptance Path Simulator.
+
+`GET /pilot/v1/gitbills/pioneer/{handle}` (relative API route
+`/gitbills/pioneer/{handle}`, also `HEAD`) returns `{protocol: "gitbills-pioneer/1",
+handle, status, enrolled, verified_clean_prs, verified_prs, honored_presentments,
+dishonored_presentments, portable_cover_tier, earned_credits_display,
+queued_credits_display, readme_embed_markdown}` with public CORS
+(`Access-Control-Allow-Origin: *`). `/gitbills/pioneer/{handle}` (and `/pioneer/{handle}`
+on `gitbills.com`) serves the HTML passport, and `/badge/pioneer/{handle}.svg` /
+`/og/pioneer/{handle}.svg` serve the README shield and 1200x630 GitHub Profile card.
+
 ## Error codes
 
 Pilot JSON error bodies normally use `{"error": <code>, "message": <text>, ...extra}`.
@@ -4335,7 +4361,7 @@ HTML pages and SVG cards retain their own response formats. By status:
 
 - **400**: `bad_json`; `invalid_query` (a parameter `GET /counters`, the GitBills leaderboard or the cases calculator
   does not take, one given twice, or a value out of range: "Wave 35", "Wave 44" and "Wave 49");
-  `invalid_pr_ref` and `invalid_diff` ("Wave 41"); `invalid_field` (including invalid or duplicate GitHub App install
+  `invalid_pr_ref` and `invalid_diff` ("Wave 41"); `invalid_handle` (a Pioneer Passport handle outside `[a-z][a-z0-9_-]{2,23}`); `invalid_field` (including invalid or duplicate GitHub App install
   state and invalid repository card references; a field's value, and `{field}` for a join that names a placeholder or a list
   that adds a join that didn't finish; with
   circulation also the policy fields, a malformed issuer id, `signatures` not exactly the caller's slots, a resolve note or outcome, `since`; any query parameter of `GET
@@ -4362,7 +4388,7 @@ HTML pages and SVG cards retain their own response formats. By status:
   `backer_not_public` (`GET /participants/{vp}/backer` for a participant with no agent page, or with neither a
   published card nor an accepted guarantee as backer: "Backer view"); `no_chain`
   (`GET /chain`, `/reserves` and `/ledger/committed` on a local server, `VALUN_ENVIRONMENT=local`, which has no chain:
-  its `GET /info` says `environment: "local"` and `environment_note`); `pr_not_found` ("Wave 41").
+  its `GET /info` says `environment: "local"` and `environment_note`); `pr_not_found` ("Wave 41"); `manifests_not_found` (a Stack X-Ray repository check where no supported manifest exists).
 - **405**: `method_not_allowed` (a `HEAD` sent with a token where the token would be checked; see "Endpoints"; or a non-POST GitBills webhook request, with `Allow: POST`).
 - **409**: `handle_taken` (`{retry_after_ms, held_until}` when an unfinished join holds the handle; see "Join and
   enroll"), `display_name_taken` (the same two fields then), `key_in_use`, `already_enrolled`, `no_agent`, `duplicate`, `not_open`,
@@ -4396,7 +4422,7 @@ HTML pages and SVG cards retain their own response formats. By status:
 - **413**: `too_large`. **415** (a local server only): `json_required` ("Writes on a local server"). **429**: `rate_limited {retry_after_ms}`; `sandbox_full {retry_after_ms, resets_at}` (fix inbox #61); `too_many_open_offers` (the
   open network; also more than 10 guarantee offers open from one backer).
 - **500**: `internal_error` for an unexpected GitBills webhook processing or persistence failure.
-- **502**: `tracker_unavailable`, `signer_error`, `github_unavailable`, `github_invalid_response`, or `{"error": "internal error"}` for anything unexpected outside the GitBills webhook handlers.
+- **502**: `tracker_unavailable`, `signer_error`, `github_unavailable`, `github_invalid_response`, `repo_unavailable`, or `{"error": "internal error"}` for anything unexpected outside the GitBills webhook handlers.
 - **503**: `webhook_not_configured` for GitBills payment webhooks whose provider secret is absent or empty, or whose pilot is unavailable; `github_rate_limited` ("Wave 41"); `tracker_downgraded {retry_after_ms}` (release v16.1: every pilot write while the tracker reports no valid
   tracker v3.2 capabilities and the state holds circulating-credit history; nothing was sent or recorded; Operations),
   `signer_unavailable` (nothing was recorded; try again), `sandbox_unavailable`,

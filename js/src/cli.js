@@ -13,6 +13,8 @@ import {scoutRepository, reportJson as scoutReportJson} from './gh_scout.js';
 import {runPatchAudit} from './harness.js';
 import {toSarif, toJunitXml, toGithubAnnotations} from './audit_formats.js';
 import {previewProbe} from './probe_preview.js';
+import {analyzeStackXray, detectManifestKind, DEFAULT_XRAY_ORIGIN, MAX_MANIFEST_CHARS} from './stack_xray.js';
+import {dispatchGitbillsMcpTool} from './gitbills_mcp.js';
 
 const PACKAGE_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const USAGE = `Usage: valun <command> [options]  (also available as gitbills)
@@ -22,6 +24,8 @@ Public / offline commands (no local profile required):
   gh doctor [options]  (same repository readiness check as doctor)
   scout [--dir DIR] [--repo OWNER/REPO] [--ref HANDLE] [--base-url URL] [--json]
   gh scout [options]   (scan repository for differential-fuzzing targets & Scout referral links)
+  xray [--dir DIR] [--manifest-file FILE] [--kind KIND] [--repo OWNER/REPO] [--ref HANDLE] [--base-url URL] [--markdown] [--json]
+  gh xray [options]    (analyze package/MCP dependency boundary seams & emit shareable X-Ray report)
   hunt [--repo OWNER/REPO] [--min-credits N] [--limit N] [--exclude-operator] [--server URL] [--json]
   gh hunt [options]  (same public bounty radar as hunt)
   probe --url HTTPS_URL --invariants TEXT [--kind KIND] [--pack PACK] [--handle HANDLE] [--ref HANDLE] [--server URL] [--json]
@@ -257,8 +261,8 @@ export async function runCli(argv, {client, out = console.log, err = console.err
   let errorExitCode;
   try {
     const args = [...argv], positional = [], opts = {};
-    const flags = new Set(['--wait', '--json', '--allow-late', '--force', '--include-operator', '--exclude-operator', '--preview', '--version', '-V', '--help', '-h']);
-    const values = new Set(['--timeout', '--output', '-o', '--service', '--description', '--description-file', '--origin-deal', '--issuer', '--credits', '--repo', '--payee', '--counter-handle', '--min-bond', '--min-credits', '--limit', '--dir', '--state', '--issue', '--server', '--claimant', '--github-author', '--now-ms', '--diff-file', '--format', '--ref', '--base-url', '--kind', '--url', '--pack', '--invariants', '--handle', '--id', '--spec-file']);
+    const flags = new Set(['--wait', '--json', '--markdown', '--allow-late', '--force', '--include-operator', '--exclude-operator', '--preview', '--version', '-V', '--help', '-h']);
+    const values = new Set(['--timeout', '--output', '-o', '--service', '--description', '--description-file', '--origin-deal', '--issuer', '--credits', '--repo', '--payee', '--counter-handle', '--min-bond', '--min-credits', '--limit', '--dir', '--state', '--issue', '--server', '--claimant', '--github-author', '--now-ms', '--diff-file', '--format', '--ref', '--base-url', '--kind', '--url', '--pack', '--invariants', '--handle', '--id', '--spec-file', '--manifest-file']);
     while (args.length) {
       const a = args.shift();
       if (flags.has(a)) opts[a] = true;
@@ -361,6 +365,64 @@ export async function runCli(argv, {client, out = console.log, err = console.err
         }
       }
       return report.grade === 'ready' ? 0 : 1;
+    }
+    if ((positional[0] === 'xray' && positional.length === 1)
+        || (positional[0] === 'gh' && positional[1] === 'xray' && positional.length === 2)) {
+      errorExitCode = 2;
+      const allowed = new Set(['--dir', '--manifest-file', '--kind', '--repo', '--ref', '--base-url', '--markdown', '--json']);
+      for (const key of Object.keys(opts)) if (!allowed.has(key)) throw new Error(`unknown xray option ${key}`);
+      if (opts['--dir'] !== undefined && opts['--manifest-file'] !== undefined) {
+        throw new Error('choose either --dir or --manifest-file, not both');
+      }
+      const baseUrl = opts['--base-url'] ?? DEFAULT_XRAY_ORIGIN;
+      const readRegularFile = filePath => {
+        const st = fs.lstatSync(filePath);
+        if (st.isSymbolicLink() || !st.isFile()) throw new Error('manifest file must be a regular file, not a symlink');
+        if (st.size > MAX_MANIFEST_CHARS) throw new Error(`manifest file exceeds ${MAX_MANIFEST_CHARS} bytes`);
+        return fs.readFileSync(filePath, 'utf8');
+      };
+      let report;
+      if (opts['--manifest-file'] !== undefined) {
+        const mpath = path.resolve(cwd, opts['--manifest-file']);
+        const mtext = readRegularFile(mpath);
+        const mkind = opts['--kind'] ?? detectManifestKind(path.basename(mpath)) ?? 'package_json';
+        report = analyzeStackXray({manifest_kind: mkind, manifest_text: mtext, repo: opts['--repo'] ?? null, ref: opts['--ref'] ?? null, base_url: baseUrl});
+      } else if (opts['--dir'] !== undefined || opts['--repo'] === undefined) {
+        const targetDir = path.resolve(cwd, opts['--dir'] ?? '.');
+        const dst = fs.lstatSync(targetDir);
+        if (dst.isSymbolicLink() || !dst.isDirectory()) throw new Error('--dir must be a regular directory');
+        const candidates = ['package.json', 'pyproject.toml', 'Cargo.toml', 'requirements.txt', '.mcp.json', 'server.json'];
+        const chosen = candidates.find(c => fs.existsSync(path.join(targetDir, c))) ?? null;
+        const mtext = chosen ? readRegularFile(path.join(targetDir, chosen)) : '{}';
+        const mkind = opts['--kind'] ?? (chosen ? detectManifestKind(chosen) : null) ?? 'package_json';
+        const wfDir = path.join(targetDir, '.github', 'workflows');
+        const hasGate = fs.existsSync(path.join(wfDir, 'valun-pr-gate.yml')) && fs.lstatSync(path.join(wfDir, 'valun-pr-gate.yml')).isFile();
+        const hasWf = fs.existsSync(wfDir) && fs.lstatSync(wfDir).isDirectory();
+        report = analyzeStackXray({manifest_kind: mkind, manifest_text: mtext, repo: opts['--repo'] ?? null, ref: opts['--ref'] ?? null,
+          has_pr_gate: hasGate, has_workflows: hasWf, base_url: baseUrl});
+      } else {
+        const mcpArgs = {repo: opts['--repo']};
+        if (opts['--kind'] !== undefined) mcpArgs.manifest_kind = opts['--kind'];
+        if (opts['--ref'] !== undefined) mcpArgs.ref = opts['--ref'];
+        const res = await dispatchGitbillsMcpTool('gitbills_xray', mcpArgs, {baseUrl, fetchImpl});
+        if (res.isError) {
+          errorExitCode = res.structuredContent.error === 'bad_arguments' ? 2 : 1;
+          throw new Error(res.structuredContent.error);
+        }
+        const fenced = res.structuredContent.xray;
+        const inner = fenced.slice(fenced.indexOf('\n') + 1, fenced.lastIndexOf('\n'));
+        report = JSON.parse(inner);
+      }
+      if (opts['--json']) out(JSON.stringify(report));
+      else if (opts['--markdown']) out(report.markdown_report);
+      else {
+        out(terminalText(`Stack X-Ray: ${report.repo ?? 'inline:' + report.manifest_kind} \u00b7 Grade ${report.grade} (${report.readiness_score}/100) \u00b7 ${report.total_dependencies} deps (${report.critical_seams_count} critical seams)`));
+        for (const [idx, seam] of report.seams.slice(0, 10).entries()) {
+          out(terminalText(`[${idx + 1}] (${seam.priority.toUpperCase()}) ${seam.package_name} [${seam.category}] \u2192 ${seam.recommended_specialty}`));
+        }
+        out(terminalText(`Share X-Ray: ${report.share_url}`));
+      }
+      return 0;
     }
     if ((positional[0] === 'scout' && positional.length === 1)
         || (positional[0] === 'gh' && positional[1] === 'scout' && positional.length === 2)) {

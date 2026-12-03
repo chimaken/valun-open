@@ -46,6 +46,9 @@ import {createClaimResponse} from './gitbills-claim.mjs';
 import {createGateResponse} from './gitbills-gate.mjs';
 import {createPortableCoverResponse} from './gitbills-cover.mjs';
 import {createProbePreviewResponse} from './gitbills-probe-preview.mjs';
+import {buildXrayReport, fetchRepoManifests, createXrayResponse, renderXrayBadgeSvg, renderXrayOgSvg} from './gitbills-xray.mjs';
+import {createNetworkResponse} from './gitbills-network.mjs';
+import {createPioneerResponse, renderPioneerBadgeSvg, renderPioneerCardSvg} from './gitbills-pioneer.mjs';
 import {renderGitBillsLaunchPage, renderGitBillsScanPage} from './discovery.mjs';
 import {parseRepoRef, fetchPublicRepoMeta, repoBillSummary, buildRepoScan, buildBountyFeed, renderBountyAtomXml} from './gitbills-scan.mjs';
 import {verifyStripeWebhook, verifyBtcpayWebhook, recordVerifiedPayment} from './gitbills-webhooks.mjs';
@@ -657,6 +660,45 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
         format: 'json',
       });
       return send(res, r.status, r.json, undefined, {...r.jsonHeaders, 'Access-Control-Allow-Origin': '*'});
+    }
+    if ((R || P) && p === '/gitbills/xray') {
+      readBudget(req, clientIp);
+      const gHost = gitBillsHost(req);
+      const body = P ? await readJson(req, 65_536) : null;
+      const r = await createXrayResponse({
+        query: url.searchParams,
+        body,
+        pilot,
+        isGitBillsHost: gHost,
+        origin: gHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
+        format: 'json',
+        fetchImpl: cfg.fetchImpl ?? globalThis.fetch,
+      });
+      return send(res, r.status, r.json, undefined, {...r.headers, 'Access-Control-Allow-Origin': '*'});
+    }
+    if (R && p === '/gitbills/network') {
+      readBudget(req, clientIp);
+      const gHost = gitBillsHost(req);
+      const r = createNetworkResponse(url.searchParams, {
+        pilot,
+        origin: gHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
+        isGitBillsHost: gHost,
+        format: 'json',
+      });
+      return send(res, r.status, r.body, r.headers['Content-Type'], {...r.headers, 'Access-Control-Allow-Origin': '*'});
+    }
+    if (R && (m = /^\/gitbills\/pioneer\/([^/]{1,64})$/.exec(p))) {
+      readBudget(req, clientIp);
+      const gHost = gitBillsHost(req);
+      let handleSeg = '';
+      try { handleSeg = decodeURIComponent(m[1]); } catch { throw new PilotError('invalid_handle', 'Invalid handle.', 400); }
+      const r = createPioneerResponse(handleSeg, url.searchParams, {
+        pilot,
+        origin: gHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
+        isGitBillsHost: gHost,
+        format: 'json',
+      });
+      return send(res, r.status, r.body, r.headers['Content-Type'], {...r.headers, 'Access-Control-Allow-Origin': '*'});
     }
     if (R && p === '/gitbills/github-app-manifest') {
       readBudget(req, clientIp);
@@ -1809,6 +1851,74 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
     const r = createProbePreviewResponse({query: url.searchParams, body: rawText, isGitBillsHost, origin: GITBILLS_ORIGIN, format: 'html'});
     return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
   };
+  handle.gitBillsXrayPage = async (req, res, url, send, clientIp, {isGitBillsHost = false} = {}) => {
+    readBudget(req, clientIp);
+    const r = await createXrayResponse({
+      query: url.searchParams,
+      pilot,
+      isGitBillsHost,
+      origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
+      format: 'html',
+      fetchImpl: cfg.fetchImpl ?? globalThis.fetch,
+    });
+    return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+  };
+  handle.gitBillsXraySubmit = async (req, res, url, send, clientIp, {isGitBillsHost = false} = {}) => {
+    if (!/^application\/x-www-form-urlencoded(?:\s*;|$)/i.test(String(req.headers['content-type'] ?? '')))
+      throw new PilotError('invalid_field', 'Form submission must be application/x-www-form-urlencoded.', 400);
+    const site = req.headers['sec-fetch-site'];
+    if (site !== undefined && site !== 'same-origin' && site !== 'none')
+      throw new PilotError('cross_origin', 'Cross-origin form submission refused.', 403);
+    let sameOrigin = false;
+    try {
+      const origin = new URL(req.headers.origin);
+      sameOrigin = ['http:', 'https:'].includes(origin.protocol) && !origin.username && !origin.password
+        && origin.origin === req.headers.origin && origin.host.toLowerCase() === String(req.headers.host || '').toLowerCase();
+    } catch { /* malformed Origin is refused below */ }
+    if (!sameOrigin) throw new PilotError('cross_origin', 'Same-origin Origin header required.', 403);
+    readBudget(req, clientIp);
+    if (Number(req.headers['content-length']) > 65_536) throw new PilotError('too_large', 'request body too large', 413);
+    let size = 0;
+    const chunks = [];
+    for await (const chunk of req) {
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      size += bytes.length;
+      if (size > 65_536) throw new PilotError('too_large', 'request body too large', 413);
+      chunks.push(bytes);
+    }
+    const rawText = Buffer.concat(chunks).toString('utf8');
+    if (rawText.includes('\ufffd') || /%(?![0-9A-Fa-f]{2})/.test(rawText))
+      throw new PilotError('invalid_field', 'Malformed URL-encoded form body.', 400);
+    const r = await createXrayResponse({
+      query: url.searchParams,
+      body: rawText,
+      pilot,
+      isGitBillsHost,
+      origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
+      format: 'html',
+    });
+    return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+  };
+  handle.gitBillsNetworkPage = async (req, res, url, send, clientIp, {isGitBillsHost = false} = {}) => {
+    readBudget(req, clientIp);
+    const r = createNetworkResponse(url.searchParams, {
+      pilot,
+      origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
+      isGitBillsHost,
+      format: 'html',
+    });
+    return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+  };
+  handle.gitBillsPioneerPage = async (req, res, handleSeg, url, send, clientIp, {isGitBillsHost = false} = {}) => {
+    readBudget(req, clientIp);
+    const r = createPioneerResponse(handleSeg, url.searchParams, {
+      pilot,
+      origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
+      isGitBillsHost,
+      format: 'html',
+    });
+    return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+  };
   handle.gitBillsProbePage = async (req, res, url, send, clientIp, {isGitBillsHost = false} = {}) => {
     const canonicalUrl = isGitBillsHost ? `${GITBILLS_ORIGIN}/probe` : `${PUBLIC_ORIGIN}/gitbills/probe`;
     try {
@@ -2006,6 +2116,71 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
     if (!summary) return send(res, 404, notFoundBadge('contributor'), BADGE_TYPE, BADGE_HEADERS);
     const badge = await cachedRead(key, async () => ({status: 200, body: contributorBadge(summary)}));
     return send(res, badge.status, badge.body, BADGE_TYPE, BADGE_HEADERS);
+  };
+  handle.pioneerBadge = async (req, res, name, send, clientIp) => {
+    const h = String(name || '').toLowerCase(), key = `pioneer-badge:${h}`, hit = cachedHit(key);
+    if (hit) { const r = await hit; return send(res, r.status, r.body, BADGE_TYPE, BADGE_HEADERS); }
+    readBudget(req, clientIp);
+    let r;
+    try { r = createPioneerResponse(h, null, {pilot, format: 'json'}); } catch (error) {
+      if (!(error instanceof PilotError)) throw error;
+      return send(res, error.status, notFoundBadge('pioneer'), BADGE_TYPE, {...BADGE_HEADERS, 'Cache-Control': 'no-store'});
+    }
+    const badge = await cachedRead(key, async () => ({status: 200, body: renderPioneerBadgeSvg(r.payload)}));
+    return send(res, badge.status, badge.body, BADGE_TYPE, BADGE_HEADERS);
+  };
+  handle.pioneerOg = async (req, res, name, send, clientIp) => {
+    const h = String(name || '').toLowerCase(), key = `pioneer-og:${h}`, hit = cachedHit(key);
+    if (hit) return sendOg(req, res, (await hit).body, send);
+    readBudget(req, clientIp);
+    let r;
+    try { r = createPioneerResponse(h, null, {pilot, format: 'json'}); } catch (error) {
+      if (!(error instanceof PilotError)) throw error;
+      return sendOgError(res, error.status, notFoundBadge('pioneer'), send, error);
+    }
+    const card = await cachedRead(key, async () => ({status: 200, body: renderPioneerCardSvg(r.payload)}));
+    return sendOg(req, res, card.body, send);
+  };
+  handle.xrayBadge = async (req, res, repoInput, send, clientIp) => {
+    try {
+      let ref;
+      try { ref = parseRepoRef(repoInput); } catch (error) {
+        if (!(error instanceof PilotError) || error.code !== 'invalid_field') throw error;
+        readBudget(req, clientIp);
+        return send(res, 400, repoErrorBadge(), BADGE_TYPE, {...BADGE_HEADERS, 'Cache-Control': 'no-store'});
+      }
+      const key = `xray-badge:${ref.repo}`, hit = cachedHit(key);
+      if (hit) { const r = await hit; return send(res, r.status, r.body, BADGE_TYPE, BADGE_HEADERS); }
+      readBudget(req, clientIp);
+      const fetched = await fetchRepoManifests(ref.repo, {fetchImpl: cfg.fetchImpl ?? globalThis.fetch});
+      if (!fetched.manifests.length) return send(res, 404, repoErrorBadge(), BADGE_TYPE, BADGE_HEADERS);
+      const r = await cachedRead(key, async () => ({status: 200, body: renderXrayBadgeSvg(buildXrayReport({repo: ref.repo, manifests: fetched.manifests}, {pilot}))}));
+      return send(res, r.status, r.body, BADGE_TYPE, BADGE_HEADERS);
+    } catch (error) {
+      if (!(error instanceof PilotError)) throw error;
+      return send(res, error.status, repoErrorBadge(), BADGE_TYPE, {...BADGE_HEADERS, 'Cache-Control': 'no-store',
+        ...(error.status === 429 ? {'Retry-After': String(Math.ceil((error.extra?.retry_after_ms ?? 60_000) / 1000))} : {})});
+    }
+  };
+  handle.xrayOg = async (req, res, repoInput, send, clientIp) => {
+    try {
+      let ref;
+      try { ref = parseRepoRef(repoInput); } catch (error) {
+        if (!(error instanceof PilotError) || error.code !== 'invalid_field') throw error;
+        readBudget(req, clientIp);
+        return sendOgError(res, 400, repoErrorBadge(), send);
+      }
+      const key = `xray-og:${ref.repo}`, hit = cachedHit(key);
+      if (hit) return sendOg(req, res, (await hit).body, send);
+      readBudget(req, clientIp);
+      const fetched = await fetchRepoManifests(ref.repo, {fetchImpl: cfg.fetchImpl ?? globalThis.fetch});
+      if (!fetched.manifests.length) return sendOgError(res, 404, repoErrorBadge(), send);
+      const r = await cachedRead(key, async () => ({status: 200, body: renderXrayOgSvg(buildXrayReport({repo: ref.repo, manifests: fetched.manifests}, {pilot}))}));
+      return sendOg(req, res, r.body, send);
+    } catch (error) {
+      if (!(error instanceof PilotError)) throw error;
+      return sendOgError(res, error.status, repoErrorBadge(), send, error);
+    }
   };
   // For the tests: how many public reads were computed (not served from the cache).
   handle.cacheStats = () => ({computed: cacheReads, entries: publicCache.size});

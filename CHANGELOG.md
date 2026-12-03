@@ -3,6 +3,12 @@
 Release notes for the two packages in this repository: `valun` (Python, PyPI) and `@fitzdoud/valun` (JavaScript, npm).
 The Hermes plugin keeps its own changelog in [hermes-plugin-valun](https://github.com/fitzss/hermes-plugin-valun).
 
+## 0.8.34 (2026-12-03)
+
+### Added
+- **Zero-execution Stack & Agent-Boundary X-Ray (`stack_xray`: `analyze_stack_xray` / `analyzeStackXray`, `valun xray` / `gitbills xray` / `valun gh xray`, 9th zero-profile MCP tool `gitbills_xray`; `gitbills-xray/1`):** deterministically parses `package.json`, `pyproject.toml`, `requirements.txt`, `Cargo.toml`, and MCP configs (`mcpServers` / `server.json`) with zero code execution, classifies dependencies across five boundary seam categories (`mcp_and_agent`, `parser_and_schema`, `http_and_transport`, `auth_and_signing`, `core_and_runtime`), computes a `0..100` readiness score, and emits shareable `1 -> N` GitHub Markdown reports, README shield snippets, and `?ref=<handle>` Scout referral URLs (browser-safe JS root export with full TypeScript declarations in `js/src/index.d.ts` and byte-identical Python/JS output).
+- **Wave 56 `server/` sync (`59b0711`, `skill_pin` `467551edbb09`):** syncs the public server snapshot with Stack X-Ray (`/gitbills/xray`, `/pilot/v1/gitbills/xray`, `/badge/xray/<owner>/<repo>.svg`, `/og/xray/<owner>/<repo>.svg`), the Live Network & Clearing Atlas + 3-lane Acceptance Path Simulator (`/gitbills/network`, `/pilot/v1/gitbills/network`), Cryptographic Pioneer Passports & GitHub Profile README SVG Cards (`/gitbills/pioneer/<handle>`, `/badge/pioneer/<handle>.svg`, `/og/pioneer/<handle>.svg`), and 9-tool MCP install snippets.
+
 ## 0.8.33 (2026-12-03)
 
 ### Added

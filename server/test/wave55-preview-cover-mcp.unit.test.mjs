@@ -33,7 +33,7 @@ const DIRTY_WORDS = ['nanoERG', 'tERG', 'Ergo', 'test coins', 'blockchain', 'on-
   'mainnet', 'testnet', 'satoshi', 'satoshis', 'sats'];
 const TOOLS = ['gitbills_hunt', 'gitbills_audit_pr', 'gitbills_repo_scan',
   'gitbills_leaderboard', 'gitbills_scout', 'gitbills_combine',
-  'gitbills_specialists', 'gitbills_probe_preview'];
+  'gitbills_specialists', 'gitbills_probe_preview', 'gitbills_xray'];
 const AGENTS = ['claude_code', 'cursor', 'windsurf', 'hermes', 'codex'];
 const invalid = error => error instanceof PilotError && error.status === 400 && error.code === 'invalid_field';
 const invalidQuote = error => error instanceof PilotError && error.status === 400 && error.code === 'invalid_query';
@@ -506,11 +506,11 @@ test('Wave 55 renderer refuses hostile canonical origins', () => {
   }), invalid);
 });
 
-test('Wave 55 MCP catalog exposes exactly eight read-only tools and five supported agents', () => {
+test('Wave 55 MCP catalog exposes all nine read-only tools and five supported agents', () => {
   const result = buildMcpInstallSnippets();
   assert.equal(MCP_SNIPPETS_PROTOCOL, 'gitbills-mcp-snippets/1');
   assert.equal(result.protocol, MCP_SNIPPETS_PROTOCOL);
-  assert.equal(result.version, '0.8.33');
+  assert.equal(result.version, '0.8.34');
   assert.equal(result.read_only, true);
   assert.equal(result.zero_profile, true);
   assert.deepEqual(result.tools, TOOLS);
@@ -520,8 +520,8 @@ test('Wave 55 MCP catalog exposes exactly eight read-only tools and five support
 
 test('Wave 55 MCP commands use exact package pins and GitBills-only flags', () => {
   const result = buildMcpInstallSnippets();
-  assert.equal(result.commands.npx, 'npx -y @fitzdoud/valun@0.8.33 --gitbills-mcp');
-  assert.equal(result.commands.uvx, 'uvx --from valun==0.8.33 valun-mcp --gitbills-only');
+  assert.equal(result.commands.npx, 'npx -y @fitzdoud/valun@0.8.34 --gitbills-mcp');
+  assert.equal(result.commands.uvx, 'uvx --from valun==0.8.34 valun-mcp --gitbills-only');
   for (const agent of Object.values(result.agents)) {
     assert.ok(agent.label.length > 0);
     assert.ok(agent.format.length > 0);
@@ -535,19 +535,19 @@ for (const name of ['cursor', 'windsurf']) test(`Wave 55 ${name} setup is valid 
   const agent = buildMcpInstallSnippets().agents[name];
   assert.equal(agent.format, 'json');
   const config = JSON.parse(agent.snippet);
-  assert.deepEqual(config.mcpServers.gitbills, {command: 'npx', args: ['-y', '@fitzdoud/valun@0.8.33', '--gitbills-mcp']});
+  assert.deepEqual(config.mcpServers.gitbills, {command: 'npx', args: ['-y', '@fitzdoud/valun@0.8.34', '--gitbills-mcp']});
 });
 
 test('Wave 55 Claude, Hermes, and Codex setup use their native configuration formats', () => {
   const {agents} = buildMcpInstallSnippets();
-  assert.match(agents.claude_code.snippet, /claude mcp add --transport stdio gitbills -- npx -y @fitzdoud\/valun@0\.8\.33 --gitbills-mcp/);
+  assert.match(agents.claude_code.snippet, /claude mcp add --transport stdio gitbills -- npx -y @fitzdoud\/valun@0\.8\.34 --gitbills-mcp/);
   assert.match(agents.hermes.snippet, /mcp_servers:/);
-  assert.match(agents.hermes.snippet, /valun==0\.8\.33/);
+  assert.match(agents.hermes.snippet, /valun==0\.8\.34/);
   assert.match(agents.hermes.snippet, /valun-mcp/);
   assert.match(agents.hermes.snippet, /--gitbills-only/);
   assert.match(agents.codex.snippet, /\[mcp_servers\.gitbills\]/);
   assert.match(agents.codex.snippet, /command\s*=\s*"npx"/);
-  assert.match(agents.codex.snippet, /@fitzdoud\/valun@0\.8\.33/);
+  assert.match(agents.codex.snippet, /@fitzdoud\/valun@0\.8\.34/);
 });
 
 test('Wave 55 MCP referral affects discovery only, preserving safe command arguments', () => {
@@ -563,12 +563,12 @@ test('Wave 55 MCP allows an explicit numeric semantic version in all pinned comm
   assert.equal(result.version, '1.20.300');
   assert.match(result.commands.npx, /@1\.20\.300 /);
   assert.match(result.commands.uvx, /==1\.20\.300 /);
-  assert.doesNotMatch(JSON.stringify(result.agents), /0\.8\.33/);
+  assert.doesNotMatch(JSON.stringify(result.agents), /0\.8\.34/);
 });
 
 test('Wave 55 MCP refuses version and referral injection before emitting setup text', () => {
-  for (const version of ['', 'latest', '0.8', 'v0.8.33', '0.8.33-beta', '0.8.33; echo fail',
-    '0.8.33\ncommand', '0.8.33"', ' 0.8.33', 8, {}, null])
+  for (const version of ['', 'latest', '0.8', 'v0.8.34', '0.8.34-beta', '0.8.34; echo fail',
+    '0.8.34\ncommand', '0.8.34"', ' 0.8.34', 8, {}, null])
     assert.throws(() => buildMcpInstallSnippets({version}), invalid);
   for (const ref of ['', 'ab', 'Aaa', '1aa', 'a'.repeat(25), 'abc\n', 'abc;echo fail',
     'wallet', 'tokens', 'abc&extra=1', 8, {}]) assert.throws(() => buildMcpInstallSnippets({ref}), invalid);

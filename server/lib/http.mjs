@@ -21,6 +21,9 @@ import {createClaimResponse, renderClaimClientScript, CLAIM_SCRIPT_HEADERS} from
 import {createGateResponse} from './pilot/gitbills-gate.mjs';
 import {createPortableCoverResponse} from './pilot/gitbills-cover.mjs';
 import {createProbePreviewResponse} from './pilot/gitbills-probe-preview.mjs';
+import {createXrayResponse, renderXrayBadgeSvg, renderXrayOgSvg} from './pilot/gitbills-xray.mjs';
+import {createNetworkResponse} from './pilot/gitbills-network.mjs';
+import {createPioneerResponse, renderPioneerBadgeSvg, renderPioneerCardSvg} from './pilot/gitbills-pioneer.mjs';
 import {buildGitHubAppManifest} from './pilot/gitbills-github-app.mjs';
 import {OG_HEADERS, OG_TYPE} from './pilot/gitbills-og.mjs';
 import {A2A_PATHS, LOCAL_MCP, CLIENT} from './a2a.mjs';
@@ -348,6 +351,43 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
         return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
       }
     }
+    if (p === '/gitbills/xray' || (p === '/xray' && isGitBillsHost)) {
+      if (GH) {
+        if (pilotRoutes?.gitBillsXrayPage) return pilotRoutes.gitBillsXrayPage(req, res, url, send, clientIp, {isGitBillsHost});
+        const r = await createXrayResponse({query: url.searchParams, isGitBillsHost, origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, format: 'html', fetchImpl: cfg.fetchImpl ?? globalThis.fetch});
+        return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+      }
+      if (req.method === 'POST') {
+        if (pilotRoutes?.gitBillsXraySubmit) return pilotRoutes.gitBillsXraySubmit(req, res, url, send, clientIp, {isGitBillsHost});
+        if (!/^application\/x-www-form-urlencoded(?:\s*;|$)/i.test(String(req.headers['content-type'] ?? '')))
+          return send(res, 400, {error: 'invalid_field', message: 'Form submission must be application/x-www-form-urlencoded.'});
+        const site = req.headers['sec-fetch-site'];
+        if (site !== undefined && site !== 'same-origin' && site !== 'none')
+          return send(res, 403, {error: 'cross_origin', message: 'Cross-origin form submission refused.'});
+        let sameOrigin = false;
+        try {
+          const origin = new URL(req.headers.origin);
+          sameOrigin = ['http:', 'https:'].includes(origin.protocol) && !origin.username && !origin.password
+            && origin.origin === req.headers.origin && origin.host.toLowerCase() === String(req.headers.host || '').toLowerCase();
+        } catch { /* malformed Origin is refused below */ }
+        if (!sameOrigin) return send(res, 403, {error: 'cross_origin', message: 'Same-origin Origin header required.'});
+        const raw = await readBody(req, 65_536);
+        const r = await createXrayResponse({query: url.searchParams, body: raw, isGitBillsHost, origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, format: 'html'});
+        return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+      }
+    }
+    if (GH && (p === '/gitbills/network' || (p === '/network' && isGitBillsHost))) {
+      if (pilotRoutes?.gitBillsNetworkPage) return pilotRoutes.gitBillsNetworkPage(req, res, url, send, clientIp, {isGitBillsHost});
+      const r = createNetworkResponse(url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, format: 'html'});
+      return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+    }
+    let pm;
+    if (GH && ((pm = /^\/gitbills\/pioneer\/([^/]{1,64})$/.exec(p)) || (isGitBillsHost && (pm = /^\/pioneer\/([^/]{1,64})$/.exec(p))))) {
+      const handleSeg = decodeSegment(pm[1]);
+      if (pilotRoutes?.gitBillsPioneerPage) return pilotRoutes.gitBillsPioneerPage(req, res, handleSeg, url, send, clientIp, {isGitBillsHost});
+      const r = createPioneerResponse(handleSeg, url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, format: 'html'});
+      return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+    }
     if (GH && (p === '/gitbills/install' || (p === '/install' && isGitBillsHost))) {
       if (pilotRoutes?.gitBillsInstallPage) return pilotRoutes.gitBillsInstallPage(req, res, url, send, clientIp, {isGitBillsHost});
       const r = gitBillsInstallResponse(url, {isGitBillsHost});
@@ -471,10 +511,40 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
       if (pilotRoutes?.contributorOg) return pilotRoutes.contributorOg(req, res, handle, send, clientIp);
       return send(res, 404, notFoundBadge('contributor'), OG_TYPE, {...OG_HEADERS, 'Cache-Control': 'no-store'});
     }
+    if (GH && (lm = /^\/og\/pioneer\/([^/]{1,64})\.svg$/.exec(p))) {
+      const handle = decodeSegment(lm[1]);
+      if (pilotRoutes?.pioneerOg) return pilotRoutes.pioneerOg(req, res, handle, send, clientIp);
+      try {
+        const r = createPioneerResponse(handle, null, {format: 'json'});
+        return send(res, 200, renderPioneerCardSvg(r.payload), OG_TYPE, {...OG_HEADERS, 'Cache-Control': 'public, max-age=60'});
+      } catch {
+        return send(res, 400, notFoundBadge('pioneer'), OG_TYPE, {...OG_HEADERS, 'Cache-Control': 'no-store'});
+      }
+    }
+    if (GH && (lm = /^\/og\/xray\/([^/]+\/[^/]+)\.svg$/.exec(p))) {
+      const repoInput = decodeSegment(lm[1]);
+      if (pilotRoutes?.xrayOg) return pilotRoutes.xrayOg(req, res, repoInput, send, clientIp);
+      return send(res, 503, repoErrorBadge(), OG_TYPE, {...OG_HEADERS, 'Cache-Control': 'no-store'});
+    }
     // The SVG badges of a bill and of a counter (lib/pilot/badges.mjs, Wave 34), for a README: their own CSP (BADGE_HEADERS).
     if (GH && (lm = /^\/badge\/repo\/([^/]+\/[^/]+)\.svg$/.exec(p))) {
       if (pilotRoutes?.repoBadge) return pilotRoutes.repoBadge(req, res, decodeSegment(lm[1]), send, clientIp);
       return send(res, 503, repoErrorBadge(), BADGE_TYPE, {...BADGE_HEADERS, 'Cache-Control': 'no-store'});
+    }
+    if (GH && (lm = /^\/badge\/xray\/([^/]+\/[^/]+)\.svg$/.exec(p))) {
+      if (pilotRoutes?.xrayBadge) return pilotRoutes.xrayBadge(req, res, decodeSegment(lm[1]), send, clientIp);
+      return send(res, 503, repoErrorBadge(), BADGE_TYPE, {...BADGE_HEADERS, 'Cache-Control': 'no-store'});
+    }
+    if (GH && (lm = /^\/badge\/pioneer\/([^/]{1,64})\.svg$/.exec(p))) {
+      let handle = '';
+      try { handle = decodeURIComponent(lm[1]); } catch { /* Malformed handles receive a 400 badge. */ }
+      if (pilotRoutes?.pioneerBadge) return pilotRoutes.pioneerBadge(req, res, handle, send, clientIp);
+      try {
+        const r = createPioneerResponse(handle, null, {format: 'json'});
+        return send(res, 200, renderPioneerBadgeSvg(r.payload), BADGE_TYPE, BADGE_HEADERS);
+      } catch {
+        return send(res, 400, notFoundBadge('pioneer'), BADGE_TYPE, {...BADGE_HEADERS, 'Cache-Control': 'no-store'});
+      }
     }
     if (GH && (lm = /^\/badge\/pr\/([^/]{1,39})\/([^/]{1,100})\/([1-9][0-9]{0,7})\.svg$/.exec(p))) {
       if (pilotRoutes?.prAuditBadge) return pilotRoutes.prAuditBadge(req, res, `${lm[1]}/${lm[2]}#${lm[3]}`, send, clientIp);
@@ -580,8 +650,10 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
         || p === '/pilot/v1/gitbills/demo' || p === '/pilot/v1/gitbills/specialists'
         || p === '/pilot/v1/gitbills/claim-lookup' || p === '/pilot/v1/gitbills/gate'
         || p === '/pilot/v1/gitbills/cover' || p === '/pilot/v1/gitbills/probe-preview'
+        || p === '/pilot/v1/gitbills/xray' || p === '/pilot/v1/gitbills/network'
+        || p.startsWith('/pilot/v1/gitbills/pioneer/')
         || p.startsWith('/pilot/v1/gitbills/probe-request/'))
-      || (req.method === 'POST' && p === '/pilot/v1/gitbills/probe-preview'))
+      || (req.method === 'POST' && (p === '/pilot/v1/gitbills/probe-preview' || p === '/pilot/v1/gitbills/xray')))
       && p.startsWith('/pilot/v1/') ? {'Access-Control-Allow-Origin': '*'} : null;
   }
 

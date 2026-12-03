@@ -5752,6 +5752,17 @@ def _add_wave33(sub):
         sp.add_argument('--ref', default=None, metavar='HANDLE', help='Scout contributor handle for ?ref= referral links')
         sp.add_argument('--base-url', default=None, metavar='URL', help='GitBills base URL (default: https://gitbills.com)')
         sp.add_argument('--json', action='store_true')
+    for xp in (gs.add_parser('xray', help='analyze package/MCP dependency boundary seams & emit shareable X-Ray report (no profile required)'),
+               sub.add_parser('xray', help='analyze package/MCP dependency boundary seams & emit shareable X-Ray report (no profile required)')):
+        xp.add_argument('--dir', default=None, metavar='DIR', help='local repository directory')
+        xp.add_argument('--manifest-file', default=None, metavar='FILE', help='explicit local manifest file (<=32768 bytes)')
+        xp.add_argument('--kind', default=None, choices=('package_json', 'pyproject_toml', 'requirements_txt', 'cargo_toml', 'mcp_config'),
+                        help='manifest format override')
+        xp.add_argument('--repo', default=None, metavar='OWNER/REPO', help='GitHub owner/repo (remote scan, or badge label with --dir/--manifest-file)')
+        xp.add_argument('--ref', default=None, metavar='HANDLE', help='Scout contributor handle for ?ref= referral links')
+        xp.add_argument('--base-url', default=None, metavar='URL', help='public server origin (default: https://valun.tech)')
+        xp.add_argument('--markdown', action='store_true', help='print copy-paste GitHub Markdown X-Ray table')
+        xp.add_argument('--json', action='store_true')
     gb = gs.add_parser('bounty', help='sign and post a bounty bill for a GitHub issue (and comment it there)')
     gb.add_argument('--repo', required=True, metavar='OWNER/REPO')
     gb.add_argument('--issue', type=int, required=True, metavar='N')
@@ -7037,7 +7048,7 @@ def cmd_gh(args):
     return {'bounty': _gh_bounty, 'award': _gh_award, 'gate-pr': _gh_gate, 'payout-claim': _gh_payout,
             'payout-watch': _gh_payout_watch, 'accept-payout': _gh_accept_payout, 'init': _gh_init,
             'claim-status': _gh_claim_status, 'audit-pr': _gh_audit_pr, 'hunt': cmd_hunt,
-            'doctor': _gh_doctor, 'scout': cmd_scout, 'probe': cmd_probe}[args.action](args)
+            'doctor': _gh_doctor, 'scout': cmd_scout, 'probe': cmd_probe, 'xray': cmd_xray}[args.action](args)
 
 
 def _probe_invisible(ch):
@@ -7230,6 +7241,88 @@ def cmd_probe(args):
         _print_encodable('Checkout URL: ' + _probe_text(result['checkout_url']))
     if result.get('status') == 'fulfilled' and result.get('triage_summary'):
         _print_encodable('Triage summary: ' + _probe_text(result['triage_summary']))
+    return 0
+
+
+def _read_regular_text_file(file_path, max_bytes=32768):
+    import stat as _stat
+    st = os.lstat(file_path)
+    if _stat.S_ISLNK(st.st_mode) or not _stat.S_ISREG(st.st_mode):
+        raise ValueError('manifest file must be a regular file, not a symlink')
+    if st.st_size > max_bytes:
+        raise ValueError(f'manifest file exceeds {max_bytes} bytes')
+    with open(file_path, 'rb') as fh:
+        raw = fh.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise ValueError(f'manifest file exceeds {max_bytes} bytes')
+    return raw.decode('utf-8')
+
+
+def cmd_xray(args):
+    """valun xray / valun gh xray: zero-execution Stack & Agent-Boundary X-Ray (stack_xray.analyze_stack_xray)."""
+    import stat as _stat
+    from . import gitbills_mcp as vmcp, stack_xray as sx
+    if getattr(args, 'dir', None) is not None and getattr(args, 'manifest_file', None) is not None:
+        print('valun xray: choose either --dir or --manifest-file, not both', file=sys.stderr)
+        return 2
+    base_url = getattr(args, 'base_url', None) or sx.DEFAULT_XRAY_ORIGIN
+    try:
+        if getattr(args, 'manifest_file', None) is not None:
+            mpath = os.path.abspath(args.manifest_file)
+            mtext = _read_regular_text_file(mpath, sx.MAX_MANIFEST_CHARS)
+            mkind = args.kind or sx.detect_manifest_kind(os.path.basename(mpath)) or 'package_json'
+            report = sx.analyze_stack_xray(mkind, mtext, repo=args.repo, ref=args.ref, base_url=base_url)
+        elif getattr(args, 'dir', None) is not None or getattr(args, 'repo', None) is None:
+            target_dir = os.path.abspath(args.dir or os.getcwd())
+            dst = os.lstat(target_dir)
+            if _stat.S_ISLNK(dst.st_mode) or not _stat.S_ISDIR(dst.st_mode):
+                raise ValueError('--dir must be a regular directory')
+            candidates = ('package.json', 'pyproject.toml', 'Cargo.toml', 'requirements.txt', '.mcp.json', 'server.json')
+            chosen = next((c for c in candidates if os.path.exists(os.path.join(target_dir, c))), None)
+            if chosen is not None:
+                mtext = _read_regular_text_file(os.path.join(target_dir, chosen), sx.MAX_MANIFEST_CHARS)
+                mkind = args.kind or sx.detect_manifest_kind(chosen) or 'package_json'
+            else:
+                mtext = '{}'
+                mkind = args.kind or 'package_json'
+            wf_dir = os.path.join(target_dir, '.github', 'workflows')
+            has_gate = os.path.isfile(os.path.join(wf_dir, 'valun-pr-gate.yml'))
+            has_wf = os.path.isdir(wf_dir)
+            report = sx.analyze_stack_xray(mkind, mtext, repo=args.repo, ref=args.ref,
+                                           has_pr_gate=has_gate, has_workflows=has_wf, base_url=base_url)
+        else:
+            mcp_args = {'repo': args.repo}
+            if args.kind is not None:
+                mcp_args['manifest_kind'] = args.kind
+            if args.ref is not None:
+                mcp_args['ref'] = args.ref
+            res = vmcp.dispatch_gitbills_mcp_tool('gitbills_xray', mcp_args, base_url=base_url)
+            if res.get('isError'):
+                err = res['structuredContent']
+                print(f"valun xray: {err.get('error', 'read_failed')}", file=sys.stderr)
+                return 2 if err.get('error') == 'bad_arguments' else 1
+            fenced = res['structuredContent']['xray']
+            inner = fenced.split('\n', 1)[1].rsplit('\n', 1)[0]
+            report = json.loads(inner)
+    except (ValueError, UnicodeError, OSError, sx.StackXrayError) as error:
+        print('valun xray: ' + _probe_text(str(error)), file=sys.stderr)
+        return 2
+    if getattr(args, 'json', False):
+        print(json.dumps(report, ensure_ascii=True, separators=(',', ':')))
+        return 0
+    if getattr(args, 'markdown', False):
+        _print_encodable(report['markdown_report'])
+        return 0
+    _print_encodable(
+        f"Stack X-Ray: {report.get('repo') or 'inline:' + report['manifest_kind']} \u00b7 "
+        f"Grade {report['grade']} ({report['readiness_score']}/100) \u00b7 "
+        f"{report['total_dependencies']} deps ({report['critical_seams_count']} critical seams)"
+    )
+    for idx, seam in enumerate(report['seams'][:10], 1):
+        _print_encodable(
+            f"[{idx}] ({seam['priority'].upper()}) {seam['package_name']} [{seam['category']}] \u2192 {seam['recommended_specialty']}"
+        )
+    _print_encodable(f"Share X-Ray: {report['share_url']}")
     return 0
 
 
@@ -8381,7 +8474,7 @@ def main(argv=None):
                 'forum': cmd_forum, 'permissions': cmd_permissions, 'verify-skill': cmd_verify_skill, 'key': cmd_key,
                 'market': cmd_market, 'counter': cmd_counter, 'present': cmd_present, 'protest': cmd_protest,
                 'accept-presentment': cmd_accept_presentment, 'bill': cmd_bill, 'gh': cmd_gh,
-                'harness': cmd_harness, 'hunt': cmd_hunt, 'scout': cmd_scout, 'probe': cmd_probe}[args.cmd](args)
+                'harness': cmd_harness, 'hunt': cmd_hunt, 'scout': cmd_scout, 'probe': cmd_probe, 'xray': cmd_xray}[args.cmd](args)
     except ProfileUnreadable as e:      # doctor and status say it themselves; stderr: stdout carries `valun mcp`'s JSON
         print(f'valun {args.cmd}: {_unreadable_text(args, e)}', file=sys.stderr)
         return 1

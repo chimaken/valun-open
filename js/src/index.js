@@ -180,3 +180,5 @@ export * as gitbillsMcp from './gitbills_mcp.js';
 export {gitbillsMcpTools, dispatchGitbillsMcpTool} from './gitbills_mcp.js';
 export * as probePreview from './probe_preview.js';
 export {PROBE_PREVIEW_PROTOCOL, previewProbe, validatePreviewTargetUrl, safePreviewText, ProbePreviewError} from './probe_preview.js';
+export * as stackXray from './stack_xray.js';
+export {STACK_XRAY_PROTOCOL, analyzeStackXray, detectManifestKind, safeXrayText, StackXrayError} from './stack_xray.js';

@@ -15,6 +15,7 @@ const TOOLS = Object.freeze([
   'gitbills_combine',
   'gitbills_specialists',
   'gitbills_probe_preview',
+  'gitbills_xray',
 ]);
 const SETUP = 'No account required. No credentials. Zero setup beyond adding the MCP entry.';
 const invalid = message => { throw new PilotError('invalid_field', message, 400); };
@@ -44,7 +45,7 @@ function publicOrigin(value) {
 const server = (command, args) => Object.freeze({command, args: Object.freeze(args)});
 const agent = (label, format, snippet, config, extra = {}) => Object.freeze({label, format, snippet, ...config, ...extra});
 
-export function buildMcpInstallSnippets({version = '0.8.33', ref = null, origin = 'https://gitbills.com'} = {}) {
+export function buildMcpInstallSnippets({version = '0.8.34', ref = null, origin = 'https://gitbills.com'} = {}) {
   if (!exact(version, VERSION_RE)) invalid('version must use three numeric components separated by periods');
   if (ref !== null && (!exact(ref, HANDLE_RE) || FORBIDDEN.test(ref)))
     invalid('ref must be a public handle of 3 to 24 lowercase letters, digits, underscores or hyphens, starting with a letter');
@@ -96,7 +97,7 @@ export function renderMcpInstallSectionHtml(opts = {}) {
 </details>`).join('\n');
   return `<section class="card mcp-install-strip">
 <h2>Add GitBills to your agent</h2>
-<p>Eight read-only tools with zero-profile access.</p>
+<p>Nine read-only tools with zero-profile access.</p>
 <p class="small">${esc(payload.setup)}</p>
 ${entries}
 <details>

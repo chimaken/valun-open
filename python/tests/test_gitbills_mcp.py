@@ -376,6 +376,28 @@ def fixtures():
         add('probe preview refuses ' + bad_url, 'gitbills_probe_preview', {'target_url': bad_url}, calls=0, error='bad_arguments')
     add('probe preview refuses bad kind', 'gitbills_probe_preview',
         {'target_url': 'https://api.example.com/v1', 'target_kind': 'unknown'}, calls=0, error='bad_arguments')
+    add('xray inline package_json', 'gitbills_xray',
+        {'manifest_kind': 'package_json',
+         'manifest_text': '{"dependencies":{"@modelcontextprotocol/sdk":"^1.0.0","zod":"^3.23.0","undici":"^6.0.0","jose":"^5.0.0"}}',
+         'repo': 'acme/agent-app', 'ref': 'thanhthiencoder'},
+        calls=0, checks={'protocol': 'gitbills-xray/1', 'mode': 'inline_manifest', 'network_calls_made': 0,
+                         'total_dependencies': 4, 'critical_seams_count': 4})
+    add('xray inline mcp_config', 'gitbills_xray',
+        {'manifest_kind': 'mcp_config',
+         'manifest_text': '{"mcpServers":{"gitbills":{"command":"npx","args":["-y","@fitzdoud/valun","--gitbills-mcp"]}}}'},
+        calls=0, checks={'protocol': 'gitbills-xray/1', 'mode': 'inline_manifest', 'network_calls_made': 0})
+    add('xray github repo base64', 'gitbills_xray',
+        {'repo': 'Acme/PythonAgent', 'ref': 'veriton-dev'},
+        [{'json': {'truncated': False, 'tree': [
+            {'path': 'pyproject.toml', 'type': 'blob', 'mode': '100644'},
+            {'path': '.github/workflows/valun-pr-gate.yml', 'type': 'blob', 'mode': '100644'},
+        ]}},
+         {'json': {'encoding': 'base64', 'content': 'W3Byb2plY3RdCmRlcGVuZGVuY2llcyA9IFsiZmFzdG1jcD49MC4xIiwgInB5ZGFudGljPj0yLjAiLCAiaHR0cHgiXQo='}}],
+        calls=2, checks={'protocol': 'gitbills-xray/1', 'mode': 'github_repository', 'network_calls_made': 2,
+                         'total_dependencies': 3, 'critical_seams_count': 3})
+    add('xray refuses missing repo and manifest_text', 'gitbills_xray', {}, calls=0, error='bad_arguments')
+    add('xray refuses malformed package_json', 'gitbills_xray',
+        {'manifest_kind': 'package_json', 'manifest_text': '{not-json'}, calls=0, error='bad_arguments')
     # Existing reference vectors cover parser edge cases without inventing expectations.
     audit = json.loads((ROOT / 'spec/vectors/wave35-patch-audit.json').read_text(encoding='utf-8'))
     for v in audit['audit']:
@@ -435,8 +457,9 @@ class GitBillsTests(unittest.TestCase):
         first = m.gitbills_mcp_tools()
         self.assertEqual([spec['name'] for spec in first], [
             'gitbills_hunt', 'gitbills_audit_pr', 'gitbills_repo_scan', 'gitbills_leaderboard',
-            'gitbills_scout', 'gitbills_combine', 'gitbills_specialists', 'gitbills_probe_preview'])
-        self.assertEqual(len(first), 8)
+            'gitbills_scout', 'gitbills_combine', 'gitbills_specialists', 'gitbills_probe_preview',
+            'gitbills_xray'])
+        self.assertEqual(len(first), 9)
         for spec in first:
             self.assertTrue(spec['annotations']['readOnlyHint'])
             self.assertFalse(spec['annotations']['destructiveHint'])

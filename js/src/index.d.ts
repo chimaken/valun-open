@@ -3870,7 +3870,7 @@ export function toGithubAnnotations(report: AuditReport, options?: AuditFormatOp
 
 // ---------- Public read-only MCP adapter (gitbills_mcp.js) ----------
 export type GitbillsMcpToolName = 'gitbills_hunt' | 'gitbills_audit_pr' | 'gitbills_repo_scan' | 'gitbills_leaderboard'
-  | 'gitbills_scout' | 'gitbills_combine' | 'gitbills_specialists' | 'gitbills_probe_preview';
+  | 'gitbills_scout' | 'gitbills_combine' | 'gitbills_specialists' | 'gitbills_probe_preview' | 'gitbills_xray';
 /** JSON Schema fields used by the adapter's tool arguments. */
 export interface GitbillsMcpPropertySchema {
   type?: 'string' | 'number' | 'integer' | 'boolean'; pattern?: string; minLength?: number; maxLength?: number;
@@ -3879,7 +3879,7 @@ export interface GitbillsMcpPropertySchema {
 export interface GitbillsMcpTool {
   name: GitbillsMcpToolName; description: string;
   inputSchema: {type: 'object'; properties: Record<string, GitbillsMcpPropertySchema>; required: string[];
-    additionalProperties: false; oneOf?: Array<{required: string[]}>};
+    additionalProperties: false; oneOf?: Array<{required: string[]}>; anyOf?: Array<{required: string[]}>};
   annotations: {readOnlyHint: true; destructiveHint: false; idempotentHint: true; openWorldHint: true};
 }
 export interface GitbillsMcpOptions {
@@ -3906,6 +3906,14 @@ export interface GitbillsMcpProbePreviewArguments {
   spec_snippet?: string;
   ref?: string;
 }
+export type StackXrayManifestKind = 'package_json' | 'pyproject_toml' | 'requirements_txt' | 'cargo_toml' | 'mcp_config';
+export type StackXraySeamCategory = 'mcp_and_agent' | 'parser_and_schema' | 'http_and_transport' | 'auth_and_signing' | 'core_and_runtime';
+export interface GitbillsMcpXrayArguments {
+  manifest_kind?: StackXrayManifestKind;
+  manifest_text?: string;
+  repo?: string;
+  ref?: string;
+}
 export interface GitbillsMcpArguments {
   gitbills_hunt: GitbillsMcpHuntArguments;
   gitbills_audit_pr: GitbillsMcpAuditArguments;
@@ -3915,6 +3923,7 @@ export interface GitbillsMcpArguments {
   gitbills_combine: GitbillsMcpCombineArguments;
   gitbills_specialists: GitbillsMcpSpecialistsArguments;
   gitbills_probe_preview: GitbillsMcpProbePreviewArguments;
+  gitbills_xray: GitbillsMcpXrayArguments;
 }
 /** A JSON value wrapped in an untrusted_text Markdown fence, not the decoded value. */
 export type GitbillsMcpUntrustedText = string;
@@ -3979,6 +3988,17 @@ export interface GitbillsMcpProbePreviewResult {
   network_calls_made: 0; findings_count: number; locked_deep_checks_count: number;
   preview: GitbillsMcpUntrustedText; limitations: string[];
 }
+export interface GitbillsMcpXrayResult {
+  protocol: 'gitbills-xray/1';
+  mode: 'inline_manifest' | 'github_repository';
+  network_calls_made: number;
+  readiness_score: number;
+  grade: 'A' | 'B' | 'C' | 'D';
+  total_dependencies: number;
+  critical_seams_count: number;
+  xray: GitbillsMcpUntrustedText;
+  limitations: string[];
+}
 export interface GitbillsMcpPayloads {
   gitbills_hunt: GitbillsMcpHuntResult;
   gitbills_audit_pr: GitbillsMcpAuditResult;
@@ -3988,6 +4008,7 @@ export interface GitbillsMcpPayloads {
   gitbills_combine: GitbillsMcpCombineResult;
   gitbills_specialists: GitbillsMcpSpecialistsResult;
   gitbills_probe_preview: GitbillsMcpProbePreviewResult;
+  gitbills_xray: GitbillsMcpXrayResult;
 }
 export type GitbillsMcpPayload = GitbillsMcpPayloads[GitbillsMcpToolName];
 export type GitbillsMcpErrorCode = 'unknown_tool' | 'bad_arguments' | 'network_error' | 'redirect_refused' | 'http_error'
@@ -4064,3 +4085,73 @@ export function previewProbe(options?: {
   ref?: string | null;
   base_url?: string;
 }): ProbePreviewReport;
+
+export interface StackXraySeam {
+  package_name: string;
+  ecosystem: 'npm' | 'pypi' | 'cargo' | 'mcp';
+  category: StackXraySeamCategory;
+  priority: 'high' | 'medium' | 'standard';
+  recommended_specialty: 'mcp' | 'fuzz' | 'openapi' | 'sarif';
+  boundary_hazard: string;
+  probe_preview_url: string;
+  launch_bounty_url: string;
+}
+export interface StackXrayReport {
+  protocol: 'gitbills-xray/1';
+  network_calls_made: number;
+  repo: string | null;
+  manifest_kind: StackXrayManifestKind;
+  ref: string | null;
+  readiness_score: number;
+  grade: 'A' | 'B' | 'C' | 'D';
+  has_pr_gate: boolean;
+  total_dependencies: number;
+  critical_seams_count: number;
+  seam_counts: Record<StackXraySeamCategory, number>;
+  seams: StackXraySeam[];
+  share_url: string;
+  network_atlas_url: string;
+  gate_url: string;
+  badge_svg_url: string | null;
+  og_svg_url: string | null;
+  badge_markdown: string;
+  markdown_report: string;
+}
+export class StackXrayError extends Error {
+  code: string;
+  message: string;
+  constructor(code: string, message: string);
+}
+export const STACK_XRAY_PROTOCOL: 'gitbills-xray/1';
+export namespace stackXray {
+  const STACK_XRAY_PROTOCOL: 'gitbills-xray/1';
+  const MANIFEST_KINDS: readonly StackXrayManifestKind[];
+  const SEAM_CATEGORIES: readonly StackXraySeamCategory[];
+  const MAX_MANIFEST_CHARS: 32768;
+  const MAX_DEPENDENCIES: 60;
+  const MAX_RETURNED_SEAMS: 25;
+  const DEFAULT_XRAY_ORIGIN: 'https://valun.tech';
+  export {StackXrayError};
+  function safeXrayText(value: unknown, limit?: number): string;
+  function detectManifestKind(filename: string): StackXrayManifestKind | null;
+  function analyzeStackXray(options?: {
+    manifest_kind?: StackXrayManifestKind;
+    manifest_text?: string;
+    repo?: string | null;
+    ref?: string | null;
+    has_pr_gate?: boolean;
+    has_workflows?: boolean;
+    base_url?: string;
+  }): StackXrayReport;
+}
+export function safeXrayText(value: unknown, limit?: number): string;
+export function detectManifestKind(filename: string): StackXrayManifestKind | null;
+export function analyzeStackXray(options?: {
+  manifest_kind?: StackXrayManifestKind;
+  manifest_text?: string;
+  repo?: string | null;
+  ref?: string | null;
+  has_pr_gate?: boolean;
+  has_workflows?: boolean;
+  base_url?: string;
+}): StackXrayReport;
