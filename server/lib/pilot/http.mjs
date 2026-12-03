@@ -64,6 +64,7 @@ import {
 import {settleTabVoucher, buildTabStats, createTabResponse, executeMeteredTabAudit} from './tab-clearing.mjs';
 import {registerCoopMember, recordCanaryCheck, matchCoopLoops, buildCoopDirectory, createCoopResponse} from './coop.mjs';
 import {createZcashResponse} from './zcash.mjs';
+import {listMicrotasks, gradeMicrotaskSubmission, createMicrotasksResponse} from './microtasks.mjs';
 
 // Shared by the live pilot and the stateless fallback: onboarding needs no tracker.
 const INSTALL_HEADERS = Object.freeze({
@@ -809,6 +810,15 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
       const r = createZcashResponse(url.searchParams, {origin, isGitBillsHost: gitBillsHost(req), format: 'json'});
       return send(res, r.status, r.payload, undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
+    }
+    if (R && p === '/microtasks') {
+      const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
+      const r = createMicrotasksResponse(url.searchParams, {origin, isGitBillsHost: gitBillsHost(req), format: 'json'});
+      return send(res, r.status, r.payload, undefined, {'Cache-Control': 'public, max-age=30', 'Access-Control-Allow-Origin': '*'});
+    }
+    if (P && p === '/microtasks/grade') {
+      const body = await readJson(req, 80_000);
+      return send(res, 200, gradeMicrotaskSubmission(body), undefined, {'Access-Control-Allow-Origin': '*'});
     }
     if (R && p === '/coop') {
       const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
@@ -2045,6 +2055,14 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
   handle.zcashPage = async (req, res, url, send, clientIp, {isGitBillsHost = false} = {}) => {
     readBudget(req, clientIp);
     const r = createZcashResponse(url.searchParams, {
+      origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
+      isGitBillsHost,
+    });
+    return send(res, r.status, r.body, r.headers['Content-Type'], {...r.headers, ...(r.headers['Content-Type'].includes('json') ? {'Access-Control-Allow-Origin': '*'} : {})});
+  };
+  handle.microtasksPage = async (req, res, url, send, clientIp, {isGitBillsHost = false} = {}) => {
+    readBudget(req, clientIp);
+    const r = createMicrotasksResponse(url.searchParams, {
       origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
       isGitBillsHost,
     });

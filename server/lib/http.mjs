@@ -28,6 +28,7 @@ import {createBondResponse, buildContributorPassport, renderBondRepoBadgeSvg, re
 import {createTabResponse} from './pilot/tab-clearing.mjs';
 import {createCoopResponse} from './pilot/coop.mjs';
 import {createZcashResponse} from './pilot/zcash.mjs';
+import {createMicrotasksResponse} from './pilot/microtasks.mjs';
 import {buildGitHubAppManifest} from './pilot/gitbills-github-app.mjs';
 import {OG_HEADERS, OG_TYPE} from './pilot/gitbills-og.mjs';
 import {A2A_PATHS, LOCAL_MCP, CLIENT} from './a2a.mjs';
@@ -400,6 +401,11 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
       const r = createZcashResponse(url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost});
       return send(res, r.status, r.body, r.headers['Content-Type'], {...r.headers, ...(r.headers['Content-Type'].includes('json') ? {'Access-Control-Allow-Origin': '*'} : {})});
     }
+    if (GH && (p === '/tasks' || p === '/gitbills/tasks')) {
+      if (pilotRoutes?.microtasksPage) return pilotRoutes.microtasksPage(req, res, url, send, clientIp, {isGitBillsHost});
+      const r = createMicrotasksResponse(url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost});
+      return send(res, r.status, r.body, r.headers['Content-Type'], {...r.headers, ...(r.headers['Content-Type'].includes('json') ? {'Access-Control-Allow-Origin': '*'} : {})});
+    }
     if (GH && (p === '/gitbills/network' || (p === '/network' && isGitBillsHost))) {
       if (pilotRoutes?.gitBillsNetworkPage) return pilotRoutes.gitBillsNetworkPage(req, res, url, send, clientIp, {isGitBillsHost});
       const r = createNetworkResponse(url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, format: 'html'});
@@ -698,11 +704,11 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
         || p.startsWith('/pilot/v1/gitbills/pioneer/')
         || p.startsWith('/pilot/v1/gitbills/probe-request/')
         || p === '/pilot/v1/bonds' || p.startsWith('/pilot/v1/bonds/')
-        || p === '/pilot/v1/tabs/stats' || p === '/pilot/v1/zcash/quote'
+        || p === '/pilot/v1/tabs/stats' || p === '/pilot/v1/zcash/quote' || p === '/pilot/v1/microtasks'
         || p === '/pilot/v1/coop' || p === '/pilot/v1/coop/match')
       || (req.method === 'POST' && (p === '/pilot/v1/gitbills/probe-preview' || p === '/pilot/v1/gitbills/xray'
         || p === '/pilot/v1/bonds' || /^\/pilot\/v1\/bonds\/vbond_[0-9a-f]{16}\/(?:release|forfeit)$/.test(p)
-        || p === '/pilot/v1/tabs/settle' || p === '/pilot/v1/tabs/tools/audit'
+        || p === '/pilot/v1/tabs/settle' || p === '/pilot/v1/tabs/tools/audit' || p === '/pilot/v1/microtasks/grade'
         || p === '/pilot/v1/coop/register' || p === '/pilot/v1/coop/canary' || p === '/pilot/v1/coop/match')))
       && p.startsWith('/pilot/v1/') ? {'Access-Control-Allow-Origin': '*'} : null;
   }

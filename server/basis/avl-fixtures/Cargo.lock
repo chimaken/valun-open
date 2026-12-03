@@ -36,7 +36,7 @@ dependencies = [
 
 [[package]]
 name = "block-buffer"
-version = "0.9.1"
+version = "0.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4152116fd6e9dadb291ae18fc1ec3575ed6d84c29642d97890f4b4a3417297e4"
 dependencies = [
@@ -91,7 +91,7 @@ dependencies = [
 
 [[package]]
 name = "digest"
-version = "0.9.1"
+version = "0.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d3dd60d1080a57a05ab032377049e0591415d2b31afd7028356dbf3cc6dcb066"
 dependencies = [
@@ -243,10 +243,10 @@ version = "0.9.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4d58a1e1bf39749807d89cf2d98ac2dfa0ff1cb3faa38fbb64dd88ac8013d800"
 dependencies = [
- "block-buffer 0.9.1",
+ "block-buffer 0.9.2",
  "cfg-if",
  "cpufeatures",
- "digest 0.9.1",
+ "digest 0.9.2",
  "opaque-debug",
 ]
 

@@ -45,7 +45,7 @@ function publicOrigin(value) {
 const server = (command, args) => Object.freeze({command, args: Object.freeze(args)});
 const agent = (label, format, snippet, config, extra = {}) => Object.freeze({label, format, snippet, ...config, ...extra});
 
-export function buildMcpInstallSnippets({version = '0.9.1', ref = null, origin = 'https://gitbills.com'} = {}) {
+export function buildMcpInstallSnippets({version = '0.9.2', ref = null, origin = 'https://gitbills.com'} = {}) {
   if (!exact(version, VERSION_RE)) invalid('version must use three numeric components separated by periods');
   if (ref !== null && (!exact(ref, HANDLE_RE) || FORBIDDEN.test(ref)))
     invalid('ref must be a public handle of 3 to 24 lowercase letters, digits, underscores or hyphens, starting with a letter');

@@ -84,10 +84,10 @@ function parseGateQuery(query) {
   return {repo, payee, ref};
 }
 
-export function buildGatePayload({query, client = 'valun==0.9.1'} = {}) {
+export function buildGatePayload({query, client = 'valun==0.9.2'} = {}) {
   const {repo, payee, ref} = parseGateQuery(query);
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(client);
-  const version = versionMatch ? versionMatch[1] : '0.9.1';
+  const version = versionMatch ? versionMatch[1] : '0.9.2';
   const effectiveRepo = repo ?? 'example-org/example-repo';
   const effectivePayee = payee ?? 'valun-auditor';
 
@@ -198,7 +198,7 @@ export function renderGatePage(payload, {isGitBillsHost = false} = {}) {
 </html>`;
 }
 
-export function createGateResponse(query, {isGitBillsHost = false, format = 'html', client = 'valun==0.9.1'} = {}) {
+export function createGateResponse(query, {isGitBillsHost = false, format = 'html', client = 'valun==0.9.2'} = {}) {
   try {
     if (!['html', 'json'].includes(format)) invalidQuery();
     const payload = buildGatePayload({query, client});

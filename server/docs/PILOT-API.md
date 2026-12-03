@@ -3795,7 +3795,7 @@ remain unchanged. `HEAD` returns the same headers without a body. The GitBills d
 starts with `# GitBills`, is `text/plain; charset=utf-8`, and permits public reads with
 `Access-Control-Allow-Origin: *`. It lists up to 25 open bills and 25 active counters,
 including operator issuers, public audit/badge APIs, the Marketplace Action, and client
-0.9.1 quickstart commands. Dynamic prose is flattened, stripped of unsafe invisible and
+0.9.2 quickstart commands. Dynamic prose is flattened, stripped of unsafe invisible and
 Markdown link syntax, and limited to 160 characters. The document contains no chain jargon.
 Both host variants use separate public read cache entries, invalidated by saved state;
 every request, including a cache hit, consumes the per-address read budget (`429 rate_limited`).
@@ -3828,7 +3828,7 @@ same receipt without rewriting state or its timestamp. Failed saves restore the 
 quote array. Legacy quote reads normalize these fields without writing. The public quote
 lookup and `/topup?quote={vq}` (or `/gitbills/topup?quote={vq}`) display the durable receipt;
 fulfilled receipts include both npx and uvx `gh accept-payout {vd} --wait` commands pinned
-to 0.9.1. Fulfillment records an existing deal; it does not itself mint credits or verify
+to 0.9.2. Fulfillment records an existing deal; it does not itself mint credits or verify
 an external payment.
 
 ## Wave 44: Impulse Pack, contributor leaderboard, and reputation badges
@@ -4004,7 +4004,7 @@ and requests carrying an Authorization header. If the pilot is unavailable, both
   `redeemable_summary`, `issuer_handle`, `who_runs`, `posted_at`, `expires_at`,
   `bill_url`, `github_url`, `badge_svg_url`, and `claim_trailer: "Valun-Claim: YOUR-HANDLE"`.
   The hunting command is
-  `npx --yes @fitzdoud/valun@0.9.1 bills --state open --include-operator`.
+  `npx --yes @fitzdoud/valun@0.9.2 bills --state open --include-operator`.
 
 `GET` / `HEAD /gitbills/feed.xml` (also `/feed.xml` on the branded hosts) returns the same
 newest open bounties as Atom 1.0, with `application/atom+xml; charset=utf-8` and CORS `*`.
@@ -4467,5 +4467,14 @@ All three engines use offline `secp256k1` Basis Schnorr verification, zero custo
 - **Zcash Shielded Net-Residual Settlement (`valun-zcash-settlement/1`, `valun-zcash-memo/1`, ZIP-321):**
   - `GET /zcash` (and `/gitbills/zcash`) & `GET /zcash/quote` — non-custodial ZIP-321 payment request builder (`u1...`/`utest1...` Bech32m Unified Addresses and `zs1...`/`ztestsapling1...` Bech32 Sapling Addresses only) with `<= 512`-byte encrypted Orchard memo commitment (`valun-zcash-memo/1`). Also adds `zcash-shielded` and `zcash-testnet` to `TAB_RAILS`. Transparent `t1`/`t3` addresses are refused by construction (`transparent_address_refused`). Generating a ZIP-321 URI or declaring a `txid` never proves settlement (`settlement_verified: false`); only independent viewing-key / ZIP-311 payment disclosure verification sets `verified_by_viewing_key`.
   - Error codes: `invalid_zcash_address`, `transparent_address_refused`, `testnet_address_refused`, `invalid_amount`, `invalid_memo`, `memo_too_large`, `invalid_zip321_uri`, `amount_mismatch`, `invalid_receipt`.
+
+## Wave 59: Autonomous Micro-Task Clearinghouse & Anti-Slop Auto-Grader (`/tasks`, `/microtasks`, `/microtasks/grade`)
+
+- **Micro-Task Queue (`valun-microtask/1`):**
+  - `GET /tasks` (and `/gitbills/tasks`) & `GET /microtasks` — lists curated machine-verifiable micro-tasks (`0.02`–`0.15 Credits`) with strict `allowed_paths`, `forbidden_paths`, `min_test_assertions`, `max_diff_lines`, and `verify_cmd`, plus an illustrative Reserve Velocity Simulator and the 4-tier Actuarial Reputation & Underwriting Ladder (`tier_0_unverified` -> `tier_3_counter`).
+- **Deterministic Anti-Slop Auto-Grader (`valun-microtask-grade/1`):**
+  - `POST /microtasks/grade` — offline, zero-execution grader checking any unified diff + optional `pr_body` against a micro-task contract in `<10ms`. Flags bounty-farm payout tags (`algora-payout`, `issuehunt-payout`), forbidden path violations (`README.md` spam on code tasks), secret leaks, skipped tests, oversized diffs, and missing assertions, outputting `slop_detected`, `bond_action`, and `grade_sha256` without mutating Basis state (`tracker_mutated: false`).
+  - Error codes: `task_not_found`, `invalid_diff`, `diff_too_large`, `invalid_query`.
+
 
 
