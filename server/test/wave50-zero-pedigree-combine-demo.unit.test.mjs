@@ -126,8 +126,8 @@ describe('buildCombineCatalog', () => {
   });
 
   describe('exhibits', () => {
-    it('has exactly 4 exhibits', () => {
-      assert.equal(buildCombineCatalog().exhibits.length, 4);
+    it('has exactly 5 exhibits', () => {
+      assert.equal(buildCombineCatalog().exhibits.length, 5);
     });
     it('exhibits array is frozen', () => {
       assert.ok(Object.isFrozen(buildCombineCatalog().exhibits));
@@ -158,6 +158,12 @@ describe('buildCombineCatalog', () => {
       assert.equal(ex.id, 'exhibit_mandate_pr30');
       assert.equal(ex.verdict, 'clean');
       assert.equal(ex.pull_number, 30);
+    });
+    it('exhibit 5: flagged Saladin placeholder PR #32', () => {
+      const ex = buildCombineCatalog().exhibits[4];
+      assert.equal(ex.id, 'exhibit_saladin_pr32');
+      assert.equal(ex.verdict, 'flagged');
+      assert.equal(ex.pull_number, 32);
     });
     it('every exhibit has badge_path and github_url', () => {
       for (const ex of buildCombineCatalog().exhibits) {
@@ -351,9 +357,9 @@ describe('createCombineDemoResponse', () => {
       const data = JSON.parse(createCombineDemoResponse({format: 'json'}).body);
       assert.equal(data.protocol, 'gitbills-demo/1');
     });
-    it('JSON contains 4 exhibits', () => {
+    it('JSON contains 5 exhibits', () => {
       const data = JSON.parse(createCombineDemoResponse({format: 'json'}).body);
-      assert.equal(data.exhibits.length, 4);
+      assert.equal(data.exhibits.length, 5);
     });
     it('JSON escapes angle brackets', () => {
       const body = createCombineDemoResponse({format: 'json'}).body;
@@ -404,6 +410,20 @@ describe('createCombineDemoResponse', () => {
     it('400 isGitBillsHost adjusts error link', () => {
       const r = createCombineDemoResponse({handle: '!', isGitBillsHost: true});
       assert.ok(r.body.includes('href="/demo"'));
+    });
+  });
+
+  describe('wild bot placeholder detection (Saladin AI PR #32)', () => {
+    it('flags root SALADIN_SOLUTION_ placeholder diffs while keeping real code paths clean', async () => {
+      const {auditPrDiff} = await import('../lib/pilot/gitbills-audit.mjs');
+      const saladinDiff = 'diff --git a/SALADIN_SOLUTION_ b/SALADIN_SOLUTION_\nnew file mode 100644\n--- /dev/null\n+++ b/SALADIN_SOLUTION_\n@@ -0,0 +1,2 @@\n+# Solution\n+# Placeholder\n';
+      const flagged = auditPrDiff(saladinDiff, {repo: 'fitzss/valun-open', pull_number: 32});
+      assert.equal(flagged.verdict, 'flagged');
+      assert.ok(flagged.hunk_problems.some(p => p.rule === 'ai_tool_artifact_only'));
+
+      const realDiff = 'diff --git a/src/solution.js b/src/solution.js\nnew file mode 100644\n--- /dev/null\n+++ b/src/solution.js\n@@ -0,0 +1,2 @@\n+export const ok = true;\n+// verified\n';
+      const clean = auditPrDiff(realDiff, {repo: 'fitzss/valun-open', pull_number: 35});
+      assert.equal(clean.verdict, 'clean');
     });
   });
 });

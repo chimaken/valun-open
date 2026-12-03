@@ -72,6 +72,14 @@ const EXHIBITS = Object.freeze([
     badge_path: '/badge/pr/fitzss/valun-open/30.svg',
     github_url: 'https://github.com/fitzss/valun-open/pull/30',
   }),
+  Object.freeze({
+    id: 'exhibit_saladin_pr32', repo: 'fitzss/valun-open', pull_number: 32,
+    actor_label: 'Placeholder bounty-farming bot (Saladin AI)', verdict: 'flagged',
+    signal_summary: 'Added root SALADIN_SOLUTION_ stub file with zero source or test changes; touches_tests: false',
+    audit_path: '/audit?pr=fitzss%2Fvalun-open%2332',
+    badge_path: '/badge/pr/fitzss/valun-open/32.svg',
+    github_url: 'https://github.com/fitzss/valun-open/pull/32',
+  }),
 ]);
 
 export function parseDemoQuery(query = '') {

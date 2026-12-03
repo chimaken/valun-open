@@ -51,8 +51,10 @@ const sensitivePath = path => {
 const testPath = path => /test|spec/i.test(path);
 const aiToolArtifactPath = path => {
   const parts = path.replaceAll('\\', '/').toLowerCase().split('/');
-  return ['.gitignore', '.ds_store'].includes(parts.at(-1))
-    || parts.some(part => /^\.(?:aider|cursor|windsurf|claude)/.test(part));
+  const leaf = parts.at(-1);
+  return ['.gitignore', '.ds_store'].includes(leaf)
+    || parts.some(part => /^\.(?:aider|cursor|windsurf|claude)/.test(part))
+    || (parts.length === 1 && /^(?:saladin_solution|[a-z0-9_-]*_solution_(?:\d+(?:\.md|\.txt)?)?$|solution(?:\.md|\.txt)?$)/.test(leaf));
 };
 
 function boundedPatch(text) {
