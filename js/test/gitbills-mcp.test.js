@@ -82,10 +82,10 @@ if (process.argv.includes('--bridge')) {
   test('all tool schemas exactly match Python; metadata is read-only', () => {
     const tools = gitbillsMcpTools();
     assert.deepEqual(tools, fixtures.tools);
-    assert.equal(tools.length, 7);
+    assert.equal(tools.length, 8);
     assert.deepEqual(tools.map(tool => tool.name), [
       'gitbills_hunt', 'gitbills_audit_pr', 'gitbills_repo_scan', 'gitbills_leaderboard',
-      'gitbills_scout', 'gitbills_combine', 'gitbills_specialists']);
+      'gitbills_scout', 'gitbills_combine', 'gitbills_specialists', 'gitbills_probe_preview']);
     for (const tool of tools) {
       assert.equal(tool.annotations.readOnlyHint, true);
       assert.equal(tool.annotations.destructiveHint, false);

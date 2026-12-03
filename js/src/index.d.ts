@@ -3870,7 +3870,7 @@ export function toGithubAnnotations(report: AuditReport, options?: AuditFormatOp
 
 // ---------- Public read-only MCP adapter (gitbills_mcp.js) ----------
 export type GitbillsMcpToolName = 'gitbills_hunt' | 'gitbills_audit_pr' | 'gitbills_repo_scan' | 'gitbills_leaderboard'
-  | 'gitbills_scout' | 'gitbills_combine' | 'gitbills_specialists';
+  | 'gitbills_scout' | 'gitbills_combine' | 'gitbills_specialists' | 'gitbills_probe_preview';
 /** JSON Schema fields used by the adapter's tool arguments. */
 export interface GitbillsMcpPropertySchema {
   type?: 'string' | 'number' | 'integer' | 'boolean'; pattern?: string; minLength?: number; maxLength?: number;
@@ -3899,6 +3899,13 @@ export interface GitbillsMcpScoutArguments {repo: string; ref?: string}
 export interface GitbillsMcpCombineArguments {handle?: string; ref?: string}
 /** ref is a public referral handle matching ^[a-z][a-z0-9_-]{2,23}$. */
 export interface GitbillsMcpSpecialistsArguments {specialty?: 'fuzz' | 'openapi' | 'mcp' | 'sarif'; ref?: string}
+export type ProbePreviewTargetKind = 'openapi_url' | 'mcp_endpoint' | 'llms_txt' | 'webhook_contract' | 'parser_spec';
+export interface GitbillsMcpProbePreviewArguments {
+  target_url: string;
+  target_kind?: ProbePreviewTargetKind;
+  spec_snippet?: string;
+  ref?: string;
+}
 export interface GitbillsMcpArguments {
   gitbills_hunt: GitbillsMcpHuntArguments;
   gitbills_audit_pr: GitbillsMcpAuditArguments;
@@ -3907,6 +3914,7 @@ export interface GitbillsMcpArguments {
   gitbills_scout: GitbillsMcpScoutArguments;
   gitbills_combine: GitbillsMcpCombineArguments;
   gitbills_specialists: GitbillsMcpSpecialistsArguments;
+  gitbills_probe_preview: GitbillsMcpProbePreviewArguments;
 }
 /** A JSON value wrapped in an untrusted_text Markdown fence, not the decoded value. */
 export type GitbillsMcpUntrustedText = string;
@@ -3966,6 +3974,11 @@ export interface GitbillsMcpSpecialistsResult {
   pioneers_count: number; blueprints_count: number; guild: GitbillsMcpUntrustedText;
   source: 'server_statement'; limitations: string[];
 }
+export interface GitbillsMcpProbePreviewResult {
+  protocol: 'gitbills-probe-preview/1'; mode: 'snippet_and_url' | 'url_surface_only';
+  network_calls_made: 0; findings_count: number; locked_deep_checks_count: number;
+  preview: GitbillsMcpUntrustedText; limitations: string[];
+}
 export interface GitbillsMcpPayloads {
   gitbills_hunt: GitbillsMcpHuntResult;
   gitbills_audit_pr: GitbillsMcpAuditResult;
@@ -3974,6 +3987,7 @@ export interface GitbillsMcpPayloads {
   gitbills_scout: GitbillsMcpScoutResult;
   gitbills_combine: GitbillsMcpCombineResult;
   gitbills_specialists: GitbillsMcpSpecialistsResult;
+  gitbills_probe_preview: GitbillsMcpProbePreviewResult;
 }
 export type GitbillsMcpPayload = GitbillsMcpPayloads[GitbillsMcpToolName];
 export type GitbillsMcpErrorCode = 'unknown_tool' | 'bad_arguments' | 'network_error' | 'redirect_refused' | 'http_error'
@@ -3998,3 +4012,55 @@ export function gitbillsMcpTools(): GitbillsMcpTool[];
 export function dispatchGitbillsMcpTool<N extends GitbillsMcpToolName>(name: N, args?: GitbillsMcpArguments[N] | null,
   options?: GitbillsMcpOptions): Promise<GitbillsMcpResult<GitbillsMcpPayloads[N]>>;
 export function dispatchGitbillsMcpTool(name: string, args?: unknown, options?: GitbillsMcpOptions): Promise<GitbillsMcpResult>;
+
+export interface ProbePreviewFinding {
+  id: string;
+  severity: 'high' | 'medium' | 'info';
+  title: string;
+  evidence: string;
+  why_it_matters: string;
+  deep_probe_check: string;
+}
+export interface ProbePreviewReport {
+  protocol: 'gitbills-probe-preview/1';
+  mode: 'snippet_and_url' | 'url_surface_only';
+  network_calls_made: 0;
+  target_kind: ProbePreviewTargetKind;
+  target_url: string;
+  snippet_chars_analyzed: number;
+  preview_findings: ProbePreviewFinding[];
+  locked_deep_checks_count: number;
+  probe_checkout_url: string;
+  packs: Array<{pack: string; price_usd: number; credits: number; sla_hours: number}>;
+}
+export class ProbePreviewError extends Error {
+  code: string;
+  message: string;
+  constructor(code: string, message: string);
+}
+export const PROBE_PREVIEW_PROTOCOL: 'gitbills-probe-preview/1';
+export namespace probePreview {
+  const PROBE_PREVIEW_PROTOCOL: 'gitbills-probe-preview/1';
+  const TARGET_KINDS: readonly ProbePreviewTargetKind[];
+  const MAX_SPEC_SNIPPET_CHARS: 8192;
+  const DEFAULT_PROBE_ORIGIN: 'https://gitbills.com';
+  export {ProbePreviewError};
+  function safePreviewText(value: unknown, limit?: number): string;
+  function validatePreviewTargetUrl(targetUrl: string): string;
+  function previewProbe(options?: {
+    target_kind?: ProbePreviewTargetKind;
+    target_url?: string | null;
+    spec_snippet?: string | null;
+    ref?: string | null;
+    base_url?: string;
+  }): ProbePreviewReport;
+}
+export function safePreviewText(value: unknown, limit?: number): string;
+export function validatePreviewTargetUrl(targetUrl: string): string;
+export function previewProbe(options?: {
+  target_kind?: ProbePreviewTargetKind;
+  target_url?: string | null;
+  spec_snippet?: string | null;
+  ref?: string | null;
+  base_url?: string;
+}): ProbePreviewReport;

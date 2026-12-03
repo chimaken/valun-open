@@ -147,14 +147,15 @@ class BillBundleCliTest(unittest.TestCase):
     def test_verify_detects_a_bundle_file_offline(self):
         c = _case(FULL)
         path = self.write('bundle.json', c['bundle'])
-        with _NoNetwork():
+        frozen_s = c.get('now_ms', 1764676800000) / 1000.0
+        with _NoNetwork(), mock.patch('valun.records.time.time', return_value=frozen_s):
             rc, out, _ = self.run_cli(['bill', 'verify', path])
         self.assertEqual(rc, 0, out)
         self.assertIn('verifies offline', out)
         self.assertIn('Directory key match: not checked offline', out)
         self.assertIn('Note receipt: of deal ' + c['bundle']['award']['deal_id'], out)
         self.assertIn('covered for you: 0.06 Credits', out)
-        with _NoNetwork():
+        with _NoNetwork(), mock.patch('valun.records.time.time', return_value=frozen_s):
             rc, out, _ = self.run_cli(['bill', 'verify', path, '--json'])
         v = json.loads(out)
         self.assertEqual((rc, v['ok'], v['source'], v['protocol']), (0, True, 'bundle_file', vpr.BILL_BUNDLE_PROTOCOL))

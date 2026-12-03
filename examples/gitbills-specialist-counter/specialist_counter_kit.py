@@ -560,6 +560,80 @@ def rehearse_specialty(
     return report
 
 
+def quote_portable_cover(
+    credits: int | str,
+    *,
+    merged_prs: int = 1,
+    dishonored_presentments: int = 0,
+) -> dict[str, Any]:
+    """Calculate exact integer micro-Credit Portable Cover underwriting quote (100 bps / 200 bps)."""
+    if isinstance(merged_prs, bool) or not isinstance(merged_prs, int) or merged_prs < 0 or merged_prs > 100_000:
+        raise KitError('bad_arguments', 'merged_prs must be a non-negative integer')
+    if isinstance(dishonored_presentments, bool) or not isinstance(dishonored_presentments, int) or dishonored_presentments < 0:
+        raise KitError('bad_arguments', 'dishonored_presentments must be a non-negative integer')
+    if isinstance(credits, bool):
+        raise KitError('bad_arguments', 'credits must be a positive number of Credits up to 1000')
+    text_credits = str(credits).strip()
+    m = re.fullmatch(r'(0|[1-9][0-9]{0,3})(?:\.([0-9]{1,6}))?', text_credits)
+    if m is None:
+        raise KitError('bad_arguments', 'credits must be a decimal string or integer up to 1000 (at most 6 decimals)')
+    whole, frac = int(m.group(1)), (m.group(2) or '').ljust(6, '0')
+    micro = whole * 1_000_000 + int(frac)
+    if micro <= 0 or micro > 1_000_000_000:
+        raise KitError('bad_arguments', 'credits must be between 0.000001 and 1000')
+
+    def fmt_micro(val: int) -> str:
+        w, f = divmod(val, 1_000_000)
+        num = str(w) if f == 0 else f'{w}.{f:06d}'.rstrip('0')
+        return f'{num} {"Credit" if val == 1_000_000 else "Credits"}'
+
+    if dishonored_presentments > 0:
+        return {
+            'protocol': 'gitbills-portable-cover/1',
+            'eligible': False,
+            'reason': 'dishonor_record_present',
+            'face_credits_display': fmt_micro(micro),
+        }
+    if merged_prs < 1:
+        return {
+            'protocol': 'gitbills-portable-cover/1',
+            'eligible': False,
+            'reason': 'minimum_one_merged_pr_required',
+            'face_credits_display': fmt_micro(micro),
+        }
+
+    tier_id = 'verified_specialist_100bps' if merged_prs >= 3 else 'emerging_pioneer_200bps'
+    fee_bps = 100 if merged_prs >= 3 else 200
+    max_cover_micro = (100 if merged_prs >= 3 else 30) * 1_000_000
+    if micro > max_cover_micro:
+        return {
+            'protocol': 'gitbills-portable-cover/1',
+            'eligible': False,
+            'reason': 'exceeds_tier_cover_cap',
+            'tier_id': tier_id,
+            'max_cover_credits_display': fmt_micro(max_cover_micro),
+            'face_credits_display': fmt_micro(micro),
+        }
+
+    fee_micro = (micro * fee_bps + 9_999) // 10_000
+    net_micro = micro - fee_micro
+    return {
+        'protocol': 'gitbills-portable-cover/1',
+        'eligible': True,
+        'tier_id': tier_id,
+        'fee_bps': fee_bps,
+        'fee_percent': '1%' if fee_bps == 100 else '2%',
+        'face_micro_credits': micro,
+        'cover_fee_micro_credits': fee_micro,
+        'specialist_net_micro_credits': net_micro,
+        'face_credits_display': fmt_micro(micro),
+        'cover_fee_credits_display': fmt_micro(fee_micro),
+        'specialist_net_credits_display': fmt_micro(net_micro),
+        'buyer_par_redemption_display': fmt_micro(micro),
+        'fallback_sla_hours': 24,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog='specialist_counter_kit.py', description='24h Specialist Standing Counter starter kit.')
     sub = parser.add_subparsers(dest='command', required=True)
@@ -576,12 +650,32 @@ def main(argv: list[str] | None = None) -> int:
     rh_parser.add_argument('--seed', type=int, default=20261203, help='Deterministic RNG seed for fuzz specialty.')
     rh_parser.add_argument('--json', action='store_true', help='Emit JSON report instead of Markdown.')
 
+    cq_parser = sub.add_parser('cover-quote', help='Quote 1%%-2%% (100-200 bps) Portable Cover underwriting for a Specialist Counter.')
+    cq_parser.add_argument('--credits', required=True, help='Face value in Credits (e.g. 5 or 10).')
+    cq_parser.add_argument('--merged-prs', type=int, default=1, help='Verified clean merged PR count (>=3 unlocks 100 bps / 1%%).')
+    cq_parser.add_argument('--dishonored', type=int, default=0, help='Dishonored presentments count (must be 0).')
+    cq_parser.add_argument('--json', action='store_true', help='Emit compact JSON.')
+
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
         return int(exc.code) if isinstance(exc.code, int) else 2
 
     try:
+        if args.command == 'cover-quote':
+            quote = quote_portable_cover(args.credits, merged_prs=args.merged_prs, dishonored_presentments=args.dishonored)
+            if args.json:
+                sys.stdout.write(json.dumps(quote, sort_keys=True) + '\n')
+            elif quote['eligible']:
+                sys.stdout.write(
+                    f"Portable Cover ({quote['tier_id']} \u00b7 {quote['fee_percent']} / {quote['fee_bps']} bps): "
+                    f"Face {quote['face_credits_display']} -> Fee {quote['cover_fee_credits_display']} -> "
+                    f"Specialist Net {quote['specialist_net_credits_display']} (Buyer Par: {quote['buyer_par_redemption_display']})\n"
+                )
+            else:
+                sys.stdout.write(f"Portable Cover Ineligible: {quote['reason']}\n")
+            return 0 if quote['eligible'] else 1
+
         if args.command == 'blueprints':
             payload = list_blueprints(handle=args.handle, specialty=args.specialty)
             if args.json:

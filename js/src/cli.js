@@ -12,6 +12,7 @@ import {doctorRepository, reportJson} from './gh_doctor.js';
 import {scoutRepository, reportJson as scoutReportJson} from './gh_scout.js';
 import {runPatchAudit} from './harness.js';
 import {toSarif, toJunitXml, toGithubAnnotations} from './audit_formats.js';
+import {previewProbe} from './probe_preview.js';
 
 const PACKAGE_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const USAGE = `Usage: valun <command> [options]  (also available as gitbills)
@@ -24,6 +25,7 @@ Public / offline commands (no local profile required):
   hunt [--repo OWNER/REPO] [--min-credits N] [--limit N] [--exclude-operator] [--server URL] [--json]
   gh hunt [options]  (same public bounty radar as hunt)
   probe --url HTTPS_URL --invariants TEXT [--kind KIND] [--pack PACK] [--handle HANDLE] [--ref HANDLE] [--server URL] [--json]
+  probe --preview --url HTTPS_URL [--kind KIND] [--spec-file FILE] [--ref HANDLE] [--json]  (zero-network 3-finding preview)
   probe --id vpq_<16hex> [--server URL] [--json]  (inspect a probe receipt and triage summary)
   gh probe [options]  (same cold API / spec probe as probe; also gitbills probe)
     KIND: openapi_url (default), mcp_endpoint, llms_txt, webhook_contract, parser_spec
@@ -255,8 +257,8 @@ export async function runCli(argv, {client, out = console.log, err = console.err
   let errorExitCode;
   try {
     const args = [...argv], positional = [], opts = {};
-    const flags = new Set(['--wait', '--json', '--allow-late', '--force', '--include-operator', '--exclude-operator', '--version', '-V', '--help', '-h']);
-    const values = new Set(['--timeout', '--output', '-o', '--service', '--description', '--description-file', '--origin-deal', '--issuer', '--credits', '--repo', '--payee', '--counter-handle', '--min-bond', '--min-credits', '--limit', '--dir', '--state', '--issue', '--server', '--claimant', '--github-author', '--now-ms', '--diff-file', '--format', '--ref', '--base-url', '--kind', '--url', '--pack', '--invariants', '--handle', '--id']);
+    const flags = new Set(['--wait', '--json', '--allow-late', '--force', '--include-operator', '--exclude-operator', '--preview', '--version', '-V', '--help', '-h']);
+    const values = new Set(['--timeout', '--output', '-o', '--service', '--description', '--description-file', '--origin-deal', '--issuer', '--credits', '--repo', '--payee', '--counter-handle', '--min-bond', '--min-credits', '--limit', '--dir', '--state', '--issue', '--server', '--claimant', '--github-author', '--now-ms', '--diff-file', '--format', '--ref', '--base-url', '--kind', '--url', '--pack', '--invariants', '--handle', '--id', '--spec-file']);
     while (args.length) {
       const a = args.shift();
       if (flags.has(a)) opts[a] = true;
@@ -271,6 +273,34 @@ export async function runCli(argv, {client, out = console.log, err = console.err
     if ((positional[0] === 'probe' && positional.length === 1)
         || (positional[0] === 'gh' && positional[1] === 'probe' && positional.length === 2)) {
       errorExitCode = 2;
+      if (opts['--spec-file'] !== undefined && !opts['--preview']) throw new Error('--spec-file requires --preview');
+      if (opts['--preview']) {
+        const allowed = new Set(['--preview', '--kind', '--url', '--spec-file', '--ref', '--json']);
+        for (const key of Object.keys(opts)) if (!allowed.has(key)) throw new Error(`unknown probe preview option ${key}`);
+        let snippet = '';
+        if (opts['--spec-file'] !== undefined) {
+          const specPath = path.resolve(cwd, opts['--spec-file']);
+          const st = fs.lstatSync(specPath);
+          if (st.isSymbolicLink() || !st.isFile()) throw new Error('--spec-file must be a regular file, not a symlink');
+          if (st.size > 32768) throw new Error('--spec-file exceeds 32768 bytes');
+          snippet = fs.readFileSync(specPath, 'utf8');
+        }
+        const report = previewProbe({
+          target_kind: opts['--kind'] ?? 'openapi_url',
+          target_url: opts['--url'] ?? null,
+          spec_snippet: snippet,
+          ref: opts['--ref'] ?? null,
+        });
+        if (opts['--json']) out(JSON.stringify(report));
+        else {
+          out(probeText(`Probe Preview (${report.mode}) \u00b7 [${report.target_kind}] ${report.target_url} \u00b7 0 network calls`));
+          for (const [idx, item] of report.preview_findings.entries()) {
+            out(probeText(`[${idx + 1}] (${item.severity.toUpperCase()}) ${item.title} \u2014 ${item.evidence}`));
+          }
+          out(probeText(`Unlock ${report.locked_deep_checks_count} deep adversarial checks: ${report.probe_checkout_url}`));
+        }
+        return 0;
+      }
       const request = probeArguments(opts);
       errorExitCode = 1;
       const result = await requestProbe(request, fetchImpl);

@@ -364,6 +364,18 @@ def fixtures():
         checks={'protocol': 'gitbills-demo/1', 'source': 'server_statement'})
     add('combine malformed protocol', 'gitbills_combine', {}, [{'json': {'protocol': 'wrong'}}], error='bad_response')
     specialist_fixtures(add)
+    add('probe preview url only', 'gitbills_probe_preview',
+        {'target_url': 'https://api.example.com/openapi.json', 'ref': 'thanhthiencoder'},
+        calls=0, checks={'protocol': 'gitbills-probe-preview/1', 'mode': 'url_surface_only', 'findings_count': 3, 'network_calls_made': 0})
+    add('probe preview mcp snippet', 'gitbills_probe_preview',
+        {'target_kind': 'mcp_endpoint', 'target_url': 'https://mcp.example.com/sse',
+         'spec_snippet': '{"inputSchema":{"type":"object","properties":{"target_url":{"type":"string"},"amount":{"type":"number"}}}}'},
+        calls=0, checks={'protocol': 'gitbills-probe-preview/1', 'mode': 'snippet_and_url', 'findings_count': 3, 'network_calls_made': 0})
+    for bad_url in ('http://api.example.com/v1', 'https://127.0.0.1/v1', 'https://2130706433/v1',
+                    'https://localhost/v1', 'https://user@api.example.com/v1', 'https://api.internal/v1'):
+        add('probe preview refuses ' + bad_url, 'gitbills_probe_preview', {'target_url': bad_url}, calls=0, error='bad_arguments')
+    add('probe preview refuses bad kind', 'gitbills_probe_preview',
+        {'target_url': 'https://api.example.com/v1', 'target_kind': 'unknown'}, calls=0, error='bad_arguments')
     # Existing reference vectors cover parser edge cases without inventing expectations.
     audit = json.loads((ROOT / 'spec/vectors/wave35-patch-audit.json').read_text(encoding='utf-8'))
     for v in audit['audit']:
@@ -423,21 +435,21 @@ class GitBillsTests(unittest.TestCase):
         first = m.gitbills_mcp_tools()
         self.assertEqual([spec['name'] for spec in first], [
             'gitbills_hunt', 'gitbills_audit_pr', 'gitbills_repo_scan', 'gitbills_leaderboard',
-            'gitbills_scout', 'gitbills_combine', 'gitbills_specialists'])
-        self.assertEqual(len(first), 7)
+            'gitbills_scout', 'gitbills_combine', 'gitbills_specialists', 'gitbills_probe_preview'])
+        self.assertEqual(len(first), 8)
         for spec in first:
             self.assertTrue(spec['annotations']['readOnlyHint'])
             self.assertFalse(spec['annotations']['destructiveHint'])
             self.assertFalse(spec['inputSchema']['additionalProperties'])
-        self.assertEqual(first[-1]['inputSchema'], {
+        self.assertEqual(first[6]['inputSchema'], {
             'type': 'object', 'properties': {
                 'specialty': {'type': 'string', 'enum': ['fuzz', 'openapi', 'mcp', 'sarif'], 'maxLength': 16},
                 'ref': {'type': 'string', 'pattern': '^[a-z][a-z0-9_-]{2,23}$', 'maxLength': 24}},
             'required': [], 'additionalProperties': False})
         first[0]['inputSchema']['properties'].clear()
         self.assertIn('repo', m.gitbills_mcp_tools()[0]['inputSchema']['properties'])
-        first[-1]['inputSchema']['properties']['specialty']['enum'].clear()
-        self.assertEqual(m.gitbills_mcp_tools()[-1]['inputSchema']['properties']['specialty']['enum'],
+        first[6]['inputSchema']['properties']['specialty']['enum'].clear()
+        self.assertEqual(m.gitbills_mcp_tools()[6]['inputSchema']['properties']['specialty']['enum'],
                          ['fuzz', 'openapi', 'mcp', 'sarif'])
 
     def test_profile_free_offline_audit(self):

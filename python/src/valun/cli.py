@@ -5590,12 +5590,14 @@ _PROBE_HANDLE_RE = re.compile(r'[a-z][a-z0-9_-]{2,23}')
 
 def _add_probe(parser):
     parser.add_argument('--kind', choices=_PROBE_KINDS, default='openapi_url', help='public target kind')
-    parser.add_argument('--url', metavar='URL', help='public HTTPS domain URL (required when creating a request)')
+    parser.add_argument('--url', metavar='URL', help='public HTTPS domain URL (required when creating a request or preview)')
     parser.add_argument('--pack', choices=_PROBE_PACKS, default='starter_20', help='Credits pack (default: starter_20)')
     parser.add_argument('--invariants', help='pass/fail invariants, 1-360 characters (required when creating a request)')
     parser.add_argument('--handle', help='your optional contributor handle')
     parser.add_argument('--ref', help='optional Scout referral handle')
     parser.add_argument('--id', metavar='PROBE_ID', help='read an existing vpq_<16 hex> request; takes precedence over --url')
+    parser.add_argument('--preview', action='store_true', help='run a zero-network 3-finding boundary preview locally without creating an order')
+    parser.add_argument('--spec-file', metavar='FILE', help='optional local OpenAPI/MCP/webhook snippet file (<=8192 chars) for --preview')
     parser.add_argument('--json', action='store_true', help='print the receipt as compact JSON')
 
 
@@ -7165,8 +7167,46 @@ def _probe_request(server, probe_id, body):
         raise vgh.GitHubError('unreachable', 'could not read the probe server response') from None
 
 
+def _read_preview_spec_file(path_text):
+    import stat as _stat
+    if not isinstance(path_text, str) or not path_text.strip() or '\x00' in path_text:
+        raise ValueError('spec-file must be a readable regular UTF-8 file')
+    st = os.lstat(path_text)
+    if _stat.S_ISLNK(st.st_mode) or not _stat.S_ISREG(st.st_mode):
+        raise ValueError('spec-file must be a regular file, not a symlink')
+    if st.st_size > 32768:
+        raise ValueError('spec-file exceeds 32768 bytes')
+    with open(path_text, 'rb') as fh:
+        raw = fh.read(32769)
+    if len(raw) > 32768:
+        raise ValueError('spec-file exceeds 32768 bytes')
+    return raw.decode('utf-8')
+
+
 def cmd_probe(args):
-    """Public probe requests and receipts: no profile, token lookup, registration or local writes."""
+    """Public probe requests, receipts, and local 3-finding previews: no profile, token lookup, registration or local writes."""
+    if getattr(args, 'spec_file', None) is not None and not getattr(args, 'preview', False):
+        print('valun probe: --spec-file requires --preview', file=sys.stderr)
+        return 2
+    if getattr(args, 'preview', False):
+        if args.id is not None:
+            print('valun probe: --preview cannot be combined with --id', file=sys.stderr)
+            return 2
+        from . import probe_preview as pp
+        try:
+            snippet = _read_preview_spec_file(args.spec_file) if getattr(args, 'spec_file', None) is not None else ''
+            report = pp.preview_probe(args.kind, args.url, spec_snippet=snippet, ref=args.ref)
+        except (ValueError, UnicodeError, OSError, pp.ProbePreviewError) as error:
+            print('valun probe: ' + _probe_text(str(error)), file=sys.stderr)
+            return 2
+        if args.json:
+            print(json.dumps(report, ensure_ascii=True, separators=(',', ':')))
+            return 0
+        _print_encodable(f"Probe Preview ({report['mode']}) \u00b7 [{report['target_kind']}] {report['target_url']} \u00b7 0 network calls")
+        for idx, item in enumerate(report['preview_findings'], 1):
+            _print_encodable(f"[{idx}] ({item['severity'].upper()}) {item['title']} — {item['evidence']}")
+        _print_encodable(f"Unlock {report['locked_deep_checks_count']} deep adversarial checks: {report['probe_checkout_url']}")
+        return 0
     try:
         server, body = _probe_options(args)
     except (ValueError, vgh.GitHubError) as error:

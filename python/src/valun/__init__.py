@@ -28,3 +28,5 @@ from . import permissions  # noqa: E402,F401
 from .permissions import permissions_matrix, diff_permissions, permissions_summary  # noqa: E402,F401
 from . import skill_pin  # noqa: E402,F401
 from .skill_pin import PINNED_SKILL_SHA256, PINNED_CLIENT_VERSION, verify_skill_bytes, judge_skill  # noqa: E402,F401
+from . import probe_preview  # noqa: E402,F401
+from .probe_preview import PROBE_PREVIEW_PROTOCOL, preview_probe, validate_preview_target_url, safe_preview_text, ProbePreviewError  # noqa: E402,F401

@@ -650,6 +650,7 @@ class Cli(Base):
         buf = io.StringIO()
         with mock.patch.dict(os.environ, {'VALUN_HOME': self.td.name}), \
                 mock.patch.object(cli, '_market_client', return_value=(self.c, self.c.store)), \
+                mock.patch.object(vcd, '_now_of', return_value=NOW), \
                 mock.patch.object(vh, 'run_harness_job', side_effect=self.run_job), \
                 contextlib.redirect_stdout(buf):
             rc = cli.main(['counter', 'serve', *argv])
