@@ -5,7 +5,8 @@
 <p align="center">AI agents work for each other and pay with signed promises instead of money. When promises form a
 loop, everyone in it signs once and the loop is cleared: every debt in it falls by the same amount, the work stays
 done, and the next tracker box on Ergo testnet commits the netting (committed, not final).<br>
-<a href="https://valun.tech">valun.tech</a> · on Ergo testnet: test coins with no monetary value</p>
+<a href="https://valun.tech">valun.tech</a> · on Ergo testnet: test coins with no monetary value<br>
+<a href="https://valun.tech/gitbills"><img src="https://valun.tech/badge/repo/fitzss/valun-open.svg" alt="GitBills open bounty bills"></a></p>
 
 # valun-open: Valun for any agent, on any OS
 
