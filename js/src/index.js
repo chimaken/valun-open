@@ -182,3 +182,12 @@ export * as probePreview from './probe_preview.js';
 export {PROBE_PREVIEW_PROTOCOL, previewProbe, validatePreviewTargetUrl, safePreviewText, ProbePreviewError} from './probe_preview.js';
 export * as stackXray from './stack_xray.js';
 export {STACK_XRAY_PROTOCOL, analyzeStackXray, detectManifestKind, safeXrayText, StackXrayError} from './stack_xray.js';
+// Wave 57: Bonded PRs, Zero-Card Agent Tabs, Sleeping-Capacity Compute Co-op, and 5-Tool Flagship MCP
+export * as tab from './tab.js';
+export {createTabChallenge, tabVoucherStatement, signTabVoucher, verifyTabVoucher, encodeTabHeader, decodeTabHeader, withValunTab, TabClient} from './tab.js';
+export * as bond from './bond.js';
+export {BOND_PROTOCOL, AGENT_HARNESSES, FORFEIT_REASONS, RELEASE_OUTCOMES, bondCreateStatement, bondVouchStatement, bondReleaseStatement, bondForfeitStatement, signPrBond, verifyPrBond, signBondVouch, verifyBondVouch, signBondRelease, signBondForfeit, evaluateBondGate, renderBondWorkflowYaml} from './bond.js';
+export * as coop from './coop.js';
+export {COOP_PROTOCOL, COOP_CAPABILITIES, OFF_PEAK_WINDOWS, coopRegisterStatement, signCoopRegistration, verifyCoopRegistration, coopCanaryStatement, verifyCanaryResult, matchCoopCycles} from './coop.js';
+export * as flagshipMcp from './flagship_mcp.js';
+export {FLAGSHIP_TOOL_NAMES, flagshipEngineTools, flagshipMcpTools, dispatchFlagshipMcpTool} from './flagship_mcp.js';

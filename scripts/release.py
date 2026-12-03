@@ -38,6 +38,7 @@ SITES = [
     ('examples/ai-seller/requirements.txt', 'valun[ai,ergo]=={v}', 1),
     ('js/README.md', '- Version `{v}`:', 1),
     ('README.md', 'valun=={v}', None),
+    ('README.md', '@fitzdoud/valun@{v}', None),
     ('README.md', 'Every command here runs valun {v} with', 1),     # the install section's words, above its pins
     ('docs/GETTING-STARTED.md', 'valun=={v}', None),
     ('docs/GETTING-STARTED.md', 'valun[ergo]=={v}', None),

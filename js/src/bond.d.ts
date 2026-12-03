@@ -1,0 +1,22 @@
+export const BOND_PROTOCOL: 'valun-bond/1';
+export const AGENT_HARNESSES: readonly string[];
+export const FORFEIT_REASONS: readonly string[];
+export const RELEASE_OUTCOMES: readonly string[];
+export function bondCreateStatement(bond: Record<string, any>): string;
+export function bondVouchStatement(vouch: Record<string, any>): string;
+export function bondReleaseStatement(release: Record<string, any>): string;
+export function bondForfeitStatement(forfeit: Record<string, any>): string;
+export function signPrBond(bond: Record<string, any>, secret: string | Uint8Array): Record<string, any>;
+export function verifyPrBond(bond: Record<string, any>, options?: {publicKey?: string; nowMs?: number}): boolean;
+export function signBondVouch(vouch: Record<string, any>, secret: string | Uint8Array): Record<string, any>;
+export function verifyBondVouch(vouch: Record<string, any>, options?: {publicKey?: string; nowMs?: number}): boolean;
+export function signBondRelease(release: Record<string, any>, secret: string | Uint8Array): Record<string, any>;
+export function signBondForfeit(forfeit: Record<string, any>, secret: string | Uint8Array): Record<string, any>;
+export function evaluateBondGate(options?: {
+  passport?: Record<string, any> | null;
+  diffAudit?: Record<string, any> | null;
+  bond?: Record<string, any> | null;
+  minBondUnits?: number;
+  nowMs?: number;
+}): {protocol: 'valun-bond-gate/1'; pass: boolean; reason: string; required_bond_units: number};
+export function renderBondWorkflowYaml(options?: {repo?: string; maintainer?: string; minBondUnits?: number}): string;

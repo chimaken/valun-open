@@ -1,0 +1,147 @@
+/** Curated 5-tool Wave 57 Flagship MCP surface (100% Python/JS schema & result parity). */
+import {evaluateBondGate, renderBondWorkflowYaml} from './bond.js';
+import {createTabChallenge, verifyTabVoucher} from './tab.js';
+import {matchCoopCycles, COOP_CAPABILITIES} from './coop.js';
+import {gitbillsMcpTools, dispatchGitbillsMcpTool} from './gitbills_mcp.js';
+
+export const FLAGSHIP_TOOL_NAMES = Object.freeze([
+  'valun_bond_check',
+  'valun_tab_verify',
+  'valun_coop_match',
+  'gitbills_audit_pr',
+  'valun_status',
+]);
+
+const ENGINE_SPECS = [
+  [
+    'valun_bond_check',
+    'Evaluate a Bonded PR gate decision offline or generate a fork-safe valun-bond-gate.yml workflow. No profile needed.',
+    {
+      mode: {type: 'string', enum: ['gate', 'workflow'], default: 'gate'},
+      repo: {type: 'string', pattern: '^[A-Za-z0-9_.-]{1,39}/[A-Za-z0-9_.-]{1,100}$', maxLength: 140},
+      maintainer: {type: 'string', pattern: '^[a-z][a-z0-9_-]{2,23}$', maxLength: 24},
+      min_bond_units: {type: 'integer', minimum: 1, maximum: 1000000000, default: 1000000},
+      passport: {type: 'object'},
+      diff_audit: {type: 'object'},
+      bond: {type: 'object'},
+    },
+    [],
+  ],
+  [
+    'valun_tab_verify',
+    'Verify an offline secp256k1 Schnorr valun-tab-voucher/1 or build a 402 valun-tab-challenge/1 payload in <1ms. No profile needed.',
+    {
+      mode: {type: 'string', enum: ['verify', 'challenge'], default: 'verify'},
+      voucher: {type: 'object'},
+      public_key: {type: 'string', pattern: '^0[23][0-9a-f]{64}$', maxLength: 66},
+      payee_handle: {type: 'string', pattern: '^[a-z][a-z0-9_-]{2,23}$', maxLength: 24},
+      unit_price: {type: 'integer', minimum: 1, maximum: 1000000000, default: 50000},
+      mandate_cap: {type: 'integer', minimum: 1, maximum: 1000000000000, default: 5000000},
+    },
+    [],
+  ],
+  [
+    'valun_coop_match',
+    'Find 2-way reciprocal swaps and 3-way zero-cash clearing rings across Sleeping-Capacity Compute Co-op desks. No profile needed.',
+    {
+      offer: {type: 'string', enum: [...COOP_CAPABILITIES], maxLength: 32},
+      want: {type: 'string', enum: [...COOP_CAPABILITIES], maxLength: 32},
+      handle: {type: 'string', pattern: '^[a-z][a-z0-9_-]{2,23}$', maxLength: 24},
+      members: {type: 'array', maxItems: 100, items: {type: 'object'}},
+    },
+    [],
+  ],
+];
+
+const SAMPLE_COOP_MEMBERS = Object.freeze([
+  Object.freeze({handle: 'sample-claude-desk', offers: ['claude-blind-audit'], wants: ['codex-blind-audit']}),
+  Object.freeze({handle: 'sample-codex-desk', offers: ['codex-blind-audit'], wants: ['diff-fuzz-50k']}),
+  Object.freeze({handle: 'sample-fuzz-desk', offers: ['diff-fuzz-50k'], wants: ['claude-blind-audit']}),
+]);
+
+export function flagshipEngineTools() {
+  return ENGINE_SPECS.map(([name, description, properties, required]) => ({
+    name,
+    description,
+    inputSchema: structuredClone({type: 'object', properties, required, additionalProperties: false}),
+    annotations: {readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false},
+  }));
+}
+
+export function flagshipMcpTools({includeStatus = false, statusTool = null} = {}) {
+  const auditPr = gitbillsMcpTools().find(t => t.name === 'gitbills_audit_pr');
+  const fifth = includeStatus && statusTool
+    ? statusTool
+    : gitbillsMcpTools().find(t => t.name === 'gitbills_hunt');
+  return [...flagshipEngineTools(), auditPr, fifth];
+}
+
+function mcpResult(payload, isError = false) {
+  return {
+    content: [{type: 'text', text: JSON.stringify(payload)}],
+    structuredContent: payload,
+    isError,
+  };
+}
+
+export async function dispatchFlagshipMcpTool(name, args = {}, options = {}) {
+  if (name === 'gitbills_audit_pr' || name === 'gitbills_hunt') {
+    return dispatchGitbillsMcpTool(name, args, {baseUrl: options.baseUrl ?? 'https://valun.tech', ...options});
+  }
+  const a = args && typeof args === 'object' && !Array.isArray(args) ? args : null;
+  if (!a) return mcpResult({error: 'bad_arguments', message: 'Arguments must be a JSON object.'}, true);
+  try {
+    if (name === 'valun_bond_check') {
+      const mode = a.mode ?? 'gate';
+      if (mode === 'workflow') {
+        const yaml = renderBondWorkflowYaml({
+          repo: a.repo ?? 'example-org/example-repo',
+          maintainer: a.maintainer ?? 'valun-auditor',
+          minBondUnits: a.min_bond_units ?? 1_000_000,
+        });
+        return mcpResult({protocol: 'valun-bond/1', mode: 'workflow', workflow_path: '.github/workflows/valun-bond-gate.yml', workflow_yaml: yaml});
+      }
+      if (mode === 'gate') {
+        const decision = evaluateBondGate({
+          passport: a.passport ?? null,
+          diffAudit: a.diff_audit ?? null,
+          bond: a.bond ?? null,
+          minBondUnits: a.min_bond_units ?? 1_000_000,
+          nowMs: options.nowMs ?? Date.now(),
+        });
+        return mcpResult(decision);
+      }
+      return mcpResult({error: 'bad_arguments', message: 'mode must be gate or workflow'}, true);
+    }
+    if (name === 'valun_tab_verify') {
+      const mode = a.mode ?? 'verify';
+      if (mode === 'challenge') {
+        if (!a.payee_handle) return mcpResult({error: 'bad_arguments', message: 'payee_handle is required for challenge mode'}, true);
+        const challenge = createTabChallenge({
+          payee_handle: a.payee_handle,
+          unit_price: a.unit_price ?? 50_000,
+          mandate_cap: a.mandate_cap ?? 5_000_000,
+        });
+        return mcpResult(challenge);
+      }
+      if (mode === 'verify') {
+        if (!a.voucher || typeof a.voucher !== 'object') return mcpResult({error: 'bad_arguments', message: 'voucher is required for verify mode'}, true);
+        const ok = verifyTabVoucher(a.voucher, {
+          ...(a.public_key ? {publicKey: a.public_key} : {}),
+          nowMs: options.nowMs ?? Date.now(),
+        });
+        return mcpResult({protocol: 'valun-tab-voucher/1', ok, tab_id: a.voucher.tab_id ?? null, call_seq: a.voucher.call_seq ?? null, cumulative_amount: a.voucher.cumulative_amount ?? null});
+      }
+      return mcpResult({error: 'bad_arguments', message: 'mode must be verify or challenge'}, true);
+    }
+    if (name === 'valun_coop_match') {
+      const useSample = !Array.isArray(a.members);
+      const members = useSample ? SAMPLE_COOP_MEMBERS.map(m => ({...m})) : a.members;
+      const result = matchCoopCycles(members, {offer: a.offer, want: a.want, handle: a.handle});
+      return mcpResult({...result, sample_ring: useSample, capabilities: [...COOP_CAPABILITIES]});
+    }
+    return mcpResult({error: 'unknown_tool', message: `Unknown flagship tool: ${name}`}, true);
+  } catch (e) {
+    return mcpResult({error: 'bad_arguments', message: e?.message ?? String(e)}, true);
+  }
+}

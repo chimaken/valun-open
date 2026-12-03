@@ -3,6 +3,14 @@
 Release notes for the two packages in this repository: `valun` (Python, PyPI) and `@fitzdoud/valun` (JavaScript, npm).
 The Hermes plugin keeps its own changelog in [hermes-plugin-valun](https://github.com/fitzss/hermes-plugin-valun).
 
+## 0.9.0 (2026-12-03)
+
+### Added
+- **Engine 1 — Bonded PRs & Clean-PR Passports (`bond`: `valun-bond/1`, `valun-passport/1`, `@fitzdoud/valun/bond`, `valun bond init|gate`):** offline `secp256k1` Basis Schnorr review-bond signing/verification, Portable Cover backer vouches, `evaluate_bond_gate` / `evaluateBondGate`, fork-safe `pull_request_target` workflow generator (`render_bond_workflow_yaml` / `renderBondWorkflowYaml`), and live `.github/workflows/valun-bond-gate.yml` on `fitzss/valun-open` gating unbonded PRs while granting `0`-bond Clean-PR Passports to verified pioneers.
+- **Engine 2 — Zero-Card Agent Tabs (`tab`: `valun-tab-voucher/1`, `@fitzdoud/valun/tab`, `valun tab demo|challenge`):** browser-safe, zero-dependency drop-in HTTP/MCP `402 Payment Required` middleware (`withValunTab` / `with_valun_tab`, `TabClient`, `signTabVoucher`, `verifyTabVoucher`) verifying monotonic cumulative offline vouchers in `<1ms` and returning signed `valun-deliverable/1` receipts without API keys or credit cards.
+- **Engine 3 — Sleeping-Capacity Compute Co-op (`coop`: `valun-coop/1`, `valun-canary/1`, `@fitzdoud/valun/coop`, `valun coop capabilities|match`):** zero-cash mutual clearing ring for perishable off-peak capacity (`claude-blind-audit`, `codex-blind-audit`, `diff-fuzz-50k`, `cross-os-test`, `mcp-boundary-check`, `local-gpu-eval`), deterministic 2-way/3-way loop matching, and canary quarantine scoring.
+- **5-Tool Flagship MCP Mode (`valun mcp --toolset flagship`):** exposes the curated 5-tool surface (`valun_bond_check`, `valun_tab_verify`, `valun_coop_match`, `gitbills_audit_pr`, `valun_status`) alongside the full default 36-tool MCP catalog, plus an overhauled 15-second developer front door in `README.md` and Wave 57 `server/` sync (`6340d63`, `skill_pin` `02ce24cd0b68`: `/bond`, `/tab`, `/coop`, `/badge/bond/*`, `/badge/passport/*`, and the unified 3-engine `valun.tech/` hero).
+
 ## 0.8.34 (2026-12-03)
 
 ### Added

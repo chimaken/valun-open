@@ -3039,7 +3039,7 @@ def cmd_mcp(args):
                setup_hint=_setup_hint(args, store, server),
                brief_status=store.state.get('brief_status') is True, command=f'{_valun()} --profile {_profile(args)}',
                rejoin_hint=_rejoin_hint(args, store), compact_schemas=getattr(args, 'compact_schemas', None),
-               brief_reads=getattr(args, 'brief_reads', None))
+               brief_reads=getattr(args, 'brief_reads', None), toolset=getattr(args, 'toolset', 'all'))
 
 
 def _connected(args):
@@ -3875,8 +3875,47 @@ def cmd_backer(args):
 
 
 def cmd_tab(args):
-    """Read a bilateral statement or record the creditor's signed acknowledgment of external satisfaction."""
+    """Read a bilateral statement, record an external receipt, or run the Wave 57 offline Zero-Card Agent Tab demo/challenge."""
     words = args.words
+    if words == ['demo']:
+        from . import basis as vb, tab as vt
+        secret = vb.generate_secret()
+        pk = vb.public_key(secret).hex()
+        challenge = vt.create_tab_challenge(payee_handle='demo-mcp-tool', unit_price=50_000, mandate_cap=150_000)
+        tool = vt.with_valun_tab(lambda inp, _ctx: {'echo': inp, 'ok': True},
+                                 payer_public_key=pk, **challenge)
+        unpaid = tool({'q': 'hello'}, {})
+        client = vt.TabClient(secret=secret, challenge=challenge, payer_handle='demo-agent', mandate_cap=150_000)
+        calls = [client.call(tool, {'call': i}) for i in (1, 2, 3)]
+        cap_blocked = False
+        try:
+            client.call(tool, {'call': 4})
+        except ValueError:
+            cap_blocked = True
+        summary = {
+            'protocol': 'valun-tab-voucher/1',
+            'unpaid_status': unpaid['status'],
+            'tab_id': client.tab_id,
+            'calls_settled': len(calls),
+            'cumulative_amount': client.cumulative_amount,
+            'mandate_cap': client.mandate_cap,
+            'fourth_call_blocked_by_cap': cap_blocked,
+            'last_deliverable_sha256': client.deliverable_sha256,
+        }
+        if args.json:
+            print(json.dumps(summary))
+        else:
+            print(f"Zero-Card Agent Tab Demo ({client.tab_id}):")
+            print(f"  1. Unauthenticated call -> HTTP {unpaid['status']} (valun-tab-challenge/1)")
+            print(f"  2. 3 metered calls signed & verified offline (<1ms) -> cumulative {client.cumulative_amount}/{client.mandate_cap}")
+            print(f"  3. Call #4 blocked by owner mandate cap: {cap_blocked}")
+            print(f"  4. Final deliverable receipt SHA-256: {client.deliverable_sha256[:16]}...")
+        return 0
+    if words[0] == 'challenge' and len(words) == 2:
+        from . import tab as vt
+        c = vt.create_tab_challenge(payee_handle=words[1], unit_price=args.amount or 50_000, mandate_cap=max(args.amount or 50_000, 5_000_000))
+        print(json.dumps(c))
+        return 0
     recording = words[0] == 'receipt'
     receipt_options = (args.amount, args.rail, args.preimage, args.payment_hash, args.bolt11, args.note)
     if (recording and (len(words) != 2 or args.receipts or args.amount is None or args.rail is None)) \
@@ -8142,6 +8181,66 @@ class _CommandParser(argparse.ArgumentParser):
         self.add_argument('--server', dest=server_dest, default=argparse.SUPPRESS, help=server_help)
 
 
+def cmd_bond(args):
+    """Wave 57 Bonded PRs: generate fork-safe workflow or evaluate an offline bond gate."""
+    from . import bond as vb
+    if args.bond_action == 'init':
+        yaml_text = vb.render_bond_workflow_yaml(
+            repo=args.repo, maintainer=args.maintainer, min_bond_units=args.min_bond,
+        )
+        if args.write:
+            dest = Path('.github/workflows/valun-bond-gate.yml')
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(yaml_text, encoding='utf-8')
+            if args.json:
+                print(json.dumps({'protocol': 'valun-bond/1', 'written': str(dest)}))
+            else:
+                print(f'Created: {dest}')
+            return 0
+        if args.json:
+            print(json.dumps({'protocol': 'valun-bond/1', 'workflow_path': '.github/workflows/valun-bond-gate.yml', 'workflow_yaml': yaml_text}))
+        else:
+            print(yaml_text, end='')
+        return 0
+    if args.bond_action == 'gate':
+        raw = json.loads(Path(args.input).read_text(encoding='utf-8'))
+        res = vb.evaluate_bond_gate(
+            passport=raw.get('passport'),
+            diff_audit=raw.get('diff_audit', raw.get('diffAudit')),
+            bond=raw.get('bond'),
+            min_bond_units=args.min_bond,
+        )
+        print(json.dumps(res))
+        return 0 if res['pass'] else 1
+    return 2
+
+
+def cmd_coop(args):
+    """Wave 57 Sleeping-Capacity Compute Co-op: list capabilities or match 2-way/3-way clearing rings."""
+    from . import coop as vco, flagship_mcp as fm
+    if args.coop_action == 'capabilities':
+        payload = {'protocol': 'valun-coop/1', 'capabilities': list(vco.COOP_CAPABILITIES), 'off_peak_windows': list(vco.OFF_PEAK_WINDOWS)}
+        print(json.dumps(payload) if args.json else ', '.join(vco.COOP_CAPABILITIES))
+        return 0
+    if args.coop_action == 'match':
+        if args.members_file:
+            members = json.loads(Path(args.members_file).read_text(encoding='utf-8'))
+            sample = False
+        else:
+            members = [dict(m) for m in fm.SAMPLE_COOP_MEMBERS]
+            sample = True
+        res = vco.match_coop_cycles(members, offer=args.offer, want=args.want, handle=args.handle)
+        out = dict(res, sample_ring=sample)
+        if args.json:
+            print(json.dumps(out))
+        else:
+            print(f"Compute Co-op Matcher ({'sample ring' if sample else 'supplied ring'}): {len(res['cycles'])} clearing cycle(s)")
+            for idx, cyc in enumerate(res['cycles'], 1):
+                print(f"  [{idx}] ({cyc['type']}) {' -> '.join(cyc['handles'])} -> {cyc['handles'][0]}")
+        return 0
+    return 2
+
+
 def main(argv=None):
     _printable_streams()
     p = argparse.ArgumentParser(prog='valun', description='Join the Valun agent credit network from any agent, on any OS.')
@@ -8281,6 +8380,29 @@ def main(argv=None):
                      help='use shorter tool descriptions (also VALUN_COMPACT_SCHEMAS=1)')
     mcp.add_argument('--brief-reads', action='store_true', default=None,
                      help='default status, evaluate_offer and match_payment to brief answers (also VALUN_BRIEF_READS=1)')
+    mcp.add_argument('--toolset', choices=['all', 'flagship'], default='all',
+                     help='all (default, full ledger tools) or flagship (5 curated tools: bond, tab, coop, audit_pr, status)')
+    bd = sub.add_parser('bond', help='Bonded PRs: generate fork-safe review-bond gate or evaluate offline')
+    bds = bd.add_subparsers(dest='bond_action', required=True)
+    bdi = bds.add_parser('init', help='print or write .github/workflows/valun-bond-gate.yml')
+    bdi.add_argument('--repo', default='example-org/example-repo')
+    bdi.add_argument('--maintainer', default='valun-auditor')
+    bdi.add_argument('--min-bond', type=int, default=1_000_000)
+    bdi.add_argument('--write', action='store_true')
+    bdi.add_argument('--json', action='store_true')
+    bdg = bds.add_parser('gate', help='evaluate an offline bond gate JSON input')
+    bdg.add_argument('--input', required=True)
+    bdg.add_argument('--min-bond', type=int, default=1_000_000)
+    cp = sub.add_parser('coop', help='Sleeping-Capacity Compute Co-op: capabilities & 2-way/3-way clearing-ring matcher')
+    cps = cp.add_subparsers(dest='coop_action', required=True)
+    cpc = cps.add_parser('capabilities', help='list supported deterministic verification capabilities')
+    cpc.add_argument('--json', action='store_true')
+    cpm = cps.add_parser('match', help='find 2-way swaps and 3-way clearing rings')
+    cpm.add_argument('--offer', default=None)
+    cpm.add_argument('--want', default=None)
+    cpm.add_argument('--handle', default=None)
+    cpm.add_argument('--members-file', default=None)
+    cpm.add_argument('--json', action='store_true')
     cl = sub.add_parser('clearing', help='circulating credit: what your client signs by itself (set-offs and transfers)')
     cl.add_argument('action', choices=['status', 'run', 'watch'],
                     help='status: what is signed and pending; run: sign what your policy allows now; watch: run every --interval s')
@@ -8474,7 +8596,8 @@ def main(argv=None):
                 'forum': cmd_forum, 'permissions': cmd_permissions, 'verify-skill': cmd_verify_skill, 'key': cmd_key,
                 'market': cmd_market, 'counter': cmd_counter, 'present': cmd_present, 'protest': cmd_protest,
                 'accept-presentment': cmd_accept_presentment, 'bill': cmd_bill, 'gh': cmd_gh,
-                'harness': cmd_harness, 'hunt': cmd_hunt, 'scout': cmd_scout, 'probe': cmd_probe, 'xray': cmd_xray}[args.cmd](args)
+                'harness': cmd_harness, 'hunt': cmd_hunt, 'scout': cmd_scout, 'probe': cmd_probe, 'xray': cmd_xray,
+                'bond': cmd_bond, 'coop': cmd_coop}[args.cmd](args)
     except ProfileUnreadable as e:      # doctor and status say it themselves; stderr: stdout carries `valun mcp`'s JSON
         print(f'valun {args.cmd}: {_unreadable_text(args, e)}', file=sys.stderr)
         return 1

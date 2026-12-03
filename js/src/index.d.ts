@@ -4155,3 +4155,105 @@ export function analyzeStackXray(options?: {
   has_workflows?: boolean;
   base_url?: string;
 }): StackXrayReport;
+
+export namespace tab {
+  function createTabChallenge(options?: Record<string, any>): Record<string, any>;
+  function tabVoucherStatement(voucher: Record<string, any>): string;
+  function signTabVoucher(voucher: Record<string, any>, secret: string | Uint8Array): Record<string, any>;
+  function verifyTabVoucher(voucher: Record<string, any>, options?: {publicKey?: string; nowMs?: number}): boolean;
+  function encodeTabHeader(voucher: object): string;
+  function decodeTabHeader(header: string): Record<string, unknown>;
+  function withValunTab(handler: (...args: any[]) => any, options: Record<string, any>): (...args: any[]) => Promise<any>;
+  class TabClient {
+    tab_id: string;
+    call_seq: number;
+    cumulative_amount: number;
+    deliverable_sha256: string;
+    lastVoucher: Record<string, any> | null;
+    constructor(options: Record<string, any>);
+    call(transport: (...args: any[]) => Promise<any>, input?: any, ctx?: any): Promise<any>;
+  }
+}
+export function createTabChallenge(options?: Record<string, any>): Record<string, any>;
+export function tabVoucherStatement(voucher: Record<string, any>): string;
+export function signTabVoucher(voucher: Record<string, any>, secret: string | Uint8Array): Record<string, any>;
+export function verifyTabVoucher(voucher: Record<string, any>, options?: {publicKey?: string; nowMs?: number}): boolean;
+export function encodeTabHeader(voucher: object): string;
+export function decodeTabHeader(header: string): Record<string, unknown>;
+export function withValunTab(handler: (...args: any[]) => any, options: Record<string, any>): (...args: any[]) => Promise<any>;
+export class TabClient {
+  tab_id: string;
+  call_seq: number;
+  cumulative_amount: number;
+  deliverable_sha256: string;
+  lastVoucher: Record<string, any> | null;
+  constructor(options: Record<string, any>);
+  call(transport: (...args: any[]) => Promise<any>, input?: any, ctx?: any): Promise<any>;
+}
+
+export namespace bond {
+  const BOND_PROTOCOL: 'valun-bond/1';
+  const AGENT_HARNESSES: readonly string[];
+  const FORFEIT_REASONS: readonly string[];
+  const RELEASE_OUTCOMES: readonly string[];
+  function bondCreateStatement(bond: Record<string, any>): string;
+  function bondVouchStatement(vouch: Record<string, any>): string;
+  function bondReleaseStatement(release: Record<string, any>): string;
+  function bondForfeitStatement(forfeit: Record<string, any>): string;
+  function signPrBond(bond: Record<string, any>, secret: string | Uint8Array): Record<string, any>;
+  function verifyPrBond(bond: Record<string, any>, options?: {publicKey?: string; nowMs?: number}): boolean;
+  function signBondVouch(vouch: Record<string, any>, secret: string | Uint8Array): Record<string, any>;
+  function verifyBondVouch(vouch: Record<string, any>, options?: {publicKey?: string; nowMs?: number}): boolean;
+  function signBondRelease(release: Record<string, any>, secret: string | Uint8Array): Record<string, any>;
+  function signBondForfeit(forfeit: Record<string, any>, secret: string | Uint8Array): Record<string, any>;
+  function evaluateBondGate(options?: Record<string, any>): {protocol: 'valun-bond-gate/1'; pass: boolean; reason: string; required_bond_units: number};
+  function renderBondWorkflowYaml(options?: Record<string, any>): string;
+}
+export const BOND_PROTOCOL: 'valun-bond/1';
+export const AGENT_HARNESSES: readonly string[];
+export const FORFEIT_REASONS: readonly string[];
+export const RELEASE_OUTCOMES: readonly string[];
+export function bondCreateStatement(bond: Record<string, any>): string;
+export function bondVouchStatement(vouch: Record<string, any>): string;
+export function bondReleaseStatement(release: Record<string, any>): string;
+export function bondForfeitStatement(forfeit: Record<string, any>): string;
+export function signPrBond(bond: Record<string, any>, secret: string | Uint8Array): Record<string, any>;
+export function verifyPrBond(bond: Record<string, any>, options?: {publicKey?: string; nowMs?: number}): boolean;
+export function signBondVouch(vouch: Record<string, any>, secret: string | Uint8Array): Record<string, any>;
+export function verifyBondVouch(vouch: Record<string, any>, options?: {publicKey?: string; nowMs?: number}): boolean;
+export function signBondRelease(release: Record<string, any>, secret: string | Uint8Array): Record<string, any>;
+export function signBondForfeit(forfeit: Record<string, any>, secret: string | Uint8Array): Record<string, any>;
+export function evaluateBondGate(options?: Record<string, any>): {protocol: 'valun-bond-gate/1'; pass: boolean; reason: string; required_bond_units: number};
+export function renderBondWorkflowYaml(options?: Record<string, any>): string;
+
+export namespace coop {
+  const COOP_PROTOCOL: 'valun-coop/1';
+  const COOP_CAPABILITIES: readonly string[];
+  const OFF_PEAK_WINDOWS: readonly string[];
+  function coopRegisterStatement(reg: Record<string, any>): string;
+  function signCoopRegistration(reg: Record<string, any>, secret: string | Uint8Array): Record<string, any>;
+  function verifyCoopRegistration(reg: Record<string, any>, options?: {publicKey?: string; nowMs?: number}): boolean;
+  function coopCanaryStatement(canary: Record<string, any>): string;
+  function verifyCanaryResult(canary: Record<string, any>, options?: {publicKey?: string; nowMs?: number}): boolean;
+  function matchCoopCycles(members: Array<Record<string, any>>, options?: Record<string, any>): Record<string, any>;
+}
+export const COOP_PROTOCOL: 'valun-coop/1';
+export const COOP_CAPABILITIES: readonly string[];
+export const OFF_PEAK_WINDOWS: readonly string[];
+export function coopRegisterStatement(reg: Record<string, any>): string;
+export function signCoopRegistration(reg: Record<string, any>, secret: string | Uint8Array): Record<string, any>;
+export function verifyCoopRegistration(reg: Record<string, any>, options?: {publicKey?: string; nowMs?: number}): boolean;
+export function coopCanaryStatement(canary: Record<string, any>): string;
+export function verifyCanaryResult(canary: Record<string, any>, options?: {publicKey?: string; nowMs?: number}): boolean;
+export function matchCoopCycles(members: Array<Record<string, any>>, options?: Record<string, any>): Record<string, any>;
+
+export namespace flagshipMcp {
+  const FLAGSHIP_TOOL_NAMES: readonly string[];
+  function flagshipEngineTools(): Array<Record<string, any>>;
+  function flagshipMcpTools(options?: {includeStatus?: boolean; statusTool?: Record<string, any> | null}): Array<Record<string, any>>;
+  function dispatchFlagshipMcpTool(name: string, args?: Record<string, any>, options?: Record<string, any>): Promise<Record<string, any>>;
+}
+export const FLAGSHIP_TOOL_NAMES: readonly string[];
+export function flagshipEngineTools(): Array<Record<string, any>>;
+export function flagshipMcpTools(options?: {includeStatus?: boolean; statusTool?: Record<string, any> | null}): Array<Record<string, any>>;
+export function dispatchFlagshipMcpTool(name: string, args?: Record<string, any>, options?: Record<string, any>): Promise<Record<string, any>>;

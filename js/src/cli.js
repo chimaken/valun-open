@@ -15,11 +15,22 @@ import {toSarif, toJunitXml, toGithubAnnotations} from './audit_formats.js';
 import {previewProbe} from './probe_preview.js';
 import {analyzeStackXray, detectManifestKind, DEFAULT_XRAY_ORIGIN, MAX_MANIFEST_CHARS} from './stack_xray.js';
 import {dispatchGitbillsMcpTool} from './gitbills_mcp.js';
+import {generateSecret, publicKey} from './basis.js';
+import {renderBondWorkflowYaml, evaluateBondGate} from './bond.js';
+import {createTabChallenge, withValunTab, TabClient} from './tab.js';
+import {COOP_CAPABILITIES, OFF_PEAK_WINDOWS, matchCoopCycles} from './coop.js';
+import {dispatchFlagshipMcpTool} from './flagship_mcp.js';
 
 const PACKAGE_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const USAGE = `Usage: valun <command> [options]  (also available as gitbills)
 
 Public / offline commands (no local profile required):
+  bond init [--repo OWNER/REPO] [--maintainer HANDLE] [--min-bond N] [--write] [--json]
+  bond gate --input FILE [--min-bond N]
+  tab demo [--json]    (live zero-network 3-call Zero-Card Agent Tab + mandate-cap demo)
+  tab challenge --payee HANDLE [--price N] [--cap N]
+  coop capabilities [--json]
+  coop match [--offer CAP] [--want CAP] [--handle H] [--members-file FILE] [--json]
   doctor [--dir DIR] [--repo OWNER/REPO] [--server URL] [--now-ms N] [--json]
   gh doctor [options]  (same repository readiness check as doctor)
   scout [--dir DIR] [--repo OWNER/REPO] [--ref HANDLE] [--base-url URL] [--json]
@@ -261,8 +272,8 @@ export async function runCli(argv, {client, out = console.log, err = console.err
   let errorExitCode;
   try {
     const args = [...argv], positional = [], opts = {};
-    const flags = new Set(['--wait', '--json', '--markdown', '--allow-late', '--force', '--include-operator', '--exclude-operator', '--preview', '--version', '-V', '--help', '-h']);
-    const values = new Set(['--timeout', '--output', '-o', '--service', '--description', '--description-file', '--origin-deal', '--issuer', '--credits', '--repo', '--payee', '--counter-handle', '--min-bond', '--min-credits', '--limit', '--dir', '--state', '--issue', '--server', '--claimant', '--github-author', '--now-ms', '--diff-file', '--format', '--ref', '--base-url', '--kind', '--url', '--pack', '--invariants', '--handle', '--id', '--spec-file', '--manifest-file']);
+    const flags = new Set(['--wait', '--json', '--markdown', '--allow-late', '--force', '--include-operator', '--exclude-operator', '--preview', '--write', '--version', '-V', '--help', '-h']);
+    const values = new Set(['--timeout', '--output', '-o', '--service', '--description', '--description-file', '--origin-deal', '--issuer', '--credits', '--repo', '--payee', '--counter-handle', '--min-bond', '--min-credits', '--limit', '--dir', '--state', '--issue', '--server', '--claimant', '--github-author', '--now-ms', '--diff-file', '--format', '--ref', '--base-url', '--kind', '--url', '--pack', '--invariants', '--handle', '--id', '--spec-file', '--manifest-file', '--maintainer', '--input', '--price', '--cap', '--offer', '--want', '--members-file']);
     while (args.length) {
       const a = args.shift();
       if (flags.has(a)) opts[a] = true;
@@ -365,6 +376,97 @@ export async function runCli(argv, {client, out = console.log, err = console.err
         }
       }
       return report.grade === 'ready' ? 0 : 1;
+    }
+    if (positional[0] === 'bond' && positional[1] === 'init' && positional.length === 2) {
+      errorExitCode = 2;
+      const yaml = renderBondWorkflowYaml({
+        repo: opts['--repo'] ?? 'example-org/example-repo',
+        maintainer: opts['--maintainer'] ?? 'valun-auditor',
+        minBondUnits: opts['--min-bond'] === undefined ? 1_000_000 : Number(opts['--min-bond']),
+      });
+      if (opts['--write']) {
+        const dest = path.resolve(cwd, '.github/workflows/valun-bond-gate.yml');
+        fs.mkdirSync(path.dirname(dest), {recursive: true});
+        fs.writeFileSync(dest, yaml, 'utf8');
+        out(opts['--json'] ? JSON.stringify({protocol: 'valun-bond/1', written: '.github/workflows/valun-bond-gate.yml'}) : `Created: ${dest}`);
+        return 0;
+      }
+      out(opts['--json'] ? JSON.stringify({protocol: 'valun-bond/1', workflow_path: '.github/workflows/valun-bond-gate.yml', workflow_yaml: yaml}) : yaml);
+      return 0;
+    }
+    if (positional[0] === 'bond' && positional[1] === 'gate' && positional.length === 2) {
+      errorExitCode = 2;
+      if (!opts['--input']) throw new Error('bond gate requires --input FILE');
+      const raw = JSON.parse(fs.readFileSync(path.resolve(cwd, opts['--input']), 'utf8'));
+      const res = evaluateBondGate({
+        passport: raw.passport ?? null,
+        diffAudit: raw.diff_audit ?? raw.diffAudit ?? null,
+        bond: raw.bond ?? null,
+        minBondUnits: opts['--min-bond'] === undefined ? 1_000_000 : Number(opts['--min-bond']),
+      });
+      out(JSON.stringify(res));
+      return res.pass ? 0 : 1;
+    }
+    if (positional[0] === 'tab' && positional[1] === 'demo' && positional.length === 2) {
+      const secret = generateSecret();
+      const pk = Buffer.from(publicKey(secret)).toString('hex');
+      const challenge = createTabChallenge({payee_handle: 'demo-mcp-tool', unit_price: 50_000, mandate_cap: 150_000});
+      const tool = withValunTab(async (inp) => ({echo: inp, ok: true}), {payerPublicKey: pk, ...challenge});
+      const unpaid = await tool({q: 'hello'}, {});
+      const tc = new TabClient({secret, challenge, payer_handle: 'demo-agent', mandate_cap: 150_000});
+      for (const i of [1, 2, 3]) await tc.call(tool, {call: i});
+      let capBlocked = false;
+      try { await tc.call(tool, {call: 4}); } catch { capBlocked = true; }
+      const summary = {
+        protocol: 'valun-tab-voucher/1', unpaid_status: unpaid.status, tab_id: tc.tab_id,
+        calls_settled: tc.call_seq, cumulative_amount: tc.cumulative_amount, mandate_cap: tc.mandate_cap,
+        fourth_call_blocked_by_cap: capBlocked, last_deliverable_sha256: tc.deliverable_sha256,
+      };
+      if (opts['--json']) out(JSON.stringify(summary));
+      else {
+        out(`Zero-Card Agent Tab Demo (${tc.tab_id}):`);
+        out(`  1. Unauthenticated call -> HTTP ${unpaid.status} (valun-tab-challenge/1)`);
+        out(`  2. 3 metered calls signed & verified offline (<1ms) -> cumulative ${tc.cumulative_amount}/${tc.mandate_cap}`);
+        out(`  3. Call #4 blocked by owner mandate cap: ${capBlocked}`);
+        out(`  4. Final deliverable receipt SHA-256: ${tc.deliverable_sha256.slice(0, 16)}...`);
+      }
+      return 0;
+    }
+    if (positional[0] === 'tab' && positional[1] === 'challenge' && positional.length === 2) {
+      errorExitCode = 2;
+      if (!opts['--payee']) throw new Error('tab challenge requires --payee HANDLE');
+      const c = createTabChallenge({
+        payee_handle: opts['--payee'],
+        unit_price: opts['--price'] === undefined ? 50_000 : Number(opts['--price']),
+        mandate_cap: opts['--cap'] === undefined ? 5_000_000 : Number(opts['--cap']),
+      });
+      out(JSON.stringify(c));
+      return 0;
+    }
+    if (positional[0] === 'coop' && positional[1] === 'capabilities' && positional.length === 2) {
+      const payload = {protocol: 'valun-coop/1', capabilities: [...COOP_CAPABILITIES], off_peak_windows: [...OFF_PEAK_WINDOWS]};
+      out(opts['--json'] ? JSON.stringify(payload) : COOP_CAPABILITIES.join(', '));
+      return 0;
+    }
+    if (positional[0] === 'coop' && positional[1] === 'match' && positional.length === 2) {
+      errorExitCode = 2;
+      const members = opts['--members-file'] ? JSON.parse(fs.readFileSync(path.resolve(cwd, opts['--members-file']), 'utf8')) : undefined;
+      const mcpOut = await dispatchFlagshipMcpTool('valun_coop_match', {
+        ...(opts['--offer'] ? {offer: opts['--offer']} : {}),
+        ...(opts['--want'] ? {want: opts['--want']} : {}),
+        ...(opts['--handle'] ? {handle: opts['--handle']} : {}),
+        ...(members ? {members} : {}),
+      });
+      if (mcpOut.isError) throw new Error(mcpOut.structuredContent.message || mcpOut.structuredContent.error);
+      const res = mcpOut.structuredContent;
+      if (opts['--json']) out(JSON.stringify(res));
+      else {
+        out(`Compute Co-op Matcher (${res.sample_ring ? 'sample ring' : 'supplied ring'}): ${res.cycles.length} clearing cycle(s)`);
+        for (const [idx, cyc] of res.cycles.entries()) {
+          out(`  [${idx + 1}] (${cyc.type}) ${cyc.handles.join(' -> ')} -> ${cyc.handles[0]}`);
+        }
+      }
+      return 0;
     }
     if ((positional[0] === 'xray' && positional.length === 1)
         || (positional[0] === 'gh' && positional[1] === 'xray' && positional.length === 2)) {

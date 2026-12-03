@@ -8,7 +8,7 @@ cleared in a loop of notes (a set-off: the netting is committed, not final), or 
 tERG reserve locked under the key that signed it, if one was posted. The earlier pilot network
 (valun-pilot-1, synthetic units) was retired on 2026-11-13.
 """
-__version__ = '0.8.34'
+__version__ = '0.9.0'
 
 # A note receipt is checked offline by anyone, with no profile and no network (#231; valun.records).
 from .records import verify_note_receipt  # noqa: E402,F401
@@ -30,3 +30,8 @@ from . import skill_pin  # noqa: E402,F401
 from .skill_pin import PINNED_SKILL_SHA256, PINNED_CLIENT_VERSION, verify_skill_bytes, judge_skill  # noqa: E402,F401
 from . import probe_preview  # noqa: E402,F401
 from .probe_preview import PROBE_PREVIEW_PROTOCOL, preview_probe, validate_preview_target_url, safe_preview_text, ProbePreviewError  # noqa: E402,F401
+from . import tab, bond, coop, flagship_mcp  # noqa: E402,F401
+from .tab import create_tab_challenge, sign_tab_voucher, verify_tab_voucher, with_valun_tab, TabClient  # noqa: E402,F401
+from .bond import sign_pr_bond, verify_pr_bond, evaluate_bond_gate, render_bond_workflow_yaml  # noqa: E402,F401
+from .coop import COOP_CAPABILITIES, OFF_PEAK_WINDOWS, sign_coop_registration, verify_coop_registration, match_coop_cycles  # noqa: E402,F401
+from .flagship_mcp import FLAGSHIP_TOOL_NAMES, flagship_mcp_tools, dispatch_flagship_mcp_tool  # noqa: E402,F401

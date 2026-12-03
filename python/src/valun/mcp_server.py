@@ -36,6 +36,7 @@ import time
 
 from . import __version__
 from . import client as vc
+from . import flagship_mcp
 from . import schemas
 from .agent import CONSOLE_APPROVALS, ValunAgent, error_payload, LIMIT_TOOLS, READ_ONLY_TOOLS, SIGNING_TOOLS
 from .agent import FORUM_READ_ONLY_TOOLS, FORUM_SIGNING_TOOLS, forum_console_refusal  # noqa: F401 - re-exported
@@ -294,9 +295,11 @@ def _wait_words(s):
 class McpServer:
     approval_wait_s = APPROVAL_WAIT_S   # ask_owner's limit (seconds); a test may shorten it
 
-    def __init__(self, agent, approvals='ask', inp=None, out=None, log=None, command='valun', compact_schemas=None):
+    def __init__(self, agent, approvals='ask', inp=None, out=None, log=None, command='valun', compact_schemas=None,
+                 toolset='all'):
         self.agent, self.approvals, self.command = agent, approvals, command
         self.compact_schemas = compact_schemas
+        self.toolset = toolset if toolset in ('all', 'flagship') else 'all'
         self.approval_unavailable = approval_unavailable(command)     # its command names this profile (fix inbox #88)
         self.inp = inp or sys.stdin.buffer
         self.out = out or sys.stdout.buffer
@@ -364,8 +367,14 @@ class McpServer:
                 return self.ok(mid, {})
             if method == 'tools/list':
                 store = getattr(self.agent, 'store', None)
-                r = {'tools': tool_list(self.approvals, vc.profile_network(getattr(store, 'state', None)),
-                                       compact=self.compact_schemas)}
+                full_tools = tool_list(self.approvals, vc.profile_network(getattr(store, 'state', None)),
+                                       compact=self.compact_schemas)
+                if self.toolset == 'flagship':
+                    status_tool = next((t for t in full_tools if t['name'] == 'valun_status'), None)
+                    listed = flagship_mcp.flagship_mcp_tools(include_status=True, status_tool=status_tool)
+                else:
+                    listed = full_tools
+                r = {'tools': listed}
                 if modern:
                     r.update({'resultType': 'complete', 'cacheScope': 'private', 'ttlMs': 3600000})
                 return self.ok(mid, r)
@@ -415,6 +424,9 @@ class McpServer:
 
     def call_modern(self, p, meta):
         name, args = p.get('name'), p.get('arguments') or {}
+        if name in ('valun_bond_check', 'valun_tab_verify', 'valun_coop_match', 'gitbills_audit_pr'):
+            out = flagship_mcp.dispatch_flagship_mcp_tool(name, args)
+            return self.result(out.get('structuredContent', out), error=bool(out.get('isError')), modern=True)
         if name not in self.agent.handlers:
             raise ValueError(f'unknown tool: {name}')
         if self.approvals == 'console' and name in CONSOLE_REFUSED_TOOLS:
@@ -485,6 +497,9 @@ class McpServer:
     def call(self, name, args, call_id=None):
         """One tools/call (2025-11-25 and earlier); call_id: its JSON-RPC id, for ask_owner. ANSWERED when the call was
         answered while it waited (ask_owner's timer)."""
+        if name in ('valun_bond_check', 'valun_tab_verify', 'valun_coop_match', 'gitbills_audit_pr'):
+            out = flagship_mcp.dispatch_flagship_mcp_tool(name, args)
+            return self.result(out.get('structuredContent', out), error=bool(out.get('isError')))
         if name not in self.agent.handlers:
             raise ValueError(f'unknown tool: {name}')
         if self.approvals == 'console' and name in CONSOLE_REFUSED_TOOLS:
@@ -650,7 +665,7 @@ SETUP_HINT = 'run `valun join` in a terminal'
 
 def run(store, approvals='ask', server=None, check_link_hosts=True, consent_loop_s=CONSENT_LOOP_S,
         consent_loop_jitter_s=CONSENT_LOOP_JITTER_S, setup_hint=None, brief_status=False, command='valun',
-        rejoin_hint=None, compact_schemas=None, brief_reads=None):
+        rejoin_hint=None, compact_schemas=None, brief_reads=None, toolset='all'):
     """Serve MCP over stdio for this profile's store. setup_hint (None: SETUP_HINT) is what the tools tell the agent its
     owner must do while the profile is not joined; `valun --profile NAME mcp` passes one that names the profile, and
     `command`, what its owner runs in a terminal for it (approval_unavailable), and for a profile of the retired pilot
@@ -664,7 +679,7 @@ def run(store, approvals='ask', server=None, check_link_hosts=True, consent_loop
         loop = ConsentLoop(agent, consent_loop_s, consent_loop_jitter_s)
         loop.start()
     try:
-        return McpServer(agent, approvals, command=command, compact_schemas=compact_schemas).serve()
+        return McpServer(agent, approvals, command=command, compact_schemas=compact_schemas, toolset=toolset).serve()
     finally:
         if loop is not None:
             loop.stop()

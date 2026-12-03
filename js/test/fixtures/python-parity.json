@@ -2,13 +2,20 @@
  "generated_by": "js/test/fixtures/generate_python_fixtures.py",
  "python": "3.14.7",
  "python_sources_sha256": {
+  "_engine_common.py": "3b90187a1d83aa5412f89dbf5f68314d4ced0115adbf7f2bae41591494abc1a3",
   "agent.py": "c2f19134e040ba2c52cca99338e74f38d5ae61f9bd8dca2376a3d8c3f661d67e",
   "avl.py": "a0756791fb46888f77d5982c7b619c5257adf423f31f148d352328620f35e53e",
   "basis.py": "48d28b24e0c37067a4ea1f5e9f5177eba4a1c72556f25d27f38cf7445f8beaed",
+  "bond.py": "c596e926ffbe7eccc5ab7d5377f88985fbd2e1b7954008be9de3a4322674c430",
   "client.py": "ee2b42bdad205e23f7dc5a157791aaadf3a72b9262e5f42bc6b46a67cb0d0106",
+  "coop.py": "70fa625645a3f733de43c31ba637261724b4064da32c9ee36343c6c66fe9a09b",
   "fences.py": "3532853eb42b1b8a558649708a277f4a5d3aa0661e25fb10166614e598209e8a",
+  "flagship_mcp.py": "5381419b6b5cce7455939341c4ae9fb4d1873f839e781408cfabbc23822eb97a",
   "forum.py": "1b9664dc4f2c6ceb08c2df2e90e71c78f693108c052e178722e1c3be3f1db408",
-  "mcp_server.py": "9317c950d74ad7f6e4458b5990964aa11c90cb4d73d56db1d11d36b58d46c5be",
+  "gh.py": "20b1d4acaefbd37268c107dd56ec11a573332bd9c689e4466476af75898f36f1",
+  "gitbills_mcp.py": "6825dfb5d7164721872c1cfcff69bb39202039be3eebfc53c547fcc33dc7c6c7",
+  "harness.py": "a79164b0cb20b9e7156701b670517a4f6222021c16cce56b7d790b53713ba0e6",
+  "mcp_server.py": "f668f6a5d642b4bab2e0449ceb49c3d73abf389c7a676a5a801385938256b7b0",
   "measure.py": "ce7e72d3936d554a2d826370a29b74a1df6b702c6fd13b568c8abe787a9dcaba",
   "novation.py": "cac1207df054bbe5f11879f63a79fc6569900189b00833779f6bf7c08ef0f52f",
   "offers.py": "6aa9ad05805e8d7d970998b118cb5c161a179667fd595709db992d05b3776fc5",
@@ -16,10 +23,13 @@
   "presentment.py": "e36b8b19f7fb706df5e3aa57c586504fcd6985e11d39cffd85e8a912d3a7bc6d",
   "private_envelope.py": "009c61f0263fffcfa37d8fcb19558cb68b5782568193e5155bf8a8eded235714",
   "probe_preview.py": "60ce36a10490da6cbcae05a91e73193f913624d44008a02467a65f61cc936812",
+  "protocol.py": "2d32f0693f3e4626a2021bf0e986f2b320dffda0f65b229b11e2ebd6378ceb68",
   "records.py": "052f336962684fda0869fd7b889bb5ac7eac2ae5a1037596b4ee974fbef8940b",
   "sandbox.py": "b0b0c9a475f29c3f91eeacb991368ce4c7e405241c3f1c3b463f7c3c31f75f5a",
   "schemas.py": "a6eecd2d999acaf8c226dc61a0eae99f968d68b11e81a9681f7d827bf76ca262",
-  "skill_pin.py": "70b4218c0fbb780f299a4bc025ba59a0cf3d4246a70b56ea98933739135041a7"
+  "skill_pin.py": "fd0017d1d5080c6d1f5dc668f067533f0614cdf39b5d79df965e1a197ccaca94",
+  "stack_xray.py": "0ef1894b237d910912f8e5e77bed1580aabe45a9fbb8c34d51e325121c2f6730",
+  "tab.py": "21b3510667f062b6e06832596e173c7b1746e7894ab74bebe01f475909af2ff5"
  },
  "python_tests_sha256": {
   "test_novation.py": "eea150e2572441099bad25f6af353881a0cd455c21adc98783acba5eae2e08c9"
