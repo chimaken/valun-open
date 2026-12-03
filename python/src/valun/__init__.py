@@ -8,7 +8,7 @@ cleared in a loop of notes (a set-off: the netting is committed, not final), or 
 tERG reserve locked under the key that signed it, if one was posted. The earlier pilot network
 (valun-pilot-1, synthetic units) was retired on 2026-11-13.
 """
-__version__ = '0.9.0'
+__version__ = '0.9.1'
 
 # A note receipt is checked offline by anyone, with no profile and no network (#231; valun.records).
 from .records import verify_note_receipt  # noqa: E402,F401
@@ -35,3 +35,10 @@ from .tab import create_tab_challenge, sign_tab_voucher, verify_tab_voucher, wit
 from .bond import sign_pr_bond, verify_pr_bond, evaluate_bond_gate, render_bond_workflow_yaml  # noqa: E402,F401
 from .coop import COOP_CAPABILITIES, OFF_PEAK_WINDOWS, sign_coop_registration, verify_coop_registration, match_coop_cycles  # noqa: E402,F401
 from .flagship_mcp import FLAGSHIP_TOOL_NAMES, flagship_mcp_tools, dispatch_flagship_mcp_tool  # noqa: E402,F401
+from . import zcash  # noqa: E402,F401
+from .zcash import (  # noqa: E402,F401
+    ZCASH_PROTOCOL, ZCASH_MEMO_PROTOCOL, ZCASH_RAIL_MAINNET, ZCASH_RAIL_TESTNET, ZCASH_MEMO_MAX_BYTES,
+    ILLUSTRATIVE_TESTNET_UA, validate_zcash_shielded_address, format_zatoshi_to_zec, parse_zec_to_zatoshi,
+    encode_valun_zcash_memo, decode_valun_zcash_memo, build_zcash_zip321_uri, parse_zcash_zip321_uri,
+    evaluate_zcash_settlement_receipt,
+)

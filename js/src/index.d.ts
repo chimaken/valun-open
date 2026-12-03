@@ -2980,7 +2980,7 @@ export namespace anchorMonitor {
 
 export const TAB_PROTOCOL: 'valun-tab-statement/1';
 export const TAB_RECEIPT_PROTOCOL: 'valun-tab-receipt/1';
-export type TabRail = 'lightning-regtest' | 'lightning-signet' | 'ergo-testnet' | 'testnet-ack';
+export type TabRail = 'lightning-regtest' | 'lightning-signet' | 'ergo-testnet' | 'testnet-ack' | 'zcash-shielded' | 'zcash-testnet';
 export const TAB_RAILS: readonly TabRail[];
 export const TAB_RECEIPT_STATEMENT_PREFIX: string;
 export function tabReceiptStatement(hash: string): string;
@@ -4257,3 +4257,44 @@ export const FLAGSHIP_TOOL_NAMES: readonly string[];
 export function flagshipEngineTools(): Array<Record<string, any>>;
 export function flagshipMcpTools(options?: {includeStatus?: boolean; statusTool?: Record<string, any> | null}): Array<Record<string, any>>;
 export function dispatchFlagshipMcpTool(name: string, args?: Record<string, any>, options?: Record<string, any>): Promise<Record<string, any>>;
+
+export namespace zcash {
+  const ZCASH_PROTOCOL: 'valun-zcash-settlement/1';
+  const ZCASH_MEMO_PROTOCOL: 'valun-zcash-memo/1';
+  const ZCASH_RAIL_MAINNET: 'zcash-shielded';
+  const ZCASH_RAIL_TESTNET: 'zcash-testnet';
+  const ZCASH_MEMO_MAX_BYTES: 512;
+  const ZATOSHI_PER_ZEC: 100000000;
+  const MAX_ZATOSHI: 2100000000000000;
+  const ZCASH_KINDS: readonly string[];
+  const ILLUSTRATIVE_TESTNET_UA: string;
+  function encodeBech32Address(hrp: string, data5: number[], encoding?: 'bech32' | 'bech32m'): string;
+  function decodeBech32Address(addr: string): {hrp: string; encoding: 'bech32' | 'bech32m'; data5: number[]} | null;
+  function validateZcashShieldedAddress(address: string, options?: {allowTestnet?: boolean}): Record<string, any>;
+  function formatZatoshiToZec(zatoshi: number): string;
+  function parseZecToZatoshi(zecStr: string): number;
+  function encodeValunZcashMemo(input: Record<string, any>): Record<string, any>;
+  function decodeValunZcashMemo(memoBase64Url: string): Record<string, any>;
+  function buildZcashZip321Uri(input: Record<string, any>): Record<string, any>;
+  function parseZcashZip321Uri(uri: string, options?: {allowTestnet?: boolean}): Record<string, any>;
+  function evaluateZcashSettlementReceipt(receipt: Record<string, any>): Record<string, any>;
+}
+export const ZCASH_PROTOCOL: 'valun-zcash-settlement/1';
+export const ZCASH_MEMO_PROTOCOL: 'valun-zcash-memo/1';
+export const ZCASH_RAIL_MAINNET: 'zcash-shielded';
+export const ZCASH_RAIL_TESTNET: 'zcash-testnet';
+export const ZCASH_MEMO_MAX_BYTES: 512;
+export const ZATOSHI_PER_ZEC: 100000000;
+export const MAX_ZATOSHI: 2100000000000000;
+export const ZCASH_KINDS: readonly string[];
+export const ILLUSTRATIVE_TESTNET_UA: string;
+export function encodeBech32Address(hrp: string, data5: number[], encoding?: 'bech32' | 'bech32m'): string;
+export function decodeBech32Address(addr: string): {hrp: string; encoding: 'bech32' | 'bech32m'; data5: number[]} | null;
+export function validateZcashShieldedAddress(address: string, options?: {allowTestnet?: boolean}): Record<string, any>;
+export function formatZatoshiToZec(zatoshi: number): string;
+export function parseZecToZatoshi(zecStr: string): number;
+export function encodeValunZcashMemo(input: Record<string, any>): Record<string, any>;
+export function decodeValunZcashMemo(memoBase64Url: string): Record<string, any>;
+export function buildZcashZip321Uri(input: Record<string, any>): Record<string, any>;
+export function parseZcashZip321Uri(uri: string, options?: {allowTestnet?: boolean}): Record<string, any>;
+export function evaluateZcashSettlementReceipt(receipt: Record<string, any>): Record<string, any>;

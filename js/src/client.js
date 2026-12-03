@@ -32,7 +32,7 @@ import {monitor as monitorOwnAnchors} from './anchor_monitor.js';
 /** Phase-one tab receipts acknowledge external satisfaction; they never retire tracker notes. */
 export const TAB_PROTOCOL = 'valun-tab-statement/1';
 export const TAB_RECEIPT_PROTOCOL = 'valun-tab-receipt/1';
-export const TAB_RAILS = Object.freeze(['lightning-regtest', 'lightning-signet', 'ergo-testnet', 'testnet-ack']);
+export const TAB_RAILS = Object.freeze(['lightning-regtest', 'lightning-signet', 'ergo-testnet', 'testnet-ack', 'zcash-shielded', 'zcash-testnet']);
 export const TAB_RECEIPT_STATEMENT_PREFIX = 'valun-pilot/tab-receipt/1\n';
 export const tabReceiptStatement = hash => `${TAB_RECEIPT_STATEMENT_PREFIX}${hash}`;
 const TAB_HEX64 = /^[0-9a-f]{64}$/;

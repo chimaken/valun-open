@@ -17,9 +17,11 @@ import {analyzeStackXray, detectManifestKind, DEFAULT_XRAY_ORIGIN, MAX_MANIFEST_
 import {dispatchGitbillsMcpTool} from './gitbills_mcp.js';
 import {generateSecret, publicKey} from './basis.js';
 import {renderBondWorkflowYaml, evaluateBondGate} from './bond.js';
-import {createTabChallenge, withValunTab, TabClient} from './tab.js';
+import {createTabChallenge, withValunTab, TabClient, signTabVoucher, encodeTabHeader} from './tab.js';
 import {COOP_CAPABILITIES, OFF_PEAK_WINDOWS, matchCoopCycles} from './coop.js';
 import {dispatchFlagshipMcpTool} from './flagship_mcp.js';
+import {buildZcashZip321Uri, parseZcashZip321Uri} from './zcash.js';
+import {canonical, sha256} from './engine_common.js';
 
 const PACKAGE_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const USAGE = `Usage: valun <command> [options]  (also available as gitbills)
@@ -29,6 +31,9 @@ Public / offline commands (no local profile required):
   bond gate --input FILE [--min-bond N]
   tab demo [--json]    (live zero-network 3-call Zero-Card Agent Tab + mandate-cap demo)
   tab challenge --payee HANDLE [--price N] [--cap N]
+  tab call <URL> [--diff-file FILE | --demo-diff] [--handle H] [--zcash-address ADDR] [--json]
+  zcash uri --address ADDR --zatoshi N --ref-id ID --commitment HEX [--kind K] [--label TEXT] [--json]
+  zcash decode <URI> [--json]
   coop capabilities [--json]
   coop match [--offer CAP] [--want CAP] [--handle H] [--members-file FILE] [--json]
   doctor [--dir DIR] [--repo OWNER/REPO] [--server URL] [--now-ms N] [--json]
@@ -272,8 +277,8 @@ export async function runCli(argv, {client, out = console.log, err = console.err
   let errorExitCode;
   try {
     const args = [...argv], positional = [], opts = {};
-    const flags = new Set(['--wait', '--json', '--markdown', '--allow-late', '--force', '--include-operator', '--exclude-operator', '--preview', '--write', '--version', '-V', '--help', '-h']);
-    const values = new Set(['--timeout', '--output', '-o', '--service', '--description', '--description-file', '--origin-deal', '--issuer', '--credits', '--repo', '--payee', '--counter-handle', '--min-bond', '--min-credits', '--limit', '--dir', '--state', '--issue', '--server', '--claimant', '--github-author', '--now-ms', '--diff-file', '--format', '--ref', '--base-url', '--kind', '--url', '--pack', '--invariants', '--handle', '--id', '--spec-file', '--manifest-file', '--maintainer', '--input', '--price', '--cap', '--offer', '--want', '--members-file']);
+    const flags = new Set(['--wait', '--json', '--markdown', '--allow-late', '--force', '--include-operator', '--exclude-operator', '--preview', '--write', '--demo-diff', '--version', '-V', '--help', '-h']);
+    const values = new Set(['--timeout', '--output', '-o', '--service', '--description', '--description-file', '--origin-deal', '--issuer', '--credits', '--repo', '--payee', '--counter-handle', '--min-bond', '--min-credits', '--limit', '--dir', '--state', '--issue', '--server', '--claimant', '--github-author', '--now-ms', '--diff-file', '--format', '--ref', '--base-url', '--kind', '--url', '--pack', '--invariants', '--handle', '--id', '--spec-file', '--manifest-file', '--maintainer', '--input', '--price', '--cap', '--offer', '--want', '--members-file', '--address', '--zatoshi', '--ref-id', '--commitment', '--label', '--zcash-address']);
     while (args.length) {
       const a = args.shift();
       if (flags.has(a)) opts[a] = true;
@@ -441,6 +446,115 @@ export async function runCli(argv, {client, out = console.log, err = console.err
         mandate_cap: opts['--cap'] === undefined ? 5_000_000 : Number(opts['--cap']),
       });
       out(JSON.stringify(c));
+      return 0;
+    }
+    if (positional[0] === 'tab' && positional[1] === 'call' && positional.length === 3) {
+      errorExitCode = 2;
+      const targetUrl = positional[2];
+      const parsedUrl = new URL(targetUrl);
+      if (!['http:', 'https:'].includes(parsedUrl.protocol)) throw new Error('tab call requires an HTTP(S) URL');
+      const demoDiff = [
+        'diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml',
+        '--- a/.github/workflows/ci.yml',
+        '+++ b/.github/workflows/ci.yml',
+        '@@ -1,2 +1,3 @@',
+        ' name: ci',
+        '+env:',
+        '+  DEMO_KEY: AKIA1234567890ABCDEF',
+      ].join('\n');
+      let diffText;
+      if (opts['--diff-file']) {
+        const st = fs.lstatSync(path.resolve(cwd, opts['--diff-file']));
+        if (st.isSymbolicLink() || !st.isFile() || st.size > 65_536) throw new Error('--diff-file must be a regular file <= 65536 bytes');
+        diffText = fs.readFileSync(path.resolve(cwd, opts['--diff-file']), 'utf8');
+      } else if (opts['--demo-diff']) {
+        diffText = demoDiff;
+      } else {
+        throw new Error('tab call requires --diff-file FILE or --demo-diff');
+      }
+      const reqBody = {diff: diffText, ...(opts['--zcash-address'] ? {zcash_address: opts['--zcash-address']} : {})};
+      const first = await fetchImpl(targetUrl, {
+        method: 'POST', redirect: 'error',
+        headers: {'content-type': 'application/json', accept: 'application/json'},
+        body: JSON.stringify(reqBody),
+      });
+      if (first.status !== 402) throw new Error(`expected HTTP 402 challenge, got HTTP ${first.status}`);
+      const chBody = await readBoundedJson(first);
+      const challenge = chBody.challenge ?? chBody;
+      const payerHandle = opts['--handle'] ?? 'cli-tab-agent';
+      const secret = generateSecret();
+      const voucher = signTabVoucher({
+        network: challenge.network,
+        tab_id: challenge.tab_id,
+        payer_handle: payerHandle,
+        payee_handle: challenge.payee_handle,
+        call_seq: 1,
+        cumulative_amount: challenge.unit_price,
+        unit_price: challenge.unit_price,
+        mandate_cap: challenge.mandate_cap,
+        deliverable_sha256: '0'.repeat(64),
+        backer_handle: 'none',
+        expires_at: challenge.expires_at,
+      }, secret);
+      const second = await fetchImpl(targetUrl, {
+        method: 'POST', redirect: 'error',
+        headers: {'content-type': 'application/json', accept: 'application/json', 'X-Valun-Tab': encodeTabHeader(voucher)},
+        body: JSON.stringify(reqBody),
+      });
+      if (second.status !== 200) throw new Error(`metered tab call refused (HTTP ${second.status})`);
+      const okBody = await readBoundedJson(second);
+      const expectedDigest = sha256(canonical(okBody.result));
+      const receiptVerified = okBody.receipt?.protocol === 'valun-deliverable/1' && okBody.receipt?.deliverable_sha256 === expectedDigest;
+      const summary = {
+        protocol: 'valun-tab-voucher/1',
+        challenge_status: 402,
+        call_status: 200,
+        tab_id: challenge.tab_id,
+        unit_price: challenge.unit_price,
+        receipt_verified: receiptVerified,
+        deliverable_sha256: okBody.receipt?.deliverable_sha256 ?? null,
+        verdict: okBody.result?.audit?.verdict ?? null,
+        secret_findings: okBody.result?.audit?.secret_findings ?? [],
+        sensitive_paths: okBody.result?.audit?.sensitive_paths ?? [],
+        zcash_zip321: okBody.result?.zcash_zip321 ?? null,
+        response: okBody,
+      };
+      if (opts['--json']) out(JSON.stringify(summary));
+      else {
+        out(`Live 402 Agent Tab Call (${challenge.tab_id}):`);
+        out(`  1. Initial POST -> HTTP 402 (${challenge.payee_handle}, ${challenge.unit_price} micro-Credits)`);
+        out(`  2. Signed offline Schnorr voucher -> HTTP 200 (receipt verified: ${receiptVerified})`);
+        out(`  3. Audit verdict: ${summary.verdict} (secrets: ${summary.secret_findings.join(', ') || 'none'}; sensitive paths: ${summary.sensitive_paths.join(', ') || 'none'})`);
+        out(`  4. Deliverable SHA-256: ${String(summary.deliverable_sha256 || '').slice(0, 16)}...`);
+        if (summary.zcash_zip321?.zip321_uri) out(`  5. Zcash Shielded ZIP-321 URI: ${summary.zcash_zip321.zip321_uri}`);
+      }
+      return receiptVerified ? 0 : 1;
+    }
+    if (positional[0] === 'zcash' && positional[1] === 'uri' && positional.length === 2) {
+      errorExitCode = 2;
+      if (!opts['--address'] || !opts['--zatoshi'] || !opts['--ref-id'] || !opts['--commitment']) {
+        throw new Error('zcash uri requires --address, --zatoshi, --ref-id, and --commitment');
+      }
+      const req = buildZcashZip321Uri({
+        address: opts['--address'],
+        amount_zatoshi: Number(opts['--zatoshi']),
+        kind: opts['--kind'] ?? 'tab_settlement',
+        ref_id: opts['--ref-id'],
+        commitment_sha256: opts['--commitment'],
+        label: opts['--label'] ?? '',
+      });
+      if (opts['--json']) out(JSON.stringify(req));
+      else {
+        out(`ZIP-321 Shielded Request (${req.amount_zec} ZEC · ${req.rail} · ${req.pool}):`);
+        out(req.zip321_uri);
+        out(`Memo (${req.memo.byte_length}/${req.memo.max_bytes}B, sha256=${req.memo.memo_sha256})`);
+      }
+      return 0;
+    }
+    if (positional[0] === 'zcash' && positional[1] === 'decode' && positional.length === 3) {
+      errorExitCode = 2;
+      const parsed = parseZcashZip321Uri(positional[2]);
+      out(JSON.stringify(parsed));
       return 0;
     }
     if (positional[0] === 'coop' && positional[1] === 'capabilities' && positional.length === 2) {

@@ -1,0 +1,359 @@
+"""Zcash shielded net-residual settlement (ZIP-321 + 512-byte Orchard memo). Standard library only."""
+import base64
+import re
+import urllib.parse
+from ._engine_common import sha256
+
+ZCASH_PROTOCOL = 'valun-zcash-settlement/1'
+ZCASH_MEMO_PROTOCOL = 'valun-zcash-memo/1'
+ZCASH_RAIL_MAINNET = 'zcash-shielded'
+ZCASH_RAIL_TESTNET = 'zcash-testnet'
+ZCASH_MEMO_MAX_BYTES = 512
+ZATOSHI_PER_ZEC = 100_000_000
+MAX_ZATOSHI = 2_100_000_000_000_000
+ZCASH_KINDS = (
+    'tab_settlement',
+    'bounty_redemption',
+    'counter_redemption',
+    'bond_settlement',
+    'loop_residual',
+)
+
+_BECH32_CHARSET = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l'
+_BECH32_CONST = 1
+_BECH32M_CONST = 0x2BC830A3
+_GEN = (0x3B6A57B2, 0x26508E6D, 0x1EA119FA, 0x3D4233DD, 0x2A1462B3)
+_HASH_RE = re.compile(r'^[0-9a-f]{64}$')
+_REF_RE = re.compile(r'^[a-z0-9][a-z0-9_.:-]{2,63}$', re.I)
+_NETWORK_RE = re.compile(r'^[a-z0-9][a-z0-9_-]{0,63}$')
+_TRANSPARENT_RE = re.compile(r'^(?:t1|t3|tm|t2)[1-9A-HJ-NP-Za-km-z]{25,40}$')
+_ZEC_RE = re.compile(r'^(?:0|[1-9][0-9]{0,7})(?:\.[0-9]{1,8})?$')
+_B64U_RE = re.compile(r'^[A-Za-z0-9_-]+$')
+
+
+class ZcashError(ValueError):
+    """Typed Zcash validation / protocol error matching JS err.code."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+def _polymod(values):
+    chk = 1
+    for v in values:
+        b = chk >> 25
+        chk = ((chk & 0x1FFFFFF) << 5) ^ v
+        for i in range(5):
+            if (b >> i) & 1:
+                chk ^= _GEN[i]
+    return chk & 0xFFFFFFFF
+
+
+def _hrp_expand(hrp: str):
+    return [ord(c) >> 5 for c in hrp] + [0] + [ord(c) & 31 for c in hrp]
+
+
+def encode_bech32_address(hrp: str, data5, encoding: str = 'bech32m') -> str:
+    constant = _BECH32_CONST if encoding == 'bech32' else _BECH32M_CONST
+    values = _hrp_expand(hrp) + list(data5) + [0, 0, 0, 0, 0, 0]
+    mod = _polymod(values) ^ constant
+    checksum = [(mod >> (5 * (5 - i))) & 31 for i in range(6)]
+    return f'{hrp}1' + ''.join(_BECH32_CHARSET[d] for d in (list(data5) + checksum))
+
+
+def decode_bech32_address(addr: str):
+    if not isinstance(addr, str) or len(addr) < 14 or len(addr) > 512:
+        return None
+    if addr != addr.lower() and addr != addr.upper():
+        return None
+    lower = addr.lower()
+    pos = lower.rfind('1')
+    if pos < 1 or pos + 7 > len(lower):
+        return None
+    hrp, data_part = lower[:pos], lower[pos + 1:]
+    data = []
+    for ch in data_part:
+        idx = _BECH32_CHARSET.find(ch)
+        if idx < 0:
+            return None
+        data.append(idx)
+    check = _polymod(_hrp_expand(hrp) + data)
+    encoding = 'bech32m' if check == _BECH32M_CONST else ('bech32' if check == _BECH32_CONST else None)
+    if encoding is None:
+        return None
+    return {'hrp': hrp, 'encoding': encoding, 'data5': data[:-6]}
+
+
+ILLUSTRATIVE_TESTNET_UA = encode_bech32_address('utest', [0] * 80, 'bech32m')
+
+
+def _exact_int(value, lo, hi, code='invalid_amount', message='Invalid integer.'):
+    if isinstance(value, bool) or not isinstance(value, int) or value < lo or value > hi:
+        raise ZcashError(code, message)
+    return value
+
+
+def validate_zcash_shielded_address(address: str, *, allow_testnet: bool = True) -> dict:
+    if not isinstance(address, str):
+        raise ZcashError('invalid_zcash_address', 'Zcash shielded address must be a string.')
+    trimmed = address.strip()
+    if not trimmed or trimmed != address or re.search(r'[\s\x00-\x1f\x7f]', trimmed):
+        raise ZcashError('invalid_zcash_address', 'Zcash address cannot contain whitespace or control characters.')
+    if _TRANSPARENT_RE.match(trimmed):
+        raise ZcashError(
+            'transparent_address_refused',
+            'The zcash-shielded rail requires a shielded Unified (u1...) or Sapling (zs1...) address; transparent addresses expose the payment graph.',
+        )
+    decoded = decode_bech32_address(trimmed)
+    if not decoded:
+        raise ZcashError('invalid_zcash_address', 'Invalid Bech32/Bech32m Zcash shielded address checksum.')
+    hrp, encoding, data5 = decoded['hrp'], decoded['encoding'], decoded['data5']
+    if hrp in ('u', 'utest') and encoding == 'bech32m':
+        if hrp == 'utest' and not allow_testnet:
+            raise ZcashError('testnet_address_refused', 'Testnet Zcash address refused in mainnet-only mode.')
+        if len(data5) < 77 or len(data5) > 420:
+            raise ZcashError('invalid_zcash_address', 'Unified Address payload length out of ZIP-316 bounds.')
+        return {
+            'address': trimmed.lower(),
+            'pool': 'unified',
+            'network_kind': 'mainnet' if hrp == 'u' else 'testnet',
+            'hrp': hrp,
+            'encoding': encoding,
+        }
+    if hrp in ('zs', 'ztestsapling') and encoding == 'bech32':
+        if hrp == 'ztestsapling' and not allow_testnet:
+            raise ZcashError('testnet_address_refused', 'Testnet Zcash address refused in mainnet-only mode.')
+        if len(data5) != 69:
+            raise ZcashError('invalid_zcash_address', 'Sapling shielded address must decode to 43 bytes.')
+        return {
+            'address': trimmed.lower(),
+            'pool': 'sapling',
+            'network_kind': 'mainnet' if hrp == 'zs' else 'testnet',
+            'hrp': hrp,
+            'encoding': encoding,
+        }
+    raise ZcashError('invalid_zcash_address', 'Unsupported Zcash address prefix or Bech32 variant.')
+
+
+def format_zatoshi_to_zec(zatoshi: int) -> str:
+    z = _exact_int(zatoshi, 1, MAX_ZATOSHI, 'invalid_amount', 'amount_zatoshi must be an exact integer between 1 and 2100000000000000.')
+    whole, frac = divmod(z, ZATOSHI_PER_ZEC)
+    if frac == 0:
+        return str(whole)
+    return f'{whole}.{frac:08d}'.rstrip('0')
+
+
+def parse_zec_to_zatoshi(zec_str: str) -> int:
+    if not isinstance(zec_str, str) or not _ZEC_RE.match(zec_str):
+        raise ZcashError('invalid_amount', 'ZIP-321 ZEC amount must be an unsigned decimal with at most 8 fractional digits.')
+    parts = zec_str.split('.', 1)
+    w = int(parts[0])
+    f = int(parts[1].ljust(8, '0')) if len(parts) == 2 else 0
+    return _exact_int(w * ZATOSHI_PER_ZEC + f, 1, MAX_ZATOSHI, 'invalid_amount', 'ZIP-321 ZEC amount out of range.')
+
+
+def _to_b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).decode('ascii').rstrip('=')
+
+
+def _from_b64url(text: str) -> bytes:
+    if not isinstance(text, str) or not text or not _B64U_RE.match(text) or len(text) > 700 or len(text) % 4 == 1:
+        raise ZcashError('invalid_memo', 'ZIP-321 memo must be unpadded base64url text.')
+    padded = text + '=' * ((4 - (len(text) % 4)) % 4)
+    raw = base64.urlsafe_b64decode(padded.encode('ascii'))
+    if _to_b64url(raw) != text:
+        raise ZcashError('invalid_memo', 'Non-canonical base64url memo encoding.')
+    return raw
+
+
+def encode_valun_zcash_memo(
+    *,
+    ref_id: str,
+    amount_zatoshi: int,
+    commitment_sha256: str,
+    network: str = 'valun-testnet-1',
+    kind: str = 'tab_settlement',
+) -> dict:
+    if not isinstance(network, str) or not _NETWORK_RE.match(network):
+        raise ZcashError('invalid_field', 'Invalid Valun network identifier.')
+    if kind not in ZCASH_KINDS:
+        raise ZcashError('invalid_field', f'kind must be one of: {", ".join(ZCASH_KINDS)}.')
+    if not isinstance(ref_id, str) or not _REF_RE.match(ref_id):
+        raise ZcashError('invalid_field', 'Invalid ref_id.')
+    format_zatoshi_to_zec(amount_zatoshi)
+    if not isinstance(commitment_sha256, str) or not _HASH_RE.match(commitment_sha256):
+        raise ZcashError('invalid_field', 'commitment_sha256 must be 64 lowercase hex characters.')
+    text = '\n'.join([ZCASH_MEMO_PROTOCOL, network, kind, ref_id, str(amount_zatoshi), commitment_sha256])
+    raw = text.encode('utf-8')
+    if len(raw) > ZCASH_MEMO_MAX_BYTES:
+        raise ZcashError('memo_too_large', f'Encrypted Zcash memo exceeds {ZCASH_MEMO_MAX_BYTES} bytes.')
+    return {
+        'protocol': ZCASH_MEMO_PROTOCOL,
+        'text': text,
+        'byte_length': len(raw),
+        'max_bytes': ZCASH_MEMO_MAX_BYTES,
+        'memo_base64url': _to_b64url(raw),
+        'memo_sha256': sha256(text),
+    }
+
+
+def decode_valun_zcash_memo(memo_base64url: str) -> dict:
+    raw = _from_b64url(memo_base64url)
+    if len(raw) > ZCASH_MEMO_MAX_BYTES:
+        raise ZcashError('memo_too_large', f'Encrypted Zcash memo exceeds {ZCASH_MEMO_MAX_BYTES} bytes.')
+    try:
+        text = raw.decode('utf-8')
+    except UnicodeDecodeError as exc:
+        raise ZcashError('invalid_memo', 'Memo is not valid UTF-8.') from exc
+    parts = text.split('\n')
+    if len(parts) != 6 or parts[0] != ZCASH_MEMO_PROTOCOL:
+        raise ZcashError('invalid_memo', 'Memo does not match valun-zcash-memo/1.')
+    _, network, kind, ref_id, amount_str, commitment_sha256 = parts
+    if not re.match(r'^[1-9][0-9]{0,15}$', amount_str):
+        raise ZcashError('invalid_memo', 'Invalid memo amount_zatoshi.')
+    amount_zatoshi = int(amount_str)
+    reencoded = encode_valun_zcash_memo(
+        network=network,
+        kind=kind,
+        ref_id=ref_id,
+        amount_zatoshi=amount_zatoshi,
+        commitment_sha256=commitment_sha256,
+    )
+    if reencoded['text'] != text:
+        raise ZcashError('invalid_memo', 'Non-canonical valun-zcash-memo/1 encoding.')
+    return {
+        'protocol': ZCASH_MEMO_PROTOCOL,
+        'network': network,
+        'kind': kind,
+        'ref_id': ref_id,
+        'amount_zatoshi': amount_zatoshi,
+        'commitment_sha256': commitment_sha256,
+        'byte_length': len(raw),
+        'memo_base64url': reencoded['memo_base64url'],
+        'memo_sha256': reencoded['memo_sha256'],
+    }
+
+
+def build_zcash_zip321_uri(
+    *,
+    address: str,
+    amount_zatoshi: int,
+    ref_id: str,
+    commitment_sha256: str,
+    network: str = 'valun-testnet-1',
+    kind: str = 'tab_settlement',
+    label: str = '',
+    allow_testnet: bool = True,
+) -> dict:
+    addr_info = validate_zcash_shielded_address(address, allow_testnet=allow_testnet)
+    amount_zec = format_zatoshi_to_zec(amount_zatoshi)
+    memo = encode_valun_zcash_memo(
+        network=network,
+        kind=kind,
+        ref_id=ref_id,
+        amount_zatoshi=amount_zatoshi,
+        commitment_sha256=commitment_sha256,
+    )
+    clean_label = re.sub(r'[\x00-\x1f\x7f]', '', label).strip()[:80] if isinstance(label, str) else ''
+    params = [f'amount={amount_zec}', f'memo={memo["memo_base64url"]}']
+    if clean_label:
+        params.append(f'label={urllib.parse.quote(clean_label, safe="-_.!~*\'()")}')
+    return {
+        'protocol': ZCASH_PROTOCOL,
+        'rail': ZCASH_RAIL_MAINNET if addr_info['network_kind'] == 'mainnet' else ZCASH_RAIL_TESTNET,
+        'status': 'zip321_request_ready',
+        'settlement_verified': False,
+        'tracker_mutated': False,
+        'address': addr_info['address'],
+        'pool': addr_info['pool'],
+        'network_kind': addr_info['network_kind'],
+        'amount_zatoshi': amount_zatoshi,
+        'amount_zec': amount_zec,
+        'memo': memo,
+        'zip321_uri': f'zcash:{addr_info["address"]}?' + '&'.join(params),
+        'evidence_notice': 'A ZIP-321 payment request URI is an unsigned instruction for a non-custodial Zcash wallet (Zashi, Zingo, YWallet). Generating it never moves funds or proves settlement.',
+    }
+
+
+def parse_zcash_zip321_uri(uri: str, *, allow_testnet: bool = True) -> dict:
+    if not isinstance(uri, str) or not uri.startswith('zcash:') or len(uri) > 2048:
+        raise ZcashError('invalid_zip321_uri', 'URI must start with zcash: and be <= 2048 chars.')
+    rest = uri[6:]
+    q_idx = rest.find('?')
+    if q_idx < 1:
+        raise ZcashError('invalid_zip321_uri', 'ZIP-321 URI must include amount and memo query parameters.')
+    addr_info = validate_zcash_shielded_address(rest[:q_idx], allow_testnet=allow_testnet)
+    fields = {}
+    for part in rest[q_idx + 1:].split('&'):
+        if not part:
+            continue
+        eq = part.find('=')
+        if eq < 1:
+            raise ZcashError('invalid_zip321_uri', 'Malformed query parameter in ZIP-321 URI.')
+        k, v = part[:eq], part[eq + 1:]
+        if k in fields:
+            raise ZcashError('invalid_zip321_uri', f'Duplicate ZIP-321 parameter: {k}.')
+        fields[k] = v
+    if 'amount' not in fields or 'memo' not in fields:
+        raise ZcashError('invalid_zip321_uri', 'ZIP-321 URI must contain amount and memo.')
+    amount_zatoshi = parse_zec_to_zatoshi(fields['amount'])
+    memo = decode_valun_zcash_memo(fields['memo'])
+    if memo['amount_zatoshi'] != amount_zatoshi:
+        raise ZcashError('amount_mismatch', 'ZIP-321 amount does not match amount_zatoshi committed inside encrypted memo.')
+    return {
+        'protocol': ZCASH_PROTOCOL,
+        'rail': ZCASH_RAIL_MAINNET if addr_info['network_kind'] == 'mainnet' else ZCASH_RAIL_TESTNET,
+        'address': addr_info['address'],
+        'pool': addr_info['pool'],
+        'network_kind': addr_info['network_kind'],
+        'amount_zatoshi': amount_zatoshi,
+        'amount_zec': format_zatoshi_to_zec(amount_zatoshi),
+        'memo': memo,
+        'label': urllib.parse.unquote(fields['label']) if 'label' in fields else '',
+    }
+
+
+def evaluate_zcash_settlement_receipt(receipt: dict) -> dict:
+    if not isinstance(receipt, dict):
+        raise ZcashError('invalid_receipt', 'Zcash settlement receipt must be an object.')
+    addr_info = validate_zcash_shielded_address(receipt.get('address'), allow_testnet=True)
+    req_zatoshi = _exact_int(receipt.get('required_zatoshi'), 1, MAX_ZATOSHI, 'invalid_amount', 'Invalid required_zatoshi.')
+    exp_memo = receipt.get('expected_memo_sha256')
+    if not isinstance(exp_memo, str) or not _HASH_RE.match(exp_memo):
+        raise ZcashError('invalid_receipt', 'expected_memo_sha256 must be 64 lowercase hex characters.')
+    txid = receipt.get('txid')
+    if txid is not None and (not isinstance(txid, str) or not _HASH_RE.match(txid)):
+        raise ZcashError('invalid_receipt', 'txid must be 64 lowercase hex characters when supplied.')
+    if not txid:
+        return {
+            'protocol': ZCASH_PROTOCOL,
+            'status': 'zip321_request_ready',
+            'settlement_verified': False,
+            'tracker_mutated': False,
+            'address': addr_info['address'],
+            'reason': 'No shielded txid recorded yet.',
+        }
+    att = receipt.get('viewing_key_attestation')
+    verified = (
+        isinstance(att, dict)
+        and att.get('verifier_mode') == 'viewing_key_or_zip311'
+        and att.get('txid') == txid
+        and isinstance(att.get('address'), str) and att['address'].lower() == addr_info['address']
+        and not isinstance(att.get('observed_zatoshi'), bool) and isinstance(att.get('observed_zatoshi'), int) and att['observed_zatoshi'] >= req_zatoshi
+        and att.get('observed_memo_sha256') == exp_memo
+        and not isinstance(att.get('confirmations'), bool) and isinstance(att.get('confirmations'), int) and att['confirmations'] >= 1
+    )
+    return {
+        'protocol': ZCASH_PROTOCOL,
+        'status': 'verified_by_viewing_key' if verified else 'txid_declared_unverified',
+        'settlement_verified': verified,
+        'tracker_mutated': False,
+        'txid': txid,
+        'address': addr_info['address'],
+        'reason': (
+            'Independent viewing-key / ZIP-311 payment disclosure confirmed amount, recipient, memo commitment, and >=1 confirmation.'
+            if verified
+            else 'A declared txid without independent viewing-key or ZIP-311 disclosure verification is unverified.'
+        ),
+    }

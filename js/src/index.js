@@ -191,3 +191,11 @@ export * as coop from './coop.js';
 export {COOP_PROTOCOL, COOP_CAPABILITIES, OFF_PEAK_WINDOWS, coopRegisterStatement, signCoopRegistration, verifyCoopRegistration, coopCanaryStatement, verifyCanaryResult, matchCoopCycles} from './coop.js';
 export * as flagshipMcp from './flagship_mcp.js';
 export {FLAGSHIP_TOOL_NAMES, flagshipEngineTools, flagshipMcpTools, dispatchFlagshipMcpTool} from './flagship_mcp.js';
+// Wave 58: Zcash shielded net-residual settlement (ZIP-321 + 512B Orchard memo)
+export * as zcash from './zcash.js';
+export {
+  ZCASH_PROTOCOL, ZCASH_MEMO_PROTOCOL, ZCASH_RAIL_MAINNET, ZCASH_RAIL_TESTNET, ZCASH_MEMO_MAX_BYTES,
+  ZATOSHI_PER_ZEC, MAX_ZATOSHI, ZCASH_KINDS, ILLUSTRATIVE_TESTNET_UA,
+  encodeBech32Address, decodeBech32Address, validateZcashShieldedAddress, formatZatoshiToZec, parseZecToZatoshi,
+  encodeValunZcashMemo, decodeValunZcashMemo, buildZcashZip321Uri, parseZcashZip321Uri, evaluateZcashSettlementReceipt,
+} from './zcash.js';

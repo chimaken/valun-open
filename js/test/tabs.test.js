@@ -61,7 +61,7 @@ test('tabs: supplied envelope or raw statement avoids a read and canonicalizes i
     await make(f).recordTabReceipt(issuer.id, 2, 'testnet-ack', {statement: supplied, proof: {reason: 'external satisfaction'}});
     assert.deepEqual(f.calls.map(x => x.key), ['POST /pilot/v1/tabs/receipts']);
   }
-  assert.deepEqual(TAB_RAILS, ['lightning-regtest', 'lightning-signet', 'ergo-testnet', 'testnet-ack']);
+  assert.deepEqual(TAB_RAILS, ['lightning-regtest', 'lightning-signet', 'ergo-testnet', 'testnet-ack', 'zcash-shielded', 'zcash-testnet']);
 });
 
 test('tabs: mainnet rails are refused before any HTTP or signing, even without a connected profile', async () => {

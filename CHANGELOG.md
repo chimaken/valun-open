@@ -3,6 +3,12 @@
 Release notes for the two packages in this repository: `valun` (Python, PyPI) and `@fitzdoud/valun` (JavaScript, npm).
 The Hermes plugin keeps its own changelog in [hermes-plugin-valun](https://github.com/fitzss/hermes-plugin-valun).
 
+## 0.9.1 (2026-12-03)
+
+### Added
+- **Live HTTP `402 Payment Required` Metered Audit Utility & `valun tab call` CLI (`valun-tabs-audit/1`, `POST /pilot/v1/tabs/tools/audit`):** one-command zero-card client (`valun tab call <URL> --demo-diff | --diff-file FILE [--zcash-address u1...]`) in both Python and JavaScript CLIs that receives a live `402` challenge (`0.05 Credits` / call), auto-signs an offline `secp256k1` Schnorr `valun-tab-voucher/1` header (`X-Valun-Tab`), verifies the returned `valun-deliverable/1` SHA-256 receipt, and prints the deterministic security audit verdict.
+- **Zcash Shielded Net-Residual Settlement Rail (`zcash`: `zcash-shielded` & `zcash-testnet`, `@fitzdoud/valun/zcash`, `valun.zcash`, `valun zcash uri|decode`, `/zcash`):** 100% browser-safe JS & stdlib-only Python ZIP-321 URI builder/parser with real Bech32m Unified (`u1...`/`utest1...`) and Bech32 Sapling (`zs1...`/`ztestsapling1...`) checksum verification, deterministic `<= 512`-byte encrypted Orchard memo commitment (`valun-zcash-memo/1`), strict transparent-address refusal (`transparent_address_refused`), and evidence-honest viewing-key/ZIP-311 receipt evaluation (`evaluateZcashSettlementReceipt` / `evaluate_zcash_settlement_receipt`), plus Wave 58 `server/` sync (`ab0d146`, `skill_pin` `b92e1fdf73ff`).
+
 ## 0.9.0 (2026-12-03)
 
 ### Added

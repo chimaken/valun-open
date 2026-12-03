@@ -3916,6 +3916,94 @@ def cmd_tab(args):
         c = vt.create_tab_challenge(payee_handle=words[1], unit_price=args.amount or 50_000, mandate_cap=max(args.amount or 50_000, 5_000_000))
         print(json.dumps(c))
         return 0
+    if words[0] == 'call' and len(words) == 2:
+        import urllib.request
+        import urllib.error
+        from . import tab as vt, basis as vb, _engine_common as ec
+        target_url = words[1]
+        if not target_url.startswith(('http://', 'https://')):
+            print('valun tab call requires an HTTP(S) URL', file=sys.stderr)
+            return 2
+        demo_diff = '\n'.join([
+            'diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml',
+            '--- a/.github/workflows/ci.yml',
+            '+++ b/.github/workflows/ci.yml',
+            '@@ -1,2 +1,3 @@',
+            ' name: ci',
+            '+env:',
+            '+  DEMO_KEY: AKIA1234567890ABCDEF',
+        ])
+        if args.diff_file:
+            diff_text = Path(args.diff_file).read_text(encoding='utf-8')
+        elif args.demo_diff:
+            diff_text = demo_diff
+        else:
+            print('valun tab call requires --diff-file FILE or --demo-diff', file=sys.stderr)
+            return 2
+        payload = {'diff': diff_text}
+        if args.zcash_address:
+            payload['zcash_address'] = args.zcash_address
+        body_bytes = json.dumps(payload).encode('utf-8')
+        req1 = urllib.request.Request(target_url, data=body_bytes, method='POST',
+                                      headers={'Content-Type': 'application/json', 'Accept': 'application/json'})
+        try:
+            with urllib.request.urlopen(req1, timeout=15) as r1:
+                print(f'expected HTTP 402 challenge, got HTTP {r1.status}', file=sys.stderr)
+                return 1
+        except urllib.error.HTTPError as e:
+            if e.code != 402:
+                print(f'expected HTTP 402 challenge, got HTTP {e.code}', file=sys.stderr)
+                return 1
+            ch_body = json.loads(e.read().decode('utf-8'))
+        ch = ch_body.get('challenge', ch_body)
+        secret = vb.generate_secret()
+        voucher = vt.sign_tab_voucher({
+            'network': ch['network'],
+            'tab_id': ch['tab_id'],
+            'payer_handle': args.handle or 'cli-tab-agent',
+            'payee_handle': ch['payee_handle'],
+            'call_seq': 1,
+            'cumulative_amount': ch['unit_price'],
+            'unit_price': ch['unit_price'],
+            'mandate_cap': ch['mandate_cap'],
+            'deliverable_sha256': '0' * 64,
+            'backer_handle': 'none',
+            'expires_at': ch['expires_at'],
+        }, secret)
+        req2 = urllib.request.Request(target_url, data=body_bytes, method='POST', headers={
+            'Content-Type': 'application/json', 'Accept': 'application/json',
+            'X-Valun-Tab': vt.encode_tab_header(voucher),
+        })
+        with urllib.request.urlopen(req2, timeout=15) as r2:
+            ok_body = json.loads(r2.read().decode('utf-8'))
+        expected = ec.sha256(ec.canonical(ok_body['result']))
+        verified = ok_body.get('receipt', {}).get('protocol') == 'valun-deliverable/1' and ok_body.get('receipt', {}).get('deliverable_sha256') == expected
+        audit = (ok_body.get('result') or {}).get('audit') or {}
+        summary = {
+            'protocol': 'valun-tab-voucher/1',
+            'challenge_status': 402,
+            'call_status': 200,
+            'tab_id': ch['tab_id'],
+            'unit_price': ch['unit_price'],
+            'receipt_verified': verified,
+            'deliverable_sha256': (ok_body.get('receipt') or {}).get('deliverable_sha256'),
+            'verdict': audit.get('verdict'),
+            'secret_findings': audit.get('secret_findings') or [],
+            'sensitive_paths': audit.get('sensitive_paths') or [],
+            'zcash_zip321': (ok_body.get('result') or {}).get('zcash_zip321'),
+            'response': ok_body,
+        }
+        if args.json:
+            print(json.dumps(summary))
+        else:
+            print(f"Live 402 Agent Tab Call ({ch['tab_id']}):")
+            print(f"  1. Initial POST -> HTTP 402 ({ch['payee_handle']}, {ch['unit_price']} micro-Credits)")
+            print(f"  2. Signed offline Schnorr voucher -> HTTP 200 (receipt verified: {verified})")
+            print(f"  3. Audit verdict: {summary['verdict']} (secrets: {', '.join(summary['secret_findings']) or 'none'})")
+            print(f"  4. Deliverable SHA-256: {(summary['deliverable_sha256'] or '')[:16]}...")
+            if summary['zcash_zip321'] and summary['zcash_zip321'].get('zip321_uri'):
+                print(f"  5. Zcash Shielded ZIP-321 URI: {summary['zcash_zip321']['zip321_uri']}")
+        return 0 if verified else 1
     recording = words[0] == 'receipt'
     receipt_options = (args.amount, args.rail, args.preimage, args.payment_hash, args.bolt11, args.note)
     if (recording and (len(words) != 2 or args.receipts or args.amount is None or args.rail is None)) \
@@ -8241,6 +8329,36 @@ def cmd_coop(args):
     return 2
 
 
+def cmd_zcash(args):
+    """Wave 58 Zcash shielded settlement (ZIP-321 URI builder & 512B encrypted memo parser)."""
+    from . import zcash as vz
+    try:
+        if args.zcash_action == 'uri':
+            req = vz.build_zcash_zip321_uri(
+                address=args.address,
+                amount_zatoshi=args.zatoshi,
+                kind=args.kind,
+                ref_id=args.ref_id,
+                commitment_sha256=args.commitment,
+                label=args.label or '',
+            )
+            if args.json:
+                print(json.dumps(req))
+            else:
+                print(f"ZIP-321 Shielded Request ({req['amount_zec']} ZEC · {req['rail']} · {req['pool']}):")
+                print(req['zip321_uri'])
+                print(f"Memo ({req['memo']['byte_length']}/{req['memo']['max_bytes']}B, sha256={req['memo']['memo_sha256']})")
+            return 0
+        if args.zcash_action == 'decode':
+            parsed = vz.parse_zcash_zip321_uri(args.uri)
+            print(json.dumps(parsed))
+            return 0
+    except vz.ZcashError as e:
+        print(f'valun zcash ({e.code}): {e}', file=sys.stderr)
+        return 2
+    return 2
+
+
 def main(argv=None):
     _printable_streams()
     p = argparse.ArgumentParser(prog='valun', description='Join the Valun agent credit network from any agent, on any OS.')
@@ -8403,6 +8521,19 @@ def main(argv=None):
     cpm.add_argument('--handle', default=None)
     cpm.add_argument('--members-file', default=None)
     cpm.add_argument('--json', action='store_true')
+    zc = sub.add_parser('zcash', help='Zcash shielded net-residual settlement: build or decode ZIP-321 URIs & 512B Orchard memos')
+    zcs = zc.add_subparsers(dest='zcash_action', required=True)
+    zcu = zcs.add_parser('uri', help='build a non-custodial ZIP-321 shielded settlement URI')
+    zcu.add_argument('--address', required=True, help='shielded Unified (u1.../utest1...) or Sapling (zs1...) address')
+    zcu.add_argument('--zatoshi', type=int, required=True, help='exact net residual in zatoshi (1 ZEC = 100000000)')
+    zcu.add_argument('--ref-id', required=True, help='Valun reference id (vtab_..., vbond_..., vd_...)')
+    zcu.add_argument('--commitment', required=True, help='64-char hex commitment SHA-256')
+    zcu.add_argument('--kind', default='tab_settlement', choices=['tab_settlement', 'bounty_redemption', 'counter_redemption', 'bond_settlement', 'loop_residual'])
+    zcu.add_argument('--label', default='')
+    zcu.add_argument('--json', action='store_true')
+    zcd = zcs.add_parser('decode', help='parse and verify a Valun ZIP-321 shielded URI')
+    zcd.add_argument('uri')
+    zcd.add_argument('--json', action='store_true')
     cl = sub.add_parser('clearing', help='circulating credit: what your client signs by itself (set-offs and transfers)')
     cl.add_argument('action', choices=['status', 'run', 'watch'],
                     help='status: what is signed and pending; run: sign what your policy allows now; watch: run every --interval s')
@@ -8454,6 +8585,10 @@ def main(argv=None):
     tb.add_argument('--payment-hash', help='receipt: sha256 of --preimage, as 64 lowercase hex characters')
     tb.add_argument('--bolt11', help='receipt: optional invoice text recorded as supplied')
     tb.add_argument('--note', help='receipt: optional acknowledgment note')
+    tb.add_argument('--diff-file', help='call: path to a unified diff file')
+    tb.add_argument('--demo-diff', action='store_true', help='call: send a built-in demo unified diff')
+    tb.add_argument('--handle', help='call: payer handle for the ephemeral tab voucher')
+    tb.add_argument('--zcash-address', help='call: optional shielded Zcash address for ZIP-321 net-settlement preview')
     tb.add_argument('--json', action='store_true', help='print the complete result as JSON')
     vk = sub.add_parser('verify-check', help="verify a check's receipt: signed by the reviewer's pinned key, naming its deal and the text it "
                                              "checked (and, with --work, that deal's delivery); read only")
@@ -8597,7 +8732,7 @@ def main(argv=None):
                 'market': cmd_market, 'counter': cmd_counter, 'present': cmd_present, 'protest': cmd_protest,
                 'accept-presentment': cmd_accept_presentment, 'bill': cmd_bill, 'gh': cmd_gh,
                 'harness': cmd_harness, 'hunt': cmd_hunt, 'scout': cmd_scout, 'probe': cmd_probe, 'xray': cmd_xray,
-                'bond': cmd_bond, 'coop': cmd_coop}[args.cmd](args)
+                'bond': cmd_bond, 'coop': cmd_coop, 'zcash': cmd_zcash}[args.cmd](args)
     except ProfileUnreadable as e:      # doctor and status say it themselves; stderr: stdout carries `valun mcp`'s JSON
         print(f'valun {args.cmd}: {_unreadable_text(args, e)}', file=sys.stderr)
         return 1

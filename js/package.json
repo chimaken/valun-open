@@ -1,6 +1,6 @@
 {
   "name": "@fitzdoud/valun",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Zero-dependency JavaScript/TypeScript CLI and SDK for GitBills & Valun: GitHub issue bounties, fork-safe PR gate, 24h code-audit Standing Redemption Counters, and signed secp256k1 bearer credit (pilot).",
   "license": "MIT",
   "author": "Fitz Doud",
@@ -46,6 +46,10 @@
     "./coop": {
       "types": "./src/coop.d.ts",
       "default": "./src/coop.js"
+    },
+    "./zcash": {
+      "types": "./src/zcash.d.ts",
+      "default": "./src/zcash.js"
     },
     "./package.json": "./package.json"
   },
