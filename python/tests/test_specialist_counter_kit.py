@@ -66,6 +66,10 @@ class SpecialistCounterKitTests(unittest.TestCase):
         with self.assertRaises(kit.KitError) as ctx:
             kit.list_blueprints(handle='valid-agent', specialty='unknown')
         self.assertEqual(ctx.exception.code, 'bad_arguments')
+        for bad_ver in ('', '0.8.32-evil', '0.8.32\x1b[31m', '0.8.32 ergo'):
+            with self.assertRaises(kit.KitError) as ctx_v:
+                kit.list_blueprints(handle='valid-agent', version=bad_ver)
+            self.assertEqual(ctx_v.exception.code, 'bad_arguments')
 
     def test_rehearse_all_four_builtin_specialties_within_32k_ceiling(self):
         for spec, expected_verdict in (('sarif', 'flagged'), ('mcp', 'flagged'), ('openapi', 'flagged'), ('fuzz', 'clean')):

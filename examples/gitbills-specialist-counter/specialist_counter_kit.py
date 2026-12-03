@@ -173,13 +173,43 @@ def _validate_specialty(specialty: str) -> str:
     return specialty
 
 
+def _macos_system_link(path_str: str) -> bool:
+    return (
+        sys.platform == 'darwin'
+        and path_str in ('/var', '/tmp', '/etc')
+        and os.path.realpath(path_str) == '/private' + path_str
+    )
+
+
+def _check_existing_ancestors(target_abs: str) -> None:
+    ancestors: list[str] = []
+    cur = target_abs
+    while True:
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            ancestors.append(cur)
+            break
+        ancestors.append(parent)
+        cur = parent
+    for anc in reversed(ancestors):
+        if not os.path.lexists(anc):
+            continue
+        st = os.lstat(anc)
+        if _is_link(st):
+            if _macos_system_link(anc):
+                continue
+            raise KitError('unsafe_path', 'symlinked ancestor directory is refused')
+
+
 def _read_input_file(path_text: str) -> str:
     if not isinstance(path_text, str) or not path_text.strip() or '\x00' in path_text:
         raise KitError('unsafe_path', 'input path must be a valid regular file path')
     normalized = path_text.replace('\\', '/')
     if any(part == '..' for part in normalized.split('/')):
         raise KitError('unsafe_path', 'parent traversal is refused')
-    target = Path(path_text)
+    raw_joined = path_text if os.path.isabs(path_text) else os.path.join(os.getcwd(), path_text)
+    _check_existing_ancestors(raw_joined)
+    target = Path(raw_joined)
     try:
         st = os.lstat(target)
     except OSError as exc:
@@ -244,6 +274,8 @@ def _parse_bounded_json(raw_text: str) -> Any:
 
 def list_blueprints(*, handle: str = 'your-specialist', specialty: str | None = None, version: str = '0.8.32') -> dict[str, Any]:
     checked_handle = _validate_handle(handle)
+    if not isinstance(version, str) or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
+        raise KitError('bad_arguments', 'version must match X.Y.Z')
     selected = list(BLUEPRINTS)
     if specialty is not None:
         spec = _validate_specialty(specialty)
@@ -420,14 +452,11 @@ def _write_output_dir(out_dir: str, report: dict[str, Any], markdown: str) -> li
         raise KitError('unsafe_path', 'out_dir must be a non-empty path')
     if any(part == '..' for part in out_dir.replace('\\', '/').split('/')):
         raise KitError('unsafe_path', 'parent traversal in out_dir is refused')
-    target = Path(out_dir)
-    if target.exists() or target.is_symlink():
+    raw_joined = out_dir if os.path.isabs(out_dir) else os.path.join(os.getcwd(), out_dir)
+    if os.path.lexists(raw_joined):
         raise KitError('already_exists', 'out_dir already exists; choose a fresh directory so existing files are never overwritten')
-    parent = target.resolve().parent
-    if parent.exists():
-        pst = os.lstat(parent)
-        if _is_link(pst):
-            raise KitError('unsafe_path', 'symlinked parent directory is refused')
+    _check_existing_ancestors(raw_joined)
+    target = Path(raw_joined)
     target.mkdir(parents=True, exist_ok=False)
     md_path = target / 'delivery.md'
     json_path = target / 'report.json'

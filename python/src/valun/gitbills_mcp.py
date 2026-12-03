@@ -10,7 +10,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from . import gh, harness, presentment as pr
+from . import gh, harness, presentment as pr, protocol as vp
 
 DEFAULT_BASE_URL = 'https://gitbills.com'
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
@@ -79,16 +79,18 @@ def _fail(code):
 
 
 def _json(value):
-    # Integral JSON numbers have one spelling in both runtimes.
-    def normalize(v):
-        if isinstance(v, float) and v.is_integer():
-            return int(v)
-        if isinstance(v, dict):
-            return {k: normalize(child) for k, child in v.items()}
-        if isinstance(v, list):
-            return [normalize(child) for child in v]
-        return v
-    return json.dumps(normalize(value), ensure_ascii=True, sort_keys=True, separators=(',', ':'), allow_nan=False)
+    # ECMAScript number & ASCII JSON spelling identical to JS json().
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=True)
+    if value is None or isinstance(value, bool):
+        return json.dumps(value)
+    if isinstance(value, (int, float)):
+        return vp._number(value)
+    if isinstance(value, list):
+        return '[' + ','.join(_json(child) for child in value) + ']'
+    if isinstance(value, dict):
+        return '{' + ','.join(json.dumps(k, ensure_ascii=True) + ':' + _json(value[k]) for k in sorted(value)) + '}'
+    return json.dumps(value, ensure_ascii=True, allow_nan=False)
 
 
 def _fence(value):
