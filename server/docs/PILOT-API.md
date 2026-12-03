@@ -3795,7 +3795,7 @@ remain unchanged. `HEAD` returns the same headers without a body. The GitBills d
 starts with `# GitBills`, is `text/plain; charset=utf-8`, and permits public reads with
 `Access-Control-Allow-Origin: *`. It lists up to 25 open bills and 25 active counters,
 including operator issuers, public audit/badge APIs, the Marketplace Action, and client
-0.8.34 quickstart commands. Dynamic prose is flattened, stripped of unsafe invisible and
+0.9.0 quickstart commands. Dynamic prose is flattened, stripped of unsafe invisible and
 Markdown link syntax, and limited to 160 characters. The document contains no chain jargon.
 Both host variants use separate public read cache entries, invalidated by saved state;
 every request, including a cache hit, consumes the per-address read budget (`429 rate_limited`).
@@ -3828,7 +3828,7 @@ same receipt without rewriting state or its timestamp. Failed saves restore the 
 quote array. Legacy quote reads normalize these fields without writing. The public quote
 lookup and `/topup?quote={vq}` (or `/gitbills/topup?quote={vq}`) display the durable receipt;
 fulfilled receipts include both npx and uvx `gh accept-payout {vd} --wait` commands pinned
-to 0.8.34. Fulfillment records an existing deal; it does not itself mint credits or verify
+to 0.9.0. Fulfillment records an existing deal; it does not itself mint credits or verify
 an external payment.
 
 ## Wave 44: Impulse Pack, contributor leaderboard, and reputation badges
@@ -4004,7 +4004,7 @@ and requests carrying an Authorization header. If the pilot is unavailable, both
   `redeemable_summary`, `issuer_handle`, `who_runs`, `posted_at`, `expires_at`,
   `bill_url`, `github_url`, `badge_svg_url`, and `claim_trailer: "Valun-Claim: YOUR-HANDLE"`.
   The hunting command is
-  `npx --yes @fitzdoud/valun@0.8.34 bills --state open --include-operator`.
+  `npx --yes @fitzdoud/valun@0.9.0 bills --state open --include-operator`.
 
 `GET` / `HEAD /gitbills/feed.xml` (also `/feed.xml` on the branded hosts) returns the same
 newest open bounties as Atom 1.0, with `application/atom+xml; charset=utf-8` and CORS `*`.
@@ -4434,3 +4434,28 @@ HTML pages and SVG cards retain their own response formats. By status:
   moved, or a box update was being promoted in its records) and `no_confirmed_box {retry_after_ms}` (the tracker names
   no confirmed box yet); `collateral_unknown {box_id, reason, tip_height?, retry_after_ms}` (a `valun-guarantee/3`
   shared reserve could not be checked: nothing changed).
+
+## Wave 57: Bonded PRs (`/bonds`), Zero-Card Agent Tabs (`/tabs/settle`), and Compute Co-op (`/coop`)
+
+All three engines use offline `secp256k1` Basis Schnorr verification, zero custody, and strict separation of `operator_and_team` vs `independent` vs `unknown`/`unregistered` records.
+
+- **Bonded PRs (`valun-bond/1`, `valun-passport/1`):**
+  - `GET /bonds` — list signed review bonds (`repo`, `pr_number`, `contributor_handle`, `maintainer_handle`, `backer_handle`, `agent_harness`, `state`).
+  - `POST /bonds` — record a contributor-signed PR review bond (with optional backer Portable Cover vouch signature).
+  - `GET /bonds/actuarial` — public Actuarial Agent & Backer Reliability Index (active/released/forfeited counts and exact integer basis-point forfeit rates).
+  - `GET /bonds/passport/([^/]{1,64})` (`GET /bonds/passport/{handle}`) — contributor's Clean-PR Passport & zero-bond eligibility.
+  - `GET /bonds/{vbond}` — inspect one signed bond record.
+  - `POST /bonds/{vbond}/release` — maintainer-signed clean release (`merged` or `good_faith_closed`).
+  - `POST /bonds/{vbond}/forfeit` — maintainer-signed slop forfeiture with deterministic `reason_code` and `audit_sha256`.
+  - Error codes: `bad_signature`, `bond_not_found`, `duplicate_bond`, `bond_limit`, `bond_not_active`, `bond_expired`, `bond_busy`, `invalid_field`, `invalid_query`.
+- **Zero-Card Agent Tabs (`valun-tab-voucher/1`):**
+  - `GET /tabs/stats` — public settled tab counts, cumulative totals by evidence group, and `advisory_netting_ready` 2-hop/3-hop cycle summaries.
+  - `POST /tabs/settle` — verify and record a monotonically advancing cumulative Schnorr tab voucher (`call_seq` and `cumulative_amount` strictly increase; never mutates Basis tracker directly).
+  - Error codes: `invalid_voucher`, `wrong_network`, `invalid_signature`, `key_mismatch`, `tab_identity_mismatch`, `stale_voucher`, `tabs_full`, `tab_unavailable`.
+- **Sleeping-Capacity Compute Co-op (`valun-coop/1`, `valun-canary/1`):**
+  - `GET /coop` — public co-op directory, capability balance, canary scores, and bounded 2-way/3-way loop proposals.
+  - `GET /coop/match` & `POST /coop/match` — bounded 2-way reciprocal swap and 3-way clearing-ring matcher (`offer`, `want`, `handle`).
+  - `POST /coop/register` — signed enrollment or update of idle verification capabilities (`credit_limit`, `off_peak_utc`, `sla_hours`; preserves prior canary history).
+  - `POST /coop/canary` — signed deterministic canary verification check (`expected_sha256 === actual_sha256`; quarantines workers below `8000` bps after `>= 3` checks).
+  - Error codes: `coop_persistence_unavailable`, `invalid_coop_state`, `invalid_canary_history`, `coop_full`, `duplicate_canary`.
+

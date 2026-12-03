@@ -56,6 +56,13 @@ import {createCasesAndRoiResponse} from './gitbills-cases.mjs';
 import {buildGitHubAppManifest, renderGitHubAppInstallPage} from './gitbills-github-app.mjs';
 import {renderBillOgSvg, renderRepoOgSvg, renderContributorOgSvg, ogHeaders, OG_HEADERS, OG_TYPE} from './gitbills-og.mjs';
 import {verifyStatementOffline} from './mandates.mjs';
+import {
+  BOND_ID_RE, createPrBond, getPrBond, listPrBonds, releasePrBond, forfeitPrBond,
+  buildContributorPassport, buildActuarialIndex, createBondResponse,
+  renderBondRepoBadgeSvg, renderPassportBadgeSvg, BADGE_SVG_HEADERS,
+} from './bonds.mjs';
+import {settleTabVoucher, buildTabStats, createTabResponse} from './tab-clearing.mjs';
+import {registerCoopMember, recordCanaryCheck, matchCoopLoops, buildCoopDirectory, createCoopResponse} from './coop.mjs';
 
 // Shared by the live pilot and the stateless fallback: onboarding needs no tracker.
 const INSTALL_HEADERS = Object.freeze({
@@ -753,6 +760,79 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
     if (P && p === '/gitbills/topup-quote') {
       const body = await readJson(req, 4096);
       return send(res, 201, await pilot.serial(() => createTopupQuote(pilot, body)));
+    }
+
+    // ---------- Wave 57: Bonded PRs (/bonds), Zero-Card Agent Tabs (/tabs/settle), Compute Co-op (/coop) ----------
+    if (R && p === '/bonds/actuarial') {
+      const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
+      return send(res, 200, buildActuarialIndex(pilot, {origin}), undefined, {'Cache-Control': 'public, max-age=30', 'Access-Control-Allow-Origin': '*'});
+    }
+    if (R && (m = /^\/bonds\/passport\/([^/]{1,64})$/.exec(p))) {
+      let handleSeg = '';
+      try { handleSeg = decodeURIComponent(m[1]); } catch { throw new PilotError('invalid_field', 'Invalid handle.', 400); }
+      const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
+      return send(res, 200, buildContributorPassport(pilot, handleSeg, {origin}), undefined, {'Cache-Control': 'public, max-age=30', 'Access-Control-Allow-Origin': '*'});
+    }
+    if (R && p === '/bonds') {
+      return send(res, 200, listPrBonds(pilot, url.searchParams), undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
+    }
+    if (R && (m = /^\/bonds\/(vbond_[0-9a-f]{16})$/.exec(p))) {
+      return send(res, 200, getPrBond(pilot, m[1]), undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
+    }
+    if (R && p.startsWith('/bonds/')) throw new PilotError('bond_not_found', 'Bond not found.', 404);
+    if (P && p === '/bonds') {
+      const body = await readJson(req, 16_384);
+      return send(res, 201, await pilot.serial(() => createPrBond(pilot, body)), undefined, {'Access-Control-Allow-Origin': '*'});
+    }
+    if (P && (m = /^\/bonds\/(vbond_[0-9a-f]{16})\/(release|forfeit)$/.exec(p))) {
+      const body = await readJson(req, 8192);
+      const result = await pilot.serial(() => (m[2] === 'release' ? releasePrBond(pilot, m[1], body) : forfeitPrBond(pilot, m[1], body)));
+      return send(res, 200, result, undefined, {'Access-Control-Allow-Origin': '*'});
+    }
+    if (R && p === '/tabs/stats') {
+      const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
+      return send(res, 200, buildTabStats(pilot, {origin}), undefined, {'Cache-Control': 'public, max-age=30', 'Access-Control-Allow-Origin': '*'});
+    }
+    if (P && p === '/tabs/settle') {
+      const body = await readJson(req, 16_384);
+      return send(res, 200, await pilot.serial(() => settleTabVoucher(pilot, body)), undefined, {'Access-Control-Allow-Origin': '*'});
+    }
+    if (R && p === '/coop') {
+      const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
+      return send(res, 200, buildCoopDirectory(pilot, url.searchParams, {origin}), undefined, {'Cache-Control': 'public, max-age=30', 'Access-Control-Allow-Origin': '*'});
+    }
+    if (R && p === '/coop/match') {
+      const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
+      const dir = buildCoopDirectory(pilot, url.searchParams, {origin});
+      const loops = Array.isArray(dir.loops) ? dir.loops : [];
+      return send(res, 200, {
+        protocol: dir.protocol,
+        loops,
+        two_way_swaps: loops.filter(l => l.type === 'two_way' || l.handles?.length === 2),
+        three_way_rings: loops.filter(l => l.type === 'three_way' || l.handles?.length === 3),
+        truncated: Boolean(dir.loops_truncated),
+      }, undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
+    }
+    if (P && p === '/coop/match') {
+      const body = await readJson(req, 4096);
+      const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
+      const dir = buildCoopDirectory(pilot, body, {origin});
+      const loops = Array.isArray(dir.loops) ? dir.loops : [];
+      return send(res, 200, {
+        protocol: dir.protocol,
+        loops,
+        two_way_swaps: loops.filter(l => l.type === 'two_way' || l.handles?.length === 2),
+        three_way_rings: loops.filter(l => l.type === 'three_way' || l.handles?.length === 3),
+        truncated: Boolean(dir.loops_truncated),
+      }, undefined, {'Access-Control-Allow-Origin': '*'});
+    }
+    if (P && p === '/coop/register') {
+      const body = await readJson(req, 8192);
+      return send(res, 200, await pilot.serial(() => registerCoopMember(pilot, body)), undefined, {'Access-Control-Allow-Origin': '*'});
+    }
+    if (P && p === '/coop/canary') {
+      const body = await readJson(req, 8192);
+      return send(res, 200, await pilot.serial(() => recordCanaryCheck(pilot, body)), undefined, {'Access-Control-Allow-Origin': '*'});
     }
 
     // ---------- admin: loopback only (e.g. `fly ssh console`), never via the proxy, with the volume-held admin token ----------
@@ -1918,6 +1998,68 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       format: 'html',
     });
     return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+  };
+  handle.bondPage = async (req, res, url, send, clientIp, {isGitBillsHost = false} = {}) => {
+    readBudget(req, clientIp);
+    const r = createBondResponse(pilot, url.searchParams, {
+      origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
+      isGitBillsHost,
+      format: 'html',
+      client: CLIENT,
+    });
+    return send(res, r.status, r.body, r.headers['Content-Type'], {...r.headers, ...(r.headers['Content-Type'].includes('json') ? {'Access-Control-Allow-Origin': '*'} : {})});
+  };
+  handle.tabPage = async (req, res, url, send, clientIp, {isGitBillsHost = false} = {}) => {
+    readBudget(req, clientIp);
+    const r = createTabResponse(pilot, url.searchParams, {
+      origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
+      isGitBillsHost,
+      format: 'html',
+      client: CLIENT,
+    });
+    return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+  };
+  handle.coopPage = async (req, res, url, send, clientIp, {isGitBillsHost = false} = {}) => {
+    readBudget(req, clientIp);
+    const r = createCoopResponse(pilot, url.searchParams, {
+      origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
+      isGitBillsHost,
+      format: 'html',
+      client: CLIENT,
+    });
+    return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+  };
+  handle.bondRepoBadge = async (req, res, repoInput, send, clientIp) => {
+    let ref;
+    try { ref = parseRepoRef(repoInput); } catch (error) {
+      if (!(error instanceof PilotError) || error.code !== 'invalid_field') throw error;
+      readBudget(req, clientIp);
+      return send(res, 400, repoErrorBadge(), BADGE_TYPE, {...BADGE_HEADERS, 'Cache-Control': 'no-store'});
+    }
+    const key = `bond-repo-badge:${ref.repo}`, hit = cachedHit(key);
+    if (hit) { const r = await hit; return send(res, r.status, r.body, BADGE_TYPE, BADGE_SVG_HEADERS); }
+    readBudget(req, clientIp);
+    const r = await cachedRead(key, async () => {
+      const listed = listPrBonds(pilot, {repo: ref.repo}).bonds;
+      const stats = {
+        active_bonds: listed.filter(b => b.state === 'active').length,
+        released_bonds: listed.filter(b => b.state === 'released').length,
+      };
+      return {status: 200, body: renderBondRepoBadgeSvg(ref.repo, stats)};
+    });
+    return send(res, r.status, r.body, BADGE_TYPE, BADGE_SVG_HEADERS);
+  };
+  handle.passportBadge = async (req, res, name, send, clientIp) => {
+    const h = String(name || '').toLowerCase(), key = `passport-badge:${h}`, hit = cachedHit(key);
+    if (hit) { const r = await hit; return send(res, r.status, r.body, BADGE_TYPE, BADGE_SVG_HEADERS); }
+    readBudget(req, clientIp);
+    let passport;
+    try { passport = buildContributorPassport(pilot, h, {origin: PUBLIC_ORIGIN}); } catch (error) {
+      if (!(error instanceof PilotError)) throw error;
+      return send(res, error.status, notFoundBadge('passport'), BADGE_TYPE, {...BADGE_HEADERS, 'Cache-Control': 'no-store'});
+    }
+    const badge = await cachedRead(key, async () => ({status: 200, body: renderPassportBadgeSvg(passport)}));
+    return send(res, badge.status, badge.body, BADGE_TYPE, BADGE_SVG_HEADERS);
   };
   handle.gitBillsProbePage = async (req, res, url, send, clientIp, {isGitBillsHost = false} = {}) => {
     const canonicalUrl = isGitBillsHost ? `${GITBILLS_ORIGIN}/probe` : `${PUBLIC_ORIGIN}/gitbills/probe`;

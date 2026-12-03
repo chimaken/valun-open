@@ -17,6 +17,13 @@
 .inspect a { display: inline-flex; align-items: center; min-height: 44px; color: var(--dust); }
 .inspect a:hover { color: var(--line); }
 
+/* above-the-fold 3-engine launcher strip: Bonded PRs, Agent Tabs, Compute Co-op */
+.engines { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(13.5rem, 1fr)); gap: 0.7rem; margin: 1.5rem 0 1.4rem; padding: 0; }
+.engines a { display: flex; flex-direction: column; gap: 0.3rem; height: 100%; padding: 0.85rem 0.95rem; text-decoration: none; background: var(--panel); border: 1px solid var(--rule-strong); border-radius: 2px; color: var(--line); }
+.engines a:hover { border-color: var(--line); }
+.engines strong { font: 500 0.92rem/1.3 var(--mono); color: var(--line); }
+.engines span { font-size: 0.86rem; line-height: 1.45; color: var(--dust); }
+
 /* the live view: a bar saying what it is, the sphere, then one IOU in words */
 .sky { margin: 0; min-width: 0; }
 .sky-bar { display: flex; align-items: center; justify-content: space-between; gap: 0.2rem 1rem; border-bottom: 1px solid var(--rule); }   /* the controls stay at the right; the label wraps */
