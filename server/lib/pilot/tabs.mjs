@@ -6,7 +6,7 @@ import {edgeKey} from './journal.mjs';
 
 export const TAB_PROTOCOL = 'valun-tab-statement/1';
 export const TAB_RECEIPT_PROTOCOL = 'valun-tab-receipt/1';
-export const TAB_RAILS = Object.freeze(['lightning-regtest', 'lightning-signet', 'ergo-testnet', 'testnet-ack']);
+export const TAB_RAILS = Object.freeze(['lightning-regtest', 'lightning-signet', 'ergo-testnet', 'testnet-ack', 'zcash-shielded', 'zcash-testnet']);
 export const tabReceiptStatement = hash => `valun-pilot/tab-receipt/1\n${hash}`;
 export const TAB_MEANING = 'A tab receipt is the creditor\'s signed acknowledgment of satisfaction outside Valun. '
   + 'preimage_verified proves only sha256(preimage) == payment_hash, not the rail, invoice description_hash, amount, or payment finality. '

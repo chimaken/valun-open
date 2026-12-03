@@ -752,7 +752,7 @@ function assertPublicPage(response, csp) {
   assert.ok(nav);
   const links = [...nav.matchAll(/<a\b[^>]*href="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map(m => [m[1], m[2]]);
   assert.deepEqual(links, [['/', 'Home'], ['/bond', 'Bonded PRs'], ['/tab', 'Agent Tabs'],
-    ['/coop', 'Compute Co-op'], ['/network', 'Network'], ['/start', 'Start']]);
+    ['/coop', 'Compute Co-op'], ['/zcash', 'Zcash'], ['/network', 'Network'], ['/start', 'Start']]);
   const tags = (response.body.match(/<[^>]*>/g) ?? []).map(tag => tag.replace(/="[^"]*"/g, '=""')).join('\n');
   assert.doesNotMatch(tags, /<script\b|<style\b|\sstyle\s*=|\son[a-z]+\s*=/i);
   assert.doesNotMatch(response.body, /(?:href|src)\s*=\s*["']\s*(?:javascript|data):/i);

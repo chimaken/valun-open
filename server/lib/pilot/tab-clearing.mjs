@@ -1,14 +1,22 @@
 // Signed cumulative call vouchers. Recording one is local accounting, not a Basis
 // set-off, a proof of delivered work, or reserve settlement. Routes live elsewhere.
+import {randomBytes} from 'node:crypto';
 import {schnorrVerify, fromHex, utf8} from '../../public/verify.js';
-import {PilotError, sha256, NETWORK} from './core.mjs';
+import {PilotError, canonical, sha256, NETWORK} from './core.mjs';
 import {creditsText, formatCredits} from './presentment.mjs';
 import {SCALE} from './units.mjs';
 import {authorWhoRuns} from './market.mjs';
 import {safePioneerText} from './gitbills-pioneer.mjs';
+import {auditPrDiff} from './gitbills-audit.mjs';
+import {buildZcashZip321Uri, validateZcashShieldedAddress, formatZatoshiToZec} from './zcash.mjs';
 
 export const TAB_VOUCHER_PROTOCOL = 'valun-tab-voucher/1';
 export const TAB_CHALLENGE_PROTOCOL = 'valun-tab-challenge/1';
+export const TAB_AUDIT_TOOL_PROTOCOL = 'valun-tabs-audit/1';
+export const TAB_AUDIT_PAYEE = 'valun-auditor';
+export const TAB_AUDIT_UNIT_PRICE = 50_000;        // 0.05 Credits (micro-Credits)
+export const TAB_AUDIT_MANDATE_CAP = 5_000_000;    // 5 Credits (micro-Credits)
+export const TAB_AUDIT_MAX_DIFF_BYTES = 65_536;
 export const TAB_ID_RE = /^vtab_[0-9a-f]{16}$/;
 export const TAB_CSP = "default-src 'none'; script-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 export const TAB_HEADERS = Object.freeze({
@@ -239,8 +247,9 @@ export function renderTabPage(stats, {query, origin = 'https://valun.tech', isGi
   const js = "import { withValunTab } from '@fitzdoud/valun/tab';\nconst tab = withValunTab({ unitPrice: 50000, mandateCap: 10000000 });\nconst response = await tab.fetch(url, options);";
   const py = 'from valun.tab import with_valun_tab\ntab = with_valun_tab(unit_price=50000, mandate_cap=10000000)\nresponse = tab.get(url)';
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>Agent Tabs · ${brand}</title><link rel="stylesheet" href="/site.css"><link rel="stylesheet" href="/bill.css"></head><body><a class="skip" href="#main">Skip to content</a>
-<header class="top"><a class="brand" href="/">${brand}</a><nav aria-label="Main"><a href="/">Home</a> · <a href="/bond">Bonded PRs</a> · <a href="/tab" aria-current="page">Agent Tabs</a> · <a href="/coop">Compute Co-op</a> · <a href="/network">Network</a> · <a href="/start">Start</a></nav></header>
-<main id="main" class="wrap bill index"><article class="bill-card index-card"><div class="bill-head"><p class="eyebrow">${TAB_VOUCHER_PROTOCOL}</p><h1>Agent calls. One signed tab. Zero card.</h1><p>Authorize cumulative work inside a signed cap. Present the latest voucher, find reciprocal obligations, and review what can clear.</p><p>1 Credit = 1,000,000 micro-Credits. Recording a voucher moves no reserve funds.</p></div>
+<header class="top"><a class="brand" href="/">${brand}</a><nav aria-label="Main"><a href="/">Home</a> · <a href="/bond">Bonded PRs</a> · <a href="/tab" aria-current="page">Agent Tabs</a> · <a href="/coop">Compute Co-op</a> · <a href="/zcash">Zcash</a> · <a href="/network">Network</a> · <a href="/start">Start</a></nav></header>
+<main id="main" class="wrap bill index"><article class="bill-card index-card"><div class="bill-head"><p class="eyebrow">${TAB_VOUCHER_PROTOCOL}</p><h1>Agent calls. One signed tab. Zero card.</h1><p>Authorize cumulative work inside a signed cap. Present the latest voucher, find reciprocal obligations, and settle net residuals privately via <a href="/zcash">Zcash Orchard shielded memos</a>, Lightning, or Ergo testnet.</p><p>1 Credit = 1,000,000 micro-Credits. Recording a voucher moves no reserve funds.</p></div>
+<section><h2>Try a Live 402 Metered Audit Right Now (Zero Signup)</h2><p>Call <code>POST ${esc(origin)}/pilot/v1/tabs/tools/audit</code> without a voucher to receive a live <code>HTTP 402 Payment Required</code> challenge (<code>0.05 Credits</code> / call, <code>5 Credits</code> cap), or run one CLI command to auto-sign an offline Schnorr voucher and receive a verified <code>valun-deliverable/1</code> audit receipt:</p><pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.1 tab call ${esc(origin)}/pilot/v1/tabs/tools/audit --demo-diff</code></pre><p>Deterministic diff security audit (secret leaks, Trojan Source bidi checks, skipped-test detection, sensitive workflow paths, malformed hunks). Zero code execution, zero API key, zero card.</p></section>
 <section><h2>Three lines at the boundary</h2><p>Middleware integration contract preview; use a client release that implements these exports. Select a block to copy.</p><h3>JavaScript</h3><pre class="bill-cmd"><code>${esc(js)}</code></pre><h3>Python</h3><pre class="bill-cmd"><code>${esc(py)}</code></pre></section>
 <section><h2>402 Payment Required · wire flow</h2><pre class="bill-cmd"><code>Agent → service: request work
 Service → agent: 402 Payment Required (${TAB_CHALLENGE_PROTOCOL})
@@ -259,4 +268,136 @@ export function createTabResponse(pilot, query, {origin = 'https://valun.tech', 
   const body = format === 'json' ? JSON.stringify(payload).replace(/[<>&\u2028\u2029]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
     : renderTabPage(payload, {query, origin, isGitBillsHost, client});
   return {status: 200, headers: format === 'json' ? TAB_JSON_HEADERS : TAB_HEADERS, body, payload};
+}
+
+function encodeHeaderJson(value) {
+  return Buffer.from(canonical(value), 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function decodeVoucherHeader(rawHeader) {
+  if (typeof rawHeader !== 'string') fail('invalid_voucher', 'Tab voucher header must be text.');
+  const trimmed = rawHeader.trim().replace(/^ValunTab\s+/i, '');
+  if (!trimmed || trimmed.length > 16_384 || !/^[A-Za-z0-9_-]+$/.test(trimmed)) {
+    fail('invalid_voucher', 'X-Valun-Tab header must be unpadded base64url JSON.');
+  }
+  const padded = trimmed + '='.repeat((4 - (trimmed.length % 4)) % 4);
+  const bytes = Buffer.from(padded.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+  let parsed;
+  try { parsed = JSON.parse(bytes.toString('utf8')); }
+  catch { fail('invalid_voucher', 'X-Valun-Tab header did not decode to valid JSON.'); }
+  if (!plain(parsed)) fail('invalid_voucher', 'X-Valun-Tab voucher must be a plain JSON object.');
+  return parsed;
+}
+
+export function buildTabAuditChallenge({network = NETWORK, origin = 'https://valun.tech', now = Date.now()} = {}) {
+  const at = time(now);
+  const cleanOrigin = originOf(origin);
+  const challenge = {
+    protocol: TAB_CHALLENGE_PROTOCOL,
+    network,
+    tab_id: `vtab_${randomBytes(8).toString('hex')}`,
+    payee_handle: TAB_AUDIT_PAYEE,
+    unit_price: TAB_AUDIT_UNIT_PRICE,
+    mandate_cap: TAB_AUDIT_MANDATE_CAP,
+    expires_at: new Date(at + 3600_000).toISOString(),
+  };
+  const payload = {
+    status: 402,
+    challenge,
+    tool: TAB_AUDIT_TOOL_PROTOCOL,
+    unit_price_display: display(TAB_AUDIT_UNIT_PRICE),
+    mandate_cap_display: display(TAB_AUDIT_MANDATE_CAP),
+    header: 'X-Valun-Tab',
+    settlement_rails: ['zcash-shielded', 'zcash-testnet', 'lightning-regtest', 'ergo-testnet', 'testnet-ack'],
+    docs_url: `${cleanOrigin}/tab`,
+    zcash_url: `${cleanOrigin}/zcash`,
+  };
+  const headers = {
+    ...TAB_JSON_HEADERS,
+    'Access-Control-Allow-Origin': '*',
+    'WWW-Authenticate': `ValunTab realm="${TAB_CHALLENGE_PROTOCOL}", network="${network}", payee="${TAB_AUDIT_PAYEE}", unit_price="${TAB_AUDIT_UNIT_PRICE}", mandate_cap="${TAB_AUDIT_MANDATE_CAP}"`,
+  };
+  return {status: 402, headers, payload};
+}
+
+export async function executeMeteredTabAudit(pilot, {voucherHeader, body, origin = 'https://valun.tech', now} = {}) {
+  if (!plain(body)) fail('invalid_field', 'Request body must be a JSON object with a unified diff string.');
+  if (typeof body.diff !== 'string' || !body.diff.trim()) fail('invalid_diff', 'Provide a non-empty unified diff string in `diff`.');
+  if (Buffer.byteLength(body.diff, 'utf8') > TAB_AUDIT_MAX_DIFF_BYTES) {
+    fail('diff_too_large', `Diff exceeds ${TAB_AUDIT_MAX_DIFF_BYTES} bytes.`);
+  }
+  const network = pilot?.network ?? NETWORK;
+  const at = now ?? pilot?.now?.() ?? Date.now();
+  const zcashAddr = typeof body.zcash_address === 'string' && body.zcash_address.trim() ? body.zcash_address.trim() : null;
+  if (zcashAddr) {
+    validateZcashShieldedAddress(zcashAddr, {allowTestnet: true});
+    if (body.zcash_amount_zatoshi !== undefined) formatZatoshiToZec(body.zcash_amount_zatoshi);
+  }
+  const prMeta = {};
+  if (typeof body.repo === 'string' && body.pr_number !== undefined) {
+    prMeta.repo = body.repo;
+    prMeta.pull_number = body.pr_number;
+  }
+  if (!voucherHeader) {
+    const ch = buildTabAuditChallenge({network, origin, now: at});
+    return {status: 402, headers: ch.headers, body: ch.payload};
+  }
+  const voucher = decodeVoucherHeader(voucherHeader);
+  if (voucher.payee_handle !== TAB_AUDIT_PAYEE) {
+    fail('wrong_payee', `This endpoint requires payee_handle "${TAB_AUDIT_PAYEE}".`, 402);
+  }
+  if (!whole(voucher.unit_price, TAB_AUDIT_UNIT_PRICE, 1_000_000_000) || !whole(voucher.cumulative_amount, TAB_AUDIT_UNIT_PRICE, 1_000_000_000_000)) {
+    fail('underpriced_voucher', `Minimum unit_price is ${TAB_AUDIT_UNIT_PRICE} micro-Credits (0.05 Credits).`, 402);
+  }
+  // Run deterministic diff audit before mutating tab storage so malformed prMeta/diff never burns call_seq.
+  const audit = auditPrDiff(body.diff, prMeta);
+  const settled = await settleTabVoucher(pilot, voucher, at);
+  const result = {
+    protocol: TAB_AUDIT_TOOL_PROTOCOL,
+    tool: 'deterministic_pr_diff_audit',
+    audit,
+  };
+  if (zcashAddr) {
+    const zatoshi = Number.isSafeInteger(body.zcash_amount_zatoshi) ? body.zcash_amount_zatoshi : settled.tab.cumulative_amount;
+    result.zcash_zip321 = buildZcashZip321Uri({
+      address: zcashAddr,
+      amount_zatoshi: zatoshi,
+      network,
+      kind: 'tab_settlement',
+      ref_id: settled.tab.tab_id,
+      commitment_sha256: settled.tab.statement_sha256,
+      label: `Valun tab ${settled.tab.tab_id}`,
+      allowTestnet: true,
+    });
+  }
+  const deliverable_sha256 = sha256(canonical(result));
+  const receipt = {
+    protocol: 'valun-deliverable/1',
+    network: settled.tab.network,
+    tab_id: settled.tab.tab_id,
+    call_seq: settled.tab.call_seq,
+    cumulative_amount: settled.tab.cumulative_amount,
+    deliverable_sha256,
+  };
+  const headers = {
+    ...TAB_JSON_HEADERS,
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Expose-Headers': 'X-Valun-Deliverable, WWW-Authenticate',
+    'X-Valun-Deliverable': encodeHeaderJson(receipt),
+  };
+  return {
+    status: 200,
+    headers,
+    body: {
+      status: 200,
+      ok: true,
+      result,
+      receipt,
+      tab: settled.tab,
+      delta_amount: settled.delta_amount,
+      cycles: settled.cycles,
+      tracker_mutated: false,
+      meaning: settled.meaning,
+    },
+  };
 }

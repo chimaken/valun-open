@@ -61,8 +61,9 @@ import {
   buildContributorPassport, buildActuarialIndex, createBondResponse,
   renderBondRepoBadgeSvg, renderPassportBadgeSvg, BADGE_SVG_HEADERS,
 } from './bonds.mjs';
-import {settleTabVoucher, buildTabStats, createTabResponse} from './tab-clearing.mjs';
+import {settleTabVoucher, buildTabStats, createTabResponse, executeMeteredTabAudit} from './tab-clearing.mjs';
 import {registerCoopMember, recordCanaryCheck, matchCoopLoops, buildCoopDirectory, createCoopResponse} from './coop.mjs';
+import {createZcashResponse} from './zcash.mjs';
 
 // Shared by the live pilot and the stateless fallback: onboarding needs no tracker.
 const INSTALL_HEADERS = Object.freeze({
@@ -796,6 +797,18 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
     if (P && p === '/tabs/settle') {
       const body = await readJson(req, 16_384);
       return send(res, 200, await pilot.serial(() => settleTabVoucher(pilot, body)), undefined, {'Access-Control-Allow-Origin': '*'});
+    }
+    if (P && p === '/tabs/tools/audit') {
+      const body = await readJson(req, 80_000);
+      const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
+      const voucherHeader = req.headers['x-valun-tab'] ?? req.headers['x-valun-tab-voucher'] ?? '';
+      const r = await executeMeteredTabAudit(pilot, {voucherHeader, body, origin});
+      return send(res, r.status, r.body, undefined, r.headers);
+    }
+    if (R && p === '/zcash/quote') {
+      const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
+      const r = createZcashResponse(url.searchParams, {origin, isGitBillsHost: gitBillsHost(req), format: 'json'});
+      return send(res, r.status, r.payload, undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
     }
     if (R && p === '/coop') {
       const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
@@ -2028,6 +2041,14 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       client: CLIENT,
     });
     return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+  };
+  handle.zcashPage = async (req, res, url, send, clientIp, {isGitBillsHost = false} = {}) => {
+    readBudget(req, clientIp);
+    const r = createZcashResponse(url.searchParams, {
+      origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
+      isGitBillsHost,
+    });
+    return send(res, r.status, r.body, r.headers['Content-Type'], {...r.headers, ...(r.headers['Content-Type'].includes('json') ? {'Access-Control-Allow-Origin': '*'} : {})});
   };
   handle.bondRepoBadge = async (req, res, repoInput, send, clientIp) => {
     let ref;
