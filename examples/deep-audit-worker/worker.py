@@ -91,8 +91,8 @@ def run_claude_audit(job, model='opus', timeout_s=120):
         f'{diff_text}\n'
         '<<<UNTRUSTED_DIFF_END>>>\n'
     )
-    cmd = [exe, '-p', '--model', model, '--tools', '', prompt]
-    proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout_s)
+    cmd = [exe, '-p', '--model', model, '--tools=']
+    proc = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=timeout_s)
     if proc.returncode != 0:
         raise RuntimeError(f'claude exited {proc.returncode}: {proc.stderr.strip()[:240]}')
     raw = proc.stdout.strip()
