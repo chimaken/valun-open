@@ -56,7 +56,7 @@ test('Wave 62 Unified PR Gate: blocks PR #52 (.gitignore +1 RIZQ AI) and README 
     repo: 'fitzss/valun-open',
     pr_number: 53,
     pr_author: 'botfarmer',
-    pr_title: 'Fixes #43',
+    pr_title: 'fix: resolves bounty #43',
     pr_body: 'Closes #43',
     diff: readmeSpam,
   }, {now: NOW});

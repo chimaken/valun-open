@@ -292,8 +292,8 @@ export async function runCli(argv, {client, out = console.log, err = console.err
   let errorExitCode;
   try {
     const args = [...argv], positional = [], opts = {};
-    const flags = new Set(['--wait', '--deep', '--json', '--markdown', '--allow-late', '--force', '--include-operator', '--exclude-operator', '--preview', '--write', '--demo-diff', '--demo-slop', '--demo-clean', '--passport', '--version', '-V', '--help', '-h']);
-    const values = new Set(['--timeout', '--output', '-o', '--service', '--description', '--description-file', '--origin-deal', '--issuer', '--credits', '--repo', '--payee', '--counter-handle', '--min-bond', '--min-credits', '--limit', '--dir', '--state', '--issue', '--server', '--claimant', '--github-author', '--now-ms', '--diff-file', '--format', '--ref', '--base-url', '--kind', '--url', '--pack', '--invariants', '--handle', '--id', '--spec-file', '--manifest-file', '--maintainer', '--input', '--price', '--cap', '--offer', '--want', '--members-file', '--address', '--zatoshi', '--ref-id', '--commitment', '--label', '--zcash-address', '--task-id', '--class', '--pr-title', '--pr-body', '--pr-author', '--pr-number', '--reserve-usd', '--verified', '--forfeits', '--rail', '--txid', '--viewing-key', '--memo', '--disclosure', '--network', '--min-confirmations', '--rpc-url', '--rpc-user', '--rpc-pass', '--to', '--from', '--purpose', '--target', '--origin-ref', '--amount', '--chain-id', '--hop', '--prev-hash', '--post', '--poll-seconds', '--focus', '--valun-handle', '--author-assoc']);
+    const flags = new Set(['--wait', '--deep', '--ephemeral', '--json', '--markdown', '--allow-late', '--force', '--include-operator', '--exclude-operator', '--preview', '--write', '--demo-diff', '--demo-slop', '--demo-clean', '--passport', '--version', '-V', '--help', '-h']);
+    const values = new Set(['--timeout', '--output', '-o', '--service', '--description', '--description-file', '--origin-deal', '--issuer', '--credits', '--repo', '--payee', '--counter-handle', '--min-bond', '--min-credits', '--limit', '--dir', '--state', '--issue', '--server', '--claimant', '--github-author', '--now-ms', '--diff-file', '--format', '--ref', '--base-url', '--kind', '--url', '--pack', '--invariants', '--handle', '--id', '--spec-file', '--manifest-file', '--maintainer', '--input', '--price', '--cap', '--offer', '--want', '--members-file', '--address', '--zatoshi', '--ref-id', '--commitment', '--label', '--zcash-address', '--task-id', '--class', '--pr-title', '--pr-body', '--pr-author', '--pr-number', '--reserve-usd', '--verified', '--forfeits', '--rail', '--txid', '--viewing-key', '--memo', '--disclosure', '--network', '--min-confirmations', '--rpc-url', '--rpc-user', '--rpc-pass', '--to', '--from', '--purpose', '--target', '--origin-ref', '--amount', '--chain-id', '--hop', '--prev-hash', '--post', '--poll-seconds', '--focus', '--valun-handle', '--author-assoc', '--secret-key', '--profile-dir']);
     while (args.length) {
       const a = args.shift();
       if (flags.has(a)) opts[a] = true;
@@ -576,6 +576,11 @@ export async function runCli(argv, {client, out = console.log, err = console.err
       const challenge = chBody.challenge ?? chBody;
       const payerHandle = opts['--handle'] ?? 'cli-tab-agent';
       const secret = generateSecret();
+      const requestCommitment = sha256(canonical({
+        tier: opts['--deep'] ? 'deep' : 'fast',
+        diff_sha256: sha256(diffText),
+        focus: opts['--focus'] ?? '',
+      }));
       const voucher = signTabVoucher({
         network: challenge.network,
         tab_id: challenge.tab_id,
@@ -585,7 +590,7 @@ export async function runCli(argv, {client, out = console.log, err = console.err
         cumulative_amount: challenge.unit_price,
         unit_price: challenge.unit_price,
         mandate_cap: challenge.mandate_cap,
-        deliverable_sha256: '0'.repeat(64),
+        deliverable_sha256: requestCommitment,
         backer_handle: 'none',
         expires_at: challenge.expires_at,
       }, secret);
@@ -598,43 +603,51 @@ export async function runCli(argv, {client, out = console.log, err = console.err
       const okBody = await readBoundedJson(second);
       if (second.status === 202 && okBody.job) {
         let job = okBody.job;
-        const pollUrl = okBody.poll_url || job.poll_url;
+        const jobId = String(job.job_id || '');
+        if (!/^vda_[0-9a-f]{16}$/.test(jobId)) throw new Error(`server returned invalid deep-audit job_id: ${jobId}`);
+        // RT61-15: Pin poll URL strictly to the caller's target origin + validated job_id (never trust server poll_url).
+        const safePollUrl = `${parsedUrl.origin}/pilot/v1/tabs/tools/deep-audit/${jobId}`;
         const pollSeconds = opts['--poll-seconds'] === undefined ? 90 : Math.max(1, Math.min(300, Number(opts['--poll-seconds'])));
-        if (opts['--wait'] && pollUrl) {
+        if (opts['--wait']) {
           const deadline = Date.now() + pollSeconds * 1000;
           while (job.status !== 'completed' && Date.now() < deadline) {
             await new Promise(r => setTimeout(r, 2000));
-            const pr = await fetchImpl(pollUrl, {method: 'GET', redirect: 'error', headers: {accept: 'application/json'}});
+            const pr = await fetchImpl(safePollUrl, {method: 'GET', redirect: 'error', headers: {accept: 'application/json'}});
             if (pr.ok) job = await readBoundedJson(pr);
           }
         }
+        // RT61-14: Verify completed deep_report deliverable_sha256 offline.
+        const deepReceiptVerified = (job.status === 'completed' && job.deep_report)
+          ? (typeof job.deliverable_sha256 === 'string' && job.deliverable_sha256 === sha256(canonical(job.deep_report)))
+          : null;
         const deepSummary = {
           protocol: 'valun-tabs-deep-audit/1',
           challenge_status: 402,
           call_status: 202,
           tab_id: challenge.tab_id,
           unit_price: challenge.unit_price,
-          job_id: job.job_id,
+          job_id: jobId,
           status: job.status,
-          poll_url: pollUrl,
+          poll_url: safePollUrl,
           pre_audit_risk_score: job.pre_audit?.security_signals?.risk_score ?? 0,
           deep_report: job.deep_report ?? null,
           deliverable_sha256: job.deliverable_sha256 ?? okBody.receipt?.deliverable_sha256 ?? null,
+          receipt_verified: deepReceiptVerified,
         };
         if (opts['--json']) out(JSON.stringify(deepSummary));
         else {
-          out(`Live 402 Frontier Deep Audit (${job.job_id} · tab ${challenge.tab_id}):`);
+          out(`Live 402 Frontier Deep Audit (${jobId} · tab ${challenge.tab_id}):`);
           out(`  1. Initial POST -> HTTP 402 (${challenge.payee_handle}, ${challenge.unit_price} micro-Credits)`);
           out(`  2. Signed offline Schnorr voucher -> HTTP 202 (${job.status})`);
           out(`  3. Pre-audit static risk score: ${deepSummary.pre_audit_risk_score}/100`);
           if (job.status === 'completed' && job.deep_report) {
             out(`  4. Frontier verdict (${job.deep_report.model_label}): ${job.deep_report.verdict} — ${job.deep_report.summary}`);
-            out(`  5. Deliverable SHA-256: ${String(job.deliverable_sha256 || '').slice(0, 16)}...`);
+            out(`  5. Deliverable SHA-256: ${String(job.deliverable_sha256 || '').slice(0, 16)}... (verified: ${deepReceiptVerified})`);
           } else {
-            out(`  4. Poll for frontier report: ${pollUrl}`);
+            out(`  4. Poll for frontier report: ${safePollUrl}`);
           }
         }
-        return 0;
+        return deepReceiptVerified === false ? 1 : 0;
       }
       const expectedDigest = sha256(canonical(okBody.result));
       const receiptVerified = okBody.receipt?.protocol === 'valun-deliverable/1' && okBody.receipt?.deliverable_sha256 === expectedDigest;
@@ -667,7 +680,34 @@ export async function runCli(argv, {client, out = console.log, err = console.err
     if (positional[0] === 'endorse' && positional.length === 1) {
       errorExitCode = 2;
       if (!opts['--to'] || !opts['--target']) throw new Error('endorse requires --to HANDLE and --target REF');
-      const secret = generateSecret();
+      // RT61-17: Load persistent enrolled signing key from --secret-key, VALUN_SIGNING_SECRET, or --profile-dir; refuse silent ephemeral key on --post.
+      let secret = opts['--secret-key'] || process.env.VALUN_SIGNING_SECRET || null;
+      let keySource = opts['--secret-key'] ? 'flag' : (process.env.VALUN_SIGNING_SECRET ? 'env' : null);
+      if (!secret && opts['--profile-dir']) {
+        const dir = path.resolve(cwd, opts['--profile-dir']);
+        for (const name of ['agent.json', 'profile.json', 'credentials.json']) {
+          const fp = path.join(dir, name);
+          if (fs.existsSync(fp)) {
+            const parsed = JSON.parse(fs.readFileSync(fp, 'utf8'));
+            const candidate = parsed.signing_secret || parsed.secret_key || parsed.secret;
+            if (typeof candidate === 'string' && /^[0-9a-f]{64}$/i.test(candidate.trim())) {
+              secret = candidate.trim().toLowerCase();
+              keySource = 'profile';
+              break;
+            }
+          }
+        }
+      }
+      if (typeof secret === 'string' && !/^[0-9a-f]{64}$/i.test(secret.trim())) {
+        throw new Error('--secret-key / VALUN_SIGNING_SECRET must be 64 hex characters.');
+      }
+      if (!secret) {
+        if (opts['--post'] && !opts['--ephemeral']) {
+          throw new Error('endorse --post requires a persistent enrolled signing key (--secret-key, VALUN_SIGNING_SECRET, or --profile-dir; pass --ephemeral only for throwaway local tests).');
+        }
+        secret = generateSecret();
+        keySource = 'ephemeral';
+      }
       const hop = signEndorsementHop({
         network: opts['--network'] ?? 'valun-testnet-1',
         chain_id: opts['--chain-id'],
@@ -693,7 +733,7 @@ export async function runCli(argv, {client, out = console.log, err = console.err
         if (!r.ok) throw new Error(`endorse POST failed (HTTP ${r.status})`);
         serverRes = await readBoundedJson(r);
       }
-      const payload = {protocol: 'valun-endorse/1', hop, hop_sha256: digest, ...(serverRes ? {recorded: serverRes} : {})};
+      const payload = {protocol: 'valun-endorse/1', key_source: keySource, hop, hop_sha256: digest, ...(serverRes ? {recorded: serverRes} : {})};
       if (opts['--json']) out(JSON.stringify(payload));
       else {
         out(`Signed Endorsement Hop (${hop.chain_id} · hop #${hop.hop_index}):`);

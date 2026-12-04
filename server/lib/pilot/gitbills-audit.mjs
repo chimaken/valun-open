@@ -6,7 +6,7 @@ import {REPO_RE, repoOk, billClient} from './bills.mjs';
 export const AUDIT_PROTOCOL = 'gitbills-pr-audit/1';
 export const MAX_DIFF_BYTES = 262144;
 export const MAX_PR_JSON_BYTES = 65536;
-export const AUDIT_MIN_CLIENT = 'valun==0.9.5';
+export const AUDIT_MIN_CLIENT = 'valun==0.9.6';
 const MAX_HUNK_PROBLEMS = 128, MAX_PROBLEM_PATH = 1024;
 
 const REF_NUMBER_MAX = 10_000_000;
@@ -24,7 +24,7 @@ export function parsePrRef(input) {
 }
 
 const SECRET_RULES = Object.freeze([
-  ['aws_access_key', /AKIA[0-9A-Z]{16}/],
+  ['aws_access_key', /AKIA(?!IOSFODNN7EXAMPLE)[0-9A-Z]{16}/],
   ['github_token', /gh[pousr]_[A-Za-z0-9_]{20,}/],
   ['github_pat', /github_pat_[A-Za-z0-9_]{20,}/],
   ['anthropic_api_key', /sk-ant-[A-Za-z0-9_-]{20,}/],
@@ -34,7 +34,7 @@ const SECRET_RULES = Object.freeze([
 ]);
 // Literal added-line checks, independent of file extension. These are review signals, not a language parser.
 const ADDED_LINE_RULES = Object.freeze([
-  ['focused_or_skipped_test_added', /\.\s*only\s*\(|\b(?:test|describe)\s*\.\s*skip\s*\(|@\s*(?:unittest\s*\.\s*skip(?:If|Unless)?|pytest\s*\.\s*mark\s*\.\s*skip(?:if)?)\b/],
+  ['focused_or_skipped_test_added', /\.\s*only\s*\(|\b(?:it|test|describe)\s*\.\s*skip\s*\(|@\s*(?:unittest\s*\.\s*skip(?:If|Unless)?|pytest\s*\.\s*mark\s*\.\s*skip(?:if)?)\b/],
   ['trojan_source_bidi', /[\u202a-\u202e\u2066-\u2069\u061c]/u],
 ]);
 const redact = value => SECRET_RULES.reduce((text, [, pattern]) => text.replace(new RegExp(pattern.source, 'g'), '[REDACTED]'), value);

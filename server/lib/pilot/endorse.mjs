@@ -6,11 +6,10 @@
 // Recording an endorsement is local cryptographic proof of the endorsement chain; it
 // never mutates Basis tracker balances or reserve boxes without signed settlement.
 import {schnorrVerify, fromHex, utf8} from '../../public/verify.js';
-import {PilotError, canonical, sha256, NETWORK} from './core.mjs';
+import {PilotError, canonical, sha256, safeTechnicalText, NETWORK} from './core.mjs';
 import {creditsText, formatCredits} from './presentment.mjs';
 import {SCALE} from './units.mjs';
 import {authorWhoRuns} from './market.mjs';
-import {safePioneerText} from './gitbills-pioneer.mjs';
 
 export const ENDORSE_PROTOCOL = 'valun-endorse/1';
 export const ENDORSE_PURPOSES = Object.freeze(['relay_bounty', 'vouch_pr', 'pay_peer', 'redeem_compute']);
@@ -24,6 +23,13 @@ export const ENDORSE_HEADERS = Object.freeze({
   'Cache-Control': 'no-store',
 });
 export const ENDORSE_JSON_HEADERS = Object.freeze({...ENDORSE_HEADERS, 'Content-Type': 'application/json; charset=utf-8'});
+export const ENDORSE_BADGE_HEADERS = Object.freeze({
+  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'Access-Control-Allow-Origin': '*',
+  'Cache-Control': 'public, max-age=60',
+});
 
 const HANDLE = /^[a-z][a-z0-9_-]{2,23}$/;
 const KEY = /^0[23][0-9a-f]{64}$/;
@@ -32,9 +38,11 @@ const HASH = /^[0-9a-f]{64}$/;
 const ZERO_HASH = '0'.repeat(64);
 const REF_RE = /^[A-Za-z0-9_./#:-]{2,120}$/;
 const MAX_CHAINS = 500;
+const MAX_ACTIVE_CHAINS_PER_ISSUER = 25;
 const MAX_HOPS = 32;
 const MAX_LIFETIME = 90 * 86400_000;
 const CREDIT_SCALE = 1_000_000;
+const GITHUB_ISSUE_URL_RE = /^https:\/\/github\.com\/[A-Za-z0-9_.-]{1,39}\/[A-Za-z0-9_.-]{1,100}\/issues\/[1-9]\d{0,7}$/;
 const FIELDS = Object.freeze([
   'network', 'chain_id', 'hop_index', 'prev_hop_sha256', 'origin_ref',
   'endorser_handle', 'endorser_pubkey', 'endorsee_handle',
@@ -46,9 +54,10 @@ const matches = (re, v) => typeof v === 'string' && re.test(v);
 const whole = (v, min, max) => Number.isSafeInteger(v) && v >= min && v <= max;
 const fail = (code, message, status = 400) => { throw new PilotError(code, message, status); };
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
-const publicText = v => safePioneerText(v).replace(/\b[0-9a-f]{64}\b/gi, '[REDACTED]');
+const publicText = v => safeTechnicalText(v, 300);
 const display = n => SCALE === CREDIT_SCALE ? creditsText(n) : formatCredits(n, {scale: CREDIT_SCALE});
 const cmp = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+const roundVelocity = (grossBig, faceBig) => faceBig > 0n ? Number((grossBig * 100n + faceBig / 2n) / faceBig) / 100 : 0;
 
 const utcTime = value => {
   if (!matches(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/, value)) return NaN;
@@ -57,8 +66,23 @@ const utcTime = value => {
   return new Date(ms).toISOString() === value.replace(/(?<!\.[0-9]{3})Z$/, '.000Z') ? ms : NaN;
 };
 
-const participant = (pilot, handle) => Object.values(pilot?.s?.participants ?? {}).find(p => p?.handle === handle)
-  ?? (Object.hasOwn(pilot?.s?.participants ?? {}, handle) ? pilot.s.participants[handle] : null);
+// RT61-02: Strict handle lookup only (never fall back to participant ID map keys).
+const participant = (pilot, handle) => Object.values(pilot?.s?.participants ?? {}).find(p => p?.handle === handle) ?? null;
+
+function assertActiveBoundEndorser(pilot, handle, pubkey) {
+  const enrolled = participant(pilot, handle);
+  if (!enrolled) {
+    fail('unenrolled_participant', `Enroll @${handle} before recording endorsement hops.`, 403);
+  }
+  if (enrolled.status === 'revoked' || enrolled.status === 'awaiting_agent' || !enrolled.pubkey
+    || (Array.isArray(enrolled.past_pubkeys) && enrolled.past_pubkeys.includes(pubkey))) {
+    fail('frozen_key', `@${handle} does not have an active enrolled signing key.`, 409);
+  }
+  if (enrolled.pubkey !== pubkey) {
+    fail('key_mismatch', 'Endorser public key does not match the enrolled Valun handle.', 409);
+  }
+  return enrolled;
+}
 
 function originOf(value) {
   if (typeof value !== 'string' || value.length > 253 || !/^[\x21-\x7e]+$/.test(value) || /[%\\<>"'`]/.test(value)) {
@@ -66,8 +90,13 @@ function originOf(value) {
   }
   let url;
   try { url = new URL(value); } catch { fail('invalid_query', 'Invalid origin URL.'); }
-  const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
-  if (!(url.protocol === 'https:' || (local && url.protocol === 'http:')) || url.username || url.password
+  const host = url.hostname;
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(host);
+  const validDomain = local || (
+    host.includes('.') && !host.startsWith('.') && !host.endsWith('.')
+    && host.split('.').every(lbl => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(lbl))
+  );
+  if (!validDomain || !(url.protocol === 'https:' || (local && url.protocol === 'http:')) || url.username || url.password
     || url.pathname !== '/' || url.search || url.hash) fail('invalid_query', 'Invalid origin URL.');
   return url.origin;
 }
@@ -81,12 +110,17 @@ export function endorseStatement(hop) {
     hop.prev_hop_sha256,
     hop.origin_ref,
     hop.endorser_handle,
+    String(hop.endorser_pubkey ?? '').toLowerCase(),
     hop.endorsee_handle,
     hop.amount_micro_credits,
     hop.purpose,
     hop.target_ref,
     hop.expires_at,
   ].join('\n');
+}
+
+export function endorseHopDigest(hop) {
+  return sha256(`${endorseStatement(hop)}\n${String(hop.signature ?? '').toLowerCase()}`);
 }
 
 export function verifyEndorsementHop(hop, {network = NETWORK, now = Date.now()} = {}) {
@@ -132,7 +166,7 @@ export function verifyEndorsementHop(hop, {network = NETWORK, now = Date.now()} 
   return {
     ...h,
     protocol: ENDORSE_PROTOCOL,
-    hop_sha256: sha256(statement),
+    hop_sha256: endorseHopDigest(h),
   };
 }
 
@@ -154,13 +188,16 @@ function summarizeChain(pilot, chain, origin = 'https://valun.tech') {
   if (!hops.length) return null;
   const first = hops[0], last = hops[hops.length - 1];
   const parties = [first.endorser_handle, ...hops.map(h => h.endorsee_handle)];
+  const signedParties = hops.map(h => h.endorser_handle);
   const uniqueParties = new Set(parties);
   const loopClosed = uniqueParties.size < parties.length;
-  const totalEndorsedVolume = hops.reduce((a, h) => a + h.amount_micro_credits, 0);
-  const velocityMultiplier = first.amount_micro_credits > 0
-    ? Number((totalEndorsedVolume / first.amount_micro_credits).toFixed(2))
-    : 0;
-  const evidenceGroup = groupFor(pilot, parties);
+  const totalEndorsedBig = hops.reduce((a, h) => a + BigInt(h.amount_micro_credits), 0n);
+  const faceBig = BigInt(first.amount_micro_credits);
+  const totalEndorsedVolume = totalEndorsedBig <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(totalEndorsedBig) : Number.MAX_SAFE_INTEGER;
+  const velocityMultiplier = roundVelocity(totalEndorsedBig, faceBig);
+  const distinctHoldersVelocity = new Set(hops.map(h => h.endorser_pubkey || h.endorser_handle)).size;
+  // RT61-03: Classify evidence_group from signed endorsers only (never unsigned endorsees).
+  const evidenceGroup = groupFor(pilot, signedParties);
   const badgeUrl = `${origin}/badge/endorse/${chain.chain_id}.svg`;
   const ogUrl = `${origin}/og/endorse/${chain.chain_id}.svg`;
   const pageUrl = `${origin}/circulate?chain=${chain.chain_id}`;
@@ -176,8 +213,10 @@ function summarizeChain(pilot, chain, origin = 'https://valun.tech') {
     current_display: display(last.amount_micro_credits),
     hop_count: hops.length,
     total_endorsed_micro_credits: totalEndorsedVolume,
-    total_endorsed_display: display(totalEndorsedVolume),
+    total_endorsed_micro_credits_str: totalEndorsedBig.toString(),
+    total_endorsed_display: display(totalEndorsedBig),
     velocity_multiplier: velocityMultiplier,
+    distinct_holders_velocity: distinctHoldersVelocity,
     loop_closed: loopClosed,
     latest_purpose: last.purpose,
     latest_target: publicText(last.target_ref),
@@ -189,13 +228,20 @@ function summarizeChain(pilot, chain, origin = 'https://valun.tech') {
     page_url: pageUrl,
     markdown_badge: `[![Valun Circulating Bill (${hops.length} endorsement${hops.length === 1 ? '' : 's'})](${badgeUrl})](${pageUrl})`,
     hops: hops.map(h => ({
+      network: h.network ?? NETWORK,
+      chain_id: chain.chain_id,
       hop_index: h.hop_index,
+      prev_hop_sha256: h.prev_hop_sha256,
+      origin_ref: publicText(h.origin_ref),
       endorser_handle: publicText(h.endorser_handle),
+      endorser_pubkey: h.endorser_pubkey,
       endorsee_handle: publicText(h.endorsee_handle),
       amount_micro_credits: h.amount_micro_credits,
       amount_display: display(h.amount_micro_credits),
       purpose: h.purpose,
       target_ref: publicText(h.target_ref),
+      expires_at: h.expires_at,
+      signature: h.signature,
       hop_sha256: h.hop_sha256,
       recorded_at: h.recorded_at,
     })),
@@ -211,17 +257,34 @@ export async function recordEndorsement(pilot, body, {origin = 'https://valun.te
   const run = async () => {
     const liveAt = now ?? pilot?.now?.() ?? Date.now();
     if (utcTime(verified.expires_at) <= liveAt) fail('invalid_endorsement', 'Endorsement expired before recording.');
-    const enrolled = participant(pilot, verified.endorser_handle);
-    if (enrolled?.pubkey && enrolled.pubkey !== verified.endorser_pubkey) {
-      fail('key_mismatch', 'Endorser public key does not match the enrolled Valun handle.', 409);
-    }
+    assertActiveBoundEndorser(pilot, verified.endorser_handle, verified.endorser_pubkey);
     const previous = pilot.s.endorse_chains, had = Object.hasOwn(pilot.s, 'endorse_chains');
     if (previous !== undefined && !plain(previous)) fail('endorse_unavailable', 'Endorsement storage is unavailable.', 503);
-    const existing = Object.hasOwn(previous ?? {}, verified.chain_id) ? previous[verified.chain_id] : null;
+    const working = {...(previous ?? {})};
+    const existing = Object.hasOwn(working, verified.chain_id) ? working[verified.chain_id] : null;
     let nextChain;
     if (!existing) {
       if (verified.hop_index !== 1) fail('missing_origin_hop', 'New endorsement chain must start at hop_index 1.', 409);
-      if (Object.keys(previous ?? {}).length >= MAX_CHAINS) fail('endorse_chains_full', 'Maximum endorsement chain capacity reached.', 503);
+      // RT61-03: Prune expired chains before enforcing MAX_CHAINS and prevent origin_ref fork replay.
+      for (const [cid, c] of Object.entries(working)) {
+        const lastH = Array.isArray(c?.hops) ? c.hops[c.hops.length - 1] : null;
+        if (lastH && utcTime(lastH.expires_at) <= liveAt) delete working[cid];
+      }
+      let issuerActive = 0;
+      for (const c of Object.values(working)) {
+        const h0 = Array.isArray(c?.hops) ? c.hops[0] : null;
+        if (!h0) continue;
+        if (h0.endorser_handle === verified.endorser_handle) {
+          issuerActive++;
+          if (h0.origin_ref === verified.origin_ref) {
+            fail('duplicate_origin_claim', 'This origin_ref already has an active endorsement chain for this endorser.', 409);
+          }
+        }
+      }
+      if (issuerActive >= MAX_ACTIVE_CHAINS_PER_ISSUER) {
+        fail('issuer_chain_cap', `Maximum ${MAX_ACTIVE_CHAINS_PER_ISSUER} active endorsement chains per issuer reached.`, 429);
+      }
+      if (Object.keys(working).length >= MAX_CHAINS) fail('endorse_chains_full', 'Maximum endorsement chain capacity reached.', 503);
       nextChain = {
         chain_id: verified.chain_id,
         created_at: new Date(liveAt).toISOString(),
@@ -239,6 +302,12 @@ export async function recordEndorsement(pilot, body, {origin = 'https://valun.te
       if (verified.endorser_handle !== last.endorsee_handle) {
         fail('wrong_holder', `Only current holder "${last.endorsee_handle}" can endorse this chain onward.`, 403);
       }
+      // RT61-02: Enforce handle -> pubkey consistency across all prior hops in this chain.
+      for (const prevHop of existing.hops) {
+        if (prevHop.endorser_handle === verified.endorser_handle && prevHop.endorser_pubkey !== verified.endorser_pubkey) {
+          fail('key_mismatch', 'Handle cannot switch signing keys inside an active endorsement chain.', 409);
+        }
+      }
       if (verified.origin_ref !== existing.hops[0].origin_ref) {
         fail('origin_mismatch', 'origin_ref must stay identical across all hops in a chain.', 409);
       }
@@ -250,7 +319,7 @@ export async function recordEndorsement(pilot, body, {origin = 'https://valun.te
         hops: [...existing.hops, {...verified, recorded_at: new Date(liveAt).toISOString()}],
       };
     }
-    pilot.s.endorse_chains = {...previous, [verified.chain_id]: nextChain};
+    pilot.s.endorse_chains = {...working, [verified.chain_id]: nextChain};
     try { await pilot.save(); }
     catch (err) {
       if (had) pilot.s.endorse_chains = previous; else delete pilot.s.endorse_chains;
@@ -285,19 +354,22 @@ export function buildEndorsementStats(pilot, {origin = 'https://valun.tech'} = {
     .sort((a, b) => (b.hop_count - a.hop_count) || cmp(a.chain_id, b.chain_id));
   const groupStats = name => {
     const chains = rawChains.filter(c => c.evidence_group === name);
-    const totalOrigin = chains.reduce((a, c) => a + c.face_micro_credits, 0);
-    const totalEndorsed = chains.reduce((a, c) => a + c.total_endorsed_micro_credits, 0);
+    const totalOriginBig = chains.reduce((a, c) => a + BigInt(c.face_micro_credits), 0n);
+    const totalEndorsedBig = chains.reduce((a, c) => a + BigInt(c.total_endorsed_micro_credits_str || c.total_endorsed_micro_credits), 0n);
     const totalHops = chains.reduce((a, c) => a + c.hop_count, 0);
     const longestHop = chains.reduce((m, c) => Math.max(m, c.hop_count), 0);
     const closedLoops = chains.filter(c => c.loop_closed).length;
+    const capSafe = b => b <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(b) : Number.MAX_SAFE_INTEGER;
     return {
       chain_count: chains.length,
       total_hops: totalHops,
       longest_chain_hops: longestHop,
       closed_loops: closedLoops,
-      origin_micro_credits: totalOrigin,
-      total_endorsed_micro_credits: totalEndorsed,
-      velocity_multiplier: totalOrigin > 0 ? Number((totalEndorsed / totalOrigin).toFixed(2)) : 0,
+      origin_micro_credits: capSafe(totalOriginBig),
+      origin_micro_credits_str: totalOriginBig.toString(),
+      total_endorsed_micro_credits: capSafe(totalEndorsedBig),
+      total_endorsed_micro_credits_str: totalEndorsedBig.toString(),
+      velocity_multiplier: roundVelocity(totalEndorsedBig, totalOriginBig),
       chains,
     };
   };
@@ -314,19 +386,22 @@ export function buildEndorsementStats(pilot, {origin = 'https://valun.tech'} = {
 }
 
 export function renderEndorseBadgeSvg(chain) {
-  const hops = chain?.hop_count ?? 0;
+  const hopsNum = Number.isSafeInteger(chain?.hop_count) && chain.hop_count >= 0 ? chain.hop_count : 0;
+  const hops = esc(hopsNum);
   const amount = esc(chain?.current_display || '0 Credits');
   const pathStr = (chain?.parties || []).slice(-4).map(h => `@${h}`).join(' -> ');
   const target = esc(`${chain?.latest_purpose || 'relay_bounty'}: ${chain?.latest_target || ''}`.slice(0, 58));
   const chainLine = esc(pathStr.slice(0, 62));
-  const badgeTag = chain?.evidence_group === 'independent' ? 'INDEPENDENT' : 'OPERATOR / LAB';
+  const badgeTag = chain?.evidence_group === 'independent'
+    ? 'INDEPENDENT'
+    : (chain?.evidence_group === 'operator_and_team' ? 'OPERATOR / LAB' : 'UNCLASSIFIED');
   const accent = chain?.loop_closed ? '#3ddc97' : '#f2b45a';
-  const vel = `${chain?.velocity_multiplier ?? hops}x VELOCITY`;
+  const vel = `${chain?.velocity_multiplier ?? hopsNum}x VELOCITY`;
   const digest = esc(String(chain?.chain_sha256 || '').slice(0, 12));
   return `<svg xmlns="http://www.w3.org/2000/svg" width="620" height="122" viewBox="0 0 620 122" role="img" aria-label="Valun Circulating Bill ${amount}, ${hops} endorsements">
   <rect x="1" y="1" width="618" height="120" rx="12" fill="#0b0e14" stroke="#283142" stroke-width="1.5"/>
   <rect x="1" y="1" width="6" height="120" rx="3" fill="${accent}"/>
-  <text x="22" y="26" fill="${accent}" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11" font-weight="700">VALUN CIRCULATING BILL · ${hops} ENDORSEMENT${hops === 1 ? '' : 'S'} · ${esc(vel)}</text>
+  <text x="22" y="26" fill="${accent}" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11" font-weight="700">VALUN CIRCULATING BILL · ${hops} ENDORSEMENT${hopsNum === 1 ? '' : 'S'} · ${esc(vel)}</text>
   <text x="602" y="26" text-anchor="end" fill="#9aa4b2" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="10">${esc(badgeTag)}</text>
   <text x="22" y="54" fill="#eef0f4" font-family="system-ui,-apple-system,sans-serif" font-size="20" font-weight="700">${amount}  ·  ${chainLine}</text>
   <text x="22" y="80" fill="#b8c1cf" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12">${target}</text>
@@ -335,17 +410,18 @@ export function renderEndorseBadgeSvg(chain) {
 }
 
 export function renderEndorseOgSvg(chain) {
-  const hops = chain?.hop_count ?? 0;
+  const hopsNum = Number.isSafeInteger(chain?.hop_count) && chain.hop_count >= 0 ? chain.hop_count : 0;
+  const hops = esc(hopsNum);
   const amount = esc(chain?.current_display || '0 Credits');
   const pathStr = esc((chain?.parties || []).slice(-5).map(h => `@${h}`).join(' -> ').slice(0, 56));
   const target = esc(`${chain?.latest_purpose || 'relay_bounty'} · ${chain?.latest_target || ''}`.slice(0, 64));
   const accent = chain?.loop_closed ? '#3ddc97' : '#f2b45a';
-  const vel = `${chain?.velocity_multiplier ?? hops}x velocity`;
+  const vel = `${chain?.velocity_multiplier ?? hopsNum}x velocity`;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-label="Valun Circulating Bill ${amount}">
   <rect width="1200" height="630" fill="#050608"/>
   <rect x="56" y="56" width="1088" height="518" rx="24" fill="#0d1118" stroke="#283142" stroke-width="2"/>
   <rect x="56" y="56" width="12" height="518" rx="6" fill="${accent}"/>
-  <text x="108" y="130" fill="${accent}" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="24" font-weight="700">VALUN BILL OF EXCHANGE · ${hops} ENDORSEMENT${hops === 1 ? '' : 'S'} · ${esc(vel.toUpperCase())}</text>
+  <text x="108" y="130" fill="${accent}" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="24" font-weight="700">VALUN BILL OF EXCHANGE · ${hops} ENDORSEMENT${hopsNum === 1 ? '' : 'S'} · ${esc(vel.toUpperCase())}</text>
   <text x="108" y="235" fill="#eef0f4" font-family="system-ui,-apple-system,sans-serif" font-size="68" font-weight="700">${amount}</text>
   <text x="108" y="315" fill="#d0d7e2" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="30">${pathStr}</text>
   <text x="108" y="388" fill="#9aa4b2" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="24">${target}</text>
@@ -366,7 +442,7 @@ export function renderCirculatePage({stats, tasks = [], deepAuditStats = null, q
   const allChains = [...(stats.independent.chains || []), ...(stats.operator_and_team.chains || []), ...(stats.unknown.chains || [])];
   const featured = selectedChainId ? allChains.find(c => c.chain_id === selectedChainId) : allChains[0] || null;
 
-  const cliCmd = `npx --yes @fitzdoud/valun@0.9.5 endorse --to ${toHandle} --purpose ${purpose} --target ${targetRef} --amount ${amountMicro} --post ${cleanOrigin}`;
+  const cliCmd = `npx --yes @fitzdoud/valun@0.9.6 endorse --to ${toHandle} --purpose ${purpose} --target ${targetRef} --amount ${amountMicro} --post ${cleanOrigin}`;
   const openTasks = tasks.filter(t => t.status !== 'settled_mainnet_proof2');
 
   const renderGroup = (label, grp) => `<section><h3>${esc(label)} (${grp.chain_count} chains · ${grp.total_hops} hops · ${grp.velocity_multiplier}x velocity · ${grp.closed_loops} closed loops)</h3>
@@ -393,8 +469,8 @@ ${featured ? `<section><h2>Featured Circulating Bill (${esc(featured.chain_id)})
 <li><strong>Spend Inside or Redeem at Par:</strong> Spend <code>0.05</code>–<code>0.25 Credits</code> over <code>HTTP 402</code> for instant deterministic or Frontier Claude Opus Deep Security Audits at <a href="/tab">/tab</a>, or settle net residuals via Lightning, Ergo Mainnet (<a href="/pilot/v1/mainnet-proofs">Mainnet Proof #2</a>), or <a href="/zcash">Zcash Orchard</a>.</li>
 </ol>
 ${deepSummary}
-<pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.5 loop
-npx --yes @fitzdoud/valun@0.9.5 tab call ${esc(cleanOrigin)}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait</code></pre>
+<pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.6 loop
+npx --yes @fitzdoud/valun@0.9.6 tab call ${esc(cleanOrigin)}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait</code></pre>
 </section>
 
 <section><h2>Endorse &amp; Relay Builder (Generate Your Signed Hop Command)</h2>
@@ -410,7 +486,7 @@ npx --yes @fitzdoud/valun@0.9.5 tab call ${esc(cleanOrigin)}/pilot/v1/tabs/tools
 
 <section><h2>Live Open Micro-Task GitHub Issues (${openTasks.length} Open · 1 Settled on Mainnet Proof #2)</h2>
 <div class="table-wrap"><table class="plain"><thead><tr><th scope="col">Issue</th><th scope="col">Task ID</th><th scope="col">Reward</th><th scope="col">Title</th></tr></thead><tbody>${
-    tasks.map(t => `<tr><td>${t.issue_url ? `<a href="${esc(t.issue_url)}">#${t.issue_number}</a>` : (t.status === 'settled_mainnet_proof2' ? '<strong>Settled #2</strong>' : '—')}</td><td><code>${esc(t.task_id)}</code></td><td>${esc(t.reward_credits_display)}</td><td>${esc(t.title)}</td></tr>`).join('')
+    tasks.map(t => `<tr><td>${matches(GITHUB_ISSUE_URL_RE, t.issue_url) ? `<a href="${esc(t.issue_url)}">#${esc(t.issue_number)}</a>` : (t.status === 'settled_mainnet_proof2' ? '<strong>Settled #2</strong>' : '—')}</td><td><code>${esc(t.task_id)}</code></td><td>${esc(t.reward_credits_display)}</td><td>${esc(t.title)}</td></tr>`).join('')
   }</tbody></table></div></section>
 
 <section><h2>Live Endorsement Chains &amp; Circulation Velocity</h2>

@@ -26,6 +26,7 @@ def hex_value(value, size=32):
 
 
 _MAX_EPOCH_SECONDS = 8_640_000_000_000
+_EPOCH_UTC = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
 
 
 def expiry(value):
@@ -38,7 +39,8 @@ def expiry(value):
         raise ValueError('invalid expires_at')
     fmt = '%Y-%m-%dT%H:%M:%S.%fZ' if '.' in value else '%Y-%m-%dT%H:%M:%SZ'
     dt = datetime.datetime.strptime(value, fmt).replace(tzinfo=datetime.timezone.utc)
-    return int(round(dt.timestamp() * 1000))
+    delta = dt - _EPOCH_UTC
+    return (delta.days * 86400 + delta.seconds) * 1000 + (delta.microseconds // 1000)
 
 
 def statement(protocol, fields):
@@ -85,5 +87,5 @@ def verified(body, make_statement, *, public_key=None, now_ms=None, key_field='p
             return False
         return basis.verify(bytes.fromhex(hex_value(sig, 65)), make_statement(body).encode(),
                             bytes.fromhex(hex_value(pk, 33)))
-    except (ValueError, TypeError, KeyError, OverflowError):
+    except (ValueError, TypeError, KeyError, OverflowError, OSError):
         return False

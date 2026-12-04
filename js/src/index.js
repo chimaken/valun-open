@@ -215,3 +215,6 @@ export {
 // Wave 62: Unified Fork-Safe GitHub PR Endorsement & Anti-Slop Gate (valun-gate/1)
 export * as gate from './gate.js';
 export {GATE_PROTOCOL, evaluateUnifiedPrGate, renderUnifiedGateWorkflow} from './gate.js';
+// Wave 63: Deterministic Anti-Slop Scoring Engine (valun-slop-gate/2)
+export * as slopGate from './slop_gate.js';
+export {SLOP_GATE_PROTOCOL, SLOP_SCORE_THRESHOLD, evaluatePrSlopGate, parseUnifiedDiff} from './slop_gate.js';

@@ -3,6 +3,7 @@ import {canonical, sha256} from './engine_common.js';
 import {evaluateBondGate} from './bond.js';
 import {verifyEndorsementHop} from './endorse.js';
 import {CURATED_VALUN_MICROTASKS, detectMicrotaskId, gradeMicrotaskSubmission} from './microtask.js';
+import {SLOP_GATE_PROTOCOL, evaluatePrSlopGate} from './slop_gate.js';
 
 export const GATE_PROTOCOL = 'valun-gate/1';
 const REPO_RE = /^[a-z0-9_.-]{1,39}\/[a-z0-9_.-]{1,100}$/i;
@@ -40,6 +41,9 @@ export function evaluateUnifiedPrGate({
   min_bond_units = 1_000_000,
   pr_title = '',
   pr_body = '',
+  issue = null,
+  zero_dependency_repo = undefined,
+  repo_roots = undefined,
   task_id = null,
   tests_passed = null,
   passport = null,
@@ -75,16 +79,36 @@ export function evaluateUnifiedPrGate({
     tests_passed,
   });
 
-  const slopReasons = [...grade.slop_reasons];
+  const slopGate = evaluatePrSlopGate({
+    title: typeof pr_title === 'string' ? pr_title : '',
+    body: typeof pr_body === 'string' ? pr_body : '',
+    diff,
+    issue: issue && typeof issue === 'object' && !Array.isArray(issue) ? issue : null,
+    zero_dependency_repo,
+    repo_roots: Array.isArray(repo_roots) ? repo_roots : undefined,
+  });
+  const INTEGRITY_SLOP_RE = /^(?:unsafe_path:|patch_integrity:|change_outside_hunk)/;
+  const slopReasons = resolvedTask
+    ? [...grade.slop_reasons]
+    : grade.slop_reasons.filter(r => INTEGRITY_SLOP_RE.test(r));
   const scopeReasons = [...grade.scope_reasons];
   const paths = grade.changed_paths || [];
-  if (paths.length > 0 && paths.every(isAiArtifactPath)) {
-    if (!slopReasons.includes('ai_tool_artifact_only')) slopReasons.push('ai_tool_artifact_only');
+  if (slopGate.slop_detected) {
+    for (const rc of slopGate.reason_codes) {
+      if (!slopReasons.includes(rc)) slopReasons.push(rc);
+    }
+    if (slopGate.reason_codes.some(rc => ['gitignore_ai_tool_bounty_spam', 'config_only_claiming_code_fix', 'ai_scratch_or_solution_artifact'].includes(rc))
+      && !slopReasons.includes('ai_tool_artifact_only')) {
+      slopReasons.push('ai_tool_artifact_only');
+    }
+    if (slopGate.reason_codes.includes('autonomous_spam_agent_signature') && !slopReasons.includes('unverified_autonomous_agent_spam')) {
+      slopReasons.push('unverified_autonomous_agent_spam');
+    }
+    if (slopGate.reason_codes.includes('docs_only_claiming_code_bounty') && !slopReasons.includes('readme_only_claim_spam')) {
+      slopReasons.push('readme_only_claim_spam');
+    }
   }
-  if (paths.length > 0 && paths.every(p => DOC_ONLY_RE.test(p)) && CLAIM_FIX_RE.test(combinedText) && grade.added_test_assertions === 0) {
-    if (!slopReasons.includes('readme_only_claim_spam')) slopReasons.push('readme_only_claim_spam');
-  }
-  const slopDetected = slopReasons.length > 0;
+  const slopDetected = slopGate.slop_detected || slopReasons.length > 0;
 
   let verifiedEndorsement = null;
   if (endorsement_hop && typeof endorsement_hop === 'object' && !Array.isArray(endorsement_hop)) {
@@ -201,6 +225,9 @@ export function evaluateUnifiedPrGate({
     decision,
     pass,
     slop_detected: slopDetected,
+    slop_score: slopGate.score,
+    slop_gate_protocol: SLOP_GATE_PROTOCOL,
+    slop_gate_sha256: slopGate.gate_sha256,
     bond_action: bondAction,
     task_id: resolvedTask?.task_id ?? null,
     diff_sha256: grade.diff_sha256,

@@ -4365,3 +4365,16 @@ export namespace gate {
 export const GATE_PROTOCOL: 'valun-gate/1';
 export function evaluateUnifiedPrGate(input: Record<string, any>): Record<string, any>;
 export function renderUnifiedGateWorkflow(input?: Record<string, any>): string;
+
+export namespace slopGate {
+  const SLOP_GATE_PROTOCOL: 'valun-slop-gate/2';
+  const SLOP_SCORE_THRESHOLD: 50;
+  function canonicalAscii(value: unknown): string;
+  function sha256Hex(text: string): string;
+  function parseUnifiedDiff(diffText: string): Record<string, any>;
+  function evaluatePrSlopGate(input?: Record<string, any>): Record<string, any>;
+}
+export const SLOP_GATE_PROTOCOL: 'valun-slop-gate/2';
+export const SLOP_SCORE_THRESHOLD: 50;
+export function evaluatePrSlopGate(input?: Record<string, any>): Record<string, any>;
+export function parseUnifiedDiff(diffText: string): Record<string, any>;

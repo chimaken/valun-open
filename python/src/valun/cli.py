@@ -3963,6 +3963,11 @@ def cmd_tab(args):
             ch_body = json.loads(e.read().decode('utf-8'))
         ch = ch_body.get('challenge', ch_body)
         secret = vb.generate_secret()
+        request_commitment = ec.sha256(ec.canonical({
+            'tier': 'deep' if getattr(args, 'deep', False) else 'fast',
+            'diff_sha256': ec.sha256(diff_text),
+            'focus': getattr(args, 'focus', None) or '',
+        }))
         voucher = vt.sign_tab_voucher({
             'network': ch['network'],
             'tab_id': ch['tab_id'],
@@ -3972,52 +3977,75 @@ def cmd_tab(args):
             'cumulative_amount': ch['unit_price'],
             'unit_price': ch['unit_price'],
             'mandate_cap': ch['mandate_cap'],
-            'deliverable_sha256': '0' * 64,
+            'deliverable_sha256': request_commitment,
             'backer_handle': 'none',
             'expires_at': ch['expires_at'],
         }, secret)
+        class _NoRedir(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                raise urllib.error.HTTPError(req.full_url, code, 'Redirect blocked', headers, fp)
+        no_redir = urllib.request.build_opener(_NoRedir())
         req2 = urllib.request.Request(target_url, data=body_bytes, method='POST', headers={
             'Content-Type': 'application/json', 'Accept': 'application/json',
             'X-Valun-Tab': vt.encode_tab_header(voucher),
         })
-        with urllib.request.urlopen(req2, timeout=15) as r2:
+        with no_redir.open(req2, timeout=15) as r2:
             status2 = r2.status
-            ok_body = json.loads(r2.read().decode('utf-8'))
+            ok_body = json.loads(r2.read(2_097_152).decode('utf-8'))
         if status2 == 202 and ok_body.get('job'):
+            import urllib.parse as _up
             job = ok_body['job']
-            poll_url = ok_body.get('poll_url') or job.get('poll_url')
-            if getattr(args, 'wait', False) and poll_url:
+            job_id = str(job.get('job_id') or '')
+            if not re.fullmatch(r'vda_[0-9a-f]{16}', job_id):
+                print(f'server returned invalid deep-audit job_id: {job_id}', file=sys.stderr)
+                return 2
+            # RT61-15: Pin poll URL strictly to caller's target origin + validated job_id (blocks file:// and SSRF).
+            parsed_target = _up.urlsplit(target_url)
+            if parsed_target.scheme not in ('http', 'https') or not parsed_target.netloc:
+                print('invalid target URL origin', file=sys.stderr)
+                return 2
+            safe_poll_url = f'{parsed_target.scheme}://{parsed_target.netloc}/pilot/v1/tabs/tools/deep-audit/{job_id}'
+            if getattr(args, 'wait', False):
                 deadline = time.time() + max(1, min(300, getattr(args, 'poll_seconds', 90) or 90))
                 while job.get('status') != 'completed' and time.time() < deadline:
                     time.sleep(2)
-                    with urllib.request.urlopen(urllib.request.Request(poll_url, headers={'Accept': 'application/json'}), timeout=15) as pr:
-                        job = json.loads(pr.read().decode('utf-8'))
+                    with no_redir.open(urllib.request.Request(safe_poll_url, headers={'Accept': 'application/json'}), timeout=15) as pr:
+                        job = json.loads(pr.read(2_097_152).decode('utf-8'))
+            # RT61-14: Verify completed deep_report deliverable_sha256 offline.
+            deep_verified = None
+            if job.get('status') == 'completed' and isinstance(job.get('deep_report'), dict):
+                deep_verified = (
+                    isinstance(job.get('deliverable_sha256'), str)
+                    and job.get('deliverable_sha256') == ec.sha256(ec.canonical(job['deep_report']))
+                )
             deep_summary = {
                 'protocol': 'valun-tabs-deep-audit/1',
                 'challenge_status': 402,
                 'call_status': 202,
                 'tab_id': ch['tab_id'],
                 'unit_price': ch['unit_price'],
-                'job_id': job.get('job_id'),
+                'job_id': job_id,
                 'status': job.get('status'),
-                'poll_url': poll_url,
+                'poll_url': safe_poll_url,
                 'pre_audit_risk_score': ((job.get('pre_audit') or {}).get('security_signals') or {}).get('risk_score', 0),
                 'deep_report': job.get('deep_report'),
                 'deliverable_sha256': job.get('deliverable_sha256') or (ok_body.get('receipt') or {}).get('deliverable_sha256'),
+                'receipt_verified': deep_verified,
             }
             if args.json:
                 print(json.dumps(deep_summary))
             else:
-                print(f"Live 402 Frontier Deep Audit ({job.get('job_id')} · tab {ch['tab_id']}):")
+                print(f"Live 402 Frontier Deep Audit ({job_id} · tab {ch['tab_id']}):")
                 print(f"  1. Initial POST -> HTTP 402 ({ch['payee_handle']}, {ch['unit_price']} micro-Credits)")
                 print(f"  2. Signed offline Schnorr voucher -> HTTP 202 ({job.get('status')})")
                 print(f"  3. Pre-audit static risk score: {deep_summary['pre_audit_risk_score']}/100")
                 if job.get('status') == 'completed' and job.get('deep_report'):
                     dr = job['deep_report']
                     print(f"  4. Frontier verdict ({dr.get('model_label')}): {dr.get('verdict')} — {dr.get('summary')}")
+                    print(f"  5. Deliverable SHA-256: {str(job.get('deliverable_sha256') or '')[:16]}... (verified: {deep_verified})")
                 else:
-                    print(f"  4. Poll for frontier report: {poll_url}")
-            return 0
+                    print(f"  4. Poll for frontier report: {safe_poll_url}")
+            return 1 if deep_verified is False else 0
         expected = ec.sha256(ec.canonical(ok_body['result']))
         verified = ok_body.get('receipt', {}).get('protocol') == 'valun-deliverable/1' and ok_body.get('receipt', {}).get('deliverable_sha256') == expected
         audit = (ok_body.get('result') or {}).get('audit') or {}
@@ -8587,10 +8615,35 @@ def cmd_task(args):
 
 def cmd_endorse(args):
     """Sign a valun-endorse/1 Bill-of-Exchange endorsement hop offline, optionally POSTing to a Valun server."""
+    import urllib.error
     import urllib.request
     from . import basis as vb, endorse as ve
     try:
-        secret = vb.generate_secret()
+        # RT61-17: Load persistent enrolled signing key from --secret-key, VALUN_SIGNING_SECRET, or --profile-dir.
+        secret = getattr(args, 'secret_key', None) or os.environ.get('VALUN_SIGNING_SECRET') or None
+        key_source = 'flag' if getattr(args, 'secret_key', None) else ('env' if os.environ.get('VALUN_SIGNING_SECRET') else None)
+        if not secret and getattr(args, 'profile_dir', None):
+            pdir = Path(args.profile_dir)
+            for fname in ('agent.json', 'profile.json', 'credentials.json'):
+                fp = pdir / fname
+                if fp.is_file():
+                    data = json.loads(fp.read_text('utf-8'))
+                    cand = data.get('signing_secret') or data.get('secret_key') or data.get('secret')
+                    if isinstance(cand, str) and re.fullmatch(r'[0-9a-fA-F]{64}', cand.strip()):
+                        secret = cand.strip().lower()
+                        key_source = 'profile'
+                        break
+        if isinstance(secret, str):
+            secret = secret.strip().lower()
+            if not re.fullmatch(r'[0-9a-f]{64}', secret):
+                print('valun endorse: --secret-key / VALUN_SIGNING_SECRET must be 64 hex characters', file=sys.stderr)
+                return 2
+        if not secret:
+            if args.post and not getattr(args, 'ephemeral', False):
+                print('valun endorse: --post requires a persistent enrolled signing key (--secret-key, VALUN_SIGNING_SECRET, or --profile-dir; pass --ephemeral only for throwaway local tests)', file=sys.stderr)
+                return 2
+            secret = vb.generate_secret()
+            key_source = 'ephemeral'
         hop = ve.sign_endorsement_hop({
             'network': args.network,
             'chain_id': args.chain_id,
@@ -8609,15 +8662,18 @@ def cmd_endorse(args):
             if not args.post.startswith(('http://', 'https://')):
                 print('valun endorse: --post must be an HTTP(S) URL', file=sys.stderr)
                 return 2
+            class _NoRedir(urllib.request.HTTPRedirectHandler):
+                def redirect_request(self, req, fp, code, msg, headers, newurl):
+                    raise urllib.error.HTTPError(req.full_url, code, 'Redirect blocked', headers, fp)
             req = urllib.request.Request(
                 args.post.rstrip('/') + '/pilot/v1/endorse',
                 data=json.dumps(hop).encode('utf-8'),
                 method='POST',
                 headers={'Content-Type': 'application/json', 'Accept': 'application/json'},
             )
-            with urllib.request.urlopen(req, timeout=15) as r:
-                recorded = json.loads(r.read().decode('utf-8'))
-        payload = {'protocol': ve.ENDORSE_PROTOCOL, 'hop': hop, 'hop_sha256': digest}
+            with urllib.request.build_opener(_NoRedir()).open(req, timeout=15) as r:
+                recorded = json.loads(r.read(1_048_576).decode('utf-8'))
+        payload = {'protocol': ve.ENDORSE_PROTOCOL, 'key_source': key_source, 'hop': hop, 'hop_sha256': digest}
         if recorded is not None:
             payload['recorded'] = recorded
         if args.json:
@@ -8724,14 +8780,18 @@ def cmd_gate(args):
 
 def cmd_loop(args):
     """Inspect the live Valun closed-loop economy (GET /pilot/v1/loop)."""
+    import urllib.error
     import urllib.request
     server = args.server or os.environ.get('VALUN_SERVER') or 'https://valun.tech'
     if not server.startswith(('http://', 'https://')):
         print('valun loop: --server must be an HTTP(S) URL', file=sys.stderr)
         return 2
+    class _NoRedir(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            raise urllib.error.HTTPError(req.full_url, code, 'Redirect blocked', headers, fp)
     req = urllib.request.Request(server.rstrip('/') + '/pilot/v1/loop', headers={'Accept': 'application/json'})
-    with urllib.request.urlopen(req, timeout=15) as r:
-        data = json.loads(r.read().decode('utf-8'))
+    with urllib.request.build_opener(_NoRedir()).open(req, timeout=15) as r:
+        data = json.loads(r.read(2_097_152).decode('utf-8'))
     if args.json:
         print(json.dumps(data))
     else:
@@ -9054,6 +9114,9 @@ def main(argv=None):
     en.add_argument('--prev-hash', default='0' * 64)
     en.add_argument('--network', default='valun-testnet-1')
     en.add_argument('--post', default=None, help='optional Valun server origin to POST /pilot/v1/endorse')
+    en.add_argument('--secret-key', default=None, help='64-hex secp256k1 signing secret (or set VALUN_SIGNING_SECRET)')
+    en.add_argument('--profile-dir', default=None, help='directory containing agent.json with signing_secret')
+    en.add_argument('--ephemeral', action='store_true', help='allow throwaway ephemeral keypair (for local tests only)')
     en.add_argument('--json', action='store_true')
     lp = sub.add_parser('loop', help='inspect the live Valun closed-loop economy (open GitHub micro-tasks, endorsements, & 402 Opus audits)')
     lp.add_argument('--json', action='store_true')

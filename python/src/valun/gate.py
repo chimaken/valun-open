@@ -6,6 +6,7 @@ from ._engine_common import canonical, sha256
 from .bond import evaluate_bond_gate
 from .endorse import verify_endorsement_hop
 from .microtask import CURATED_VALUN_MICROTASKS, detect_microtask_id, grade_microtask_submission
+from .slop_gate import SLOP_GATE_PROTOCOL, evaluate_pr_slop_gate
 
 GATE_PROTOCOL = 'valun-gate/1'
 _REPO_RE = re.compile(r'^[a-z0-9_.-]{1,39}/[a-z0-9_.-]{1,100}$', re.I)
@@ -53,6 +54,9 @@ def evaluate_pr_gate(
     min_bond_units: int = 1_000_000,
     pr_title: str = '',
     pr_body: str = '',
+    issue=None,
+    zero_dependency_repo=None,
+    repo_roots=None,
     task_id=None,
     tests_passed=None,
     passport=None,
@@ -87,16 +91,29 @@ def evaluate_pr_gate(
         tests_passed=tests_passed,
     )
 
-    slop_reasons = list(grade['slop_reasons'])
+    slop_gate = evaluate_pr_slop_gate({
+        'title': pr_title if isinstance(pr_title, str) else '',
+        'body': pr_body if isinstance(pr_body, str) else '',
+        'diff': diff,
+        'issue': issue if isinstance(issue, dict) else None,
+        'zero_dependency_repo': zero_dependency_repo,
+        'repo_roots': repo_roots if isinstance(repo_roots, list) else None,
+    })
+    integrity_re = re.compile(r'^(?:unsafe_path:|patch_integrity:|change_outside_hunk)')
+    slop_reasons = list(grade['slop_reasons']) if resolved_task is not None else [r for r in grade['slop_reasons'] if integrity_re.match(r)]
     scope_reasons = list(grade['scope_reasons'])
     paths = list(grade['changed_paths'])
-    if paths and all(_is_ai_artifact_path(p) for p in paths):
-        if 'ai_tool_artifact_only' not in slop_reasons:
+    if slop_gate['slop_detected']:
+        for rc in slop_gate['reason_codes']:
+            if rc not in slop_reasons:
+                slop_reasons.append(rc)
+        if any(rc in ('gitignore_ai_tool_bounty_spam', 'config_only_claiming_code_fix', 'ai_scratch_or_solution_artifact') for rc in slop_gate['reason_codes']) and 'ai_tool_artifact_only' not in slop_reasons:
             slop_reasons.append('ai_tool_artifact_only')
-    if paths and all(_DOC_ONLY_RE.search(p) for p in paths) and _CLAIM_FIX_RE.search(combined_text) and grade['added_test_assertions'] == 0:
-        if 'readme_only_claim_spam' not in slop_reasons:
+        if 'autonomous_spam_agent_signature' in slop_gate['reason_codes'] and 'unverified_autonomous_agent_spam' not in slop_reasons:
+            slop_reasons.append('unverified_autonomous_agent_spam')
+        if 'docs_only_claiming_code_bounty' in slop_gate['reason_codes'] and 'readme_only_claim_spam' not in slop_reasons:
             slop_reasons.append('readme_only_claim_spam')
-    slop_detected = len(slop_reasons) > 0
+    slop_detected = bool(slop_gate['slop_detected']) or len(slop_reasons) > 0
 
     verified_endorsement = None
     if isinstance(endorsement_hop, dict):
@@ -203,6 +220,9 @@ def evaluate_pr_gate(
         'decision': decision,
         'pass': passed,
         'slop_detected': slop_detected,
+        'slop_score': slop_gate['score'],
+        'slop_gate_protocol': SLOP_GATE_PROTOCOL,
+        'slop_gate_sha256': slop_gate['gate_sha256'],
         'bond_action': bond_action,
         'task_id': resolved_task['task_id'] if resolved_task else None,
         'diff_sha256': grade['diff_sha256'],

@@ -153,8 +153,33 @@ export class PilotError extends Error {
 export const sha256 = s => crypto.createHash('sha256').update(s).digest('hex');
 export function canonical(v) {
   if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
-  if (v && typeof v === 'object') return `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}`;
+  if (v && typeof v === 'object') return `{${Object.keys(v).filter(k => v[k] !== undefined).sort().map(k => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}`;
   return JSON.stringify(v);
+}
+export function canonicalAscii(v) {
+  return canonical(v).replace(/[\x7f-\uffff]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
+const TECH_SECRET_RES = Object.freeze([
+  /\bAKIA(?!IOSFODNN7EXAMPLE)[0-9A-Z]{16}\b/g,
+  /\bgh[pousr]_[A-Za-z0-9_]{20,}/g,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
+  /\bsk-ant-[A-Za-z0-9_-]{20,}/g,
+  /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}/g,
+  /\b[rs]k_(?:live|test)_[A-Za-z0-9_]{16,}/g,
+  /\bnpm_[A-Za-z0-9]{30,}/g,
+  /\bpypi-[A-Za-z0-9_-]{32,}/g,
+  /\bxox[baprs]-[A-Za-z0-9-]{20,}/g,
+  /\bvp[aoe]_[A-Za-z0-9_-]{12,}/g,
+  /\bu(?:view|ivk)(?:test)?1[ac-hj-np-z02-9]{40,}/g,
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/g,
+  /\b[0-9a-f]{64}\b/gi,
+]);
+export function safeTechnicalText(value, maxLen = 2000) {
+  let out = String(value ?? '')
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069\u061c]/g, '')
+    .trim();
+  for (const rx of TECH_SECRET_RES) out = out.replace(rx, '[REDACTED]');
+  return out.slice(0, maxLen);
 }
 export const termsHash = terms => sha256(canonical(terms));
 export const statements = {

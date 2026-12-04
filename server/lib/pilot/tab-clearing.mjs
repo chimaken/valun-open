@@ -2,11 +2,10 @@
 // set-off, a proof of delivered work, or reserve settlement. Routes live elsewhere.
 import {randomBytes} from 'node:crypto';
 import {schnorrVerify, fromHex, utf8} from '../../public/verify.js';
-import {PilotError, canonical, sha256, NETWORK} from './core.mjs';
+import {PilotError, canonical, canonicalAscii, sha256, safeTechnicalText, NETWORK} from './core.mjs';
 import {creditsText, formatCredits} from './presentment.mjs';
 import {SCALE} from './units.mjs';
 import {authorWhoRuns} from './market.mjs';
-import {safePioneerText} from './gitbills-pioneer.mjs';
 import {auditPrDiff} from './gitbills-audit.mjs';
 import {buildZcashZip321Uri, validateZcashShieldedAddress, formatZatoshiToZec} from './zcash.mjs';
 
@@ -44,11 +43,10 @@ const invalid = () => fail('invalid_voucher', 'Provide a closed, signed tab vouc
 const invalidQuery = () => fail('invalid_query', 'Use calls, unit_price and cap as bounded positive whole numbers.');
 const cmp = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
-const publicText = v => safePioneerText(v).replace(/\b[0-9a-f]{64}\b/gi, '[REDACTED]');
-const canonicalAscii = v => canonical(v).replace(/[\x7f-\uffff]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+const publicText = v => safeTechnicalText(v, 1500);
 const display = n => SCALE === CREDIT_SCALE ? creditsText(n) : formatCredits(n, {scale: CREDIT_SCALE});
-const participant = (pilot, handle) => Object.values(pilot?.s?.participants ?? {}).find(p => p?.handle === handle)
-  ?? (Object.hasOwn(pilot?.s?.participants ?? {}, handle) ? pilot.s.participants[handle] : null);
+// RT61-02: Strict handle lookup only (never fall back to participant ID map keys).
+const participant = (pilot, handle) => Object.values(pilot?.s?.participants ?? {}).find(p => p?.handle === handle) ?? null;
 const time = now => {
   const ms = now instanceof Date ? now.getTime() : now;
   if (!Number.isSafeInteger(ms) || !Number.isFinite(new Date(ms).getTime())) invalid();
@@ -111,20 +109,33 @@ export async function settleTabVoucher(pilot, body, now) {
     const at = time(now ?? pilot?.now?.() ?? Date.now());
     if (utcTime(voucher.expires_at) <= at) invalid();
     const p = participant(pilot, voucher.payer_handle);
-    if (p?.pubkey && p.pubkey !== voucher.payer_pubkey) fail('key_mismatch', 'The payer key must match the enrolled participant.', 409);
+    if (p) {
+      if (p.status === 'revoked' || p.status === 'awaiting_agent' || !p.pubkey
+        || (Array.isArray(p.past_pubkeys) && p.past_pubkeys.includes(voucher.payer_pubkey))) {
+        fail('frozen_key', 'This participant signing key is revoked or inactive.', 409);
+      }
+      if (p.pubkey !== voucher.payer_pubkey) fail('key_mismatch', 'The payer key must match the enrolled participant.', 409);
+    }
     const previous = pilot.s.agent_tabs, had = Object.hasOwn(pilot.s, 'agent_tabs');
     if (previous !== undefined && !plain(previous)) fail('tab_unavailable', 'Tab storage is unavailable.', 503);
-    const existing = Object.hasOwn(previous ?? {}, voucher.tab_id) ? previous[voucher.tab_id] : null;
+    const working = {...(previous ?? {})};
+    const existing = Object.hasOwn(working, voucher.tab_id) ? working[voucher.tab_id] : null;
     if (existing) {
       if (['payer_handle', 'payee_handle', 'payer_pubkey'].some(k => existing[k] !== voucher[k]))
         fail('tab_identity_mismatch', 'A tab cannot change its payer, payee or signing key.', 409);
       if (voucher.call_seq <= existing.call_seq || voucher.cumulative_amount <= existing.cumulative_amount)
         fail('stale_voucher', 'Both call sequence and cumulative amount must strictly increase.', 409);
-    } else if (Object.keys(previous ?? {}).length >= MAX_TABS) fail('tabs_full', 'The tab record limit has been reached.', 503);
+    } else if (Object.keys(working).length >= MAX_TABS) {
+      // RT61-11: Evict expired tabs before returning 503 tabs_full.
+      for (const [tid, rec] of Object.entries(working)) {
+        if (rec?.expires_at && utcTime(rec.expires_at) <= at) delete working[tid];
+      }
+      if (Object.keys(working).length >= MAX_TABS) fail('tabs_full', 'The tab record limit has been reached.', 503);
+    }
     const delta = voucher.cumulative_amount - (existing?.cumulative_amount ?? 0);
     const record = {...voucher, protocol: TAB_VOUCHER_PROTOCOL, delta_amount: delta,
       statement_sha256: sha256(tabVoucherStatement(voucher)), settled_at: new Date(at).toISOString(), status: 'settled'};
-    pilot.s.agent_tabs = {...previous, [voucher.tab_id]: record};
+    pilot.s.agent_tabs = {...working, [voucher.tab_id]: record};
     try { await pilot.save(); }
     catch (error) { if (had) pilot.s.agent_tabs = previous; else delete pilot.s.agent_tabs; throw error; }
     return {protocol: TAB_VOUCHER_PROTOCOL, tab: structuredClone(record), delta_amount: delta,
@@ -255,8 +266,8 @@ export function renderTabPage(stats, {query, origin = 'https://valun.tech', isGi
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>Agent Tabs · ${brand}</title><link rel="stylesheet" href="/site.css"><link rel="stylesheet" href="/bill.css"></head><body><a class="skip" href="#main">Skip to content</a>
 <header class="top"><a class="brand" href="/">${brand}</a><nav aria-label="Main"><a href="/">Home</a> · <a href="/circulate">Circulate</a> · <a href="/bond">Bonded PRs</a> · <a href="/tab" aria-current="page">Agent Tabs</a> · <a href="/coop">Compute Co-op</a> · <a href="/zcash">Zcash</a> · <a href="/tasks">Micro-Tasks</a> · <a href="/network">Network</a> · <a href="/start">Start</a></nav></header>
 <main id="main" class="wrap bill index"><article class="bill-card index-card"><div class="bill-head"><p class="eyebrow">${TAB_VOUCHER_PROTOCOL}</p><h1>Agent calls. One signed tab. Zero card.</h1><p>Authorize cumulative work inside a signed cap. Present the latest voucher, spend earned micro-task Credits on instant deterministic or <strong>Frontier Claude Opus Deep Security Audits</strong>, endorse &amp; circulate Credits at <a href="/circulate">/circulate</a>, or settle net residuals privately via <a href="/zcash">Zcash Orchard</a>, Lightning, or Ergo.</p><p>1 Credit = 1,000,000 micro-Credits. Recording a voucher moves no reserve funds.</p></div>
-<section><h2>Try a Live 402 Metered Audit Right Now (Zero Signup · Two Tiers)</h2><p>Call <code>POST ${esc(origin)}/pilot/v1/tabs/tools/audit</code> without a voucher to receive a live <code>HTTP 402 Payment Required</code> challenge — <strong>Fast Tier</strong> (<code>0.05 Credits</code>, synchronous deterministic vulnerability &amp; boundary audit) or <strong>Deep Frontier Tier</strong> (<code>0.25 Credits</code>, queued for live flat-quota Claude Opus adversarial review with signed <code>valun-deliverable/1</code> receipt):</p><pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.5 tab call ${esc(origin)}/pilot/v1/tabs/tools/audit --demo-diff
-npx --yes @fitzdoud/valun@0.9.5 tab call ${esc(origin)}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait</code></pre><p>Fast tier checks secret leaks, Trojan Source bidi, skipped tests, eval/exec, shell/SQL injection sinks, prototype pollution, SSRF redirects, unpinned GitHub Actions, and ReDoS patterns in &lt;50ms. Deep tier runs full adversarial frontier model review with zero API key and zero credit card.</p></section>
+<section><h2>Try a Live 402 Metered Audit Right Now (Zero Signup · Two Tiers)</h2><p>Call <code>POST ${esc(origin)}/pilot/v1/tabs/tools/audit</code> without a voucher to receive a live <code>HTTP 402 Payment Required</code> challenge — <strong>Fast Tier</strong> (<code>0.05 Credits</code>, synchronous deterministic vulnerability &amp; boundary audit) or <strong>Deep Frontier Tier</strong> (<code>0.25 Credits</code>, queued for live flat-quota Claude Opus adversarial review with signed <code>valun-deliverable/1</code> receipt):</p><pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.6 tab call ${esc(origin)}/pilot/v1/tabs/tools/audit --demo-diff
+npx --yes @fitzdoud/valun@0.9.6 tab call ${esc(origin)}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait</code></pre><p>Fast tier checks secret leaks, Trojan Source bidi, skipped tests, eval/exec, shell/SQL injection sinks, prototype pollution, SSRF redirects, unpinned GitHub Actions, and ReDoS patterns in &lt;50ms. Deep tier runs full adversarial frontier model review with zero API key and zero credit card.</p></section>
 <section><h2>Three lines at the boundary</h2><p>Middleware integration contract preview; use a client release that implements these exports. Select a block to copy.</p><h3>JavaScript</h3><pre class="bill-cmd"><code>${esc(js)}</code></pre><h3>Python</h3><pre class="bill-cmd"><code>${esc(py)}</code></pre></section>
 <section><h2>402 Payment Required · wire flow</h2><pre class="bill-cmd"><code>Agent → service: request work
 Service → agent: 402 Payment Required (${TAB_CHALLENGE_PROTOCOL})
@@ -305,37 +316,73 @@ function decodeVoucherHeader(rawHeader) {
   return parsed;
 }
 
+// RT61-13: Strictly linear-time O(N) static rules (no overlapping/nested .* backtracking).
 const DEEP_STATIC_RULES = Object.freeze([
-  ['dangerous_eval_or_exec', 'high', /\b(?:eval|new\s+Function|vm\.runInNewContext|execSync|child_process\.exec)\s*\(/],
-  ['shell_command_interpolation', 'high', /(?:exec|spawn|system|popen)\s*\([^)]*(?:\$\{|\+\s*[a-zA-Z_]|shell\s*:\s*true|shell\s*=\s*True)/],
-  ['prototype_pollution_sink', 'high', /\b(?:__proto__|constructor\.prototype|Object\.assign\s*\(\s*\{\s*\}\s*,\s*JSON\.parse)/],
-  ['unsafe_sql_interpolation', 'high', /\b(?:SELECT|INSERT|UPDATE|DELETE)\b[^;\n]*(?:\$\{|['"]\s*\+\s*[a-zA-Z_])/i],
-  ['unpinned_github_action', 'medium', /^\s*uses:\s*[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+@(?:main|master|v\d+(?:\.\d+)*)\s*$/],
-  ['insecure_http_fetch_or_redirect', 'medium', /\bfetch\s*\(\s*(?:`http:\/\/|['"]http:\/\/|req\.|user|input)/i],
-  ['hardcoded_secret_or_jwt', 'high', /(?:eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|(?:api[_-]?key|secret|password)\s*[:=]\s*['"][A-Za-z0-9_\-/+=]{16,}['"])/i],
-  ['redos_nested_quantifier', 'medium', /\/(?:\([^)]*[+*][^)]*\))[+*]/],
+  ['dangerous_eval_or_exec', 'high', /\b(?:eval|new[ \t]+Function|vm\.runInNewContext|execSync|child_process\.exec)[ \t]*\(/],
+  ['shell_command_interpolation', 'high', /\b(?:exec|spawn|system|popen)[ \t]*\([^()\n]{0,200}(?:\$\{|\+[ \t]*[a-zA-Z_]|shell[ \t]*:[ \t]*true|shell[ \t]*=[ \t]*True)/],
+  ['prototype_pollution_sink', 'high', /\b(?:__proto__|constructor\.prototype|Object\.assign[ \t]*\([ \t]*\{[ \t]*\}[ \t]*,[ \t]*JSON\.parse)/],
+  ['unsafe_sql_interpolation', 'high', /\b(?:SELECT|INSERT|UPDATE|DELETE)\b[^;\n]{0,200}(?:\$\{|['"][ \t]*\+[ \t]*[a-zA-Z_])/i],
+  ['unpinned_github_action', 'medium', /^[ \t]*(?:-[ \t]*)?uses:[ \t]*[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+@(?:main|master|head|latest|v\d+(?:\.\d+)*)[ \t]*$/i],
+  ['insecure_http_fetch_or_redirect', 'medium', /\bfetch[ \t]*\([ \t]*(?:`http:\/\/|['"]http:\/\/|req\.|user|input)/i],
+  ['hardcoded_secret_or_jwt', 'high', /(?:eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|(?:api[_-]?key|secret|password)[ \t]*[:=][ \t]*['"][A-Za-z0-9_\-/+=]{16,}['"])/i],
+  ['redos_nested_quantifier', 'medium', /\/[^/\n]{0,80}\([^()\n]{1,60}[+*][^()\n]{0,60}\)[+*]/],
 ]);
 const MAX_DEEP_JOBS = 100;
+const MAX_QUEUED_PER_PAYER = 10;
+const DEEP_JOB_EXPIRY_MS = 24 * 3600_000;
 const SEVERITIES = new Set(['critical', 'high', 'medium', 'low', 'info']);
+const SEV_RANK = Object.freeze({critical: 0, high: 1, medium: 2, low: 3, info: 4});
 
 export function runDeepStaticSignals(diffText) {
   const lines = String(diffText || '').split('\n');
   let currentFile = null;
-  const signals = [];
+  let inHunk = false;
+  let oldRem = 0;
+  let newRem = 0;
+  const collected = [];
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (line.startsWith('+++ b/')) { currentFile = line.slice(6).trim().slice(0, 200); continue; }
-    if (!line.startsWith('+') || line.startsWith('+++')) continue;
-    const added = line.slice(1);
-    for (const [rule, severity, re] of DEEP_STATIC_RULES) {
-      if (re.test(added)) {
-        signals.push({rule, severity, file: currentFile, diff_line: i + 1});
-        if (signals.length >= 64) break;
+    const rawLine = lines[i];
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    if (line.startsWith('diff --git ')) { inHunk = false; oldRem = 0; newRem = 0; continue; }
+    if (!inHunk || (oldRem <= 0 && newRem <= 0)) {
+      if (line.startsWith('+++ b/')) { currentFile = line.slice(6).trim().slice(0, 200); inHunk = false; continue; }
+      if (line.startsWith('--- ')) { inHunk = false; continue; }
+    }
+    if (line.startsWith('@@ ')) {
+      const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+      if (m) {
+        oldRem = m[2] === undefined ? 1 : Number(m[2]);
+        newRem = m[4] === undefined ? 1 : Number(m[4]);
+        inHunk = true;
+      } else {
+        inHunk = false;
+      }
+      continue;
+    }
+    if (inHunk) {
+      if (line.startsWith('+')) {
+        newRem--;
+        const added = line.slice(1).slice(0, 1024);
+        for (const [rule, severity, re] of DEEP_STATIC_RULES) {
+          if (re.test(added)) {
+            collected.push({rule, severity, file: currentFile, diff_line: i + 1});
+            if (collected.length >= 256) break;
+          }
+        }
+        if (collected.length >= 256) break;
+      } else if (line.startsWith('-')) {
+        oldRem--;
+      } else if (line.startsWith(' ') || (line === '' && i < lines.length - 1 && (oldRem > 0 || newRem > 0))) {
+        oldRem--;
+        newRem--;
+      } else if (line !== '\\ No newline at end of file') {
+        inHunk = false;
       }
     }
-    if (signals.length >= 64) break;
   }
-  const score = Math.min(100, signals.reduce((acc, s) => acc + (s.severity === 'high' ? 25 : 10), 0));
+  collected.sort((a, b) => (SEV_RANK[a.severity] ?? 4) - (SEV_RANK[b.severity] ?? 4) || a.diff_line - b.diff_line);
+  const signals = collected.slice(0, 64);
+  const score = Math.min(100, signals.reduce((acc, s) => acc + (s.severity === 'high' || s.severity === 'critical' ? 25 : 10), 0));
   return {
     signal_count: signals.length,
     risk_score: score,
@@ -382,6 +429,7 @@ export function buildTabAuditChallenge({network = NETWORK, origin = 'https://val
 function publicDeepJob(pilot, job, origin = 'https://valun.tech') {
   const cleanOrigin = originOf(origin);
   const evidenceGroup = groupFor(pilot, [job.payer_handle, job.payee_handle]);
+  const buyerEvidenceGroup = groupFor(pilot, [job.payer_handle]);
   return {
     protocol: TAB_DEEP_AUDIT_PROTOCOL,
     job_id: job.job_id,
@@ -403,6 +451,7 @@ function publicDeepJob(pilot, job, origin = 'https://valun.tech') {
     deep_report: job.deep_report ?? null,
     deliverable_sha256: job.deliverable_sha256 ?? null,
     evidence_group: evidenceGroup,
+    buyer_evidence_group: buyerEvidenceGroup,
     poll_url: `${cleanOrigin}/pilot/v1/tabs/tools/deep-audit/${job.job_id}`,
     tracker_mutated: false,
   };
@@ -424,6 +473,7 @@ export function buildDeepAuditStats(pilot, {origin = 'https://valun.tech'} = {})
     completed_count: completed.length,
     operator_and_team_completed: completed.filter(j => j.evidence_group === 'operator_and_team').length,
     independent_completed: completed.filter(j => j.evidence_group === 'independent').length,
+    external_buyer_completed: completed.filter(j => j.buyer_evidence_group === 'independent').length,
     recent_jobs: jobs.slice(0, 12),
     tracker_mutated: false,
   };
@@ -436,13 +486,16 @@ export function getDeepAuditJob(pilot, jobId, {origin = 'https://valun.tech'} = 
   return publicDeepJob(pilot, job, origin);
 }
 
-export function listDeepAuditQueue(pilot, worker, {origin = 'https://valun.tech'} = {}) {
+export function listDeepAuditQueue(pilot, worker, {origin = 'https://valun.tech', offset = 0, limit = 25} = {}) {
   if (!worker || !matches(HANDLE, worker.handle)) fail('unauthorized', 'Authenticated enrolled Valun worker required.', 401);
   const cleanOrigin = originOf(origin);
-  const pending = Object.values(pilot?.s?.deep_audit_jobs ?? {})
+  const off = Number.isSafeInteger(offset) && offset >= 0 ? offset : 0;
+  const lim = Number.isSafeInteger(limit) && limit >= 1 ? Math.min(limit, 100) : 25;
+  const allPending = Object.values(pilot?.s?.deep_audit_jobs ?? {})
     .filter(j => plain(j) && j.status === 'queued' && j.payee_handle === worker.handle)
-    .sort((a, b) => cmp(a.queued_at || '', b.queued_at || ''))
-    .slice(0, 10)
+    .sort((a, b) => cmp(a.queued_at || '', b.queued_at || ''));
+  const pending = allPending
+    .slice(off, off + lim)
     .map(j => ({
       ...publicDeepJob(pilot, j, cleanOrigin),
       diff: j.diff,
@@ -451,6 +504,8 @@ export function listDeepAuditQueue(pilot, worker, {origin = 'https://valun.tech'
     protocol: TAB_DEEP_AUDIT_PROTOCOL,
     worker_handle: worker.handle,
     pending_count: pending.length,
+    total_pending_count: allPending.length,
+    offset: off,
     jobs: pending,
   };
 }
@@ -582,6 +637,22 @@ export async function executeMeteredTabAudit(pilot, {voucherHeader, body, origin
   // Run deterministic diff audit + enhanced static security signals before mutating tab storage.
   const audit = auditPrDiff(body.diff, prMeta);
   const security_signals = runDeepStaticSignals(body.diff);
+  const diffSha = sha256(body.diff);
+  const cleanFocus = typeof body.focus === 'string' ? publicText(body.focus).trim().slice(0, 200) : null;
+  const requestSha = sha256(canonicalAscii({tier, diff_sha256: diffSha, focus: cleanFocus ?? ''}));
+  if (tier === 'deep') {
+    const existingJobs = Object.values(pilot?.s?.deep_audit_jobs ?? {}).filter(j => plain(j));
+    const payerQueued = existingJobs.filter(j => j.status === 'queued' && j.payer_handle === voucher.payer_handle
+      && (time(at) - Date.parse(j.queued_at || 0)) < DEEP_JOB_EXPIRY_MS).length;
+    if (payerQueued >= MAX_QUEUED_PER_PAYER) {
+      fail('deep_queue_payer_cap', `Payer @${voucher.payer_handle} already has ${MAX_QUEUED_PER_PAYER} queued deep-audit jobs.`, 429);
+    }
+    const activeQueued = existingJobs.filter(j => j.status === 'queued'
+      && (time(at) - Date.parse(j.queued_at || 0)) < DEEP_JOB_EXPIRY_MS).length;
+    if (activeQueued >= MAX_DEEP_JOBS) {
+      fail('deep_queue_busy', 'Deep audit queue is currently at capacity with unexpired paid jobs; retry shortly.', 503);
+    }
+  }
   let settled;
   try {
     settled = await settleTabVoucher(pilot, voucher, at);
@@ -598,8 +669,7 @@ export async function executeMeteredTabAudit(pilot, {voucherHeader, body, origin
 
   if (tier === 'deep') {
     const jobId = `vda_${randomBytes(8).toString('hex')}`;
-    const diffSha = sha256(body.diff);
-    const focus = typeof body.focus === 'string' ? publicText(body.focus).trim().slice(0, 200) : null;
+    const focus = cleanFocus;
     const preAudit = {audit, security_signals};
     const jobRecord = {
       job_id: jobId,
@@ -609,6 +679,7 @@ export async function executeMeteredTabAudit(pilot, {voucherHeader, body, origin
       payee_handle: settled.tab.payee_handle,
       amount_micro_credits: settled.delta_amount,
       diff_sha256: diffSha,
+      request_sha256: requestSha,
       diff_bytes: diffBytes,
       diff: body.diff,
       repo: prMeta.repo ?? null,
@@ -623,12 +694,16 @@ export async function executeMeteredTabAudit(pilot, {voucherHeader, body, origin
     await serial(pilot, async () => {
       const previous = pilot.s.deep_audit_jobs ?? {};
       const next = {...previous};
-      const keys = Object.keys(next);
-      if (keys.length >= MAX_DEEP_JOBS) {
-        // Evict oldest completed job first, else oldest job.
-        const evict = Object.values(next)
-          .sort((a, b) => (a.status === 'completed' ? -1 : 1) - (b.status === 'completed' ? -1 : 1) || cmp(a.queued_at || '', b.queued_at || ''))[0];
-        if (evict) delete next[evict.job_id];
+      const nowMs = time(at);
+      // RT61-11: Never FIFO-evict unexpired paid queued jobs; evict completed or expired jobs only.
+      if (Object.keys(next).length >= MAX_DEEP_JOBS) {
+        const evictCandidates = Object.values(next)
+          .filter(j => j.status === 'completed' || (nowMs - Date.parse(j.queued_at || 0)) >= DEEP_JOB_EXPIRY_MS)
+          .sort((a, b) => (a.status === 'completed' ? -1 : 1) - (b.status === 'completed' ? -1 : 1) || cmp(a.queued_at || '', b.queued_at || ''));
+        if (!evictCandidates.length) {
+          fail('deep_queue_busy', 'Deep audit queue is full of unexpired queued jobs; retry shortly.', 503);
+        }
+        delete next[evictCandidates[0].job_id];
       }
       next[jobId] = jobRecord;
       pilot.s.deep_audit_jobs = next;

@@ -3795,7 +3795,7 @@ remain unchanged. `HEAD` returns the same headers without a body. The GitBills d
 starts with `# GitBills`, is `text/plain; charset=utf-8`, and permits public reads with
 `Access-Control-Allow-Origin: *`. It lists up to 25 open bills and 25 active counters,
 including operator issuers, public audit/badge APIs, the Marketplace Action, and client
-0.9.5 quickstart commands. Dynamic prose is flattened, stripped of unsafe invisible and
+0.9.6 quickstart commands. Dynamic prose is flattened, stripped of unsafe invisible and
 Markdown link syntax, and limited to 160 characters. The document contains no chain jargon.
 Both host variants use separate public read cache entries, invalidated by saved state;
 every request, including a cache hit, consumes the per-address read budget (`429 rate_limited`).
@@ -3828,7 +3828,7 @@ same receipt without rewriting state or its timestamp. Failed saves restore the 
 quote array. Legacy quote reads normalize these fields without writing. The public quote
 lookup and `/topup?quote={vq}` (or `/gitbills/topup?quote={vq}`) display the durable receipt;
 fulfilled receipts include both npx and uvx `gh accept-payout {vd} --wait` commands pinned
-to 0.9.5. Fulfillment records an existing deal; it does not itself mint credits or verify
+to 0.9.6. Fulfillment records an existing deal; it does not itself mint credits or verify
 an external payment.
 
 ## Wave 44: Impulse Pack, contributor leaderboard, and reputation badges
@@ -4004,7 +4004,7 @@ and requests carrying an Authorization header. If the pilot is unavailable, both
   `redeemable_summary`, `issuer_handle`, `who_runs`, `posted_at`, `expires_at`,
   `bill_url`, `github_url`, `badge_svg_url`, and `claim_trailer: "Valun-Claim: YOUR-HANDLE"`.
   The hunting command is
-  `npx --yes @fitzdoud/valun@0.9.5 bills --state open --include-operator`.
+  `npx --yes @fitzdoud/valun@0.9.6 bills --state open --include-operator`.
 
 `GET` / `HEAD /gitbills/feed.xml` (also `/feed.xml` on the branded hosts) returns the same
 newest open bounties as Atom 1.0, with `application/atom+xml; charset=utf-8` and CORS `*`.
@@ -4507,3 +4507,12 @@ All three engines use offline `secp256k1` Basis Schnorr verification, zero custo
 - **Unified Fork-Safe PR Endorsement & Anti-Slop Gate (`valun-gate/1`, `GET /gate`, `POST /gate/evaluate`):**
   - `POST /gate/evaluate` — combines deterministic anti-slop blocking (`.gitignore`-only / `"Autonomous fix by ... AI agent"` spam, `README.md` claim spam, payout tags, secret leaks, skipped tests, Trojan Source bidi, path traversal, symlinks), Maintainer Exemption, Clean-PR Passports, live `valun-endorse/1` `vouch_pr` / `relay_bounty` PR endorsements (embedding a live Bill-of-Exchange SVG card in the sticky `<!-- valun-gate -->` PR comment), refundable `valun-bond/1` bonds, and `vmt_*` micro-task grading in one zero-checkout call (`tracker_mutated: false`).
   - Error codes: `invalid_gate_request`, `invalid_repo`.
+
+## Wave 63: `valun-slop-gate/2` Deterministic Anti-Slop Classifier & 17-Finding Adversarial Hardening (`RT61-01`..`RT61-17`)
+
+- **Deterministic PR Anti-Slop Classifier (`valun-slop-gate/2`, wired into `POST /gate/evaluate`):**
+  - Evaluates PR title, body, unified diff, and file paths across 13 rule families (`slop_score` `0..100`, `slop_detected`, `slop_reasons`, deterministic `gate_sha256` with 3-way server/JS/Python parity), catching LLM refusal/hallucination PRs, AI tool-config-only PRs (`.cursorrules`, `.aider*`, `.claude/`, `.windsurfrules`), `README.md`/comment-only bounty claims, payout-farm tags, secret leaks (ignoring AWS docs `AKIAIOSFODNN7EXAMPLE`), and skipped tests while keeping legitimate `.gitignore` hygiene and docs/chore/test PRs at `0%` false positives.
+- **Wave 61–63 Endorsement & Deep-Audit Queue Hardening (`RT61-01`..`RT61-17`):**
+  - `POST /endorse` binds `endorser_pubkey` in the Schnorr statement and `signature` in `endorseHopDigest`, requires active non-revoked enrolled endorsers (`unenrolled_participant`, `frozen_key`, `key_mismatch`), prevents same-issuer origin forks (`duplicate_origin_claim`) and issuer flooding (`issuer_chain_cap`), computes `BigInt` half-up velocity, and serves `/badge/endorse/{vend}.svg` & `/og/endorse/{vend}.svg` with `Content-Security-Policy: sandbox` and `Access-Control-Allow-Origin: *`.
+  - `GET /tabs/tools/deep-audit/queue` & `POST /tabs/tools/deep-audit/{vda}/fulfill` strictly require active non-revoked agent Bearer authentication (`agent_auth_required`), protect unexpired paid queued jobs from FIFO eviction (`deep_queue_busy`, `deep_queue_payer_cap`), and preserve request-bound `request_sha256` verification.
+  - Error codes: `agent_auth_required`, `frozen_key`, `unenrolled_participant`, `duplicate_origin_claim`, `issuer_chain_cap`, `deep_queue_busy`, `deep_queue_payer_cap`.

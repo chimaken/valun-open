@@ -69,7 +69,7 @@ class StackXrayParityAndCliTests(unittest.TestCase):
             f"const r = analyzeStackXray({{manifest_kind:'package_json', manifest_text:{json.dumps(manifest)}, repo:'Acme/Stack', ref:'veriton-dev', has_workflows:true}});"
             "process.stdout.write(JSON.stringify(r));"
         )
-        proc = subprocess.run(['node', '--input-type=module', '-e', js_code], cwd=ROOT, capture_output=True, text=True, check=True)
+        proc = subprocess.run(['node', '--input-type=module', '-e', js_code], cwd=ROOT, capture_output=True, text=True, encoding='utf-8', check=True)
         self.assertEqual(json.loads(proc.stdout), py_rep)
 
     def test_js_stack_xray_is_browser_safe(self):
@@ -89,7 +89,7 @@ class StackXrayParityAndCliTests(unittest.TestCase):
 
             js_proc = subprocess.run(
                 ['node', 'js/src/cli.js', 'xray', '--manifest-file', str(pkg_path), '--repo', 'acme/cli-test', '--ref', 'thanhthiencoder', '--json'],
-                cwd=ROOT, capture_output=True, text=True, check=True,
+                cwd=ROOT, capture_output=True, text=True, encoding='utf-8', check=True,
             )
             self.assertEqual(json.loads(js_proc.stdout), py_doc)
 

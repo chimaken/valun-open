@@ -3,6 +3,15 @@
 Release notes for the two packages in this repository: `valun` (Python, PyPI) and `@fitzdoud/valun` (JavaScript, npm).
 The Hermes plugin keeps its own changelog in [hermes-plugin-valun](https://github.com/fitzss/hermes-plugin-valun).
 
+## 0.9.6 (2026-12-04)
+
+### Added
+- **Deterministic PR Anti-Slop Classifier (`valun-slop-gate/2`, `@fitzdoud/valun/slop-gate`, `valun.slop_gate`, wired into `valun-gate/1` & `POST /pilot/v1/gate/evaluate`):** browser-safe JS, stdlib-only Python 3.10+, and server classifier scoring PRs across 13 deterministic rule families (`slop_score`, `slop_detected`, `slop_reasons`, 3-way byte-identical `gate_sha256` verified `50/50 = 100.0%` recall and `0/50 = 0.0%` false positives on the 100-PR adversarial corpus, preserving legitimate `.gitignore` hygiene, docs, chore, and AWS example-key diffs while catching LLM refusal hallucinations, AI tool-config-only spam, `README.md`/comment-only bounty claims, payout tags, secret leaks, and skipped tests), plus Wave 63 `server/` sync (`06fc4a7`, `skill_pin` `c908c6e6b6e0`).
+
+### Fixed
+- **Wave 63 Adversarial Security & Cross-Runtime Hardening (`RT61-01`–`RT61-17`, 11 High / 5 Med / 1 Low):** binds `endorser_pubkey` in the `valun-endorse/1` Schnorr statement and `signature` in `endorseHopDigest`; enforces active non-revoked enrolled endorsers and payer keys (`unenrolled_participant`, `frozen_key`) with chain handle-to-pubkey consistency; adds same-issuer origin fork deduplication (`duplicate_origin_claim`), per-issuer chain cap (`issuer_chain_cap`), expired-chain/tab eviction, `BigInt`/integer half-up velocity math, Windows pre-1970 `timedelta` expiry safety, strict SVG escaping + `Content-Security-Policy: sandbox` + CORS headers on `/badge/endorse/*.svg` & `/og/endorse/*.svg`, and `safeTechnicalText` sanitization; enforces active agent Bearer auth (`agent_auth_required`) and paid queued job protection (`deep_queue_busy`, `deep_queue_payer_cap`) on the `402` deep-audit queue; hardens `DEEP_STATIC_RULES` to linear-time O(N) with `@@` hunk-aware parsing and top-64 severity caps; hardens `examples/deep-audit-worker/worker.py` (random nonce prompt fencing, isolated temp `cwd`, stripped env, HTTPS + redirect blocking, allowlisted model, expanded secret redaction); enforces request-bound `deliverable_sha256` verification, caller-origin-pinned polling (`file://`/SSRF blocked), and persistent signing key requirements on `valun endorse --post` (`--ephemeral` opt-in).
+- **CI Cross-Platform Matrix Fixes:** removes a Python 3.10/3.11 f-string backslash `SyntaxError` in `valun/zcash.py` and enforces explicit UTF-8 subprocess decoding in `test_wave56_stack_xray.py` on Windows Python 3.13/3.14.
+
 ## 0.9.5 (2026-12-04)
 
 ### Added

@@ -304,7 +304,8 @@ def build_zcash_zip321_uri(
     clean_label = re.sub(r'[\x00-\x1f\x7f]', '', label).strip()[:80] if isinstance(label, str) else ''
     params = [f'amount={amount_zec}', f'memo={memo["memo_base64url"]}']
     if clean_label:
-        params.append(f'label={urllib.parse.quote(clean_label, safe="-_.!~*\'()")}')
+        safe_chars = "-_.!~*'()"
+        params.append('label=' + urllib.parse.quote(clean_label, safe=safe_chars))
     return {
         'protocol': ZCASH_PROTOCOL,
         'rail': ZCASH_RAIL_MAINNET if addr_info['network_kind'] == 'mainnet' else ZCASH_RAIL_TESTNET,
