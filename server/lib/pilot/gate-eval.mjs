@@ -180,6 +180,7 @@ export function evaluateUnifiedPrGate(pilot, input = {}, {origin = 'https://valu
       slopReasons.push('readme_only_claim_spam');
     }
   }
+  slopReasons.sort();
   const slopDetected = slopGate.slop_detected || slopReasons.length > 0;
 
   let passport = null;
@@ -403,6 +404,10 @@ export function parseGithubPrUrl(input) {
 
 async function readBoundedResponseText(res, maxBytes, {truncateOnLimit = false} = {}) {
   if (!res.body || typeof res.body.getReader !== 'function') {
+    const cl = Number(res.headers?.get?.('content-length'));
+    if (Number.isFinite(cl) && cl > maxBytes) {
+      fail('github_fetch_failed', 'Upstream GitHub payload exceeded byte cap.', 502);
+    }
     const raw = await res.text();
     const buf = Buffer.from(raw, 'utf8');
     if (buf.length <= maxBytes) return {text: raw, bytes: buf.length, truncated: false};
@@ -461,10 +466,10 @@ export async function fetchPublicGithubPr(parsed, {
   maxDiffBytes = MAX_DIFF_BYTES,
   maxMetaBytes = MAX_PR_META_BYTES,
   timeoutMs = 8000,
-  client = 'valun==0.9.9',
+  client = 'valun==0.9.10',
 } = {}) {
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
-  const version = versionMatch ? versionMatch[1] : '0.9.9';
+  const version = versionMatch ? versionMatch[1] : '0.9.10';
   const apiUrl = `${GITHUB_API_ORIGIN}/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo_name)}/pulls/${parsed.pr_number}`;
   const baseHeaders = {
     'User-Agent': `valun-gate/${version}`,
@@ -531,11 +536,37 @@ export async function evaluatePublicGithubPrUrl(pilot, input = {}, {
   now,
   fetchImpl = globalThis.fetch,
   githubToken,
-  client = 'valun==0.9.9',
+  client = 'valun==0.9.10',
+  cache = null,
+  cacheTtlMs = 60_000,
+  cacheMaxEntries = 256,
 } = {}) {
   if (!plain(input)) fail('invalid_gate_request', 'URL gate evaluation input must be a JSON object.');
   const parsed = parseGithubPrUrl(input);
-  const fetched = await fetchPublicGithubPr(parsed, {fetchImpl, githubToken, client});
+  const cacheKey = `${parsed.repo}#${parsed.pr_number}`;
+  const nowMs = now ?? Date.now();
+  let fetched = null;
+  if (cache instanceof Map && cacheTtlMs > 0) {
+    const hit = cache.get(cacheKey);
+    if (hit && nowMs >= hit.at && (nowMs - hit.at) < cacheTtlMs) {
+      // LRU refresh: move hit to tail of Map iteration order
+      cache.delete(cacheKey);
+      cache.set(cacheKey, hit);
+      fetched = hit.value;
+    } else if (hit) {
+      cache.delete(cacheKey);
+    }
+  }
+  if (!fetched) {
+    fetched = await fetchPublicGithubPr(parsed, {fetchImpl, githubToken, client});
+    if (cache instanceof Map && cacheTtlMs > 0) {
+      cache.set(cacheKey, {at: nowMs, value: fetched});
+      while (cache.size > cacheMaxEntries) {
+        const oldestKey = cache.keys().next().value;
+        cache.delete(oldestKey);
+      }
+    }
+  }
   if (!fetched.diff || !fetched.diff.trim()) {
     fail('empty_pr_diff', `Pull request ${parsed.repo}#${parsed.pr_number} has an empty diff.`, 422);
   }
@@ -556,7 +587,7 @@ export async function evaluatePublicGithubPrUrl(pilot, input = {}, {
   }, {origin, now});
 
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
-  const version = versionMatch ? versionMatch[1] : '0.9.9';
+  const version = versionMatch ? versionMatch[1] : '0.9.10';
   const maint = typeof input.maintainer_handle === 'string' && HANDLE_RE.test(input.maintainer_handle.trim())
     ? input.maintainer_handle.trim()
     : 'valun-auditor';
@@ -613,7 +644,7 @@ export async function scanPublicGithubRepoQueue(pilot, input = {}, {
   now,
   fetchImpl = globalThis.fetch,
   githubToken,
-  client = 'valun==0.9.9',
+  client = 'valun==0.9.10',
   timeoutMs = 8000,
 } = {}) {
   if (!plain(input)) fail('invalid_gate_request', 'Repo scan input must be a JSON object.');
@@ -637,7 +668,7 @@ export async function scanPublicGithubRepoQueue(pilot, input = {}, {
 
   const cleanOrigin = cleanGateOrigin(origin);
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
-  const version = versionMatch ? versionMatch[1] : '0.9.9';
+  const version = versionMatch ? versionMatch[1] : '0.9.10';
   const baseHeaders = {
     'User-Agent': `valun-gate/${version}`,
     'X-GitHub-Api-Version': '2022-11-28',

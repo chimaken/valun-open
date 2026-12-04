@@ -3943,10 +3943,14 @@ def cmd_tab(args):
         payload = {'diff': diff_text}
         if getattr(args, 'deep', False):
             payload['tier'] = 'deep'
+        raw_focus = getattr(args, 'focus', None)
+        clean_focus = ''
+        if isinstance(raw_focus, str) and raw_focus:
+            clean_focus = re.sub(r'\b[0-9a-f]{64}\b', '[REDACTED]', re.sub(r'\s+', ' ', re.sub(r'[\x00-\x1f\x7f]+', ' ', raw_focus)).strip(), flags=re.I)[:200]
         if getattr(args, 'payee', None):
             payload['payee_handle'] = args.payee
-        if getattr(args, 'focus', None):
-            payload['focus'] = args.focus
+        if clean_focus:
+            payload['focus'] = clean_focus
         if args.zcash_address:
             payload['zcash_address'] = args.zcash_address
         body_bytes = json.dumps(payload).encode('utf-8')
@@ -3966,7 +3970,7 @@ def cmd_tab(args):
         request_commitment = ec.sha256(ec.canonical({
             'tier': 'deep' if getattr(args, 'deep', False) else 'fast',
             'diff_sha256': ec.sha256(diff_text),
-            'focus': getattr(args, 'focus', None) or '',
+            'focus': clean_focus,
         }))
         voucher = vt.sign_tab_voucher({
             'network': ch['network'],

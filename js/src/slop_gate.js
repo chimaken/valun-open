@@ -159,24 +159,30 @@ function unquoteGitPath(raw) {
       const content = m[1];
       const bytes = [];
       const escMap = {a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, '\\': 92};
-      for (let i = 0; i < content.length; i++) {
+      for (let i = 0; i < content.length; ) {
         if (content[i] !== '\\') {
-          const chunk = UTF8_ENC.encode(content[i]);
+          const cp = content.codePointAt(i);
+          const ch = String.fromCodePoint(cp);
+          const chunk = UTF8_ENC.encode(ch);
           for (const b of chunk) bytes.push(b);
+          i += ch.length;
           continue;
         }
         const oct = /^[0-7]{1,3}/.exec(content.slice(i + 1, i + 4));
         if (oct) {
           bytes.push(parseInt(oct[0], 8) & 0xff);
-          i += oct[0].length;
+          i += 1 + oct[0].length;
         } else {
-          const next = content[++i];
-          if (next !== undefined) {
+          i += 1;
+          if (i < content.length) {
+            const cp = content.codePointAt(i);
+            const next = String.fromCodePoint(cp);
             if (Object.hasOwn(escMap, next)) bytes.push(escMap[next]);
             else {
               const chunk = UTF8_ENC.encode(next);
               for (const b of chunk) bytes.push(b);
             }
+            i += next.length;
           }
         }
       }

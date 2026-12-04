@@ -194,6 +194,201 @@ export function validateZcashViewingKey(key, {allowTestnet = true, allowUfvk = t
   };
 }
 
+// Pure browser-safe RFC 7693 BLAKE2b (with 16-byte personalization) + ZIP-316 F4Jumble inverse (RT65-03).
+const B2B_MASK64 = 0xffffffffffffffffn;
+const B2B_IV = [
+  0x6a09e667f3bcc908n, 0xbb67ae8584caa73bn, 0x3c6ef372fe94f82bn, 0xa54ff53a5f1d36f1n,
+  0x510e527fade682d1n, 0x9b05688c2b3e6c1fn, 0x1f83d9abfb41bd6bn, 0x5be0cd19137e2179n,
+];
+const B2B_SIGMA = [
+  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+  [14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3],
+  [11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4],
+  [7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8],
+  [9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13],
+  [2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9],
+  [12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11],
+  [13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10],
+  [6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5],
+  [10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0],
+];
+
+function rotr64(x, n) {
+  return ((x >> BigInt(n)) | (x << BigInt(64 - n))) & B2B_MASK64;
+}
+
+function readU64LE(bytes, off) {
+  let v = 0n;
+  for (let i = 7; i >= 0; i--) v = (v << 8n) | BigInt(bytes[off + i]);
+  return v;
+}
+
+function blake2bPersonal(input, outLen, person16) {
+  const h = B2B_IV.slice();
+  h[0] ^= 0x01010000n | BigInt(outLen);
+  if (person16 && person16.length === 16) {
+    h[6] ^= readU64LE(person16, 0);
+    h[7] ^= readU64LE(person16, 8);
+  }
+  const m = new Array(16);
+  const v = new Array(16);
+  const g = (a, b, c, d, x, y) => {
+    v[a] = (v[a] + v[b] + x) & B2B_MASK64;
+    v[d] = rotr64(v[d] ^ v[a], 32);
+    v[c] = (v[c] + v[d]) & B2B_MASK64;
+    v[b] = rotr64(v[b] ^ v[c], 24);
+    v[a] = (v[a] + v[b] + y) & B2B_MASK64;
+    v[d] = rotr64(v[d] ^ v[a], 16);
+    v[c] = (v[c] + v[d]) & B2B_MASK64;
+    v[b] = rotr64(v[b] ^ v[c], 63);
+  };
+  const compress = (block, t, last) => {
+    for (let i = 0; i < 16; i++) m[i] = readU64LE(block, i * 8);
+    for (let i = 0; i < 8; i++) { v[i] = h[i]; v[i + 8] = B2B_IV[i]; }
+    v[12] ^= BigInt(t) & B2B_MASK64;
+    if (last) v[14] ^= B2B_MASK64;
+    for (let r = 0; r < 12; r++) {
+      const s = B2B_SIGMA[r % 10];
+      g(0, 4, 8, 12, m[s[0]], m[s[1]]);
+      g(1, 5, 9, 13, m[s[2]], m[s[3]]);
+      g(2, 6, 10, 14, m[s[4]], m[s[5]]);
+      g(3, 7, 11, 15, m[s[6]], m[s[7]]);
+      g(0, 5, 10, 15, m[s[8]], m[s[9]]);
+      g(1, 6, 11, 12, m[s[10]], m[s[11]]);
+      g(2, 7, 8, 13, m[s[12]], m[s[13]]);
+      g(3, 4, 9, 14, m[s[14]], m[s[15]]);
+    }
+    for (let i = 0; i < 8; i++) h[i] ^= v[i] ^ v[i + 8];
+  };
+  const total = input.length;
+  let off = 0;
+  while (total - off > 128) {
+    compress(input.subarray(off, off + 128), off + 128, false);
+    off += 128;
+  }
+  const lastBlock = new Uint8Array(128);
+  lastBlock.set(input.subarray(off));
+  compress(lastBlock, total, true);
+  const out = new Uint8Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    out[i] = Number((h[i >> 3] >> BigInt((i & 7) * 8)) & 0xffn);
+  }
+  return out;
+}
+
+function convertBits(data, fromBits, toBits, pad = false) {
+  let acc = 0, bits = 0;
+  const ret = [];
+  const maxv = (1 << toBits) - 1;
+  const maxAcc = (1 << (fromBits + toBits - 1)) - 1;
+  for (const val of data) {
+    if (val < 0 || (val >> fromBits)) return null;
+    acc = ((acc << fromBits) | val) & maxAcc;
+    bits += fromBits;
+    while (bits >= toBits) {
+      bits -= toBits;
+      ret.push((acc >> bits) & maxv);
+    }
+  }
+  if (pad) {
+    if (bits) ret.push((acc << (toBits - bits)) & maxv);
+  } else if (bits >= fromBits || ((acc << (toBits - bits)) & maxv)) {
+    return null;
+  }
+  return new Uint8Array(ret);
+}
+
+function xorInto(a, b) {
+  const out = new Uint8Array(a.length);
+  for (let i = 0; i < a.length; i++) out[i] = a[i] ^ b[i];
+  return out;
+}
+
+function f4H(round, right, leftLen) {
+  const p = new Uint8Array(16);
+  p.set(utf8('UA_F4Jumble_H'), 0);
+  p[13] = round & 0xff;
+  return blake2bPersonal(right, leftLen, p);
+}
+
+function f4G(round, left, rightLen) {
+  const blocks = Math.ceil(rightLen / 64);
+  const out = new Uint8Array(blocks * 64);
+  for (let j = 0; j < blocks; j++) {
+    const p = new Uint8Array(16);
+    p.set(utf8('UA_F4Jumble_G'), 0);
+    p[13] = round & 0xff;
+    p[14] = j & 0xff;
+    p[15] = (j >> 8) & 0xff;
+    out.set(blake2bPersonal(left, 64, p), j * 64);
+  }
+  return out.subarray(0, rightLen);
+}
+
+function f4JumbleInv(jumbled) {
+  if (jumbled.length < 48 || jumbled.length > 4_194_368) return null;
+  const leftLen = Math.min(64, Math.floor(jumbled.length / 2));
+  const rightLen = jumbled.length - leftLen;
+  let left = jumbled.subarray(0, leftLen);
+  let right = jumbled.subarray(leftLen);
+  left = xorInto(left, f4H(1, right, leftLen));
+  right = xorInto(right, f4G(1, left, rightLen));
+  left = xorInto(left, f4H(0, right, leftLen));
+  right = xorInto(right, f4G(0, left, rightLen));
+  const res = new Uint8Array(jumbled.length);
+  res.set(left, 0);
+  res.set(right, leftLen);
+  return res;
+}
+
+function readCompactSize(buf, off) {
+  if (off >= buf.length) return null;
+  const first = buf[off];
+  if (first < 253) return [first, off + 1];
+  if (first === 253) {
+    if (off + 3 > buf.length) return null;
+    const val = buf[off + 1] | (buf[off + 2] << 8);
+    return val >= 253 ? [val, off + 3] : null;
+  }
+  if (first === 254) {
+    if (off + 5 > buf.length) return null;
+    const val = (buf[off + 1] | (buf[off + 2] << 8) | (buf[off + 3] << 16) | (buf[off + 4] << 24)) >>> 0;
+    return val > 0xffff ? [val, off + 5] : null;
+  }
+  return null;
+}
+
+function tryParseZip316Receivers(hrp, data5) {
+  const raw = convertBits(data5, 5, 8, false);
+  if (!raw || raw.length < 48) return null;
+  const unjumbled = f4JumbleInv(raw);
+  if (!unjumbled) return null;
+  const hrpBytes = utf8(hrp);
+  if (hrpBytes.length > 16) return null;
+  const trailerOff = unjumbled.length - 16;
+  for (let i = 0; i < 16; i++) {
+    const expected = i < hrpBytes.length ? hrpBytes[i] : 0;
+    if (unjumbled[trailerOff + i] !== expected) return null;
+  }
+  const body = unjumbled.subarray(0, trailerOff);
+  let off = 0;
+  let prevTc = -1;
+  const receivers = [];
+  while (off < body.length) {
+    const tcRes = readCompactSize(body, off);
+    if (!tcRes) return null;
+    const [tc, nextOff1] = tcRes;
+    const lnRes = readCompactSize(body, nextOff1);
+    if (!lnRes) return null;
+    const [ln, nextOff2] = lnRes;
+    if (nextOff2 + ln > body.length || tc <= prevTc) return null;
+    prevTc = tc;
+    receivers.push({typecode: tc, bytes: body.subarray(nextOff2, nextOff2 + ln)});
+    off = nextOff2 + ln;
+  }
+  return receivers.length ? receivers : null;
+}
+
 export function validateZcashShieldedAddress(address, {allowTestnet = true} = {}) {
   if (typeof address !== 'string') fail('invalid_zcash_address', 'Zcash shielded address must be a string.');
   const trimmed = address.trim();
@@ -209,6 +404,20 @@ export function validateZcashShieldedAddress(address, {allowTestnet = true} = {}
   if ((hrp === 'u' || hrp === 'utest') && encoding === 'bech32m') {
     if (hrp === 'utest' && !allowTestnet) fail('testnet_address_refused', 'Testnet Zcash address refused in mainnet-only mode.');
     if (data5.length < 77 || data5.length > 420) fail('invalid_zcash_address', 'Unified Address payload length out of ZIP-316 bounds.');
+    const receivers = tryParseZip316Receivers(hrp, data5);
+    if (receivers !== null) {
+      for (const r of receivers) {
+        if (r.typecode === 0x00 || r.typecode === 0x01) {
+          fail('ua_contains_transparent_receiver', 'Unified Addresses containing transparent P2PKH/P2SH receivers (TLV 0x00/0x01) are refused per ADR-032.');
+        }
+        if ((r.typecode === 0x02 || r.typecode === 0x03) && r.bytes.length !== 43) {
+          fail('invalid_zcash_address', 'Shielded receiver inside Unified Address must be 43 bytes.');
+        }
+      }
+      if (!receivers.some(r => r.typecode === 0x02 || r.typecode === 0x03)) {
+        fail('invalid_zcash_address', 'Unified Address contains no Orchard or Sapling shielded receiver.');
+      }
+    }
     return {address: trimmed.toLowerCase(), pool: 'unified', network_kind: hrp === 'u' ? 'mainnet' : 'testnet', hrp, encoding};
   }
   if ((hrp === 'zs' || hrp === 'ztestsapling') && encoding === 'bech32') {
@@ -217,6 +426,29 @@ export function validateZcashShieldedAddress(address, {allowTestnet = true} = {}
     return {address: trimmed.toLowerCase(), pool: 'sapling', network_kind: hrp === 'zs' ? 'mainnet' : 'testnet', hrp, encoding};
   }
   fail('invalid_zcash_address', 'Unsupported Zcash address prefix or Bech32 variant.');
+}
+
+export function evaluateRpcViewTransactionFixture({rail = ZCASH_RAIL_TESTNET, fixture = {}, observe = {}} = {}) {
+  const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+  if (!isObj(fixture) || !isObj(observe)) fail('invalid_fixture', 'Fixture and observe inputs must be JSON objects.');
+  const allowTestnet = rail === ZCASH_RAIL_TESTNET;
+  if (observe.address !== undefined) validateZcashShieldedAddress(observe.address, {allowTestnet});
+  const rawTx = fixture.rawtransaction;
+  if (!isObj(rawTx)) fail('invalid_fixture', 'Fixture is missing rawtransaction.');
+  if (Array.isArray(rawTx.vout) && rawTx.vout.length > 0) {
+    fail('transparent_output_refused', 'Transactions with transparent vout outputs are refused on the zcash-shielded rail per ADR-032.');
+  }
+  const viewTx = fixture.viewtransaction;
+  if (!isObj(viewTx) || !Array.isArray(viewTx.outputs)) fail('invalid_fixture', 'Fixture is missing viewtransaction.outputs.');
+  const incoming = viewTx.outputs.filter(o => isObj(o) && o.outgoing === false && (o.pool === 'orchard' || o.pool === 'sapling'));
+  if (!incoming.length) fail('no_shielded_output', 'No incoming shielded Orchard or Sapling output observed.');
+  return {
+    ok: true,
+    rail,
+    txid: rawTx.txid || observe.txid || null,
+    transparent_vout_count: 0,
+    incoming_shielded_outputs: incoming.length,
+  };
 }
 
 export function formatZatoshiToZec(zatoshi) {

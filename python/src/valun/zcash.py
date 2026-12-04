@@ -1,5 +1,6 @@
 """Zcash shielded net-residual settlement (ZIP-321 + 512-byte Orchard memo + Phase Z3 signed chain-witness verifier). Standard library only."""
 import base64
+import hashlib
 import re
 import time
 import urllib.parse
@@ -175,6 +176,117 @@ def _exact_int(value, lo, hi, code='invalid_amount', message='Invalid integer.')
     return value
 
 
+def _convertbits(data, frombits: int, tobits: int, pad: bool = False):
+    acc = 0
+    bits = 0
+    ret = []
+    maxv = (1 << tobits) - 1
+    max_acc = (1 << (frombits + tobits - 1)) - 1
+    for value in data:
+        if value < 0 or (value >> frombits):
+            return None
+        acc = ((acc << frombits) | value) & max_acc
+        bits += frombits
+        while bits >= tobits:
+            bits -= tobits
+            ret.append((acc >> bits) & maxv)
+    if pad:
+        if bits:
+            ret.append((acc << (tobits - bits)) & maxv)
+    elif bits >= frombits or ((acc << (tobits - bits)) & maxv):
+        return None
+    return bytes(ret)
+
+
+def _xor_bytes(a: bytes, b: bytes) -> bytes:
+    return bytes(x ^ y for x, y in zip(a, b))
+
+
+def _f4_h(round_idx: int, right: bytes, left_len: int) -> bytes:
+    return hashlib.blake2b(
+        right,
+        digest_size=left_len,
+        person=b'UA_F4Jumble_H' + bytes([round_idx, 0, 0]),
+    ).digest()
+
+
+def _f4_g(round_idx: int, left: bytes, right_len: int) -> bytes:
+    out = bytearray()
+    blocks = (right_len + 63) // 64
+    for j in range(blocks):
+        out.extend(
+            hashlib.blake2b(
+                left,
+                digest_size=64,
+                person=b'UA_F4Jumble_G' + bytes([round_idx]) + j.to_bytes(2, 'little'),
+            ).digest()
+        )
+    return bytes(out[:right_len])
+
+
+def _f4jumble_inv(jumbled: bytes):
+    if not (48 <= len(jumbled) <= 4_194_368):
+        return None
+    left_len = min(64, len(jumbled) // 2)
+    right_len = len(jumbled) - left_len
+    left, right = jumbled[:left_len], jumbled[left_len:]
+    left = _xor_bytes(left, _f4_h(1, right, left_len))
+    right = _xor_bytes(right, _f4_g(1, left, right_len))
+    left = _xor_bytes(left, _f4_h(0, right, left_len))
+    right = _xor_bytes(right, _f4_g(0, left, right_len))
+    return left + right
+
+
+def _read_compact_size(buf: bytes, offset: int):
+    if offset >= len(buf):
+        return None
+    first = buf[offset]
+    if first < 253:
+        return first, offset + 1
+    if first == 253:
+        if offset + 3 > len(buf):
+            return None
+        val = int.from_bytes(buf[offset + 1:offset + 3], 'little')
+        return (val, offset + 3) if val >= 253 else None
+    if first == 254:
+        if offset + 5 > len(buf):
+            return None
+        val = int.from_bytes(buf[offset + 1:offset + 5], 'little')
+        return (val, offset + 5) if val > 0xFFFF else None
+    return None
+
+
+def _try_parse_zip316_receivers(hrp: str, data5):
+    raw = _convertbits(data5, 5, 8, pad=False)
+    if raw is None or len(raw) < 48:
+        return None
+    unjumbled = _f4jumble_inv(raw)
+    if unjumbled is None:
+        return None
+    expected_trailer = hrp.encode('ascii') + b'\x00' * (16 - len(hrp))
+    if unjumbled[-16:] != expected_trailer:
+        return None
+    body = unjumbled[:-16]
+    offset = 0
+    prev_tc = -1
+    receivers = []
+    while offset < len(body):
+        tc_res = _read_compact_size(body, offset)
+        if tc_res is None:
+            return None
+        tc, offset = tc_res
+        ln_res = _read_compact_size(body, offset)
+        if ln_res is None:
+            return None
+        ln, offset = ln_res
+        if offset + ln > len(body) or tc <= prev_tc:
+            return None
+        prev_tc = tc
+        receivers.append((tc, body[offset:offset + ln]))
+        offset += ln
+    return receivers if receivers else None
+
+
 def validate_zcash_shielded_address(address: str, *, allow_testnet: bool = True) -> dict:
     if not isinstance(address, str):
         raise ZcashError('invalid_zcash_address', 'Zcash shielded address must be a string.')
@@ -195,6 +307,18 @@ def validate_zcash_shielded_address(address: str, *, allow_testnet: bool = True)
             raise ZcashError('testnet_address_refused', 'Testnet Zcash address refused in mainnet-only mode.')
         if len(data5) < 77 or len(data5) > 420:
             raise ZcashError('invalid_zcash_address', 'Unified Address payload length out of ZIP-316 bounds.')
+        receivers = _try_parse_zip316_receivers(hrp, data5)
+        if receivers is not None:
+            for tc, raw_rcvr in receivers:
+                if tc in (0x00, 0x01):
+                    raise ZcashError(
+                        'ua_contains_transparent_receiver',
+                        'Unified Addresses containing transparent P2PKH/P2SH receivers (TLV 0x00/0x01) are refused per ADR-032.',
+                    )
+                if tc in (0x02, 0x03) and len(raw_rcvr) != 43:
+                    raise ZcashError('invalid_zcash_address', 'Shielded receiver inside Unified Address must be 43 bytes.')
+            if not any(tc in (0x02, 0x03) for tc, _ in receivers):
+                raise ZcashError('invalid_zcash_address', 'Unified Address contains no Orchard or Sapling shielded receiver.')
         return {
             'address': trimmed.lower(),
             'pool': 'unified',
@@ -215,6 +339,36 @@ def validate_zcash_shielded_address(address: str, *, allow_testnet: bool = True)
             'encoding': encoding,
         }
     raise ZcashError('invalid_zcash_address', 'Unsupported Zcash address prefix or Bech32 variant.')
+
+
+def evaluate_rpc_view_transaction_fixture(*, rail: str = ZCASH_RAIL_TESTNET, fixture=None, observe=None) -> dict:
+    if not isinstance(fixture, dict) or not isinstance(observe, dict):
+        raise ZcashError('invalid_fixture', 'Fixture and observe inputs must be dicts.')
+    allow_testnet = rail == ZCASH_RAIL_TESTNET
+    if observe.get('address') is not None:
+        validate_zcash_shielded_address(observe['address'], allow_testnet=allow_testnet)
+    raw_tx = fixture.get('rawtransaction')
+    if not isinstance(raw_tx, dict):
+        raise ZcashError('invalid_fixture', 'Fixture is missing rawtransaction.')
+    vout = raw_tx.get('vout')
+    if isinstance(vout, list) and len(vout) > 0:
+        raise ZcashError(
+            'transparent_output_refused',
+            'Transactions with transparent vout outputs are refused on the zcash-shielded rail per ADR-032.',
+        )
+    view_tx = fixture.get('viewtransaction')
+    if not isinstance(view_tx, dict) or not isinstance(view_tx.get('outputs'), list):
+        raise ZcashError('invalid_fixture', 'Fixture is missing viewtransaction.outputs.')
+    incoming = [o for o in view_tx['outputs'] if isinstance(o, dict) and o.get('outgoing') is False and o.get('pool') in ('orchard', 'sapling')]
+    if not incoming:
+        raise ZcashError('no_shielded_output', 'No incoming shielded Orchard or Sapling output observed.')
+    return {
+        'ok': True,
+        'rail': rail,
+        'txid': raw_tx.get('txid') or observe.get('txid'),
+        'transparent_vout_count': 0,
+        'incoming_shielded_outputs': len(incoming),
+    }
 
 
 def format_zatoshi_to_zec(zatoshi: int) -> str:

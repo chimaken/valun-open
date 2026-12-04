@@ -498,7 +498,10 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
     ?? (cfg.pilotReadLimitPerMinute != null || cfg.pilotRateLimitPerMinute != null ? readsPerMinute : Math.max(readsPerMinute, IP_READS_PER_MINUTE));
   // The writes per client address: as many as one token's unless cfg says (a local server's settings; tests).
   const ipWritesPerMinute = cfg.pilotIpWriteLimitPerMinute ?? perMinute;
-  // Every budget's requests in the last minute, by key: ip:<address> (writes), ipr:<address> (reads), tok:<id>:<role>:w|r.
+  // Per-IP rate budget and bounded 60s LRU cache for outbound GitHub PR playground fetches (RT65-05).
+  const gateUrlPerMinute = cfg.pilotGateUrlLimitPerMinute ?? 12;
+  const gateUrlCache = new Map();
+  // Every budget's requests in the last minute, by key: ip:<address> (writes), ipr:<address> (reads), ipg:<address> (gate-url), tok:<id>:<role>:w|r.
   // A request over its budget: limited(key, max) gives how long until the key takes one again (0 within it).
   const budgets = slidingWindow();
   const limited = (key, max = perMinute) => budgets(key, max);
@@ -882,8 +885,8 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
         mainnet_proofs_url: `${origin}/pilot/v1/mainnet-proofs`,
         quickstart: {
           earn: openTasks[0]?.issue_url || `${origin}/tasks`,
-          endorse: `npx --yes @fitzdoud/valun@0.9.9 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
-          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.9 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
+          endorse: `npx --yes @fitzdoud/valun@0.9.10 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
+          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.10 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
         },
         tracker_mutated: false,
       }, undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
@@ -911,12 +914,14 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       return send(res, 200, evaluateMicrotaskPrGate(body), undefined, {'Access-Control-Allow-Origin': '*'});
     }
     if (P && p === '/gate/evaluate') {
-      const body = await readJson(req, 80_000);
+      const body = await readJson(req, 320_000);
       const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
       return send(res, 200, evaluateUnifiedPrGate(pilot, body, {origin}), undefined, {'Access-Control-Allow-Origin': '*'});
     }
     if (P && p === '/gate/evaluate-url') {
       readBudget(req, clientIp);
+      const gateWait = limited(`ipg:${clientIp(req)}`, gateUrlPerMinute);
+      if (gateWait) throw rateLimited(gateWait);
       const body = await readJson(req, 4096);
       const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
       const result = await evaluatePublicGithubPrUrl(pilot, body, {
@@ -924,11 +929,14 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
         fetchImpl: cfg.fetchImpl ?? globalThis.fetch,
         githubToken: process.env.GITHUB_TOKEN || undefined,
         client: CLIENT,
+        cache: gateUrlCache,
       });
       return send(res, 200, result, undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
     }
     if (P && p === '/gate/scan-repo') {
       readBudget(req, clientIp);
+      const gateWait = limited(`ipg:${clientIp(req)}`, gateUrlPerMinute);
+      if (gateWait) throw rateLimited(gateWait);
       const body = await readJson(req, 4096);
       const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
       const result = await scanPublicGithubRepoQueue(pilot, body, {

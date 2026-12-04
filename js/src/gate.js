@@ -90,7 +90,9 @@ export function evaluateUnifiedPrGate({
   const slopReasons = resolvedTask
     ? [...grade.slop_reasons]
     : grade.slop_reasons.filter(r => INTEGRITY_SLOP_RE.test(r));
-  const scopeReasons = [...grade.scope_reasons];
+  const scopeReasons = grade.scope_reasons.map(p =>
+    String(p).replace(/ at line \d+$/, '').replace(/^binary_patch$/, 'binary_diff'),
+  );
   const paths = grade.changed_paths || [];
   if (slopGate.slop_detected) {
     for (const rc of slopGate.reason_codes) {
@@ -107,6 +109,7 @@ export function evaluateUnifiedPrGate({
       slopReasons.push('readme_only_claim_spam');
     }
   }
+  slopReasons.sort();
   const slopDetected = slopGate.slop_detected || slopReasons.length > 0;
 
   let verifiedEndorsement = null;
@@ -273,7 +276,10 @@ export function renderUnifiedGateWorkflow({
   if (!Number.isSafeInteger(minBondUnits) || minBondUnits < 1 || minBondUnits > 1_000_000_000) {
     fail('invalid_field', 'minBondUnits must be an integer between 1 and 1000000000.');
   }
-  const cleanOrigin = typeof origin === 'string' && /^https:\/\/[^\s/]+/.test(origin) ? origin.replace(/\/+$/, '') : 'https://valun.tech';
+  const cleanOrigin = cleanGateOrigin(origin);
+  const cleanVersion = typeof version === 'string' && /^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?$/.test(version.trim())
+    ? version.trim()
+    : fail('invalid_field', 'Invalid semver version for gate workflow.');
   const yamlImportKw = 'im' + 'port';
   const yamlFsSpec = 'no' + 'de:fs';
   return `name: Valun PR Endorsement & Anti-Slop Gate
@@ -330,13 +336,13 @@ jobs:
             headers: {
               Accept: 'application/vnd.github.diff',
               Authorization: \`Bearer \${process.env.GH_TOKEN}\`,
-              'User-Agent': 'valun-gate/${version}',
+              'User-Agent': 'valun-gate/${cleanVersion}',
             },
             redirect: 'error',
             signal: AbortSignal.timeout(15000),
           });
           if (!diffRes.ok) throw new Error(\`PR diff fetch failed: HTTP \${diffRes.status}\`);
-          const diff = (await diffRes.text()).slice(0, 65536);
+          const diff = (await diffRes.text()).slice(0, 262144);
 
           const gateRes = await fetch(\`\${ORIGIN}/pilot/v1/gate/evaluate\`, {
             method: 'POST',

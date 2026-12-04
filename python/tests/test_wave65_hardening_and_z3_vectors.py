@@ -151,6 +151,18 @@ class TestWave65HardeningAndZ3Vectors(unittest.TestCase):
                     with self.assertRaises(vz.ZcashError) as ctx:
                         vz.validate_zcash_viewing_key(cand, allow_ufvk=bool(v['input'].get('allow_ufvk', False)))
                     self.assertEqual(ctx.exception.code, v['expected']['error_code'], vid)
+            elif vid == 'V10_ua_embedded_transparent_tlv_refused':
+                with self.assertRaises(vz.ZcashError) as ctx:
+                    vz.validate_zcash_shielded_address(v['input']['address'], allow_testnet=bool(v['input'].get('allow_testnet', True)))
+                self.assertEqual(ctx.exception.code, v['expected']['error_code'], vid)
+            elif vid == 'V11_transparent_vout_output_refused':
+                with self.assertRaises(vz.ZcashError) as ctx:
+                    vz.evaluate_rpc_view_transaction_fixture(
+                        rail=v['input']['rail'],
+                        fixture=v['input']['fixture'],
+                        observe=v['input']['observe'],
+                    )
+                self.assertEqual(ctx.exception.code, v['expected']['error_code'], vid)
             elif vid == 'V14_block_reorg_rollback_revokes_finalized':
                 p14 = dict(v['input']['payload_after_reorg'])
                 p14['trusted_witness_pubkeys'] = v['input']['trusted_witness_pubkeys']
@@ -217,6 +229,8 @@ class TestWave65HardeningAndZ3Vectors(unittest.TestCase):
                 self.assertTrue(first['settlement_verified'])
                 replay = vz.verify_zcash_shielded_settlement({**base, **v['input']['replay_claim']})
                 self.assertFalse(replay['settlement_verified'])
+            else:
+                self.fail(f'Unhandled Z3 golden vector: {vid}')
 
 
 if __name__ == '__main__':

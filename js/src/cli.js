@@ -601,11 +601,14 @@ export async function runCli(argv, {client, out = console.log, err = console.err
       } else {
         throw new Error('tab call requires --diff-file FILE or --demo-diff');
       }
+      const cleanFocus = typeof opts['--focus'] === 'string'
+        ? opts['--focus'].replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/\b[0-9a-f]{64}\b/gi, '[REDACTED]').slice(0, 200)
+        : '';
       const reqBody = {
         diff: diffText,
         ...(opts['--deep'] ? {tier: 'deep'} : {}),
         ...(opts['--payee'] ? {payee_handle: opts['--payee']} : {}),
-        ...(opts['--focus'] ? {focus: opts['--focus']} : {}),
+        ...(cleanFocus ? {focus: cleanFocus} : {}),
         ...(opts['--zcash-address'] ? {zcash_address: opts['--zcash-address']} : {}),
       };
       const first = await fetchImpl(targetUrl, {
@@ -621,7 +624,7 @@ export async function runCli(argv, {client, out = console.log, err = console.err
       const requestCommitment = sha256(canonical({
         tier: opts['--deep'] ? 'deep' : 'fast',
         diff_sha256: sha256(diffText),
-        focus: opts['--focus'] ?? '',
+        focus: cleanFocus,
       }));
       const voucher = signTabVoucher({
         network: challenge.network,

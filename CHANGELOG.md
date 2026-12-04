@@ -3,6 +3,17 @@
 Release notes for the two packages in this repository: `valun` (Python, PyPI) and `@fitzdoud/valun` (JavaScript, npm).
 The Hermes plugin keeps its own changelog in [hermes-plugin-valun](https://github.com/fitzss/hermes-plugin-valun).
 
+## 0.9.10 (2026-12-04)
+
+### Fixed
+- **Wave 67 Hardening (`RT65-01`–`RT65-07`) & 100.0% 3-Way Unified Parity (`60/60` OSS PRs, `100/100` Corpus):**
+  - `RT65-01`: raises `POST /pilot/v1/gate/evaluate` HTTP JSON body limit (`80 KiB` -> `320 KiB`) to match `MAX_DIFF_BYTES = 262_144`.
+  - `RT65-02`: removes copy-lint regex overreach on external GitHub `owner/repo` slugs in `/gate?pr=`, `/gate?scan=`, `/gate?repo=`, `/badge/gate.svg`, and `/og/gate.svg` so repositories such as `huggingface/tokenizers#12`, `openai/tiktoken#1`, `pyca/cryptography#100`, and `bitcoin/bitcoin#1` render cleanly (`HTTP 200`) with strict `REPO_RE` + path-traversal + HTML-escaping enforcement, and updates `/gate` & `/og/gate.svg` benchmark stats to the 60-PR / 20-repo study (`0/30 = 0.00%` FPR, `100%` 2-layer coverage, `0.41ms` median).
+  - `RT65-03`: adds pure zero-dependency RFC 7693 BLAKE2b + ZIP-316 F4Jumble inverse + CompactSize TLV inspection across server, browser-safe JS, and stdlib Python (`validateZcashShieldedAddress` / `validate_zcash_shielded_address` now refuses embedded transparent P2PKH/P2SH receivers `0x00`/`0x01` with `ua_contains_transparent_receiver`), exports `evaluateRpcViewTransactionFixture` / `evaluate_rpc_view_transaction_fixture` (`rawtransaction.vout` non-empty -> `transparent_output_refused`), and enforces all `16/16` Zcash Phase Z3 golden vectors (`V01`–`V16`) with a fail-closed `else` guard.
+  - `RT65-04`: hardens `renderUnifiedGateWorkflow` / `render_unified_gate_workflow` with `cleanGateOrigin`, strict semver `version` validation, and `262,144`-byte diff cap (matching `scripts/gh_action_runner.py` `_UNIFIED_DIFF_MAX_BYTES = 262_144` + `truncated_diff_manual_review` scope forwarding).
+  - `RT65-05`: adds bounded `60s` LRU caching (`max 256` entries) + tighter per-IP rate limiting (`12/min`) on `POST /pilot/v1/gate/evaluate-url` and `/gate/scan-repo`, plus fail-closed `Content-Length` enforcement on non-streaming responses.
+  - `RT65-06` & `RT65-07`: normalizes `--focus` (whitespace + 64-hex redaction + 200-char cap) in JS/Python `valun tab call` to match server `tab-clearing.mjs`, fixes UTF-16 astral surrogate splitting in JS `unquoteGitPath`, normalizes `binary_patch at line N` -> `binary_diff`, and sorts `slop_reasons` identically across all 3 runtimes (`60/60` real OSS PRs + `100/100` corpus = `160/160` byte-for-byte 3-way `gate_sha256` parity; `server/` sync `d8b757a`, `skill_pin` `ec8043d85bcd`).
+
 ## 0.9.9 (2026-12-04)
 
 ### Added

@@ -200,6 +200,7 @@ export {
   encodeBech32Address, decodeBech32Address, validateZcashShieldedAddress, validateZcashViewingKey, formatZatoshiToZec, parseZecToZatoshi,
   encodeValunZcashMemo, decodeValunZcashMemo, buildZcashZip321Uri, parseZcashZip321Uri, evaluateZcashSettlementReceipt,
   chainWitnessSigningStatement, signZcashChainWitnessEnvelope, verifyZcashChainWitnessEnvelope, verifyZcashShieldedSettlement,
+  evaluateRpcViewTransactionFixture,
 } from './zcash.js';
 // Wave 59 & 60: Autonomous Micro-Task Clearinghouse, Anti-Slop Auto-Grader, & PR Gate Bridge
 export * as microtask from './microtask.js';

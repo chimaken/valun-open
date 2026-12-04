@@ -4295,6 +4295,7 @@ export namespace zcash {
   function signZcashChainWitnessEnvelope(fields: Record<string, any>, witnessSecret: Uint8Array | string): Record<string, any>;
   function verifyZcashChainWitnessEnvelope(envelope: Record<string, any>, options?: {trustedWitnessPubkeys?: string[]; now?: number | null}): Record<string, any>;
   function verifyZcashShieldedSettlement(input: Record<string, any>): Record<string, any>;
+  function evaluateRpcViewTransactionFixture(input?: Record<string, any>): Record<string, any>;
 }
 export const ZCASH_PROTOCOL: 'valun-zcash-settlement/1';
 export const ZCASH_VERIFY_PROTOCOL: 'valun-zcash-verify/2';
@@ -4326,6 +4327,7 @@ export function chainWitnessSigningStatement(unsignedBody: Record<string, any>):
 export function signZcashChainWitnessEnvelope(fields: Record<string, any>, witnessSecret: Uint8Array | string): Record<string, any>;
 export function verifyZcashChainWitnessEnvelope(envelope: Record<string, any>, options?: {trustedWitnessPubkeys?: string[]; now?: number | null}): Record<string, any>;
 export function verifyZcashShieldedSettlement(input: Record<string, any>): Record<string, any>;
+export function evaluateRpcViewTransactionFixture(input?: Record<string, any>): Record<string, any>;
 
 export namespace microtask {
   const MICROTASK_PROTOCOL: 'valun-microtask/1';

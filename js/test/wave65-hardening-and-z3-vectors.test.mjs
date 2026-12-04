@@ -12,6 +12,7 @@ import {signEndorsementHop, verifyEndorsementChain} from '../src/endorse.js';
 import {
   ZCASH_VERIFY_PROTOCOL_V3, chainWitnessSigningStatement, signZcashChainWitnessEnvelope,
   verifyZcashChainWitnessEnvelope, verifyZcashShieldedSettlement, validateZcashViewingKey,
+  validateZcashShieldedAddress, evaluateRpcViewTransactionFixture,
   encodeValunZcashMemo,
 } from '../src/zcash.js';
 
@@ -126,6 +127,18 @@ test('Wave 65 JS Zcash Phase Z3 golden vectors (16 canonical vectors in spec/vec
           `${v.id} (${cand.slice(0, 12)})`,
         );
       }
+    } else if (v.id === 'V10_ua_embedded_transparent_tlv_refused') {
+      assert.throws(
+        () => validateZcashShieldedAddress(v.input.address, {allowTestnet: Boolean(v.input.allow_testnet)}),
+        e => e.code === v.expected.error_code,
+        v.id,
+      );
+    } else if (v.id === 'V11_transparent_vout_output_refused') {
+      assert.throws(
+        () => evaluateRpcViewTransactionFixture({rail: v.input.rail, fixture: v.input.fixture, observe: v.input.observe}),
+        e => e.code === v.expected.error_code,
+        v.id,
+      );
     } else if (v.id === 'V14_block_reorg_rollback_revokes_finalized') {
       const res = verifyZcashShieldedSettlement({
         ...v.input.payload_after_reorg,
@@ -209,6 +222,8 @@ test('Wave 65 JS Zcash Phase Z3 golden vectors (16 canonical vectors in spec/vec
         now: v.input.observed_at + 60,
       });
       assert.equal(replay.settlement_verified, false);
+    } else {
+      assert.fail(`Unhandled Z3 golden vector: ${v.id}`);
     }
   }
 });

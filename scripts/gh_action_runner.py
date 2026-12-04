@@ -461,7 +461,7 @@ def _post_remote_unified_gate(server, payload):
     req = urllib.request.Request(
         endpoint,
         data=body,
-        headers={'Content-Type': 'application/json', 'Accept': 'application/json', 'User-Agent': 'valun-gate-action/0.9.7'},
+        headers={'Content-Type': 'application/json', 'Accept': 'application/json', 'User-Agent': 'valun-gate-action/0.9.10'},
         method='POST',
     )
     opener = urllib.request.build_opener(_NoRedirect)
@@ -595,6 +595,12 @@ def run_unified_gate(env, out, *, gh_client=None, remote_evaluator=None):
             )
         except vgate.GateError as e:
             raise ActionError(e.code, str(e)) from None
+
+    if truncated_diff:
+        sr = list(report.get('scope_reasons') or [])
+        if 'truncated_diff_manual_review' not in sr:
+            sr.append('truncated_diff_manual_review')
+        report = dict(report, scope_reasons=sr)
 
     decision = str(report.get('decision') or 'needs_endorsement_or_bond')
     slop_detected = bool(report.get('slop_detected'))

@@ -155,3 +155,8 @@ export function verifyZcashShieldedSettlement(input: {
   decrypted_memo?: string | null;
   chain_witness?: Record<string, any> | null;
 }): Record<string, any>;
+export function evaluateRpcViewTransactionFixture(input?: {
+  rail?: 'zcash-shielded' | 'zcash-testnet';
+  fixture?: Record<string, any>;
+  observe?: Record<string, any>;
+}): Record<string, any>;

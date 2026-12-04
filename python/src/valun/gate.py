@@ -103,7 +103,10 @@ def evaluate_pr_gate(
     })
     integrity_re = re.compile(r'^(?:unsafe_path:|patch_integrity:|change_outside_hunk)')
     slop_reasons = list(grade['slop_reasons']) if resolved_task is not None else [r for r in grade['slop_reasons'] if integrity_re.match(r)]
-    scope_reasons = list(grade['scope_reasons'])
+    scope_reasons = [
+        'binary_diff' if norm == 'binary_patch' else norm
+        for norm in (re.sub(r' at line \d+$', '', str(p)) for p in grade['scope_reasons'])
+    ]
     paths = list(grade['changed_paths'])
     if slop_gate['slop_detected']:
         for rc in slop_gate['reason_codes']:
@@ -115,6 +118,7 @@ def evaluate_pr_gate(
             slop_reasons.append('unverified_autonomous_agent_spam')
         if 'docs_only_claiming_code_bounty' in slop_gate['reason_codes'] and 'readme_only_claim_spam' not in slop_reasons:
             slop_reasons.append('readme_only_claim_spam')
+    slop_reasons.sort()
     slop_detected = bool(slop_gate['slop_detected']) or len(slop_reasons) > 0
 
     verified_endorsement = None
@@ -274,7 +278,10 @@ def render_unified_gate_workflow(
         raise GateError('invalid_field', 'Invalid maintainer handle.')
     if isinstance(min_bond_units, bool) or not isinstance(min_bond_units, int) or not 1 <= min_bond_units <= 1_000_000_000:
         raise GateError('invalid_field', 'min_bond_units must be an integer between 1 and 1000000000.')
-    clean_origin = origin.rstrip('/') if isinstance(origin, str) and re.match(r'^https://[^\s/]+', origin) else 'https://valun.tech'
+    clean_origin = clean_gate_origin(origin)
+    if not isinstance(version, str) or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?', version.strip()):
+        raise GateError('invalid_field', 'Invalid semver version for gate workflow.')
+    clean_version = version.strip()
     return (
         'name: Valun PR Endorsement & Anti-Slop Gate\n\n'
         '# Fork-PR safe (pull_request_target): zero untrusted code checkout, zero Valun secrets.\n'
@@ -323,13 +330,13 @@ def render_unified_gate_workflow(
         '            headers: {\n'
         "              Accept: 'application/vnd.github.diff',\n"
         '              Authorization: `Bearer ${process.env.GH_TOKEN}`,\n'
-        f"              'User-Agent': 'valun-gate/{version}',\n"
+        f"              'User-Agent': 'valun-gate/{clean_version}',\n"
         '            },\n'
         "            redirect: 'error',\n"
         '            signal: AbortSignal.timeout(15000),\n'
         '          });\n'
         '          if (!diffRes.ok) throw new Error(`PR diff fetch failed: HTTP ${diffRes.status}`);\n'
-        '          const diff = (await diffRes.text()).slice(0, 65536);\n\n'
+        '          const diff = (await diffRes.text()).slice(0, 262144);\n\n'
         '          const gateRes = await fetch(`${ORIGIN}/pilot/v1/gate/evaluate`, {\n'
         "            method: 'POST',\n"
         "            headers: {'Content-Type': 'application/json'},\n"
