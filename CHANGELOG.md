@@ -3,6 +3,18 @@
 Release notes for the two packages in this repository: `valun` (Python, PyPI) and `@fitzdoud/valun` (JavaScript, npm).
 The Hermes plugin keeps its own changelog in [hermes-plugin-valun](https://github.com/fitzss/hermes-plugin-valun).
 
+## 0.9.13 (2026-12-04)
+
+### Added & Hardened
+- **Wave 70 Pillar 1 — Closed-Loop PR Underwriter Scorecard (`valun-underwriter-scorecard/1`, `valun-pr-outcome/1`, `server/` sync `184e1e1`, `skill_pin` `885de61f188c`):**
+  - Adds `POST /pilot/v1/endorse/outcome` and `GET /pilot/v1/endorse/scorecard` (plus live UI tables on `/gate` and `/circulate`) tracking `merged`, `closed_unmerged`, and verified `slop_rejected` outcomes per `vouch_pr` underwriter alongside qualified `#250` `transfer_discounts` par-pricing readouts (exact integer par rule: any `discounted_count > 0` is `discounted`).
+  - Hardened against Claude Opus adversarial audit (`H4`, `M1`, `M2`, `M3`, `L2`, `L3`): refuses self-attestation of `merged` by underwriter or endorsee (`self_attestation_refused`), verifies third-party PR state and diff against live GitHub API (`github_state_mismatch`, `github_diff_mismatch`, `evidence_hash_mismatch`, `invalid_proof_diff` rejecting 0-file strings), isolates unverified/same-operator claims so they never squat slots or inflate rates, classifies underwriter `evidence_group` across underwriter + canonical attesters, enforces per-attester quotas + orphaned-chain pruning, and filters `/gate` preview handles against `FORBIDDEN`.
+  - Adds `prOutcomeStatement` / `signPrOutcome` / `verifyPrOutcome` / `prOutcomeDigest` across JS & Python, offline `outcome` verification in MCP `valun_endorse_verify`, and CLI commands `valun endorse outcome` & `valun endorse scorecard`.
+- **Wave 70 Pillar 2 — Real `C`-Side HTTP `402` Transferable Backed-Claim Utility (`valun-claim-spend/1`, `X-Valun-Claim`, `GET /pilot/v1/tabs/claims`):**
+  - Upgrades `POST /pilot/v1/tabs/tools/audit` and `/tabs/tools/deep-audit` to accept third-party transferable backed claims (`X-Valun-Claim`, requiring `issuer A != spender B != payee C`, request-bound `deliverable_sha256`, single-use `vcls_<16hex>` nonce, and `consideration >= minPrice`) for both `endorsement_chain` and already-applied Basis `backed_deal_transfer` claims (`portable_covered_amount`, `counts_toward_first_light` read strictly from `first-light.mjs` with zero tracker mutation).
+  - Hardened against Claude Opus adversarial audit (`H1`, `H2`, `H3`, `M4`, `M5`, `M6`, `L1`, `L4`): conserves spent claim balance against onward `recordEndorsement` hops (`remaining_micro_credits`), persists permanent per-claim spent tombstones (`claim_spent_totals`) blocking expired-chain revival/append, executes deep-audit claim debit + queue insert in one atomic `serial()` transaction, pins `backed_deal_transfer` to fixed endpoint payee + distinct `claim_id` stats, defaults SDK `withValunTab` / `with_valun_tab` `acceptTransferableClaims` to `false` with mandatory `verifyClaim` + per-`claim_id` local balance cap + Python sync coroutine fail-closed guard, requires explicit `--max-price`/`--amount` on `valun tab call --claim-id` / persistent keys without reading ambient `VALUN_SIGNING_SECRET`, and sanitizes all `tab call` terminal output.
+  - Adds `claimSpendStatement` / `signClaimSpend` / `verifyClaimSpend` / `encodeClaimHeader` / `decodeClaimHeader` across JS & Python, `mode: 'claim_spend'` in MCP `valun_tab_verify`, and `valun tab call --claim-id ... --issuer ... --max-price ...`.
+
 ## 0.9.12 (2026-12-04)
 
 ### Fixed & Changed

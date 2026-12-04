@@ -509,7 +509,7 @@ def _post_remote_unified_gate(server, payload):
     req = urllib.request.Request(
         endpoint,
         data=body,
-        headers={'Content-Type': 'application/json', 'Accept': 'application/json', 'User-Agent': 'valun-gate-action/0.9.12'},
+        headers={'Content-Type': 'application/json', 'Accept': 'application/json', 'User-Agent': 'valun-gate-action/0.9.13'},
         method='POST',
     )
     opener = urllib.request.build_opener(_NoRedirect)
