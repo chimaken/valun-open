@@ -4268,9 +4268,12 @@ export namespace zcash {
   const MAX_ZATOSHI: 2100000000000000;
   const ZCASH_KINDS: readonly string[];
   const ILLUSTRATIVE_TESTNET_UA: string;
+  const ILLUSTRATIVE_TESTNET_UIVK: string;
+  const ZCASH_VERIFY_PROTOCOL: 'valun-zcash-verify/2';
   function encodeBech32Address(hrp: string, data5: number[], encoding?: 'bech32' | 'bech32m'): string;
   function decodeBech32Address(addr: string): {hrp: string; encoding: 'bech32' | 'bech32m'; data5: number[]} | null;
   function validateZcashShieldedAddress(address: string, options?: {allowTestnet?: boolean}): Record<string, any>;
+  function validateZcashViewingKey(key: string, options?: {allowTestnet?: boolean}): Record<string, any>;
   function formatZatoshiToZec(zatoshi: number): string;
   function parseZecToZatoshi(zecStr: string): number;
   function encodeValunZcashMemo(input: Record<string, any>): Record<string, any>;
@@ -4278,8 +4281,10 @@ export namespace zcash {
   function buildZcashZip321Uri(input: Record<string, any>): Record<string, any>;
   function parseZcashZip321Uri(uri: string, options?: {allowTestnet?: boolean}): Record<string, any>;
   function evaluateZcashSettlementReceipt(receipt: Record<string, any>): Record<string, any>;
+  function verifyZcashShieldedSettlement(input: Record<string, any>): Record<string, any>;
 }
 export const ZCASH_PROTOCOL: 'valun-zcash-settlement/1';
+export const ZCASH_VERIFY_PROTOCOL: 'valun-zcash-verify/2';
 export const ZCASH_MEMO_PROTOCOL: 'valun-zcash-memo/1';
 export const ZCASH_RAIL_MAINNET: 'zcash-shielded';
 export const ZCASH_RAIL_TESTNET: 'zcash-testnet';
@@ -4288,9 +4293,11 @@ export const ZATOSHI_PER_ZEC: 100000000;
 export const MAX_ZATOSHI: 2100000000000000;
 export const ZCASH_KINDS: readonly string[];
 export const ILLUSTRATIVE_TESTNET_UA: string;
+export const ILLUSTRATIVE_TESTNET_UIVK: string;
 export function encodeBech32Address(hrp: string, data5: number[], encoding?: 'bech32' | 'bech32m'): string;
 export function decodeBech32Address(addr: string): {hrp: string; encoding: 'bech32' | 'bech32m'; data5: number[]} | null;
 export function validateZcashShieldedAddress(address: string, options?: {allowTestnet?: boolean}): Record<string, any>;
+export function validateZcashViewingKey(key: string, options?: {allowTestnet?: boolean}): Record<string, any>;
 export function formatZatoshiToZec(zatoshi: number): string;
 export function parseZecToZatoshi(zecStr: string): number;
 export function encodeValunZcashMemo(input: Record<string, any>): Record<string, any>;
@@ -4298,24 +4305,33 @@ export function decodeValunZcashMemo(memoBase64Url: string): Record<string, any>
 export function buildZcashZip321Uri(input: Record<string, any>): Record<string, any>;
 export function parseZcashZip321Uri(uri: string, options?: {allowTestnet?: boolean}): Record<string, any>;
 export function evaluateZcashSettlementReceipt(receipt: Record<string, any>): Record<string, any>;
+export function verifyZcashShieldedSettlement(input: Record<string, any>): Record<string, any>;
 
 export namespace microtask {
   const MICROTASK_PROTOCOL: 'valun-microtask/1';
   const MICROTASK_GRADE_PROTOCOL: 'valun-microtask-grade/1';
+  const MICROTASK_GATE_PROTOCOL: 'valun-microtask-gate/1';
   const MICROTASK_CLASSES: readonly string[];
   const MAX_MICROTASK_DIFF_BYTES: 65536;
   const CURATED_VALUN_MICROTASKS: readonly Record<string, any>[];
   function evaluateReputationTier(input?: Record<string, any>): Record<string, any>;
   function simulateMicrotaskEconomy(input?: Record<string, any>): Record<string, any>;
   function gradeMicrotaskSubmission(input: Record<string, any>): Record<string, any>;
+  function detectMicrotaskId(text: string, tasks?: readonly Record<string, any>[]): string | null;
+  function evaluateMicrotaskPrGate(input: Record<string, any>): Record<string, any>;
+  function renderMicrotaskGateWorkflow(input?: Record<string, any>): string;
   function buildRepoMicrotaskStarter(input?: Record<string, any>): Record<string, any>;
 }
 export const MICROTASK_PROTOCOL: 'valun-microtask/1';
 export const MICROTASK_GRADE_PROTOCOL: 'valun-microtask-grade/1';
+export const MICROTASK_GATE_PROTOCOL: 'valun-microtask-gate/1';
 export const MICROTASK_CLASSES: readonly string[];
 export const MAX_MICROTASK_DIFF_BYTES: 65536;
 export const CURATED_VALUN_MICROTASKS: readonly Record<string, any>[];
 export function evaluateReputationTier(input?: Record<string, any>): Record<string, any>;
 export function simulateMicrotaskEconomy(input?: Record<string, any>): Record<string, any>;
 export function gradeMicrotaskSubmission(input: Record<string, any>): Record<string, any>;
+export function detectMicrotaskId(text: string, tasks?: readonly Record<string, any>[]): string | null;
+export function evaluateMicrotaskPrGate(input: Record<string, any>): Record<string, any>;
+export function renderMicrotaskGateWorkflow(input?: Record<string, any>): string;
 export function buildRepoMicrotaskStarter(input?: Record<string, any>): Record<string, any>;

@@ -1,5 +1,6 @@
 export const MICROTASK_PROTOCOL: 'valun-microtask/1';
 export const MICROTASK_GRADE_PROTOCOL: 'valun-microtask-grade/1';
+export const MICROTASK_GATE_PROTOCOL: 'valun-microtask-gate/1';
 export const MICROTASK_CLASSES: readonly ['parity_vector', 'coverage_sniper', 'fuzz_counterexample', 'security_guard', 'doc_verifier', 'eval_canary'];
 export const MAX_MICROTASK_DIFF_BYTES: 65536;
 export const CURATED_VALUN_MICROTASKS: readonly MicrotaskSpec[];
@@ -72,3 +73,19 @@ export function gradeMicrotaskSubmission(input: {
   tests_passed?: boolean | null;
 }): MicrotaskGradeResult;
 export function buildRepoMicrotaskStarter(input?: {repo?: string; reserve_usd?: number}): Record<string, any>;
+export function detectMicrotaskId(text: string, tasks?: readonly MicrotaskSpec[]): string | null;
+export function evaluateMicrotaskPrGate(input: {
+  diff: string;
+  task_id?: string | null;
+  task?: MicrotaskSpec | null;
+  tasks?: readonly MicrotaskSpec[];
+  pr_title?: string;
+  pr_body?: string;
+  pr_author?: string;
+  pr_number?: number | null;
+  repo?: string;
+  tests_passed?: boolean | null;
+  passport_verified?: boolean;
+  issuer_handle?: string;
+}): Record<string, any>;
+export function renderMicrotaskGateWorkflow(input?: {repo?: string; issuer?: string; version?: string}): string;

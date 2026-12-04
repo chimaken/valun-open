@@ -151,7 +151,7 @@ jobs:
                   '',
                   '**Post a refundable bond or get vouched (30s):**',
                   `- Web: [${ORIGIN}/bond](${ORIGIN}/bond)`,
-                  `- CLI: \`npx --yes @fitzdoud/valun@0.9.2 bond init --repo ${REPO}\``,
+                  `- CLI: \`npx --yes @fitzdoud/valun@0.9.3 bond init --repo ${REPO}\``,
                 ].join('\n');
 
             const body = [

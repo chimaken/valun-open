@@ -3,6 +3,13 @@
 Release notes for the two packages in this repository: `valun` (Python, PyPI) and `@fitzdoud/valun` (JavaScript, npm).
 The Hermes plugin keeps its own changelog in [hermes-plugin-valun](https://github.com/fitzss/hermes-plugin-valun).
 
+## 0.9.3 (2026-12-03)
+
+### Added
+- **Autonomous Micro-Task GitHub Action Auto-Grader + Auto-Payout Bridge (`valun-microtask-gate/1`, `valun task gate`, `.github/workflows/valun-microtask-gate.yml`, `POST /pilot/v1/microtasks/gate`):** deterministic, fork-safe (`pull_request_target`, zero untrusted code checkout) PR micro-task grader that detects `vmt_*` task IDs from PR title/body/diff, runs the cross-runtime anti-slop `valun-microtask-grade/1` engine, rejects AI-slop bounty-farmer patterns (`exit 1`), and emits deterministic `valun-microtask-gate/1` payout proposals (`grade_sha256`, `gate_sha256`, `diff_sha256`) alongside the real `vmt_zcash_bech32_fuzz` 20-vector Zcash Bech32m/Bech32 test suite across JS and Python.
+- **Phase Z2 Zcash Shielded Viewing-Key & ZIP-311 Settlement Receipt Verifier (`valun-zcash-verify/2`, `validateZcashViewingKey`, `verifyZcashShieldedSettlement`, `valun zcash verify`, `valun verify-settlement --rail zcash-shielded`, `POST /pilot/v1/zcash/verify`):** validates Zcash Unified/Sapling incoming and full viewing keys (`uivk1`/`ufvk1`/`uview1`/`zxviews1`, testnet `uivktest1`/`ufvktest1`/`uviewtest1`/`zxviewtestsapling1`, refusing transparent keys and network mismatches), verifies encrypted 512-byte Orchard `valun-zcash-memo/1` commitment bindings offline (`awaiting_chain_witness`, `settlement_verified: false`), and supports optional live `--rpc-url` `zcashd` `z_viewtransaction` confirmation witness verification (`verified_on_chain`).
+- **Bounded Mainnet Proof #2 Registry & Wave 60 `server/` sync (`5fd3c20`, `skill_pin` `8b15b353eb2c`):** publishes sanitized, reproducible operator-wallet mainnet proof receipts at `GET /pilot/v1/mainnet-proofs` and `/tasks` (Bitcoin Lightning Mainnet `200 sat` hold-invoice discharge at block `978,677` + Ergo Mainnet `valun-mainnet-1` singleton NFT `84a9d858...` AVL+ anchor at block `1,930,527`, independently verified `MATCH` on the public Ergo Explorer).
+
 ## 0.9.2 (2026-12-03)
 
 ### Added

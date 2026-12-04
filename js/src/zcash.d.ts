@@ -1,4 +1,5 @@
 export const ZCASH_PROTOCOL: 'valun-zcash-settlement/1';
+export const ZCASH_VERIFY_PROTOCOL: 'valun-zcash-verify/2';
 export const ZCASH_MEMO_PROTOCOL: 'valun-zcash-memo/1';
 export const ZCASH_RAIL_MAINNET: 'zcash-shielded';
 export const ZCASH_RAIL_TESTNET: 'zcash-testnet';
@@ -7,6 +8,7 @@ export const ZATOSHI_PER_ZEC: 100000000;
 export const MAX_ZATOSHI: 2100000000000000;
 export const ZCASH_KINDS: readonly ['tab_settlement', 'bounty_redemption', 'counter_redemption', 'bond_settlement', 'loop_residual'];
 export const ILLUSTRATIVE_TESTNET_UA: string;
+export const ILLUSTRATIVE_TESTNET_UIVK: string;
 
 export type ZcashKind = (typeof ZCASH_KINDS)[number];
 
@@ -117,3 +119,28 @@ export function evaluateZcashSettlementReceipt(receipt: {
   txid?: string | null;
   viewing_key_attestation?: ZcashViewingKeyAttestation | null;
 }): ZcashSettlementEvaluation;
+
+export interface ZcashViewingKeyInfo {
+  pool: 'unified' | 'sapling';
+  key_kind: 'ufvk' | 'uivk' | 'sapling_fvk' | 'sapling_ivk';
+  network_kind: 'mainnet' | 'testnet';
+  hrp: string;
+  encoding: 'bech32' | 'bech32m';
+  key_sha256: string;
+}
+
+export function validateZcashViewingKey(key: string, options?: {allowTestnet?: boolean}): ZcashViewingKeyInfo;
+export function verifyZcashShieldedSettlement(input: {
+  address: string;
+  txid: string;
+  expected_zatoshi: number;
+  expected_ref_id: string;
+  expected_commitment_sha256: string;
+  expected_network?: string;
+  expected_kind?: ZcashKind;
+  min_confirmations?: number;
+  viewing_key?: string | null;
+  payment_disclosure?: string | null;
+  decrypted_memo?: string | null;
+  chain_witness?: Record<string, any> | null;
+}): Record<string, any>;

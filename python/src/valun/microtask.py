@@ -5,6 +5,7 @@ from .harness import audit_unified_patch
 
 MICROTASK_PROTOCOL = 'valun-microtask/1'
 MICROTASK_GRADE_PROTOCOL = 'valun-microtask-grade/1'
+MICROTASK_GATE_PROTOCOL = 'valun-microtask-gate/1'
 MICROTASK_CLASSES = (
     'parity_vector',
     'coverage_sniper',
@@ -322,6 +323,140 @@ def grade_microtask_submission(*, diff: str, task_id=None, task=None, pr_body: s
     }
     result['grade_sha256'] = sha256(canonical(result))
     return result
+
+
+_MICROTASK_ID_RE = re.compile(r'\b(vmt_[a-z0-9_]{3,60})\b', re.I)
+
+
+def detect_microtask_id(text: str, tasks=CURATED_VALUN_MICROTASKS):
+    if not isinstance(text, str) or not text.strip():
+        return None
+    known = {t.get('task_id') for t in (tasks or CURATED_VALUN_MICROTASKS) if isinstance(t, dict) and t.get('task_id')}
+    matches = [m.lower() for m in _MICROTASK_ID_RE.findall(text)]
+    if not matches:
+        return None
+    for mid in matches:
+        if mid in known:
+            return mid
+    return matches[0]
+
+
+def evaluate_microtask_pr_gate(
+    *,
+    diff: str,
+    task_id=None,
+    task=None,
+    tasks=CURATED_VALUN_MICROTASKS,
+    pr_title: str = '',
+    pr_body: str = '',
+    pr_author: str = '',
+    pr_number=None,
+    repo: str = 'fitzss/valun-open',
+    tests_passed=None,
+    passport_verified: bool = False,
+    issuer_handle: str = 'valun-auditor',
+) -> dict:
+    combined_text = f'{pr_title if isinstance(pr_title, str) else ""}\n{pr_body if isinstance(pr_body, str) else ""}'
+    detected_id = task_id or (task.get('task_id') if isinstance(task, dict) else None) or detect_microtask_id(combined_text, tasks)
+    task_list = list(tasks) if tasks is not None else list(CURATED_VALUN_MICROTASKS)
+    resolved_task = task if task is not None else (next((t for t in task_list if t.get('task_id') == detected_id), None) if detected_id else None)
+    grade = grade_microtask_submission(
+        diff=diff,
+        task_id=None if resolved_task is not None else detected_id,
+        task=resolved_task,
+        pr_body=combined_text,
+        tests_passed=tests_passed,
+    )
+
+    clean_author = re.sub(r'[^a-z0-9_-]', '', pr_author, flags=re.I)[:39] if isinstance(pr_author, str) else ''
+    clean_repo = repo.strip().lower() if isinstance(repo, str) and re.fullmatch(r'[a-z0-9_.-]{1,39}/[a-z0-9_.-]{1,100}', repo.strip(), re.I) else 'fitzss/valun-open'
+    clean_pr_number = pr_number if (not isinstance(pr_number, bool) and isinstance(pr_number, int) and pr_number >= 1) else None
+    clean_issuer = issuer_handle.strip().lower() if isinstance(issuer_handle, str) and re.fullmatch(r'[a-z][a-z0-9_-]{2,23}', issuer_handle.strip(), re.I) else 'valun-auditor'
+
+    bond_action = 'forfeit_recommended' if grade['slop_detected'] else (('zero_bond_passport' if passport_verified else 'release_on_ci_pass') if grade['pass'] else 'hold_for_revision')
+
+    payout_bridge = (
+        {
+            'eligible_on_merge': True,
+            'task_id': resolved_task['task_id'],
+            'repo': clean_repo,
+            'pr_number': clean_pr_number,
+            'payee_github': clean_author or None,
+            'issuer_handle': clean_issuer,
+            'reward_micro_credits': resolved_task['reward_micro_credits'],
+            'reward_credits_display': resolved_task['reward_credits_display'],
+            'grade_sha256': grade['grade_sha256'],
+            'diff_sha256': grade['diff_sha256'],
+            'verify_cmd': resolved_task.get('verify_cmd'),
+            'tracker_mutated': False,
+        }
+        if grade['pass'] and resolved_task
+        else None
+    )
+
+    marker = '<!-- valun-microtask-gate -->'
+    status_line = (
+        '## Valun Micro-Task Gate: rejected (`slop_detected`)'
+        if grade['slop_detected']
+        else (f'## Valun Micro-Task Gate: passed (`{grade["grade"]}`)' if grade['pass'] else f'## Valun Micro-Task Gate: revision required (`{grade["grade"]}`)')
+    )
+    changed_fmt = ', '.join(f'`{p}`' for p in grade['changed_paths']) if grade['changed_paths'] else 'none'
+    reward_suffix = f' ({resolved_task["reward_credits_display"]})' if resolved_task else ''
+    details = [
+        marker,
+        status_line,
+        '',
+        f'- **Task:** `{grade["task_id"] or "unassigned"}`{reward_suffix}',
+        f'- **Bond action:** `{bond_action}`',
+        f'- **Changed paths:** {changed_fmt} (+{grade["lines_added"]}/-{grade["lines_removed"]}, {grade["added_test_assertions"]} assertion(s))',
+        f'- **Grade SHA-256:** `{grade["grade_sha256"]}`',
+    ]
+    if grade['slop_reasons']:
+        details.append('- **Slop flags:** ' + ', '.join(f'`{r}`' for r in grade['slop_reasons']))
+    if grade['scope_reasons']:
+        details.append('- **Scope flags:** ' + ', '.join(f'`{r}`' for r in grade['scope_reasons']))
+    if payout_bridge:
+        details.append(f'- **Auto-payout bridge:** Ready on merge + CI green (`{payout_bridge["reward_credits_display"]}` from `@{payout_bridge["issuer_handle"]}`).')
+    pr_comment = '\n'.join(details)
+
+    core = {
+        'protocol': MICROTASK_GATE_PROTOCOL,
+        'repo': clean_repo,
+        'pr_number': clean_pr_number,
+        'pr_author': clean_author or None,
+        'task_id': grade['task_id'],
+        'pass': grade['pass'],
+        'slop_detected': grade['slop_detected'],
+        'bond_action': bond_action,
+        'grade': grade,
+        'payout_bridge': payout_bridge,
+        'tracker_mutated': False,
+    }
+    return {
+        **core,
+        'gate_sha256': sha256(canonical(core)),
+        'pr_comment': pr_comment,
+    }
+
+
+def render_microtask_gate_workflow(*, repo: str = 'fitzss/valun-open', issuer: str = 'valun-auditor', version: str = '0.9.3') -> str:
+    clean_repo = str(repo or 'fitzss/valun-open').strip().lower()
+    if not re.fullmatch(r'[a-z0-9_.-]{1,39}/[a-z0-9_.-]{1,100}', clean_repo):
+        raise MicrotaskError('invalid_repo', 'Provide repo as owner/repo.')
+    clean_issuer = str(issuer or 'valun-auditor').strip().lower()
+    if not re.fullmatch(r'[a-z][a-z0-9_-]{2,23}', clean_issuer):
+        raise MicrotaskError('invalid_field', 'Invalid issuer handle.')
+    return (
+        'name: Valun Micro-Task Gate\n\n'
+        '# Fork-PR safe (pull_request_target): zero code checkout, zero Valun secrets.\n'
+        'on:\n  pull_request_target:\n    types: [opened, edited, synchronize, reopened]\n\n'
+        'permissions:\n  contents: read\n  pull-requests: write\n\n'
+        'jobs:\n  microtask-gate:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 3\n    steps:\n'
+        '      - name: Deterministic Anti-Slop Micro-Task Gate\n'
+        '        env:\n          GH_TOKEN: ${{ github.token }}\n'
+        '        shell: bash\n        run: |\n'
+        f'          npx --yes @fitzdoud/valun@{version} task gate --repo {clean_repo} --issuer {clean_issuer} --github-event\n'
+    )
 
 
 def build_repo_microtask_starter(*, repo: str = 'example-org/example-repo', reserve_usd: int = 16) -> dict:

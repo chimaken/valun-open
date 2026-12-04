@@ -2,9 +2,10 @@
 import base64
 import re
 import urllib.parse
-from ._engine_common import sha256
+from ._engine_common import canonical, sha256
 
 ZCASH_PROTOCOL = 'valun-zcash-settlement/1'
+ZCASH_VERIFY_PROTOCOL = 'valun-zcash-verify/2'
 ZCASH_MEMO_PROTOCOL = 'valun-zcash-memo/1'
 ZCASH_RAIL_MAINNET = 'zcash-shielded'
 ZCASH_RAIL_TESTNET = 'zcash-testnet'
@@ -86,6 +87,49 @@ def decode_bech32_address(addr: str):
 
 
 ILLUSTRATIVE_TESTNET_UA = encode_bech32_address('utest', [0] * 80, 'bech32m')
+ILLUSTRATIVE_TESTNET_UIVK = encode_bech32_address('uivktest', [0] * 80, 'bech32m')
+
+_VIEWING_KEY_SPECS = {
+    'uview': ('unified', 'ufvk', 'mainnet', 'bech32m', 77, 600),
+    'uviewtest': ('unified', 'ufvk', 'testnet', 'bech32m', 77, 600),
+    'uivk': ('unified', 'uivk', 'mainnet', 'bech32m', 77, 600),
+    'uivktest': ('unified', 'uivk', 'testnet', 'bech32m', 77, 600),
+    'zxviews': ('sapling', 'sapling_fvk', 'mainnet', 'bech32', 50, 400),
+    'zxviewtestsapling': ('sapling', 'sapling_fvk', 'testnet', 'bech32', 50, 400),
+    'zivks': ('sapling', 'sapling_ivk', 'mainnet', 'bech32', 50, 200),
+    'zivktestsapling': ('sapling', 'sapling_ivk', 'testnet', 'bech32', 50, 200),
+}
+_TRANSPARENT_KEY_RE = re.compile(r'^(?:t1|t3|tm|t2|xpub|ypub|zpub|tpub|xprv|tprv)[1-9A-HJ-NP-Za-km-z]{20,120}$')
+_ZPD_RE = re.compile(r'^zpd:[A-Za-z0-9+/_=-]{32,4096}$')
+
+
+def validate_zcash_viewing_key(key: str, *, allow_testnet: bool = True) -> dict:
+    if not isinstance(key, str):
+        raise ZcashError('invalid_viewing_key', 'Zcash viewing key must be a string.')
+    trimmed = key.strip()
+    if not trimmed or trimmed != key or re.search(r'[\s\x00-\x1f\x7f]', trimmed):
+        raise ZcashError('invalid_viewing_key', 'Zcash viewing key cannot contain whitespace or control characters.')
+    if _TRANSPARENT_KEY_RE.match(trimmed):
+        raise ZcashError('transparent_key_refused', 'Transparent or extended spending/public keys are refused; supply a shielded Unified (uview1.../uivk1...) or Sapling viewing key.')
+    decoded = decode_bech32_address(trimmed)
+    if not decoded:
+        raise ZcashError('invalid_viewing_key', 'Invalid Bech32/Bech32m checksum on Zcash viewing key.')
+    spec = _VIEWING_KEY_SPECS.get(decoded['hrp'])
+    if not spec or decoded['encoding'] != spec[3]:
+        raise ZcashError('invalid_viewing_key', 'Unsupported Zcash viewing key prefix or Bech32 variant.')
+    pool, key_kind, network_kind, encoding, min_len, max_len = spec
+    if network_kind == 'testnet' and not allow_testnet:
+        raise ZcashError('testnet_key_refused', 'Testnet viewing key refused in mainnet-only mode.')
+    if len(decoded['data5']) < min_len or len(decoded['data5']) > max_len:
+        raise ZcashError('invalid_viewing_key', 'Zcash viewing key payload length out of ZIP-316/ZIP-32 bounds.')
+    return {
+        'pool': pool,
+        'key_kind': key_kind,
+        'network_kind': network_kind,
+        'hrp': decoded['hrp'],
+        'encoding': encoding,
+        'key_sha256': sha256(trimmed.lower()),
+    }
 
 
 def _exact_int(value, lo, hi, code='invalid_amount', message='Invalid integer.'):
@@ -355,5 +399,156 @@ def evaluate_zcash_settlement_receipt(receipt: dict) -> dict:
             'Independent viewing-key / ZIP-311 payment disclosure confirmed amount, recipient, memo commitment, and >=1 confirmation.'
             if verified
             else 'A declared txid without independent viewing-key or ZIP-311 disclosure verification is unverified.'
+        ),
+    }
+
+
+def verify_zcash_shielded_settlement(payload: dict) -> dict:
+    if not isinstance(payload, dict):
+        raise ZcashError('invalid_verification_request', 'Verification input must be a JSON object.')
+    addr_info = validate_zcash_shielded_address(payload.get('address'), allow_testnet=True)
+    txid = payload.get('txid')
+    if not isinstance(txid, str) or not _HASH_RE.match(txid):
+        raise ZcashError('invalid_txid', 'txid must be 64 lowercase hex characters.')
+    expected_zatoshi = _exact_int(payload.get('expected_zatoshi'), 1, MAX_ZATOSHI, 'invalid_amount', 'Invalid expected_zatoshi.')
+    expected_ref_id = payload.get('expected_ref_id')
+    if not isinstance(expected_ref_id, str) or not _REF_RE.match(expected_ref_id):
+        raise ZcashError('invalid_field', 'expected_ref_id must be a valid Valun reference ID.')
+    expected_commitment_sha256 = payload.get('expected_commitment_sha256')
+    if not isinstance(expected_commitment_sha256, str) or not _HASH_RE.match(expected_commitment_sha256):
+        raise ZcashError('invalid_field', 'expected_commitment_sha256 must be 64 lowercase hex characters.')
+    expected_network = payload.get('expected_network') if payload.get('expected_network') is not None else 'valun-testnet-1'
+    if not isinstance(expected_network, str) or not _NETWORK_RE.match(expected_network):
+        raise ZcashError('invalid_field', 'expected_network must be a valid Valun network ID.')
+    expected_kind = payload.get('expected_kind') if payload.get('expected_kind') is not None else 'tab_settlement'
+    if expected_kind not in ZCASH_KINDS:
+        raise ZcashError('invalid_field', f'expected_kind must be one of: {", ".join(ZCASH_KINDS)}.')
+    min_confirmations = payload.get('min_confirmations') if payload.get('min_confirmations') is not None else 1
+    _exact_int(min_confirmations, 1, 1000, 'invalid_field', 'min_confirmations must be an integer between 1 and 1000.')
+
+    expected_memo = encode_valun_zcash_memo(
+        network=expected_network,
+        kind=expected_kind,
+        ref_id=expected_ref_id,
+        amount_zatoshi=expected_zatoshi,
+        commitment_sha256=expected_commitment_sha256,
+    )
+
+    failures = []
+    viewing_key_info = None
+    raw_vk = payload.get('viewing_key')
+    if raw_vk is not None and raw_vk != '':
+        viewing_key_info = validate_zcash_viewing_key(raw_vk, allow_testnet=True)
+        if viewing_key_info['network_kind'] != addr_info['network_kind']:
+            failures.append(f'viewing_key_network_mismatch:{viewing_key_info["network_kind"]}!={addr_info["network_kind"]}')
+
+    disclosure_present = False
+    raw_pd = payload.get('payment_disclosure')
+    if raw_pd is not None and raw_pd != '':
+        if isinstance(raw_pd, str) and _ZPD_RE.match(raw_pd.strip()):
+            disclosure_present = True
+        else:
+            failures.append('invalid_zip311_payment_disclosure')
+
+    decoded_memo = None
+    w = payload.get('chain_witness')
+    raw_memo = payload.get('decrypted_memo')
+    if raw_memo is None and isinstance(w, dict):
+        raw_memo = w.get('decrypted_memo_base64url') or w.get('decrypted_memo')
+    if isinstance(raw_memo, str) and raw_memo:
+        try:
+            b64 = _to_b64url(raw_memo.encode('utf-8')) if raw_memo.startswith(f'{ZCASH_MEMO_PROTOCOL}\n') else raw_memo
+            decoded_memo = decode_valun_zcash_memo(b64)
+            if decoded_memo['network'] != expected_network:
+                failures.append('memo_network_mismatch')
+            if decoded_memo['kind'] != expected_kind:
+                failures.append('memo_kind_mismatch')
+            if decoded_memo['ref_id'] != expected_ref_id:
+                failures.append('memo_ref_id_mismatch')
+            if decoded_memo['commitment_sha256'] != expected_commitment_sha256:
+                failures.append('memo_commitment_mismatch')
+            if decoded_memo['amount_zatoshi'] < expected_zatoshi:
+                failures.append('memo_amount_below_expected')
+        except ZcashError as exc:
+            failures.append(f'memo_decode_failed:{exc.code}')
+
+    witness_confirmed = False
+    witness_source = None
+    observed_confirmations = 0
+    observed_zatoshi = None
+    if w is not None:
+        if not isinstance(w, dict):
+            failures.append('invalid_chain_witness')
+        else:
+            ws = w.get('source')
+            witness_source = ws.strip()[:80] if isinstance(ws, str) and ws.strip() else 'unspecified'
+            w_txid_ok = w.get('txid') == txid
+            w_addr_ok = isinstance(w.get('address'), str) and w['address'].lower() == addr_info['address']
+            obs_z = w.get('observed_zatoshi')
+            w_amt_ok = not isinstance(obs_z, bool) and isinstance(obs_z, int) and obs_z >= expected_zatoshi
+            obs_c = w.get('confirmations')
+            w_conf_ok = not isinstance(obs_c, bool) and isinstance(obs_c, int) and obs_c >= min_confirmations
+            w_memo_sha = decoded_memo['memo_sha256'] if decoded_memo else (w.get('observed_memo_sha256') if isinstance(w.get('observed_memo_sha256'), str) else None)
+            w_memo_ok = w_memo_sha == expected_memo['memo_sha256']
+            w_node_ok = w.get('verified_by_node') is True
+            observed_confirmations = obs_c if (not isinstance(obs_c, bool) and isinstance(obs_c, int) and obs_c >= 0) else 0
+            observed_zatoshi = obs_z if (not isinstance(obs_z, bool) and isinstance(obs_z, int)) else None
+            if not w_txid_ok:
+                failures.append('witness_txid_mismatch')
+            if not w_addr_ok:
+                failures.append('witness_address_mismatch')
+            if not w_amt_ok:
+                failures.append('witness_amount_insufficient')
+            if not w_conf_ok:
+                failures.append(f'witness_confirmations_below_min:{observed_confirmations}<{min_confirmations}')
+            if not w_memo_ok:
+                failures.append('witness_memo_sha256_mismatch')
+            if not w_node_ok:
+                failures.append('witness_not_node_verified')
+            witness_confirmed = w_txid_ok and w_addr_ok and w_amt_ok and w_conf_ok and w_memo_ok and w_node_ok
+
+    memo_matches = bool(decoded_memo and decoded_memo['memo_sha256'] == expected_memo['memo_sha256'])
+    disclosure_valid = len(failures) == 0 and bool(viewing_key_info or disclosure_present or memo_matches)
+    settlement_verified = len(failures) == 0 and witness_confirmed
+    status = 'verification_failed' if failures else ('verified_by_viewing_key' if settlement_verified else 'awaiting_chain_witness')
+
+    core = {
+        'protocol': ZCASH_VERIFY_PROTOCOL,
+        'rail': ZCASH_RAIL_MAINNET if addr_info['network_kind'] == 'mainnet' else ZCASH_RAIL_TESTNET,
+        'status': status,
+        'settlement_verified': settlement_verified,
+        'disclosure_valid': disclosure_valid,
+        'memo_matches': memo_matches,
+        'txid': txid,
+        'address': addr_info['address'],
+        'pool': addr_info['pool'],
+        'network_kind': addr_info['network_kind'],
+        'expected_zatoshi': expected_zatoshi,
+        'expected_memo_sha256': expected_memo['memo_sha256'],
+        'viewing_key': (
+            {
+                'pool': viewing_key_info['pool'],
+                'key_kind': viewing_key_info['key_kind'],
+                'network_kind': viewing_key_info['network_kind'],
+                'key_sha256': viewing_key_info['key_sha256'],
+            }
+            if viewing_key_info
+            else None
+        ),
+        'zip311_disclosure_present': disclosure_present,
+        'witness_source': witness_source,
+        'observed_zatoshi': observed_zatoshi,
+        'observed_confirmations': observed_confirmations,
+        'min_confirmations': min_confirmations,
+        'failures': failures,
+        'tracker_mutated': False,
+    }
+    return {
+        **core,
+        'verification_sha256': sha256(canonical(core)),
+        'evidence_notice': (
+            'Independent node viewing-key witness verified shielded recipient, zatoshi amount, encrypted 512-byte Valun memo commitment, and minimum confirmations.'
+            if settlement_verified
+            else 'Offline viewing-key/memo checks prove cryptographic structure only. Supply a live zcashd z_viewtransaction or lightwalletd witness (--rpc-url) to verify chain settlement.'
         ),
     }

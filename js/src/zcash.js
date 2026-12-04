@@ -1,8 +1,9 @@
 /** Zcash shielded net-residual settlement (ZIP-321 + 512B Orchard memo). Browser-safe; zero Node built-ins. */
 import {utf8} from './bytes.js';
-import {sha256} from './engine_common.js';
+import {canonical, sha256} from './engine_common.js';
 
 export const ZCASH_PROTOCOL = 'valun-zcash-settlement/1';
+export const ZCASH_VERIFY_PROTOCOL = 'valun-zcash-verify/2';
 export const ZCASH_MEMO_PROTOCOL = 'valun-zcash-memo/1';
 export const ZCASH_RAIL_MAINNET = 'zcash-shielded';
 export const ZCASH_RAIL_TESTNET = 'zcash-testnet';
@@ -114,6 +115,49 @@ export function decodeBech32Address(addr) {
 }
 
 export const ILLUSTRATIVE_TESTNET_UA = encodeBech32Address('utest', new Array(80).fill(0), 'bech32m');
+export const ILLUSTRATIVE_TESTNET_UIVK = encodeBech32Address('uivktest', new Array(80).fill(0), 'bech32m');
+
+const VIEWING_KEY_SPECS = Object.freeze({
+  uview: {pool: 'unified', key_kind: 'ufvk', network_kind: 'mainnet', encoding: 'bech32m', minLen: 77, maxLen: 600},
+  uviewtest: {pool: 'unified', key_kind: 'ufvk', network_kind: 'testnet', encoding: 'bech32m', minLen: 77, maxLen: 600},
+  uivk: {pool: 'unified', key_kind: 'uivk', network_kind: 'mainnet', encoding: 'bech32m', minLen: 77, maxLen: 600},
+  uivktest: {pool: 'unified', key_kind: 'uivk', network_kind: 'testnet', encoding: 'bech32m', minLen: 77, maxLen: 600},
+  zxviews: {pool: 'sapling', key_kind: 'sapling_fvk', network_kind: 'mainnet', encoding: 'bech32', minLen: 50, maxLen: 400},
+  zxviewtestsapling: {pool: 'sapling', key_kind: 'sapling_fvk', network_kind: 'testnet', encoding: 'bech32', minLen: 50, maxLen: 400},
+  zivks: {pool: 'sapling', key_kind: 'sapling_ivk', network_kind: 'mainnet', encoding: 'bech32', minLen: 50, maxLen: 200},
+  zivktestsapling: {pool: 'sapling', key_kind: 'sapling_ivk', network_kind: 'testnet', encoding: 'bech32', minLen: 50, maxLen: 200},
+});
+
+export function validateZcashViewingKey(key, {allowTestnet = true} = {}) {
+  if (typeof key !== 'string') fail('invalid_viewing_key', 'Zcash viewing key must be a string.');
+  const trimmed = key.trim();
+  if (!trimmed || trimmed !== key || /[\s\x00-\x1f\x7f]/.test(trimmed)) {
+    fail('invalid_viewing_key', 'Zcash viewing key cannot contain whitespace or control characters.');
+  }
+  if (/^(?:t1|t3|tm|t2|xpub|ypub|zpub|tpub|xprv|tprv)[1-9A-HJ-NP-Za-km-z]{20,120}$/.test(trimmed)) {
+    fail('transparent_key_refused', 'Transparent or extended spending/public keys are refused; supply a shielded Unified (uview1.../uivk1...) or Sapling viewing key.');
+  }
+  const decoded = decodeBech32Address(trimmed);
+  if (!decoded) fail('invalid_viewing_key', 'Invalid Bech32/Bech32m checksum on Zcash viewing key.');
+  const spec = VIEWING_KEY_SPECS[decoded.hrp];
+  if (!spec || decoded.encoding !== spec.encoding) {
+    fail('invalid_viewing_key', 'Unsupported Zcash viewing key prefix or Bech32 variant.');
+  }
+  if (spec.network_kind === 'testnet' && !allowTestnet) {
+    fail('testnet_key_refused', 'Testnet viewing key refused in mainnet-only mode.');
+  }
+  if (decoded.data5.length < spec.minLen || decoded.data5.length > spec.maxLen) {
+    fail('invalid_viewing_key', 'Zcash viewing key payload length out of ZIP-316/ZIP-32 bounds.');
+  }
+  return {
+    pool: spec.pool,
+    key_kind: spec.key_kind,
+    network_kind: spec.network_kind,
+    hrp: decoded.hrp,
+    encoding: decoded.encoding,
+    key_sha256: sha256(trimmed.toLowerCase()),
+  };
+}
 
 export function validateZcashShieldedAddress(address, {allowTestnet = true} = {}) {
   if (typeof address !== 'string') fail('invalid_zcash_address', 'Zcash shielded address must be a string.');
@@ -326,5 +370,146 @@ export function evaluateZcashSettlementReceipt(receipt) {
     reason: verified
       ? 'Independent viewing-key / ZIP-311 payment disclosure confirmed amount, recipient, memo commitment, and >=1 confirmation.'
       : 'A declared txid without independent viewing-key or ZIP-311 disclosure verification is unverified.',
+  };
+}
+
+export function verifyZcashShieldedSettlement(input = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    fail('invalid_verification_request', 'Verification input must be a JSON object.');
+  }
+  const addrInfo = validateZcashShieldedAddress(input.address, {allowTestnet: true});
+  const txid = input.txid;
+  if (typeof txid !== 'string' || !HASH_RE.test(txid)) {
+    fail('invalid_txid', 'txid must be 64 lowercase hex characters.');
+  }
+  const expected_zatoshi = input.expected_zatoshi;
+  formatZatoshiToZec(expected_zatoshi);
+  const expected_ref_id = input.expected_ref_id;
+  if (typeof expected_ref_id !== 'string' || !REF_RE.test(expected_ref_id)) {
+    fail('invalid_field', 'expected_ref_id must be a valid Valun reference ID.');
+  }
+  const expected_commitment_sha256 = input.expected_commitment_sha256;
+  if (typeof expected_commitment_sha256 !== 'string' || !HASH_RE.test(expected_commitment_sha256)) {
+    fail('invalid_field', 'expected_commitment_sha256 must be 64 lowercase hex characters.');
+  }
+  const expected_network = input.expected_network ?? 'valun-testnet-1';
+  if (typeof expected_network !== 'string' || !NETWORK_RE.test(expected_network)) {
+    fail('invalid_field', 'expected_network must be a valid Valun network ID.');
+  }
+  const expected_kind = input.expected_kind ?? 'tab_settlement';
+  if (!ZCASH_KINDS.includes(expected_kind)) {
+    fail('invalid_field', `expected_kind must be one of: ${ZCASH_KINDS.join(', ')}.`);
+  }
+  const min_confirmations = input.min_confirmations ?? 1;
+  if (!Number.isSafeInteger(min_confirmations) || min_confirmations < 1 || min_confirmations > 1000) {
+    fail('invalid_field', 'min_confirmations must be an integer between 1 and 1000.');
+  }
+
+  const expectedMemo = encodeValunZcashMemo({
+    network: expected_network,
+    kind: expected_kind,
+    ref_id: expected_ref_id,
+    amount_zatoshi: expected_zatoshi,
+    commitment_sha256: expected_commitment_sha256,
+  });
+
+  const failures = [];
+  let viewing_key_info = null;
+  if (input.viewing_key !== undefined && input.viewing_key !== null && input.viewing_key !== '') {
+    viewing_key_info = validateZcashViewingKey(input.viewing_key, {allowTestnet: true});
+    if (viewing_key_info.network_kind !== addrInfo.network_kind) {
+      failures.push(`viewing_key_network_mismatch:${viewing_key_info.network_kind}!=${addrInfo.network_kind}`);
+    }
+  }
+
+  let disclosure_present = false;
+  if (input.payment_disclosure !== undefined && input.payment_disclosure !== null && input.payment_disclosure !== '') {
+    if (typeof input.payment_disclosure === 'string' && /^zpd:[A-Za-z0-9+/_=-]{32,4096}$/.test(input.payment_disclosure.trim())) {
+      disclosure_present = true;
+    } else {
+      failures.push('invalid_zip311_payment_disclosure');
+    }
+  }
+
+  let decodedMemo = null;
+  const rawMemo = input.decrypted_memo ?? input.chain_witness?.decrypted_memo_base64url ?? input.chain_witness?.decrypted_memo ?? null;
+  if (typeof rawMemo === 'string' && rawMemo.length > 0) {
+    try {
+      const b64 = rawMemo.startsWith(`${ZCASH_MEMO_PROTOCOL}\n`) ? toBase64Url(utf8(rawMemo)) : rawMemo;
+      decodedMemo = decodeValunZcashMemo(b64);
+      if (decodedMemo.network !== expected_network) failures.push('memo_network_mismatch');
+      if (decodedMemo.kind !== expected_kind) failures.push('memo_kind_mismatch');
+      if (decodedMemo.ref_id !== expected_ref_id) failures.push('memo_ref_id_mismatch');
+      if (decodedMemo.commitment_sha256 !== expected_commitment_sha256) failures.push('memo_commitment_mismatch');
+      if (decodedMemo.amount_zatoshi < expected_zatoshi) failures.push('memo_amount_below_expected');
+    } catch (err) {
+      failures.push(`memo_decode_failed:${err.code || 'invalid_memo'}`);
+    }
+  }
+
+  const w = input.chain_witness;
+  let witness_confirmed = false;
+  let witness_source = null;
+  let observed_confirmations = 0;
+  let observed_zatoshi = null;
+  if (w !== undefined && w !== null) {
+    if (typeof w !== 'object' || Array.isArray(w)) {
+      failures.push('invalid_chain_witness');
+    } else {
+      witness_source = typeof w.source === 'string' && w.source.trim() ? w.source.trim().slice(0, 80) : 'unspecified';
+      const wTxidOk = w.txid === txid;
+      const wAddrOk = typeof w.address === 'string' && w.address.toLowerCase() === addrInfo.address;
+      const wAmtOk = Number.isSafeInteger(w.observed_zatoshi) && w.observed_zatoshi >= expected_zatoshi;
+      const wConfOk = Number.isSafeInteger(w.confirmations) && w.confirmations >= min_confirmations;
+      const wMemoSha = decodedMemo ? decodedMemo.memo_sha256 : (typeof w.observed_memo_sha256 === 'string' ? w.observed_memo_sha256 : null);
+      const wMemoOk = wMemoSha === expectedMemo.memo_sha256;
+      const wNodeOk = w.verified_by_node === true;
+      observed_confirmations = Number.isSafeInteger(w.confirmations) && w.confirmations >= 0 ? w.confirmations : 0;
+      observed_zatoshi = Number.isSafeInteger(w.observed_zatoshi) ? w.observed_zatoshi : null;
+      if (!wTxidOk) failures.push('witness_txid_mismatch');
+      if (!wAddrOk) failures.push('witness_address_mismatch');
+      if (!wAmtOk) failures.push('witness_amount_insufficient');
+      if (!wConfOk) failures.push(`witness_confirmations_below_min:${observed_confirmations}<${min_confirmations}`);
+      if (!wMemoOk) failures.push('witness_memo_sha256_mismatch');
+      if (!wNodeOk) failures.push('witness_not_node_verified');
+      witness_confirmed = wTxidOk && wAddrOk && wAmtOk && wConfOk && wMemoOk && wNodeOk;
+    }
+  }
+
+  const memo_matches = Boolean(decodedMemo && decodedMemo.memo_sha256 === expectedMemo.memo_sha256);
+  const disclosure_valid = failures.length === 0 && Boolean(viewing_key_info || disclosure_present || memo_matches);
+  const settlement_verified = failures.length === 0 && witness_confirmed;
+  const status = failures.length > 0
+    ? 'verification_failed'
+    : (settlement_verified ? 'verified_by_viewing_key' : 'awaiting_chain_witness');
+
+  const core = {
+    protocol: ZCASH_VERIFY_PROTOCOL,
+    rail: addrInfo.network_kind === 'mainnet' ? ZCASH_RAIL_MAINNET : ZCASH_RAIL_TESTNET,
+    status,
+    settlement_verified,
+    disclosure_valid,
+    memo_matches,
+    txid,
+    address: addrInfo.address,
+    pool: addrInfo.pool,
+    network_kind: addrInfo.network_kind,
+    expected_zatoshi,
+    expected_memo_sha256: expectedMemo.memo_sha256,
+    viewing_key: viewing_key_info ? {pool: viewing_key_info.pool, key_kind: viewing_key_info.key_kind, network_kind: viewing_key_info.network_kind, key_sha256: viewing_key_info.key_sha256} : null,
+    zip311_disclosure_present: disclosure_present,
+    witness_source,
+    observed_zatoshi,
+    observed_confirmations,
+    min_confirmations,
+    failures,
+    tracker_mutated: false,
+  };
+  return {
+    ...core,
+    verification_sha256: sha256(canonical(core)),
+    evidence_notice: settlement_verified
+      ? 'Independent node viewing-key witness verified shielded recipient, zatoshi amount, encrypted 512-byte Valun memo commitment, and minimum confirmations.'
+      : 'Offline viewing-key/memo checks prove cryptographic structure only. Supply a live zcashd z_viewtransaction or lightwalletd witness (--rpc-url) to verify chain settlement.',
   };
 }

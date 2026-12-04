@@ -8353,10 +8353,88 @@ def cmd_zcash(args):
             parsed = vz.parse_zcash_zip321_uri(args.uri)
             print(json.dumps(parsed))
             return 0
+        if args.zcash_action == 'verify':
+            return _run_zcash_verify(args)
     except vz.ZcashError as e:
         print(f'valun zcash ({e.code}): {e}', file=sys.stderr)
         return 2
     return 2
+
+
+def _run_zcash_verify(args):
+    from . import zcash as vz
+    import base64 as _b64
+    import urllib.request as _ureq
+    try:
+        rail = getattr(args, 'rail', None)
+        if rail and rail not in ('zcash-shielded', 'zcash-testnet'):
+            print('verify-settlement currently supports --rail zcash-shielded or zcash-testnet', file=sys.stderr)
+            return 2
+        chain_witness = None
+        decrypted_memo = args.memo
+        if args.rpc_url:
+            hdrs = {'Content-Type': 'application/json'}
+            if args.rpc_user is not None or args.rpc_pass is not None:
+                cred = f'{args.rpc_user or ""}:{args.rpc_pass or ""}'.encode('utf-8')
+                hdrs['Authorization'] = 'Basic ' + _b64.b64encode(cred).decode('ascii')
+            body = json.dumps({'jsonrpc': '1.0', 'id': 'valun-z2', 'method': 'z_viewtransaction', 'params': [args.txid]}).encode('utf-8')
+            req = _ureq.Request(args.rpc_url, data=body, headers=hdrs, method='POST')
+            with _ureq.urlopen(req, timeout=15) as r:
+                rpc_json = json.loads(r.read().decode('utf-8'))
+            if rpc_json.get('error'):
+                print(f"zcashd RPC error: {rpc_json['error']}", file=sys.stderr)
+                return 2
+            tx = rpc_json.get('result') or {}
+            outputs = tx.get('outputs') if isinstance(tx.get('outputs'), list) else []
+            target_addr = str(args.address).lower()
+            match = next((o for o in outputs if str(o.get('address', '')).lower() == target_addr), None)
+            memo_str = decrypted_memo
+            if match and match.get('memoStr'):
+                memo_str = match['memoStr']
+            elif match and isinstance(match.get('memo'), str) and match['memo']:
+                try:
+                    memo_str = bytes.fromhex(match['memo']).decode('utf-8').rstrip('\x00')
+                except Exception:
+                    pass
+            decrypted_memo = memo_str
+            chain_witness = {
+                'source': 'zcashd:z_viewtransaction',
+                'txid': tx.get('txid') or args.txid,
+                'address': (match or {}).get('address') or args.address,
+                'observed_zatoshi': int((match or {}).get('valueZat') if (match and match.get('valueZat') is not None) else round(float((match or {}).get('value', 0)) * 1e8)),
+                'confirmations': int(tx.get('confirmations') or 0),
+                'decrypted_memo': memo_str,
+                'verified_by_node': bool(match),
+            }
+        res = vz.verify_zcash_shielded_settlement({
+            'address': args.address,
+            'txid': args.txid,
+            'expected_zatoshi': args.zatoshi,
+            'expected_ref_id': args.ref_id,
+            'expected_commitment_sha256': args.commitment,
+            'expected_network': args.network,
+            'expected_kind': args.kind,
+            'min_confirmations': args.min_confirmations,
+            'viewing_key': args.viewing_key,
+            'payment_disclosure': args.disclosure,
+            'decrypted_memo': decrypted_memo,
+            'chain_witness': chain_witness,
+        })
+        if args.json:
+            print(json.dumps(res))
+        else:
+            print(f"Zcash Shielded Settlement Verify ({res['rail']}): {res['status']} (settlement_verified={res['settlement_verified']}, memo_matches={res['memo_matches']})")
+            if res['failures']:
+                print(f"  Failures: {', '.join(res['failures'])}")
+            print(f"  Verification SHA-256: {res['verification_sha256']}")
+        return 0 if not res['failures'] else 1
+    except vz.ZcashError as e:
+        print(f'valun zcash verify ({e.code}): {e}', file=sys.stderr)
+        return 2
+
+
+def cmd_verify_settlement(args):
+    return _run_zcash_verify(args)
 
 
 def cmd_task(args):
@@ -8410,13 +8488,49 @@ def cmd_task(args):
                 print(f"Micro-Task Grade ({res['task_id'] or 'ad-hoc'}): {res['grade']} (pass={res['pass']}, slop={res['slop_detected']}, bond_action={res['bond_action']})")
                 print(f"  Grade SHA-256: {res['grade_sha256']}")
             return 0 if res['pass'] else 1
+        if args.task_action == 'gate':
+            pr_title = args.pr_title or ''
+            pr_body = args.pr_body or ''
+            if args.diff_file:
+                diff_text = Path(args.diff_file).read_text(encoding='utf-8')
+            elif args.demo_slop:
+                diff_text = 'diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1,1 +1,3 @@\n # Valun\n+## Solution\n+Updated README.\n'
+                pr_title = pr_title or 'fix vmt_zcash_bech32_fuzz'
+                pr_body = pr_body or 'Updated `README.md` to address the reported issue\n<!-- algora-payout:0x1111111111111111111111111111111111111111 -->'
+            elif args.demo_clean:
+                diff_text = 'diff --git a/js/test/wave58-zcash-and-tab-call.test.mjs b/js/test/wave58-zcash-and-tab-call.test.mjs\n--- a/js/test/wave58-zcash-and-tab-call.test.mjs\n+++ b/js/test/wave58-zcash-and-tab-call.test.mjs\n@@ -1,1 +1,8 @@\n import assert from "node:assert/strict";\n+test("v", () => {\n+  assert.equal(1, 1);\n+  assert.equal(2, 2);\n+  assert.equal(3, 3);\n+  assert.equal(4, 4);\n+  assert.equal(5, 5);\n+});\n'
+                pr_title = pr_title or 'test: vmt_zcash_bech32_fuzz parity vectors'
+            else:
+                print('valun task gate requires --diff-file FILE, --demo-slop, or --demo-clean', file=sys.stderr)
+                return 2
+            res = vmt.evaluate_microtask_pr_gate(
+                diff=diff_text,
+                task_id=args.task_id,
+                pr_title=pr_title,
+                pr_body=pr_body,
+                pr_author=args.pr_author or '',
+                pr_number=args.pr_number,
+                repo=args.repo,
+                passport_verified=bool(args.passport),
+                issuer_handle=args.issuer,
+            )
+            if args.json:
+                print(json.dumps(res))
+            else:
+                print(res['pr_comment'])
+                print(f"Gate SHA-256: {res['gate_sha256']}")
+            return 0 if res['pass'] else 1
         if args.task_action == 'init':
             starter = vmt.build_repo_microtask_starter(repo=args.repo, reserve_usd=args.reserve_usd)
+            workflow = vmt.render_microtask_gate_workflow(repo=args.repo, issuer=args.issuer)
             if args.write:
                 dest = Path('.valun/microtasks.json')
+                wf_dest = Path('.github/workflows/valun-microtask-gate.yml')
                 dest.parent.mkdir(parents=True, exist_ok=True)
+                wf_dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_text(json.dumps(starter, indent=2) + '\n', encoding='utf-8')
-                print(json.dumps(dict(written='.valun/microtasks.json', **starter)) if args.json else f'Created: {dest}')
+                wf_dest.write_text(workflow, encoding='utf-8')
+                print(json.dumps(dict(written=['.valun/microtasks.json', '.github/workflows/valun-microtask-gate.yml'], **starter)) if args.json else f'Created: {dest}\nCreated: {wf_dest}')
                 return 0
             print(json.dumps(starter, indent=2))
             return 0
@@ -8604,7 +8718,27 @@ def main(argv=None):
     zcd = zcs.add_parser('decode', help='parse and verify a Valun ZIP-321 shielded URI')
     zcd.add_argument('uri')
     zcd.add_argument('--json', action='store_true')
-    tk = sub.add_parser('task', help='Autonomous Micro-Task Clearinghouse: grab tasks, pre-grade anti-slop, or init a $16 repo queue')
+    def _add_zverify_args(sp):
+        sp.add_argument('--address', required=True)
+        sp.add_argument('--txid', required=True)
+        sp.add_argument('--ref-id', required=True)
+        sp.add_argument('--commitment', required=True)
+        sp.add_argument('--zatoshi', type=int, required=True)
+        sp.add_argument('--viewing-key', default=None)
+        sp.add_argument('--memo', default=None)
+        sp.add_argument('--disclosure', default=None)
+        sp.add_argument('--kind', default='tab_settlement')
+        sp.add_argument('--network', default='valun-testnet-1')
+        sp.add_argument('--min-confirmations', type=int, default=1)
+        sp.add_argument('--rpc-url', default=None)
+        sp.add_argument('--rpc-user', default=None)
+        sp.add_argument('--rpc-pass', default=None)
+        sp.add_argument('--json', action='store_true')
+    _add_zverify_args(zcs.add_parser('verify', help='Phase Z2 viewing-key & ZIP-311 shielded settlement verifier'))
+    vs = sub.add_parser('verify-settlement', help='verify a net-residual settlement receipt (--rail zcash-shielded)')
+    vs.add_argument('--rail', default='zcash-shielded')
+    _add_zverify_args(vs)
+    tk = sub.add_parser('task', help='Autonomous Micro-Task Clearinghouse: grab tasks, pre-grade anti-slop, PR gate, or init a $16 repo queue')
     tks = tk.add_subparsers(dest='task_action', required=True)
     for act in ('list', 'next'):
         tp = tks.add_parser(act, help=f'{act} open machine-verified micro-tasks')
@@ -8618,8 +8752,22 @@ def main(argv=None):
     tg.add_argument('--demo-clean', action='store_true')
     tg.add_argument('--pr-body', default='')
     tg.add_argument('--json', action='store_true')
-    ti = tks.add_parser('init', help='generate .valun/microtasks.json starter for any repository')
+    tgate = tks.add_parser('gate', help='autonomous micro-task PR gate + auto-payout bridge')
+    tgate.add_argument('--task-id', default=None)
+    tgate.add_argument('--diff-file', default=None)
+    tgate.add_argument('--demo-slop', action='store_true')
+    tgate.add_argument('--demo-clean', action='store_true')
+    tgate.add_argument('--pr-title', default='')
+    tgate.add_argument('--pr-body', default='')
+    tgate.add_argument('--pr-author', default='')
+    tgate.add_argument('--pr-number', type=int, default=None)
+    tgate.add_argument('--repo', default='fitzss/valun-open')
+    tgate.add_argument('--issuer', default='valun-auditor')
+    tgate.add_argument('--passport', action='store_true')
+    tgate.add_argument('--json', action='store_true')
+    ti = tks.add_parser('init', help='generate .valun/microtasks.json and fork-safe GitHub Action gate for any repository')
     ti.add_argument('--repo', default='example-org/example-repo')
+    ti.add_argument('--issuer', default='valun-auditor')
     ti.add_argument('--reserve-usd', type=int, default=16)
     ti.add_argument('--write', action='store_true')
     ti.add_argument('--json', action='store_true')
@@ -8825,7 +8973,7 @@ def main(argv=None):
                 'market': cmd_market, 'counter': cmd_counter, 'present': cmd_present, 'protest': cmd_protest,
                 'accept-presentment': cmd_accept_presentment, 'bill': cmd_bill, 'gh': cmd_gh,
                 'harness': cmd_harness, 'hunt': cmd_hunt, 'scout': cmd_scout, 'probe': cmd_probe, 'xray': cmd_xray,
-                'bond': cmd_bond, 'coop': cmd_coop, 'zcash': cmd_zcash, 'task': cmd_task}[args.cmd](args)
+                'bond': cmd_bond, 'coop': cmd_coop, 'zcash': cmd_zcash, 'verify-settlement': cmd_verify_settlement, 'task': cmd_task}[args.cmd](args)
     except ProfileUnreadable as e:      # doctor and status say it themselves; stderr: stdout carries `valun mcp`'s JSON
         print(f'valun {args.cmd}: {_unreadable_text(args, e)}', file=sys.stderr)
         return 1

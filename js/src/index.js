@@ -191,17 +191,18 @@ export * as coop from './coop.js';
 export {COOP_PROTOCOL, COOP_CAPABILITIES, OFF_PEAK_WINDOWS, coopRegisterStatement, signCoopRegistration, verifyCoopRegistration, coopCanaryStatement, verifyCanaryResult, matchCoopCycles} from './coop.js';
 export * as flagshipMcp from './flagship_mcp.js';
 export {FLAGSHIP_TOOL_NAMES, flagshipEngineTools, flagshipMcpTools, dispatchFlagshipMcpTool} from './flagship_mcp.js';
-// Wave 58: Zcash shielded net-residual settlement (ZIP-321 + 512B Orchard memo)
+// Wave 58 & 60: Zcash shielded net-residual settlement (ZIP-321 + 512B Orchard memo + Phase Z2 viewing-key verifier)
 export * as zcash from './zcash.js';
 export {
-  ZCASH_PROTOCOL, ZCASH_MEMO_PROTOCOL, ZCASH_RAIL_MAINNET, ZCASH_RAIL_TESTNET, ZCASH_MEMO_MAX_BYTES,
-  ZATOSHI_PER_ZEC, MAX_ZATOSHI, ZCASH_KINDS, ILLUSTRATIVE_TESTNET_UA,
-  encodeBech32Address, decodeBech32Address, validateZcashShieldedAddress, formatZatoshiToZec, parseZecToZatoshi,
-  encodeValunZcashMemo, decodeValunZcashMemo, buildZcashZip321Uri, parseZcashZip321Uri, evaluateZcashSettlementReceipt,
+  ZCASH_PROTOCOL, ZCASH_VERIFY_PROTOCOL, ZCASH_MEMO_PROTOCOL, ZCASH_RAIL_MAINNET, ZCASH_RAIL_TESTNET, ZCASH_MEMO_MAX_BYTES,
+  ZATOSHI_PER_ZEC, MAX_ZATOSHI, ZCASH_KINDS, ILLUSTRATIVE_TESTNET_UA, ILLUSTRATIVE_TESTNET_UIVK,
+  encodeBech32Address, decodeBech32Address, validateZcashShieldedAddress, validateZcashViewingKey, formatZatoshiToZec, parseZecToZatoshi,
+  encodeValunZcashMemo, decodeValunZcashMemo, buildZcashZip321Uri, parseZcashZip321Uri, evaluateZcashSettlementReceipt, verifyZcashShieldedSettlement,
 } from './zcash.js';
-// Wave 59: Autonomous Micro-Task Clearinghouse & Anti-Slop Auto-Grader
+// Wave 59 & 60: Autonomous Micro-Task Clearinghouse, Anti-Slop Auto-Grader, & PR Gate Bridge
 export * as microtask from './microtask.js';
 export {
-  MICROTASK_PROTOCOL, MICROTASK_GRADE_PROTOCOL, MICROTASK_CLASSES, MAX_MICROTASK_DIFF_BYTES, CURATED_VALUN_MICROTASKS,
-  evaluateReputationTier, simulateMicrotaskEconomy, gradeMicrotaskSubmission, buildRepoMicrotaskStarter,
+  MICROTASK_PROTOCOL, MICROTASK_GRADE_PROTOCOL, MICROTASK_GATE_PROTOCOL, MICROTASK_CLASSES, MAX_MICROTASK_DIFF_BYTES, CURATED_VALUN_MICROTASKS,
+  evaluateReputationTier, simulateMicrotaskEconomy, gradeMicrotaskSubmission, detectMicrotaskId, evaluateMicrotaskPrGate,
+  renderMicrotaskGateWorkflow, buildRepoMicrotaskStarter,
 } from './microtask.js';

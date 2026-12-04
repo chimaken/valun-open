@@ -99,5 +99,47 @@ class Wave58ZcashParityTests(unittest.TestCase):
         self.assertTrue(res['illustrative_same'])
 
 
+    def test_vmt_zcash_bech32_fuzz_20_vectors(self):
+        ua = vz.encode_bech32_address('u', [7] * 80, 'bech32m')
+        sap = vz.encode_bech32_address('zs', [3] * 69, 'bech32')
+        valid_vectors = [
+            vz.encode_bech32_address('u', [1] * 77, 'bech32m'),
+            vz.encode_bech32_address('u', [2] * 420, 'bech32m'),
+            vz.encode_bech32_address('utest', [3] * 77, 'bech32m'),
+            vz.encode_bech32_address('zs', [4] * 69, 'bech32'),
+            vz.encode_bech32_address('ztestsapling', [5] * 69, 'bech32'),
+            ua.upper(),
+            sap.upper(),
+        ]
+        for addr in valid_vectors:
+            self.assertEqual(vz.validate_zcash_shielded_address(addr)['address'], addr.lower())
+        invalid_vectors = [
+            ('transparent_address_refused', 't1Rv4exT7bqhZqi2j7xz8bUHDMxwosrjADU'),
+            ('transparent_address_refused', 't3Vz22vK5z2LcKEdg16Yv4FFneEL1zg9ojd'),
+            ('transparent_address_refused', 'tm9iMLAuYSiJ6gL5A8V8w1g2t8s5V5v3H8F'),
+            ('transparent_address_refused', 't2HifwjUj9uyxr9bknR8LFuQbc98c3vkXtu'),
+            ('invalid_zcash_address', vz.encode_bech32_address('u', [1] * 76, 'bech32m')),
+            ('invalid_zcash_address', vz.encode_bech32_address('u', [1] * 421, 'bech32m')),
+            ('invalid_zcash_address', vz.encode_bech32_address('u', [1] * 80, 'bech32')),
+            ('invalid_zcash_address', vz.encode_bech32_address('zs', [1] * 69, 'bech32m')),
+            ('invalid_zcash_address', vz.encode_bech32_address('zs', [1] * 68, 'bech32')),
+            ('invalid_zcash_address', vz.encode_bech32_address('zs', [1] * 70, 'bech32')),
+            ('invalid_zcash_address', ua[0].upper() + ua[1:]),
+            ('invalid_zcash_address', ' ' + ua),
+            ('invalid_zcash_address', vz.encode_bech32_address('zregtestsapling', [1] * 69, 'bech32')),
+        ]
+        self.assertEqual(len(valid_vectors) + len(invalid_vectors), 20)
+        for code, addr in invalid_vectors:
+            with self.assertRaises(vz.ZcashError) as ctx:
+                vz.validate_zcash_shielded_address(addr)
+            self.assertEqual(ctx.exception.code, code)
+        with self.assertRaises(vz.ZcashError) as ctx_t1:
+            vz.validate_zcash_shielded_address(vz.ILLUSTRATIVE_TESTNET_UA, allow_testnet=False)
+        self.assertEqual(ctx_t1.exception.code, 'testnet_address_refused')
+        with self.assertRaises(vz.ZcashError) as ctx_t2:
+            vz.validate_zcash_shielded_address(vz.encode_bech32_address('ztestsapling', [1] * 69, 'bech32'), allow_testnet=False)
+        self.assertEqual(ctx_t2.exception.code, 'testnet_address_refused')
+
+
 if __name__ == '__main__':
     unittest.main()

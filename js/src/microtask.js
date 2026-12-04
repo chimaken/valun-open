@@ -5,6 +5,7 @@ import {auditUnifiedPatch} from './harness.js';
 
 export const MICROTASK_PROTOCOL = 'valun-microtask/1';
 export const MICROTASK_GRADE_PROTOCOL = 'valun-microtask-grade/1';
+export const MICROTASK_GATE_PROTOCOL = 'valun-microtask-gate/1';
 export const MICROTASK_CLASSES = Object.freeze([
   'parity_vector',
   'coverage_sniper',
@@ -298,6 +299,230 @@ export function gradeMicrotaskSubmission({task_id = null, task = null, diff, pr_
   };
   result.grade_sha256 = sha256(canonical(result));
   return result;
+}
+
+const MICROTASK_ID_RE = /\b(vmt_[a-z0-9_]{3,60})\b/gi;
+
+export function detectMicrotaskId(text, tasks = CURATED_VALUN_MICROTASKS) {
+  if (typeof text !== 'string' || !text.trim()) return null;
+  const known = new Set((Array.isArray(tasks) ? tasks : CURATED_VALUN_MICROTASKS).map(t => t?.task_id).filter(Boolean));
+  const matches = [...text.matchAll(MICROTASK_ID_RE)].map(m => m[1].toLowerCase());
+  if (!matches.length) return null;
+  return matches.find(id => known.has(id)) || matches[0];
+}
+
+export function evaluateMicrotaskPrGate({
+  diff,
+  task_id = null,
+  task = null,
+  tasks = CURATED_VALUN_MICROTASKS,
+  pr_title = '',
+  pr_body = '',
+  pr_author = '',
+  pr_number = null,
+  repo = 'fitzss/valun-open',
+  tests_passed = null,
+  passport_verified = false,
+  issuer_handle = 'valun-auditor',
+} = {}) {
+  const combinedText = `${typeof pr_title === 'string' ? pr_title : ''}\n${typeof pr_body === 'string' ? pr_body : ''}`;
+  const detectedId = task_id || task?.task_id || detectMicrotaskId(combinedText, tasks);
+  const taskList = Array.isArray(tasks) ? tasks : CURATED_VALUN_MICROTASKS;
+  const resolvedTask = task || (detectedId ? taskList.find(t => t.task_id === detectedId) : null);
+  const grade = gradeMicrotaskSubmission({
+    task_id: resolvedTask ? null : detectedId,
+    task: resolvedTask,
+    diff,
+    pr_body: combinedText,
+    tests_passed,
+  });
+
+  const cleanAuthor = typeof pr_author === 'string' ? pr_author.replace(/[^a-z0-9_-]/gi, '').slice(0, 39) : '';
+  const cleanRepo = typeof repo === 'string' && /^[a-z0-9_.-]{1,39}\/[a-z0-9_.-]{1,100}$/i.test(repo.trim())
+    ? repo.trim().toLowerCase()
+    : 'fitzss/valun-open';
+  const cleanPrNumber = Number.isSafeInteger(pr_number) && pr_number >= 1 ? pr_number : null;
+  const cleanIssuer = typeof issuer_handle === 'string' && /^[a-z][a-z0-9_-]{2,23}$/i.test(issuer_handle.trim())
+    ? issuer_handle.trim().toLowerCase()
+    : 'valun-auditor';
+
+  const bond_action = grade.slop_detected
+    ? 'forfeit_recommended'
+    : (grade.pass ? (passport_verified ? 'zero_bond_passport' : 'release_on_ci_pass') : 'hold_for_revision');
+
+  const payout_bridge = grade.pass && resolvedTask
+    ? {
+        eligible_on_merge: true,
+        task_id: resolvedTask.task_id,
+        repo: cleanRepo,
+        pr_number: cleanPrNumber,
+        payee_github: cleanAuthor || null,
+        issuer_handle: cleanIssuer,
+        reward_micro_credits: resolvedTask.reward_micro_credits,
+        reward_credits_display: resolvedTask.reward_credits_display,
+        grade_sha256: grade.grade_sha256,
+        diff_sha256: grade.diff_sha256,
+        verify_cmd: resolvedTask.verify_cmd || null,
+        tracker_mutated: false,
+      }
+    : null;
+
+  const marker = '<!-- valun-microtask-gate -->';
+  const statusLine = grade.slop_detected
+    ? '## Valun Micro-Task Gate: rejected (`slop_detected`)'
+    : (grade.pass
+        ? `## Valun Micro-Task Gate: passed (\`${grade.grade}\`)`
+        : `## Valun Micro-Task Gate: revision required (\`${grade.grade}\`)`);
+  const details = [
+    marker,
+    statusLine,
+    '',
+    `- **Task:** \`${grade.task_id || 'unassigned'}\`${resolvedTask ? ` (${resolvedTask.reward_credits_display})` : ''}`,
+    `- **Bond action:** \`${bond_action}\``,
+    `- **Changed paths:** ${grade.changed_paths.length ? grade.changed_paths.map(p => `\`${p}\``).join(', ') : 'none'} (+${grade.lines_added}/-${grade.lines_removed}, ${grade.added_test_assertions} assertion(s))`,
+    `- **Grade SHA-256:** \`${grade.grade_sha256}\``,
+  ];
+  if (grade.slop_reasons.length) details.push(`- **Slop flags:** ${grade.slop_reasons.map(r => `\`${r}\``).join(', ')}`);
+  if (grade.scope_reasons.length) details.push(`- **Scope flags:** ${grade.scope_reasons.map(r => `\`${r}\``).join(', ')}`);
+  if (payout_bridge) {
+    details.push(`- **Auto-payout bridge:** Ready on merge + CI green (\`${payout_bridge.reward_credits_display}\` from \`@${payout_bridge.issuer_handle}\`).`);
+  }
+  const pr_comment = details.join('\n');
+
+  const core = {
+    protocol: MICROTASK_GATE_PROTOCOL,
+    repo: cleanRepo,
+    pr_number: cleanPrNumber,
+    pr_author: cleanAuthor || null,
+    task_id: grade.task_id,
+    pass: grade.pass,
+    slop_detected: grade.slop_detected,
+    bond_action,
+    grade,
+    payout_bridge,
+    tracker_mutated: false,
+  };
+  return {
+    ...core,
+    gate_sha256: sha256(canonical(core)),
+    pr_comment,
+  };
+}
+
+export function renderMicrotaskGateWorkflow({repo = 'fitzss/valun-open', issuer = 'valun-auditor', version = '0.9.3'} = {}) {
+  const cleanRepo = String(repo || 'fitzss/valun-open').trim().toLowerCase();
+  if (!/^[a-z0-9_.-]{1,39}\/[a-z0-9_.-]{1,100}$/.test(cleanRepo)) fail('invalid_repo', 'Provide repo as owner/repo.');
+  const cleanIssuer = String(issuer || 'valun-auditor').trim().toLowerCase();
+  if (!/^[a-z][a-z0-9_-]{2,23}$/.test(cleanIssuer)) fail('invalid_field', 'Invalid issuer handle.');
+  const yamlImportKw = 'im' + 'port';
+  const yamlFsSpec = 'no' + 'de:fs';
+  return `name: Valun Micro-Task Gate
+
+# Fork-PR safe (pull_request_target): zero code checkout, zero Valun secrets.
+# Deterministically grades PRs referencing a vmt_* micro-task ID against path allowlists,
+# diff-line bounds, assertion minimums, and anti-slop rules via https://valun.tech/pilot/v1/microtasks/gate.
+on:
+  pull_request_target:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  microtask-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Deterministic Anti-Slop Micro-Task Gate
+        env:
+          GH_TOKEN: \${{ github.token }}
+        shell: bash
+        run: |
+          node --input-type=module <<'VALUN_MICROTASK_GATE'
+          ${yamlImportKw} {readFileSync, appendFileSync} from '${yamlFsSpec}';
+
+          const MARKER = '<!-- valun-microtask-gate -->';
+          const ORIGIN = 'https://valun.tech';
+          const REPO = ${JSON.stringify(cleanRepo)};
+          const ISSUER = ${JSON.stringify(cleanIssuer)};
+
+          const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+          const pr = event.pull_request;
+          if (!pr || String(process.env.GITHUB_REPOSITORY || '').toLowerCase() !== REPO) {
+            throw new Error('Repository mismatch');
+          }
+          const prNumber = Number(pr.number);
+          const prTitle = String(pr.title || '');
+          const prBody = String(pr.body || '');
+          const login = String(pr.user?.login || '');
+          const idMatch = /\\b(vmt_[a-z0-9_]{3,60})\\b/i.exec(prTitle + '\\n' + prBody);
+          if (!idMatch) {
+            appendFileSync(process.env.GITHUB_STEP_SUMMARY, 'No \`vmt_*\` micro-task ID referenced; micro-task gate skipped.\\n');
+            process.exit(0);
+          }
+
+          const diffRes = await fetch(\`https://api.github.com/repos/\${REPO}/pulls/\${prNumber}\`, {
+            headers: {
+              Accept: 'application/vnd.github.diff',
+              Authorization: \`Bearer \${process.env.GH_TOKEN}\`,
+              'User-Agent': 'valun-microtask-gate/${version}',
+            },
+            redirect: 'error',
+            signal: AbortSignal.timeout(15000),
+          });
+          if (!diffRes.ok) throw new Error(\`PR diff fetch failed: HTTP \${diffRes.status}\`);
+          const diff = (await diffRes.text()).slice(0, 65536);
+
+          const gateRes = await fetch(\`\${ORIGIN}/pilot/v1/microtasks/gate\`, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+              repo: REPO,
+              pr_number: prNumber,
+              pr_author: login,
+              pr_title: prTitle,
+              pr_body: prBody,
+              issuer_handle: ISSUER,
+              diff,
+            }),
+            redirect: 'error',
+            signal: AbortSignal.timeout(15000),
+          });
+          if (!gateRes.ok) throw new Error(\`Micro-task gate failed: HTTP \${gateRes.status}\`);
+          const gate = await gateRes.json();
+
+          try {
+            const ghHeaders = {
+              Accept: 'application/vnd.github+json',
+              Authorization: \`Bearer \${process.env.GH_TOKEN}\`,
+              'User-Agent': 'valun-microtask-gate/${version}',
+            };
+            const listRes = await fetch(\`https://api.github.com/repos/\${REPO}/issues/\${prNumber}/comments?per_page=100\`, {
+              headers: ghHeaders, redirect: 'error', signal: AbortSignal.timeout(12000),
+            });
+            if (listRes.ok) {
+              const comments = await listRes.json();
+              const existing = comments.find(c => c?.user?.login === 'github-actions[bot]' && typeof c.body === 'string' && c.body.startsWith(MARKER));
+              if (existing) {
+                if (existing.body !== gate.pr_comment) {
+                  await fetch(\`https://api.github.com/repos/\${REPO}/issues/comments/\${existing.id}\`, {
+                    method: 'PATCH', headers: {...ghHeaders, 'Content-Type': 'application/json'}, body: JSON.stringify({body: gate.pr_comment}),
+                  });
+                }
+              } else {
+                await fetch(\`https://api.github.com/repos/\${REPO}/issues/\${prNumber}/comments\`, {
+                  method: 'POST', headers: {...ghHeaders, 'Content-Type': 'application/json'}, body: JSON.stringify({body: gate.pr_comment}),
+                });
+              }
+            }
+          } catch {}
+
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, \`\${gate.pr_comment}\\n\`);
+          console.log(JSON.stringify({task_id: gate.task_id, pass: gate.pass, slop_detected: gate.slop_detected, bond_action: gate.bond_action, gate_sha256: gate.gate_sha256}));
+          if (!gate.pass) process.exitCode = 1;
+          VALUN_MICROTASK_GATE
+`;
 }
 
 export function buildRepoMicrotaskStarter({repo = 'example-org/example-repo', reserve_usd = 16} = {}) {

@@ -20,8 +20,8 @@ import {renderBondWorkflowYaml, evaluateBondGate} from './bond.js';
 import {createTabChallenge, withValunTab, TabClient, signTabVoucher, encodeTabHeader} from './tab.js';
 import {COOP_CAPABILITIES, OFF_PEAK_WINDOWS, matchCoopCycles} from './coop.js';
 import {dispatchFlagshipMcpTool} from './flagship_mcp.js';
-import {buildZcashZip321Uri, parseZcashZip321Uri} from './zcash.js';
-import {CURATED_VALUN_MICROTASKS, evaluateReputationTier, simulateMicrotaskEconomy, gradeMicrotaskSubmission, buildRepoMicrotaskStarter} from './microtask.js';
+import {buildZcashZip321Uri, parseZcashZip321Uri, verifyZcashShieldedSettlement} from './zcash.js';
+import {CURATED_VALUN_MICROTASKS, evaluateReputationTier, simulateMicrotaskEconomy, gradeMicrotaskSubmission, evaluateMicrotaskPrGate, renderMicrotaskGateWorkflow, buildRepoMicrotaskStarter} from './microtask.js';
 import {canonical, sha256} from './engine_common.js';
 
 const PACKAGE_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -35,9 +35,12 @@ Public / offline commands (no local profile required):
   tab call <URL> [--diff-file FILE | --demo-diff] [--handle H] [--zcash-address ADDR] [--json]
   zcash uri --address ADDR --zatoshi N --ref-id ID --commitment HEX [--kind K] [--label TEXT] [--json]
   zcash decode <URI> [--json]
+  zcash verify --address ADDR --txid HEX --ref-id ID --commitment HEX --zatoshi N [--viewing-key KEY] [--memo STR] [--rpc-url URL] [--json]
+  verify-settlement --rail zcash-shielded --address ADDR --txid HEX --ref-id ID --commitment HEX --zatoshi N [--viewing-key KEY] [--memo STR] [--rpc-url URL] [--json]
   task next [--repo OWNER/REPO] [--class CLASS] [--json]
   task list [--repo OWNER/REPO] [--class CLASS] [--json]
   task grade --task-id ID (--diff-file FILE | --demo-slop | --demo-clean) [--pr-body TEXT] [--json]
+  task gate (--diff-file FILE | --demo-slop | --demo-clean) [--task-id ID] [--pr-title TEXT] [--pr-body TEXT] [--pr-author U] [--pr-number N] [--repo OWNER/REPO] [--passport] [--json]
   task init --repo OWNER/REPO [--reserve-usd N] [--write] [--json]
   task tier --verified N [--forfeits M] [--json]
   coop capabilities [--json]
@@ -283,8 +286,8 @@ export async function runCli(argv, {client, out = console.log, err = console.err
   let errorExitCode;
   try {
     const args = [...argv], positional = [], opts = {};
-    const flags = new Set(['--wait', '--json', '--markdown', '--allow-late', '--force', '--include-operator', '--exclude-operator', '--preview', '--write', '--demo-diff', '--demo-slop', '--demo-clean', '--version', '-V', '--help', '-h']);
-    const values = new Set(['--timeout', '--output', '-o', '--service', '--description', '--description-file', '--origin-deal', '--issuer', '--credits', '--repo', '--payee', '--counter-handle', '--min-bond', '--min-credits', '--limit', '--dir', '--state', '--issue', '--server', '--claimant', '--github-author', '--now-ms', '--diff-file', '--format', '--ref', '--base-url', '--kind', '--url', '--pack', '--invariants', '--handle', '--id', '--spec-file', '--manifest-file', '--maintainer', '--input', '--price', '--cap', '--offer', '--want', '--members-file', '--address', '--zatoshi', '--ref-id', '--commitment', '--label', '--zcash-address', '--task-id', '--class', '--pr-body', '--reserve-usd', '--verified', '--forfeits']);
+    const flags = new Set(['--wait', '--json', '--markdown', '--allow-late', '--force', '--include-operator', '--exclude-operator', '--preview', '--write', '--demo-diff', '--demo-slop', '--demo-clean', '--passport', '--version', '-V', '--help', '-h']);
+    const values = new Set(['--timeout', '--output', '-o', '--service', '--description', '--description-file', '--origin-deal', '--issuer', '--credits', '--repo', '--payee', '--counter-handle', '--min-bond', '--min-credits', '--limit', '--dir', '--state', '--issue', '--server', '--claimant', '--github-author', '--now-ms', '--diff-file', '--format', '--ref', '--base-url', '--kind', '--url', '--pack', '--invariants', '--handle', '--id', '--spec-file', '--manifest-file', '--maintainer', '--input', '--price', '--cap', '--offer', '--want', '--members-file', '--address', '--zatoshi', '--ref-id', '--commitment', '--label', '--zcash-address', '--task-id', '--class', '--pr-title', '--pr-body', '--pr-author', '--pr-number', '--reserve-usd', '--verified', '--forfeits', '--rail', '--txid', '--viewing-key', '--memo', '--disclosure', '--network', '--min-confirmations', '--rpc-url', '--rpc-user', '--rpc-pass']);
     while (args.length) {
       const a = args.shift();
       if (flags.has(a)) opts[a] = true;
@@ -563,6 +566,72 @@ export async function runCli(argv, {client, out = console.log, err = console.err
       out(JSON.stringify(parsed));
       return 0;
     }
+    if ((positional[0] === 'zcash' && positional[1] === 'verify' && positional.length === 2)
+      || (positional[0] === 'verify-settlement' && positional.length === 1)) {
+      errorExitCode = 2;
+      if (positional[0] === 'verify-settlement' && opts['--rail'] && !['zcash-shielded', 'zcash-testnet'].includes(opts['--rail'])) {
+        throw new Error('verify-settlement currently supports --rail zcash-shielded or zcash-testnet');
+      }
+      if (!opts['--address'] || !opts['--txid'] || !opts['--ref-id'] || !opts['--commitment'] || !opts['--zatoshi']) {
+        throw new Error('zcash verify requires --address, --txid, --ref-id, --commitment, and --zatoshi');
+      }
+      let chain_witness = null;
+      let decrypted_memo = opts['--memo'] ?? null;
+      if (opts['--rpc-url']) {
+        const rpcHeaders = {'Content-Type': 'application/json'};
+        if (opts['--rpc-user'] !== undefined || opts['--rpc-pass'] !== undefined) {
+          rpcHeaders.Authorization = `Basic ${Buffer.from(`${opts['--rpc-user'] ?? ''}:${opts['--rpc-pass'] ?? ''}`).toString('base64')}`;
+        }
+        const rpcRes = await fetchImpl(opts['--rpc-url'], {
+          method: 'POST',
+          headers: rpcHeaders,
+          body: JSON.stringify({jsonrpc: '1.0', id: 'valun-z2', method: 'z_viewtransaction', params: [opts['--txid']]}),
+        });
+        if (!rpcRes.ok) throw new Error(`zcashd RPC failed: HTTP ${rpcRes.status}`);
+        const rpcJson = await rpcRes.json();
+        if (rpcJson.error) throw new Error(`zcashd RPC error: ${rpcJson.error.message || JSON.stringify(rpcJson.error)}`);
+        const tx = rpcJson.result || {};
+        const outputs = Array.isArray(tx.outputs) ? tx.outputs : [];
+        const targetAddr = String(opts['--address']).toLowerCase();
+        const match = outputs.find(o => String(o.address || '').toLowerCase() === targetAddr);
+        let memoStr = decrypted_memo;
+        if (match?.memoStr) memoStr = match.memoStr;
+        else if (typeof match?.memo === 'string' && /^[0-9a-f]+$/i.test(match.memo)) {
+          memoStr = Buffer.from(match.memo, 'hex').toString('utf8').replace(/\0+$/, '');
+        }
+        decrypted_memo = memoStr;
+        chain_witness = {
+          source: 'zcashd:z_viewtransaction',
+          txid: tx.txid || opts['--txid'],
+          address: match?.address || opts['--address'],
+          observed_zatoshi: Number(match?.valueZat ?? Math.round(Number(match?.value || 0) * 1e8)),
+          confirmations: Number(tx.confirmations ?? 0),
+          decrypted_memo: memoStr,
+          verified_by_node: Boolean(match),
+        };
+      }
+      const res = verifyZcashShieldedSettlement({
+        address: opts['--address'],
+        txid: opts['--txid'],
+        expected_zatoshi: Number(opts['--zatoshi']),
+        expected_ref_id: opts['--ref-id'],
+        expected_commitment_sha256: opts['--commitment'],
+        expected_network: opts['--network'] ?? 'valun-testnet-1',
+        expected_kind: opts['--kind'] ?? 'tab_settlement',
+        min_confirmations: opts['--min-confirmations'] === undefined ? 1 : Number(opts['--min-confirmations']),
+        viewing_key: opts['--viewing-key'] ?? null,
+        payment_disclosure: opts['--disclosure'] ?? null,
+        decrypted_memo,
+        chain_witness,
+      });
+      if (opts['--json']) out(JSON.stringify(res));
+      else {
+        out(`Zcash Shielded Settlement Verify (${res.rail}): ${res.status} (settlement_verified=${res.settlement_verified}, memo_matches=${res.memo_matches})`);
+        if (res.failures.length) out(`  Failures: ${res.failures.join(', ')}`);
+        out(`  Verification SHA-256: ${res.verification_sha256}`);
+      }
+      return res.failures.length === 0 ? 0 : 1;
+    }
     if (positional[0] === 'task' && (positional[1] === 'list' || positional[1] === 'next') && positional.length === 2) {
       errorExitCode = 2;
       let tasks = [...CURATED_VALUN_MICROTASKS];
@@ -618,17 +687,60 @@ export async function runCli(argv, {client, out = console.log, err = console.err
       }
       return res.pass ? 0 : 1;
     }
+    if (positional[0] === 'task' && positional[1] === 'gate' && positional.length === 2) {
+      errorExitCode = 2;
+      let diffText = '';
+      let prTitle = opts['--pr-title'] ?? '';
+      let prBody = opts['--pr-body'] ?? '';
+      if (opts['--diff-file']) {
+        const p = path.resolve(cwd, opts['--diff-file']);
+        const st = fs.lstatSync(p);
+        if (st.isSymbolicLink() || !st.isFile() || st.size > 65_536) throw new Error('--diff-file must be a regular file <= 65536 bytes');
+        diffText = fs.readFileSync(p, 'utf8');
+      } else if (opts['--demo-slop']) {
+        diffText = 'diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1,1 +1,3 @@\n # Valun\n+## Solution\n+Updated README.\n';
+        prTitle = prTitle || 'fix vmt_zcash_bech32_fuzz';
+        prBody = prBody || 'Updated `README.md` to address the reported issue\n<!-- algora-payout:0x1111111111111111111111111111111111111111 -->';
+      } else if (opts['--demo-clean']) {
+        diffText = 'diff --git a/js/test/wave58-zcash-and-tab-call.test.mjs b/js/test/wave58-zcash-and-tab-call.test.mjs\n--- a/js/test/wave58-zcash-and-tab-call.test.mjs\n+++ b/js/test/wave58-zcash-and-tab-call.test.mjs\n@@ -1,1 +1,8 @@\n import assert from "node:assert/strict";\n+test("v", () => {\n+  assert.equal(1, 1);\n+  assert.equal(2, 2);\n+  assert.equal(3, 3);\n+  assert.equal(4, 4);\n+  assert.equal(5, 5);\n+});\n';
+        prTitle = prTitle || 'test: vmt_zcash_bech32_fuzz parity vectors';
+      } else {
+        throw new Error('task gate requires --diff-file FILE, --demo-slop, or --demo-clean');
+      }
+      const res = evaluateMicrotaskPrGate({
+        diff: diffText,
+        task_id: opts['--task-id'] ?? null,
+        pr_title: prTitle,
+        pr_body: prBody,
+        pr_author: opts['--pr-author'] ?? '',
+        pr_number: opts['--pr-number'] === undefined ? null : Number(opts['--pr-number']),
+        repo: opts['--repo'] ?? 'fitzss/valun-open',
+        passport_verified: Boolean(opts['--passport']),
+        issuer_handle: opts['--issuer'] ?? 'valun-auditor',
+      });
+      if (opts['--json']) out(JSON.stringify(res));
+      else {
+        out(res.pr_comment);
+        out(`Gate SHA-256: ${res.gate_sha256}`);
+      }
+      return res.pass ? 0 : 1;
+    }
     if (positional[0] === 'task' && positional[1] === 'init' && positional.length === 2) {
       errorExitCode = 2;
+      const repoName = opts['--repo'] ?? 'example-org/example-repo';
       const starter = buildRepoMicrotaskStarter({
-        repo: opts['--repo'] ?? 'example-org/example-repo',
+        repo: repoName,
         reserve_usd: opts['--reserve-usd'] === undefined ? 16 : Number(opts['--reserve-usd']),
       });
+      const workflow = renderMicrotaskGateWorkflow({repo: repoName, issuer: opts['--issuer'] ?? 'valun-auditor'});
       if (opts['--write']) {
         const dest = path.resolve(cwd, '.valun/microtasks.json');
+        const wfDest = path.resolve(cwd, '.github/workflows/valun-microtask-gate.yml');
         fs.mkdirSync(path.dirname(dest), {recursive: true});
+        fs.mkdirSync(path.dirname(wfDest), {recursive: true});
         fs.writeFileSync(dest, JSON.stringify(starter, null, 2) + '\n', 'utf8');
-        out(opts['--json'] ? JSON.stringify({written: '.valun/microtasks.json', ...starter}) : `Created: ${dest}`);
+        fs.writeFileSync(wfDest, workflow, 'utf8');
+        out(opts['--json'] ? JSON.stringify({written: ['.valun/microtasks.json', '.github/workflows/valun-microtask-gate.yml'], ...starter}) : `Created: ${dest}\nCreated: ${wfDest}`);
         return 0;
       }
       out(JSON.stringify(starter, null, 2));

@@ -121,3 +121,39 @@ test('JS CLI: valun zcash uri/decode and live 402 -> 200 valun tab call round-tr
     await new Promise(resolve => srv.close(resolve));
   }
 });
+
+test('vmt_zcash_bech32_fuzz: 20 Bech32m/Bech32 Zcash shielded address edge vectors', () => {
+  const validVectors = [
+    zcash.encodeBech32Address('u', new Array(77).fill(1), 'bech32m'),
+    zcash.encodeBech32Address('u', new Array(420).fill(2), 'bech32m'),
+    zcash.encodeBech32Address('utest', new Array(77).fill(3), 'bech32m'),
+    zcash.encodeBech32Address('zs', new Array(69).fill(4), 'bech32'),
+    zcash.encodeBech32Address('ztestsapling', new Array(69).fill(5), 'bech32'),
+    VALID_MAINNET_UA.toUpperCase(),
+    VALID_SAPLING_MAINNET.toUpperCase(),
+  ];
+  for (const addr of validVectors) {
+    assert.equal(zcash.validateZcashShieldedAddress(addr).address, addr.toLowerCase());
+  }
+  const invalidVectors = [
+    ['transparent_address_refused', 't1Rv4exT7bqhZqi2j7xz8bUHDMxwosrjADU'],
+    ['transparent_address_refused', 't3Vz22vK5z2LcKEdg16Yv4FFneEL1zg9ojd'],
+    ['transparent_address_refused', 'tm9iMLAuYSiJ6gL5A8V8w1g2t8s5V5v3H8F'],
+    ['transparent_address_refused', 't2HifwjUj9uyxr9bknR8LFuQbc98c3vkXtu'],
+    ['invalid_zcash_address', zcash.encodeBech32Address('u', new Array(76).fill(1), 'bech32m')],
+    ['invalid_zcash_address', zcash.encodeBech32Address('u', new Array(421).fill(1), 'bech32m')],
+    ['invalid_zcash_address', zcash.encodeBech32Address('u', new Array(80).fill(1), 'bech32')],
+    ['invalid_zcash_address', zcash.encodeBech32Address('zs', new Array(69).fill(1), 'bech32m')],
+    ['invalid_zcash_address', zcash.encodeBech32Address('zs', new Array(68).fill(1), 'bech32')],
+    ['invalid_zcash_address', zcash.encodeBech32Address('zs', new Array(70).fill(1), 'bech32')],
+    ['invalid_zcash_address', VALID_MAINNET_UA[0].toUpperCase() + VALID_MAINNET_UA.slice(1)],
+    ['invalid_zcash_address', ` ${VALID_MAINNET_UA}`],
+    ['invalid_zcash_address', zcash.encodeBech32Address('zregtestsapling', new Array(69).fill(1), 'bech32')],
+  ];
+  assert.equal(validVectors.length + invalidVectors.length, 20);
+  for (const [code, addr] of invalidVectors) {
+    assert.throws(() => zcash.validateZcashShieldedAddress(addr), err => err.code === code);
+  }
+  assert.throws(() => zcash.validateZcashShieldedAddress(zcash.ILLUSTRATIVE_TESTNET_UA, {allowTestnet: false}), err => err.code === 'testnet_address_refused');
+  assert.throws(() => zcash.validateZcashShieldedAddress(zcash.encodeBech32Address('ztestsapling', new Array(69).fill(1), 'bech32'), {allowTestnet: false}), err => err.code === 'testnet_address_refused');
+});
