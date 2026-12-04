@@ -442,8 +442,13 @@ async function readBoundedResponseText(res, maxBytes, {truncateOnLimit = false} 
     reader.releaseLock();
   }
   const joined = Buffer.concat(chunks);
+  const decoded = truncated ? trimUtf8Buffer(joined, maxBytes) : joined.toString('utf8');
+  if (!truncated && Buffer.byteLength(decoded, 'utf8') > maxBytes) {
+    if (!truncateOnLimit) fail('github_fetch_failed', 'Upstream GitHub payload exceeded byte cap.', 502);
+    return {text: trimUtf8Buffer(Buffer.from(decoded, 'utf8'), maxBytes), bytes: joined.length, truncated: true};
+  }
   return {
-    text: truncated ? trimUtf8Buffer(joined, maxBytes) : joined.toString('utf8'),
+    text: decoded,
     bytes: joined.length,
     truncated,
   };
@@ -457,7 +462,25 @@ function trimUtf8Buffer(buf, maxBytes) {
     const needed = lead < 0x80 ? 1 : (lead & 0xe0) === 0xc0 ? 2 : (lead & 0xf0) === 0xe0 ? 3 : 4;
     if (end - 1 + needed > Math.min(buf.length, maxBytes)) end--;
   }
-  return buf.subarray(0, end).toString('utf8');
+  const decoded = buf.subarray(0, end).toString('utf8');
+  if (Buffer.byteLength(decoded, 'utf8') <= maxBytes) return decoded;
+  const rebuf = Buffer.from(decoded, 'utf8');
+  let rEnd = Math.min(rebuf.length, maxBytes);
+  while (rEnd > 0 && (rebuf[rEnd - 1] & 0xc0) === 0x80) rEnd--;
+  if (rEnd > 0) {
+    const lead = rebuf[rEnd - 1];
+    const needed = lead < 0x80 ? 1 : (lead & 0xe0) === 0xc0 ? 2 : (lead & 0xf0) === 0xe0 ? 3 : 4;
+    if (rEnd - 1 + needed > Math.min(rebuf.length, maxBytes)) rEnd--;
+  }
+  return rebuf.subarray(0, rEnd).toString('utf8');
+}
+
+function sanitizePrTitle(raw) {
+  return String(raw ?? '')
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|[\x00-\x1f\x7f-\x9f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 200);
 }
 
 export async function fetchPublicGithubPr(parsed, {
@@ -466,10 +489,10 @@ export async function fetchPublicGithubPr(parsed, {
   maxDiffBytes = MAX_DIFF_BYTES,
   maxMetaBytes = MAX_PR_META_BYTES,
   timeoutMs = 8000,
-  client = 'valun==0.9.11',
+  client = 'valun==0.9.12',
 } = {}) {
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
-  const version = versionMatch ? versionMatch[1] : '0.9.11';
+  const version = versionMatch ? versionMatch[1] : '0.9.12';
   const apiUrl = `${GITHUB_API_ORIGIN}/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo_name)}/pulls/${parsed.pr_number}`;
   const baseHeaders = {
     'User-Agent': `valun-gate/${version}`,
@@ -536,7 +559,7 @@ export async function evaluatePublicGithubPrUrl(pilot, input = {}, {
   now,
   fetchImpl = globalThis.fetch,
   githubToken,
-  client = 'valun==0.9.11',
+  client = 'valun==0.9.12',
   cache = null,
   cacheTtlMs = 60_000,
   cacheMaxEntries = 256,
@@ -587,7 +610,7 @@ export async function evaluatePublicGithubPrUrl(pilot, input = {}, {
   }, {origin, now});
 
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
-  const version = versionMatch ? versionMatch[1] : '0.9.11';
+  const version = versionMatch ? versionMatch[1] : '0.9.12';
   const maint = typeof input.maintainer_handle === 'string' && HANDLE_RE.test(input.maintainer_handle.trim())
     ? input.maintainer_handle.trim()
     : 'valun-auditor';
@@ -634,7 +657,7 @@ export async function evaluatePublicGithubPrUrl(pilot, input = {}, {
       merged: fetched.merged,
       author: fetched.pr_author || null,
       author_association: fetched.author_association,
-      title: fetched.pr_title.slice(0, 200),
+      title: sanitizePrTitle(fetched.pr_title),
       diff_bytes: fetched.diff_bytes,
       truncated_diff: fetched.truncated_diff,
     },
@@ -647,8 +670,11 @@ export async function scanPublicGithubRepoQueue(pilot, input = {}, {
   now,
   fetchImpl = globalThis.fetch,
   githubToken,
-  client = 'valun==0.9.11',
+  client = 'valun==0.9.12',
   timeoutMs = 8000,
+  cache = null,
+  cacheTtlMs = 60_000,
+  cacheMaxEntries = 128,
 } = {}) {
   if (!plain(input)) fail('invalid_gate_request', 'Repo scan input must be a JSON object.');
   const rawRepo = typeof input.repo === 'string' ? input.repo.trim() : '';
@@ -670,8 +696,23 @@ export async function scanPublicGithubRepoQueue(pilot, input = {}, {
   }
 
   const cleanOrigin = cleanGateOrigin(origin);
+  const maint = typeof input.maintainer_handle === 'string' && HANDLE_RE.test(input.maintainer_handle.trim())
+    ? input.maintainer_handle.trim()
+    : 'valun-auditor';
+  const nowMs = now ?? Date.now();
+  const scanCacheKey = `${repo}|${state}|${rawLimit}|${cleanOrigin}|${maint}`;
+  if (cache instanceof Map && cacheTtlMs > 0) {
+    const hit = cache.get(scanCacheKey);
+    if (hit && nowMs >= hit.at && (nowMs - hit.at) < cacheTtlMs) {
+      cache.delete(scanCacheKey);
+      cache.set(scanCacheKey, hit);
+      return structuredClone(hit.value);
+    } else if (hit) {
+      cache.delete(scanCacheKey);
+    }
+  }
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
-  const version = versionMatch ? versionMatch[1] : '0.9.11';
+  const version = versionMatch ? versionMatch[1] : '0.9.12';
   const baseHeaders = {
     'User-Agent': `valun-gate/${version}`,
     'X-GitHub-Api-Version': '2022-11-28',
@@ -702,6 +743,7 @@ export async function scanPublicGithubRepoQueue(pilot, input = {}, {
 
   const slice = rawPrs.slice(0, rawLimit).filter(p => plain(p) && Number.isSafeInteger(p.number) && p.number >= 1);
   const scored = [];
+  let failedPrs = 0;
   const batchSize = 4;
   for (let i = 0; i < slice.length; i += batchSize) {
     const chunk = slice.slice(i, i + batchSize);
@@ -719,83 +761,92 @@ export async function scanPublicGithubRepoQueue(pilot, input = {}, {
       }
       if (diffRes.status === 403 || diffRes.status === 429) return {pr_number: pr.number, error: 'github_rate_limited'};
       if (!diffRes.ok) return {pr_number: pr.number, error: `http_${diffRes.status}`};
-      const diffRead = await readBoundedResponseText(diffRes, MAX_DIFF_BYTES, {truncateOnLimit: true});
-      const prAuthor = typeof pr.user?.login === 'string' ? pr.user.login : '';
-      const authorAssoc = typeof pr.author_association === 'string' ? pr.author_association : 'NONE';
-      const authorIsBot = pr.user?.type === 'Bot';
-      const prTitle = typeof pr.title === 'string' ? pr.title : '';
-      const prBody = typeof pr.body === 'string' ? pr.body : '';
-      if (!diffRead.text || !diffRead.text.trim()) {
+      try {
+        const diffRead = await readBoundedResponseText(diffRes, MAX_DIFF_BYTES, {truncateOnLimit: true});
+        const prAuthor = typeof pr.user?.login === 'string' ? pr.user.login : '';
+        const authorAssoc = typeof pr.author_association === 'string' ? pr.author_association : 'NONE';
+        const authorIsBot = pr.user?.type === 'Bot';
+        const prTitle = typeof pr.title === 'string' ? pr.title : '';
+        const safeTitle = sanitizePrTitle(prTitle);
+        const prBody = typeof pr.body === 'string' ? pr.body : '';
+        if (!diffRead.text || !diffRead.text.trim()) {
+          return {
+            pr_number: pr.number,
+            pr_url: `https://github.com/${owner}/${repoName}/pull/${pr.number}`,
+            title: safeTitle,
+            author: prAuthor || null,
+            author_association: authorAssoc,
+            state: typeof pr.state === 'string' ? pr.state : 'unknown',
+            merged: Boolean(pr.merged_at),
+            decision: 'reject_slop',
+            pass: false,
+            slop_detected: true,
+            slop_score: 80,
+            slop_reasons: ['empty_or_unparseable_diff'],
+            scope_reasons: [],
+            files_changed: 0,
+            lines_added: 0,
+            lines_removed: 0,
+            diff_bytes: 0,
+            truncated_diff: false,
+            diff_sha256: null,
+            gate_sha256: null,
+            permalink_url: `${cleanOrigin}/gate?pr=${encodeURIComponent(`${repo}#${pr.number}`)}`,
+            badge_svg_url: `${cleanOrigin}/badge/gate.svg?decision=reject_slop&score=80&repo=${encodeURIComponent(repo)}&pr=${pr.number}`,
+          };
+        }
+        const ev = evaluateUnifiedPrGate(pilot, {
+          repo,
+          pr_number: pr.number,
+          pr_author: prAuthor,
+          author_association: authorAssoc,
+          author_is_bot: authorIsBot,
+          pr_title: prTitle,
+          pr_body: prBody,
+          diff: diffRead.text,
+        }, {origin: cleanOrigin, now});
+        const scopeReasons = [...ev.scope_reasons];
+        if (diffRead.truncated && !scopeReasons.includes('truncated_diff_manual_review')) {
+          scopeReasons.push('truncated_diff_manual_review');
+        }
         return {
           pr_number: pr.number,
           pr_url: `https://github.com/${owner}/${repoName}/pull/${pr.number}`,
-          title: prTitle.slice(0, 200),
-          author: prAuthor || null,
+          title: safeTitle,
+          author: ev.pr_author,
           author_association: authorAssoc,
           state: typeof pr.state === 'string' ? pr.state : 'unknown',
           merged: Boolean(pr.merged_at),
-          decision: 'reject_slop',
-          pass: false,
-          slop_detected: true,
-          slop_score: 80,
-          slop_reasons: ['empty_or_unparseable_diff'],
-          scope_reasons: [],
-          files_changed: 0,
-          lines_added: 0,
-          lines_removed: 0,
-          diff_bytes: 0,
-          truncated_diff: false,
-          diff_sha256: null,
-          gate_sha256: null,
+          decision: ev.decision,
+          pass: ev.pass,
+          slop_detected: ev.slop_detected,
+          slop_score: ev.slop_score,
+          slop_reasons: ev.slop_reasons,
+          scope_reasons: scopeReasons,
+          files_changed: ev.changed_paths.length,
+          lines_added: ev.lines_added,
+          lines_removed: ev.lines_removed,
+          diff_bytes: diffRead.bytes,
+          truncated_diff: diffRead.truncated,
+          diff_sha256: ev.diff_sha256,
+          gate_sha256: ev.gate_sha256,
           permalink_url: `${cleanOrigin}/gate?pr=${encodeURIComponent(`${repo}#${pr.number}`)}`,
-          badge_svg_url: `${cleanOrigin}/badge/gate.svg?decision=reject_slop&score=80&repo=${encodeURIComponent(repo)}&pr=${pr.number}`,
+          badge_svg_url: `${cleanOrigin}/badge/gate.svg?decision=${encodeURIComponent(ev.decision)}&score=${ev.slop_score}&repo=${encodeURIComponent(repo)}&pr=${pr.number}`,
         };
+      } catch {
+        return {pr_number: pr.number, error: 'diff_read_failed'};
       }
-      const ev = evaluateUnifiedPrGate(pilot, {
-        repo,
-        pr_number: pr.number,
-        pr_author: prAuthor,
-        author_association: authorAssoc,
-        author_is_bot: authorIsBot,
-        pr_title: prTitle,
-        pr_body: prBody,
-        diff: diffRead.text,
-      }, {origin: cleanOrigin, now});
-      const scopeReasons = [...ev.scope_reasons];
-      if (diffRead.truncated && !scopeReasons.includes('truncated_diff_manual_review')) {
-        scopeReasons.push('truncated_diff_manual_review');
-      }
-      return {
-        pr_number: pr.number,
-        pr_url: `https://github.com/${owner}/${repoName}/pull/${pr.number}`,
-        title: prTitle.slice(0, 200),
-        author: ev.pr_author,
-        author_association: authorAssoc,
-        state: typeof pr.state === 'string' ? pr.state : 'unknown',
-        merged: Boolean(pr.merged_at),
-        decision: ev.decision,
-        pass: ev.pass,
-        slop_detected: ev.slop_detected,
-        slop_score: ev.slop_score,
-        slop_reasons: ev.slop_reasons,
-        scope_reasons: scopeReasons,
-        files_changed: ev.changed_paths.length,
-        lines_added: ev.lines_added,
-        lines_removed: ev.lines_removed,
-        diff_bytes: diffRead.bytes,
-        truncated_diff: diffRead.truncated,
-        diff_sha256: ev.diff_sha256,
-        gate_sha256: ev.gate_sha256,
-        permalink_url: `${cleanOrigin}/gate?pr=${encodeURIComponent(`${repo}#${pr.number}`)}`,
-        badge_svg_url: `${cleanOrigin}/badge/gate.svg?decision=${encodeURIComponent(ev.decision)}&score=${ev.slop_score}&repo=${encodeURIComponent(repo)}&pr=${pr.number}`,
-      };
     }));
     for (const item of batchResults) {
       if (item.error === 'github_rate_limited') {
         fail('github_rate_limited', 'GitHub API rate limit reached while fetching PR diffs; retry shortly or run valun gate scan locally.', 429);
       }
-      if (!item.error) scored.push(item);
+      if (item.error) failedPrs++;
+      else scored.push(item);
     }
+  }
+  if (slice.length > 0 && scored.length === 0) {
+    fail('github_fetch_failed', 'Failed to fetch pull request diffs from GitHub API.', 502);
   }
 
   const maintainerPrs = scored.filter(p => MAINTAINER_ASSOC.has(String(p.author_association || '').toUpperCase())).length;
@@ -803,19 +854,19 @@ export async function scanPublicGithubRepoQueue(pilot, input = {}, {
   const slopFlagged = scored.filter(p => p.slop_detected).length;
   const cleanDiffs = scored.length - slopFlagged;
   const avgSlopScore = scored.length ? Math.round(scored.reduce((a, p) => a + (p.slop_score || 0), 0) / scored.length) : 0;
-  const maint = typeof input.maintainer_handle === 'string' && HANDLE_RE.test(input.maintainer_handle.trim())
-    ? input.maintainer_handle.trim()
-    : 'valun-auditor';
   const workflowYaml = [
     'name: Valun Anti-Slop & Endorsement Gate',
     'on:',
     '  pull_request_target:',
     '    types: [opened, edited, synchronize, reopened]',
+    '  issue_comment:',
+    '    types: [created]',
     'permissions:',
     '  contents: read',
     '  pull-requests: write',
     'jobs:',
     '  valun-gate:',
+    "    if: github.event_name != 'issue_comment' || (github.event.issue.pull_request && contains(github.event.comment.body, '/valun vouch'))",
     '    runs-on: ubuntu-24.04',
     '    timeout-minutes: 2',
     '    steps:',
@@ -829,14 +880,15 @@ export async function scanPublicGithubRepoQueue(pilot, input = {}, {
     "          post-comment: 'true'",
   ].join('\n');
 
-  return {
+  const result = {
     protocol: GATE_REPO_SCAN_PROTOCOL,
     repo,
     state,
     limit: rawLimit,
-    scanned_at: new Date(now ?? Date.now()).toISOString(),
+    scanned_at: new Date(nowMs).toISOString(),
     summary: {
       total_scanned: scored.length,
+      failed_prs: failedPrs,
       external_prs: externalPrs,
       maintainer_prs: maintainerPrs,
       slop_flagged: slopFlagged,
@@ -849,4 +901,12 @@ export async function scanPublicGithubRepoQueue(pilot, input = {}, {
     workflow_yaml: workflowYaml,
     tracker_mutated: false,
   };
+  if (cache instanceof Map && cacheTtlMs > 0) {
+    cache.set(scanCacheKey, {at: nowMs, value: result});
+    while (cache.size > cacheMaxEntries) {
+      const oldestKey = cache.keys().next().value;
+      cache.delete(oldestKey);
+    }
+  }
+  return result;
 }

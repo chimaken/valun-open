@@ -751,8 +751,8 @@ function assertPublicPage(response, csp) {
   const nav = response.body.match(/<nav\b[^>]*>([\s\S]*?)<\/nav>/i)?.[1];
   assert.ok(nav);
   const links = [...nav.matchAll(/<a\b[^>]*href="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map(m => [m[1], m[2]]);
-  assert.deepEqual(links, [['/', 'Home'], ['/circulate', 'Circulate'], ['/bond', 'Bonded PRs'], ['/tab', 'Agent Tabs'],
-    ['/coop', 'Compute Co-op'], ['/zcash', 'Zcash'], ['/tasks', 'Micro-Tasks'], ['/network', 'Network'], ['/start', 'Start']]);
+  assert.deepEqual(links, [['/', 'Home'], ['/gate', 'PR Gate'], ['/circulate', 'Circulate'], ['/tasks', 'Micro-Tasks'],
+    ['/bond', 'Bonded PRs'], ['/tab', 'Agent Tabs'], ['/coop', 'Compute Co-op'], ['/zcash', 'Zcash'], ['/network', 'Network'], ['/start', 'Start']]);
   const tags = (response.body.match(/<[^>]*>/g) ?? []).map(tag => tag.replace(/="[^"]*"/g, '=""')).join('\n');
   assert.doesNotMatch(tags, /<script\b|<style\b|\sstyle\s*=|\son[a-z]+\s*=/i);
   assert.doesNotMatch(response.body, /(?:href|src)\s*=\s*["']\s*(?:javascript|data):/i);

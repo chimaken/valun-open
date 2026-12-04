@@ -5,6 +5,7 @@
 import {schnorrVerify, fromHex, utf8} from '../../public/verify.js';
 import {PilotError, sha256, canonical, NETWORK} from './core.mjs';
 import {safePioneerText} from './gitbills-pioneer.mjs';
+import {productNav} from './product-nav.mjs';
 
 export const ZCASH_PROTOCOL = 'valun-zcash-settlement/1';
 export const ZCASH_VERIFY_PROTOCOL = 'valun-zcash-verify/2';
@@ -96,9 +97,6 @@ export function decodeBech32Address(addr) {
   return {hrp, encoding, data5: data.slice(0, -6)};
 }
 
-// Deterministic checksum-valid illustrative testnet Unified Address (all-zero
-// placeholder payload; never spendable, used solely for /zcash page previews).
-export const ILLUSTRATIVE_TESTNET_UA = encodeBech32Address('utest', new Array(80).fill(0), 'bech32m');
 export const ILLUSTRATIVE_TESTNET_UIVK = encodeBech32Address('uivktest', new Array(80).fill(0), 'bech32m');
 
 const VIEWING_KEY_SPECS = Object.freeze({
@@ -303,6 +301,51 @@ function f4G(round, left, rightLen) {
   return out.subarray(0, rightLen);
 }
 
+function f4JumbleFwd(plainBytes) {
+  if (plainBytes.length < 48 || plainBytes.length > 4_194_368) return null;
+  const leftLen = Math.min(64, Math.floor(plainBytes.length / 2));
+  const rightLen = plainBytes.length - leftLen;
+  let left = plainBytes.subarray(0, leftLen);
+  let right = plainBytes.subarray(leftLen);
+  right = xorInto(right, f4G(0, left, rightLen));
+  left = xorInto(left, f4H(0, right, leftLen));
+  right = xorInto(right, f4G(1, left, rightLen));
+  left = xorInto(left, f4H(1, right, leftLen));
+  const res = new Uint8Array(plainBytes.length);
+  res.set(left, 0);
+  res.set(right, leftLen);
+  return res;
+}
+
+function writeCompactSize(n) {
+  if (n < 253) return [n];
+  if (n <= 0xffff) return [253, n & 0xff, (n >> 8) & 0xff];
+  return [254, n & 0xff, (n >> 8) & 0xff, (n >> 16) & 0xff, (n >>> 24) & 0xff];
+}
+
+export function encodeZip316UnifiedAddress(hrp, receivers = [{typecode: 0x03, bytes: new Uint8Array(43)}]) {
+  const hrpBytes = utf8(hrp);
+  if (hrpBytes.length < 1 || hrpBytes.length > 16) fail('invalid_zcash_address', 'Invalid ZIP-316 HRP length.');
+  const parts = [];
+  for (const r of receivers) {
+    const raw = r.bytes instanceof Uint8Array ? r.bytes : Uint8Array.from(r.bytes || []);
+    parts.push(...writeCompactSize(r.typecode), ...writeCompactSize(raw.length), ...raw);
+  }
+  const trailer = new Uint8Array(16);
+  trailer.set(hrpBytes, 0);
+  const plainBytes = new Uint8Array(parts.length + 16);
+  plainBytes.set(parts, 0);
+  plainBytes.set(trailer, parts.length);
+  const jumbled = f4JumbleFwd(plainBytes);
+  if (!jumbled) fail('invalid_zcash_address', 'ZIP-316 Unified Address payload out of bounds.');
+  const data5 = convertBits(jumbled, 8, 5, true);
+  return encodeBech32Address(hrp, [...data5], 'bech32m');
+}
+
+// Deterministic ZIP-316 F4Jumbled illustrative testnet Unified Address (all-zero
+// Orchard receiver placeholder; never spendable, used solely for /zcash page previews).
+export const ILLUSTRATIVE_TESTNET_UA = encodeZip316UnifiedAddress('utest', [{typecode: 0x03, bytes: new Uint8Array(43)}]);
+
 function f4JumbleInv(jumbled) {
   if (jumbled.length < 48 || jumbled.length > 4_194_368) return null;
   const leftLen = Math.min(64, Math.floor(jumbled.length / 2));
@@ -384,18 +427,19 @@ export function validateZcashShieldedAddress(address, {allowTestnet = true} = {}
     // ZIP-316 Unified Address: >= 48 bytes -> >= 77 5-bit groups.
     if (data5.length < 77 || data5.length > 420) fail('invalid_zcash_address', 'Unified Address payload length out of ZIP-316 bounds.');
     const receivers = tryParseZip316Receivers(hrp, data5);
-    if (receivers !== null) {
-      for (const r of receivers) {
-        if (r.typecode === 0x00 || r.typecode === 0x01) {
-          fail('ua_contains_transparent_receiver', 'Unified Addresses containing transparent P2PKH/P2SH receivers (TLV 0x00/0x01) are refused per ADR-032.');
-        }
-        if ((r.typecode === 0x02 || r.typecode === 0x03) && r.bytes.length !== 43) {
-          fail('invalid_zcash_address', 'Shielded receiver inside Unified Address must be 43 bytes.');
-        }
+    if (receivers === null) {
+      fail('invalid_zcash_address', 'Malformed ZIP-316 Unified Address F4Jumble or TLV structure.');
+    }
+    for (const r of receivers) {
+      if (r.typecode === 0x00 || r.typecode === 0x01) {
+        fail('ua_contains_transparent_receiver', 'Unified Addresses containing transparent P2PKH/P2SH receivers (TLV 0x00/0x01) are refused per ADR-032.');
       }
-      if (!receivers.some(r => r.typecode === 0x02 || r.typecode === 0x03)) {
-        fail('invalid_zcash_address', 'Unified Address contains no Orchard or Sapling shielded receiver.');
+      if ((r.typecode === 0x02 || r.typecode === 0x03) && r.bytes.length !== 43) {
+        fail('invalid_zcash_address', 'Shielded receiver inside Unified Address must be 43 bytes.');
       }
+    }
+    if (!receivers.some(r => r.typecode === 0x02 || r.typecode === 0x03)) {
+      fail('invalid_zcash_address', 'Unified Address contains no Orchard or Sapling shielded receiver.');
     }
     return {address: trimmed.toLowerCase(), pool: 'unified', network_kind: hrp === 'u' ? 'mainnet' : 'testnet', hrp, encoding};
   }
@@ -1039,7 +1083,7 @@ export function renderZcashPage(quote, {origin = 'https://valun.tech', isGitBill
   const js = "import { buildZcashZip321Uri } from '@fitzdoud/valun/zcash';\nconst req = buildZcashZip321Uri({\n  address: 'u1...',\n  amount_zatoshi: 5000000,\n  kind: 'tab_settlement',\n  ref_id: 'vtab_0123456789abcdef',\n  commitment_sha256: tabDigest,\n});";
   const py = "from valun.zcash import build_zcash_zip321_uri\nreq = build_zcash_zip321_uri(\n    address='u1...',\n    amount_zatoshi=5_000_000,\n    kind='tab_settlement',\n    ref_id='vtab_0123456789abcdef',\n    commitment_sha256=tab_digest,\n)";
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>Zcash Shielded Settlement · ${brand}</title><link rel="stylesheet" href="/site.css"><link rel="stylesheet" href="/bill.css"></head><body><a class="skip" href="#main">Skip to content</a>
-<header class="top"><a class="brand" href="/">${brand}</a><nav aria-label="Main"><a href="/">Home</a> · <a href="/bond">Bonded PRs</a> · <a href="/tab">Agent Tabs</a> · <a href="/coop">Compute Co-op</a> · <a href="/zcash" aria-current="page">Zcash</a> · <a href="/tasks">Micro-Tasks</a> · <a href="/network">Network</a> · <a href="/start">Start</a></nav></header>
+<header class="top"><a class="brand" href="/">${brand}</a><nav aria-label="Main">${productNav('/zcash')}</nav></header>
 <main id="main" class="wrap bill index"><article class="bill-card index-card"><div class="bill-head"><p class="eyebrow">${ZCASH_PROTOCOL} · ZIP-321 · Orchard 512B Memo</p><h1>Sub-millisecond agent tabs. Shielded Zcash net settlement.</h1><p>Agents meter thousands of tool calls offline inside signed Schnorr credit tabs, clear reciprocal loops at zero cash cost, and settle only the net residual in one shielded Zcash Orchard transaction—without leaking your supplier graph on a public chain.</p></div>
 <section><h2>Why Valun + Zcash Orchard</h2><div class="table-wrap"><table class="plain"><thead><tr><th scope="col">Dimension</th><th scope="col">Public Chain USDC / L1</th><th scope="col">Valun Tabs + Zcash Shielded</th></tr></thead><tbody>
 <tr><td>Per-tool-call latency</td><td>Block wait + gas per call</td><td>&lt;1ms offline Schnorr voucher (<code>valun-tab-voucher/1</code>)</td></tr>
@@ -1053,14 +1097,14 @@ export function renderZcashPage(quote, {origin = 'https://valun.tech', isGitBill
 <h3>Encrypted 512-Byte Orchard Memo Commitment (${quote.memo.byte_length} / ${quote.memo.max_bytes} bytes · sha256 <code>${esc(quote.memo.memo_sha256)}</code>)</h3>
 <pre class="bill-cmd"><code>${esc(quote.memo.text)}</code></pre>
 <p class="honesty">${illustrative ? 'Preview uses a non-spendable illustrative utest1 address until you enter your own shielded address. ' : ''}${esc(quote.evidence_notice)}</p></section>
-<section><h2>Phase Z2: Viewing-Key &amp; ZIP-311 Settlement Verifier (<code>valun-zcash-verify/2</code>)</h2><p>Never trust a bare txid. Verify a shielded settlement selectively with an Incoming Viewing Key (<code>uivk1...</code> / <code>uview1...</code>) or ZIP-311 payment disclosure against your own <code>zcashd</code> / <code>lightwalletd</code> node:</p><pre class="bill-cmd"><code># Offline structural + memo verification (returns status: awaiting_chain_witness)
-npx --yes @fitzdoud/valun@0.9.11 verify-settlement --rail zcash-shielded \
+<section><h2>Viewing-Key, ZIP-311 &amp; Signed Chain-Witness Verifier (<code>valun-zcash-verify/2</code> · <code>valun-zcash-verify/3</code>)</h2><p>Never trust a bare txid. Verify a shielded settlement selectively with an Incoming Viewing Key (<code>uivk1...</code> / <code>uview1...</code>) or ZIP-311 payment disclosure against your own <code>zcashd</code> / <code>lightwalletd</code> node:</p><pre class="bill-cmd"><code># Offline structural + memo verification (returns status: awaiting_chain_witness)
+npx --yes @fitzdoud/valun@0.9.12 verify-settlement --rail zcash-shielded \
   --address ${esc(quote.address)} --txid &lt;64-hex-txid&gt; \
   --ref-id ${esc(quote.memo.ref_id)} --commitment ${esc(quote.memo.commitment_sha256)} \
   --zatoshi ${quote.amount_zatoshi} --viewing-key &lt;uivk1...&gt; --memo ${esc(quote.memo.memo_base64url)}
 
 # Live node witness verification (promotes to verified_by_viewing_key on &gt;=1 conf)
-npx --yes @fitzdoud/valun@0.9.11 verify-settlement --rail zcash-shielded ... --rpc-url http://127.0.0.1:8232</code></pre><p>HTTP endpoint: <code>POST /pilot/v1/zcash/verify</code> (zero custody, zero tracker mutation, never fakes chain confirmations).</p></section>
+npx --yes @fitzdoud/valun@0.9.12 verify-settlement --rail zcash-shielded ... --rpc-url http://127.0.0.1:8232</code></pre><p>HTTP endpoint: <code>POST /pilot/v1/zcash/verify</code> (zero custody, zero tracker mutation, never fakes chain confirmations).</p><p>Phase Z3 (<code>valun-zcash-verify/3</code>, valun 0.9.7+): a witness that read the chain signs a <code>valun-zcash-chain-witness/1</code> envelope. The verifier (<code>verifyZcashChainWitnessEnvelope</code> / <code>verify_zcash_chain_witness_envelope</code>, or the endpoint above with a <code>chain_witness</code> and <code>trusted_witness_pubkeys</code>) accepts it only when the witness key is one you pinned, the transaction is finalized with at least your minimum confirmations, and the memo commitment matches; a reorganized block reads <code>reorged_out</code>. Spending keys and seed phrases are refused; set <code>allow_ufvk</code> to <code>false</code> to refuse full viewing keys too. All 16 golden vectors (V01–V16, <code>spec/vectors/zcash_phase_z3_vectors.json</code>) pass on the server, browser JS and Python.</p><p class="honesty">No Zcash payment is recorded in the operator's proof registry (<a href="/pilot/v1/mainnet-proofs">/pilot/v1/mainnet-proofs</a>) as of December 4, 2026: on Valun, Zcash is request building and verification so far.</p></section>
 <section><h2>Zero-Dependency SDK Parity (Browser-Safe JS &amp; Python)</h2><h3>JavaScript</h3><pre class="bill-cmd"><code>${esc(js)}</code></pre><h3>Python</h3><pre class="bill-cmd"><code>${esc(py)}</code></pre><p>Transparent <code>t1</code>/<code>t3</code> addresses are refused on the <code>zcash-shielded</code> rail by construction. Settlement is recorded as verified only when an independent Viewing Key or ZIP-311 payment disclosure confirms recipient, zatoshi, memo SHA-256, and confirmations &gt;= 1.</p></section>
 </article></main><footer class="foot"><p>${ZCASH_PROTOCOL} · ${esc(publicText(origin))}/zcash</p></footer></body></html>`;
 }

@@ -11,7 +11,7 @@ import {createPilotRoutes, PUBLIC_CACHE_MS} from '../lib/pilot/http.mjs';
 import {createHandler} from '../lib/http.mjs';
 import {
   ZCASH_PROTOCOL, ZCASH_MEMO_PROTOCOL, ZCASH_MEMO_MAX_BYTES, ILLUSTRATIVE_TESTNET_UA,
-  encodeBech32Address, validateZcashShieldedAddress, formatZatoshiToZec, parseZecToZatoshi,
+  encodeBech32Address, encodeZip316UnifiedAddress, validateZcashShieldedAddress, formatZatoshiToZec, parseZecToZatoshi,
   encodeValunZcashMemo, decodeValunZcashMemo, buildZcashZip321Uri, parseZcashZip321Uri,
   evaluateZcashSettlementReceipt, createZcashResponse,
 } from '../lib/pilot/zcash.mjs';
@@ -47,7 +47,7 @@ const signVoucher = (fields, sk, pk) => {
   return v;
 };
 
-const VALID_MAINNET_UA = encodeBech32Address('u', new Array(80).fill(7), 'bech32m');
+const VALID_MAINNET_UA = encodeZip316UnifiedAddress('u', [{typecode: 0x03, bytes: new Uint8Array(43).fill(7)}]);
 const VALID_SAPLING_MAINNET = encodeBech32Address('zs', new Array(69).fill(3), 'bech32');
 const VALID_SAPLING_TESTNET = encodeBech32Address('ztestsapling', new Array(69).fill(5), 'bech32');
 

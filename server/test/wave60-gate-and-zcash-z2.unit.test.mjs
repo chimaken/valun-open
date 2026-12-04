@@ -9,6 +9,7 @@ import {
   ILLUSTRATIVE_TESTNET_UA,
   ILLUSTRATIVE_TESTNET_UIVK,
   encodeBech32Address,
+  encodeZip316UnifiedAddress,
   encodeValunZcashMemo,
   validateZcashViewingKey,
   verifyZcashShieldedSettlement,
@@ -22,7 +23,7 @@ import {Pilot, PilotStore, PILOT_DENOMINATION, sha256} from '../lib/pilot/core.m
 import {createPilotRoutes, PUBLIC_CACHE_MS} from '../lib/pilot/http.mjs';
 import {createHandler} from '../lib/http.mjs';
 
-const MAINNET_UA = encodeBech32Address('u', new Array(80).fill(5), 'bech32m');
+const MAINNET_UA = encodeZip316UnifiedAddress('u', [{typecode: 0x03, bytes: new Uint8Array(43).fill(5)}]);
 const MAINNET_UIVK = encodeBech32Address('uivk', new Array(80).fill(5), 'bech32m');
 const MAINNET_UFVK = encodeBech32Address('uview', new Array(96).fill(2), 'bech32m');
 const SAPLING_IVK = encodeBech32Address('zivks', new Array(60).fill(9), 'bech32');

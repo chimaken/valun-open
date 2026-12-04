@@ -191,18 +191,18 @@ const ERROR_MESSAGES = Object.freeze({
 });
 
 export function renderGitBillsProbePage({probe = null, error = null, summary = null, canonicalUrl = 'https://gitbills.com/probe',
-  isGitBillsHost = false, ref = null, targetKind = null, targetUrl = null, client = 'valun==0.9.11'} = {}) {
+  isGitBillsHost = false, ref = null, targetKind = null, targetUrl = null, client = 'valun==0.9.12'} = {}) {
   const path = isGitBillsHost ? '/probe' : '/gitbills/probe', home = isGitBillsHost ? '/' : '/gitbills';
   const previewPath = `${path}/preview`;
   const canonical = publicLink(canonicalUrl);
   const scout = exact(ref, HANDLE_RE) && publicProbeText(ref) === ref ? ref : '';
   const selectedKind = TARGET_KINDS.includes(targetKind) ? targetKind : 'openapi_url';
   const prefilledUrl = typeof targetUrl === 'string' && publicLink(targetUrl) ? targetUrl : '';
-  const pin = exact(client, /^valun==[0-9]+\.[0-9]+\.[0-9]+$/) ? client : 'valun==0.9.11';
+  const pin = exact(client, /^valun==[0-9]+\.[0-9]+\.[0-9]+$/) ? client : 'valun==0.9.12';
   const mcpHtml = renderMcpInstallSectionHtml({version: pin.slice(7), ref: scout || null, origin: 'https://gitbills.com'});
   const count = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
   const totalRequests = count(summary?.total_requests), fulfilledCount = count(summary?.fulfilled_count);
-  const probeCommand = 'npx --yes @fitzdoud/valun@0.9.11 probe --kind mcp_endpoint --url https://example.com/mcp --pack starter_20 --invariants "Tools validate inputs and reject malformed JSON"';
+  const probeCommand = 'npx --yes @fitzdoud/valun@0.9.12 probe --kind mcp_endpoint --url https://example.com/mcp --pack starter_20 --invariants "Tools validate inputs and reject malformed JSON"';
   const validProbe = probe && exact(probe.probe_id, PROBE_ID_RE);
   const checkout = validProbe ? publicLink(probe.checkout_url) : null;
   const fulfilled = validProbe && probe.status === 'fulfilled' && exact(probe.fulfillment_deal_id, DEAL_ID_RE);

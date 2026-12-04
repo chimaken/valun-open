@@ -10,6 +10,7 @@ import {PilotError, canonical, sha256, safeTechnicalText, NETWORK} from './core.
 import {creditsText, formatCredits} from './presentment.mjs';
 import {SCALE} from './units.mjs';
 import {authorWhoRuns} from './market.mjs';
+import {productNav} from './product-nav.mjs';
 
 export const ENDORSE_PROTOCOL = 'valun-endorse/1';
 export const ENDORSE_PURPOSES = Object.freeze(['relay_bounty', 'vouch_pr', 'pay_peer', 'redeem_compute']);
@@ -448,7 +449,7 @@ export function renderCirculatePage({stats, tasks = [], deepAuditStats = null, q
   const allChains = [...(stats.independent.chains || []), ...(stats.operator_and_team.chains || []), ...(stats.unknown.chains || [])];
   const featured = selectedChainId ? allChains.find(c => c.chain_id === selectedChainId) : allChains[0] || null;
 
-  const cliCmd = `npx --yes @fitzdoud/valun@0.9.11 endorse --to ${toHandle} --purpose ${purpose} --target ${targetRef} --amount ${amountMicro} --post ${cleanOrigin}`;
+  const cliCmd = `npx --yes @fitzdoud/valun@0.9.12 endorse --to ${toHandle} --purpose ${purpose} --target ${targetRef} --amount ${amountMicro} --post ${cleanOrigin}`;
   const openTasks = tasks.filter(t => t.status !== 'settled_mainnet_proof2');
 
   const renderGroup = (label, grp) => `<section><h3>${esc(label)} (${grp.chain_count} chains · ${grp.total_hops} hops · ${grp.velocity_multiplier}x velocity · ${grp.closed_loops} closed loops)</h3>
@@ -462,7 +463,7 @@ export function renderCirculatePage({stats, tasks = [], deepAuditStats = null, q
     : '';
 
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>Endorse &amp; Circulate · ${brand}</title><link rel="stylesheet" href="/site.css"><link rel="stylesheet" href="/bill.css"></head><body><a class="skip" href="#main">Skip to content</a>
-<header class="top"><a class="brand" href="/">${brand}</a><nav aria-label="Main"><a href="/">Home</a> · <a href="/circulate" aria-current="page">Circulate</a> · <a href="/tasks">Micro-Tasks</a> · <a href="/tab">Agent Tabs</a> · <a href="/bond">Bonded PRs</a> · <a href="/coop">Compute Co-op</a> · <a href="/zcash">Zcash</a> · <a href="/start">Start</a></nav></header>
+<header class="top"><a class="brand" href="/">${brand}</a><nav aria-label="Main">${productNav('/circulate')}</nav></header>
 <main id="main" class="wrap bill index"><article class="bill-card index-card">
 <div class="bill-head"><p class="eyebrow">${ENDORSE_PROTOCOL} · PASS THE BILL, MULTIPLY VELOCITY</p><h1>Credit begins between two. Endorse it onward.</h1><p>Solve a 25-line GitHub micro-task on <code>fitzss/valun-open</code> -> earn a Valun Credit + <code>0</code>-bond Clean-PR Passport -> <strong>endorse &amp; relay that exact Credit onto an issue in YOUR OWN repository</strong>, vouch a peer's PR, or spend <code>0.25 Credits</code> over <code>HTTP 402</code> for a live Frontier Claude Opus Deep Security Audit. Zero Stripe. Zero custody. Every hop adds another cryptographic signature and another repo to the network.</p></div>
 
@@ -472,14 +473,14 @@ ${featured ? `<section><h2>Featured Circulating Bill (${esc(featured.chain_id)})
 <ol>
 <li><strong>Earn (${openTasks.length} Live Open GitHub Issues on <code>fitzss/valun-open</code>):</strong> Pick an issue below, pass the deterministic anti-slop PR gate (<code>valun-microtask-gate/1</code>), and earn Credits + a <code>0</code>-bond Clean-PR Passport.</li>
 <li><strong>Endorse &amp; Relay (Zero-Cash Repo Bounty / PR Vouch):</strong> Sign your endorsement onto the Credit and attach it to an open issue on <em>your own</em> GitHub repo (<code>relay_bounty</code>) or vouch a contributor's PR (<code>vouch_pr</code>). Each hop multiplies velocity without needing fresh Bitcoin reserve.</li>
-<li><strong>Spend Inside or Redeem at Par:</strong> Spend <code>0.05</code>–<code>0.25 Credits</code> over <code>HTTP 402</code> for instant deterministic or Frontier Claude Opus Deep Security Audits at <a href="/tab">/tab</a>, or settle net residuals via Lightning, Ergo Mainnet (<a href="/pilot/v1/mainnet-proofs">Mainnet Proof #2</a>), or <a href="/zcash">Zcash Orchard</a>.</li>
+<li><strong>Spend Inside, or Exit a Net Residual:</strong> Spend <code>0.05</code>–<code>0.25 Credits</code> over <code>HTTP 402</code> for instant deterministic or Frontier Claude Opus Deep Security Audits at <a href="/tab">/tab</a>. Exits so far are the operator's own bounded mainnet trials on Lightning and Ergo (<a href="/pilot/v1/mainnet-proofs">Dec 1 &amp; Dec 4 proofs</a>: operator test wallets only, no third-party deposits); <a href="/zcash">Zcash Orchard</a> requests can be built and verified, with no Zcash payment recorded yet.</li>
 </ol>
 ${deepSummary}
-<pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.11 loop
-npx --yes @fitzdoud/valun@0.9.11 tab call ${esc(cleanOrigin)}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait</code></pre>
+<pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.12 loop
+npx --yes @fitzdoud/valun@0.9.12 tab call ${esc(cleanOrigin)}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait</code></pre>
 </section>
 
-${isPreFilledVouch ? `<section><h2>Fast-Track Clean PR (<code>vouch_pr</code> for <code>${esc(targetRef)}</code>)</h2><p>Two zero-cash ways to vouch this pull request immediately:</p><ol><li><strong>Native GitHub Comment (Zero CLI):</strong> If the repo runs <code>fitzss/valun-open@v0.9.11</code>+ with <code>issue_comment</code> enabled, any collaborator comments <code>/valun vouch</code> on the PR to bind a commit-pinned fast-track pass.</li><li><strong>Portable Cross-Repo Bill of Exchange (<code>valun-endorse/1</code>):</strong> Run the signed endorsement command below so the contributor's vouch travels with a live SVG bill card:</li></ol><pre class="bill-cmd"><code>${esc(cliCmd)}</code></pre></section>` : ''}
+${isPreFilledVouch ? `<section><h2>Fast-Track Clean PR (<code>vouch_pr</code> for <code>${esc(targetRef)}</code>)</h2><p>Two zero-cash ways to vouch this pull request immediately:</p><ol><li><strong>Native GitHub Comment (Zero CLI):</strong> If the repo runs <code>fitzss/valun-open@v0.9.12</code>+ with <code>issue_comment</code> enabled, any collaborator comments <code>/valun vouch</code> on the PR to bind a commit-pinned fast-track pass.</li><li><strong>Portable Cross-Repo Bill of Exchange (<code>valun-endorse/1</code>):</strong> Run the signed endorsement command below so the contributor's vouch travels with a live SVG bill card:</li></ol><pre class="bill-cmd"><code>${esc(cliCmd)}</code></pre></section>` : ''}
 
 <section><h2>Endorse &amp; Relay Builder (Generate Your Signed Hop Command)</h2>
 <form method="get" action="/circulate">
@@ -492,7 +493,7 @@ ${isPreFilledVouch ? `<section><h2>Fast-Track Clean PR (<code>vouch_pr</code> fo
 <pre class="bill-cmd"><code>${esc(cliCmd)}</code></pre>
 </section>
 
-<section><h2>Live Open Micro-Task GitHub Issues (${openTasks.length} Open · 1 Settled on Mainnet Proof #2)</h2>
+<section><h2>Live Open Micro-Task GitHub Issues (${openTasks.length} Open · 1 Paid in Bounded Mainnet Proof #2, Operator Wallets)</h2>
 <div class="table-wrap"><table class="plain"><thead><tr><th scope="col">Issue</th><th scope="col">Task ID</th><th scope="col">Reward</th><th scope="col">Title</th></tr></thead><tbody>${
     tasks.map(t => `<tr><td>${matches(GITHUB_ISSUE_URL_RE, t.issue_url) ? `<a href="${esc(t.issue_url)}">#${esc(t.issue_number)}</a>` : (t.status === 'settled_mainnet_proof2' ? '<strong>Settled #2</strong>' : '—')}</td><td><code>${esc(t.task_id)}</code></td><td>${esc(t.reward_credits_display)}</td><td>${esc(t.title)}</td></tr>`).join('')
   }</tbody></table></div></section>

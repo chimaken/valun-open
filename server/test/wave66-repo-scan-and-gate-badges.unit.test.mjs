@@ -23,12 +23,15 @@ test('Wave 66 /badge/gate.svg and /og/gate.svg enforce sandbox CSP, XSS escaping
   assert.match(bSlop.body, /SLOP BLOCKED · 100\/100/);
   assert.doesNotMatch(bSlop.body, FORBIDDEN_RE);
 
-  // Unknown decision + XSS repo string fall back safely
+  // Unknown decision / XSS / contradictory (decision, score) pairs fail closed with 400 (RT66-06)
   const bXss = createGateBadgeResponse('decision=<script>&score=999&repo=<svg/onload=alert(1)>&pr=abc');
-  assert.equal(bXss.status, 200);
+  assert.equal(bXss.status, 400);
   assert.ok(!bXss.body.includes('<script>'));
   assert.ok(!bXss.body.includes('onload='));
-  assert.match(bXss.body, /100\/100/);
+  assert.equal(createGateBadgeResponse('decision=pass_clean_pr_passport&score=100').status, 400);
+  assert.equal(createGateBadgeResponse('decision=reject_slop&score=0').status, 400);
+  assert.equal(createGateBadgeResponse('decision=pass_endorsed_pr&score=0&extra=1').status, 400);
+  assert.match(bSlop.body, /valun gate preview/i);
 
   const og = createGateOgResponse('decision=pass_endorsed_pr&score=0&repo=ZcashFoundation/zebra&pr=12741');
   assert.equal(og.status, 200);
@@ -38,13 +41,13 @@ test('Wave 66 /badge/gate.svg and /og/gate.svg enforce sandbox CSP, XSS escaping
 });
 
 test('Wave 66 /gate?scan= permalink UI and /gate.js preserve strict CSP and zero chain jargon', () => {
-  const res = createGateResponse('scan=continuedev/continue', {format: 'html', client: 'valun==0.9.11'});
+  const res = createGateResponse('scan=continuedev/continue', {format: 'html', client: 'valun==0.9.12'});
   assert.equal(res.status, 200);
   assert.equal(res.headers['Content-Security-Policy'], GATE_CSP);
   assert.equal(res.json.initial_scan, 'continuedev/continue');
   assert.match(res.body, /id="repo-scan-form"/);
   assert.match(res.body, /value="continuedev\/continue"/);
-  assert.match(res.body, /og:image" content="\/og\/gate\.svg/);
+  assert.match(res.body, /og:image" content="https:\/\/valun\.tech\/og\/gate\.svg\?repo=continuedev%2Fcontinue"/);
   assert.doesNotMatch(res.body, FORBIDDEN_RE);
 
   const js = renderGateClientScript();

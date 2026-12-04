@@ -339,7 +339,13 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
     }
     if (GH && (p === '/gitbills/gate' || p === '/gate')) {
       if (pilotRoutes?.gitBillsGatePage) return pilotRoutes.gitBillsGatePage(req, res, url, send, clientIp, {isGitBillsHost});
-      const r = createGateResponse(url.searchParams, {isGitBillsHost, format: 'html', client: CLIENT});
+      const r = createGateResponse(url.searchParams, {
+        isGitBillsHost,
+        valunShell: p === '/gate',
+        origin: isGitBillsHost ? 'https://gitbills.com' : (cfg.publicOrigin || 'https://valun.tech'),
+        format: 'html',
+        client: CLIENT,
+      });
       return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
     }
     if (GH && (p === '/gitbills/cover' || (p === '/cover' && isGitBillsHost))) {

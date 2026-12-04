@@ -6,6 +6,7 @@ import {creditsText, formatCredits} from './presentment.mjs';
 import {SCALE} from './units.mjs';
 import {authorWhoRuns} from './market.mjs';
 import {safePioneerText} from './gitbills-pioneer.mjs';
+import {productNav} from './product-nav.mjs';
 
 export const BOND_PROTOCOL = 'valun-bond/1';
 export const PASSPORT_PROTOCOL = 'valun-passport/1';
@@ -423,7 +424,7 @@ function pageOptions(query, client) {
   const q = parseQuery(query, ['repo', 'maintainer', 'bond_credits', 'handle', 'format']);
   if (q.format !== undefined && !['html', 'json'].includes(q.format)) invalidQuery();
   if (q.handle !== undefined && (typeof q.handle !== 'string' || !HANDLE_RE.test(q.handle) || safeText(q.handle) !== q.handle)) invalidQuery();
-  const version = /^valun==([0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4})$/.exec(client ?? 'valun==0.8.34');
+  const version = /^valun==([0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4})$/.exec(client ?? 'valun==0.9.12');
   if (!version) invalidQuery();
   return {...workflowOptions({repo: q.repo, maintainer: q.maintainer, bondCredits: q.bond_credits, clientVersion: version[1]}), handle: q.handle, format: q.format};
 }
@@ -441,7 +442,7 @@ function pagePayload(pilot, query, {origin, client}) {
     passport: options.handle ? buildContributorPassport(pilot, options.handle, {origin: baseOrigin}) : null};
 }
 
-export function renderBondPage(payload, {query, origin = 'https://valun.tech', isGitBillsHost = false, client = 'valun==0.8.34'} = {}) {
+export function renderBondPage(payload, {query, origin = 'https://valun.tech', isGitBillsHost = false, client = 'valun==0.9.12'} = {}) {
   const options = pageOptions(query ?? {repo: payload.repo, maintainer: payload.maintainer, bond_credits: payload.bond_credits}, client);
   const baseOrigin = publicOrigin(origin), s = payload.summary ?? {}, prefix = isGitBillsHost ? '' : '/gitbills';
   const credits = formatCredits(options.amount, {scale: MICRO_CREDITS}).split(' ')[0];
@@ -450,18 +451,19 @@ export function renderBondPage(payload, {query, origin = 'https://valun.tech', i
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="${escapeHtml(BOND_CSP)}"><meta name="referrer" content="no-referrer">
 <title>Bonded PRs | Valun</title><link rel="canonical" href="${escapeHtml(baseOrigin)}/bond"><link rel="stylesheet" href="/site.css"><link rel="stylesheet" href="/bill.css"></head>
-<body><a class="skip" href="#main">Skip to content</a><header class="top"><a class="brand" href="/">Valun</a><nav aria-label="Main">${[['Home', '/'], ['Bonded PRs', '/bond'], ['Agent Tabs', '/tab'], ['Compute Co-op', '/coop'], ['Zcash', '/zcash'], ['Micro-Tasks', '/tasks'], ['Network', '/network'], ['Start', '/start']].map(([label, path]) => `<a href="${path}"${path === '/bond' ? ' aria-current="page"' : ''}>${label}</a>`).join(' · ')}</nav></header>
+<body><a class="skip" href="#main">Skip to content</a><header class="top"><a class="brand" href="/">Valun</a><nav aria-label="Main">${productNav('/bond')}</nav></header>
 <main id="main" class="wrap bill index"><article class="bill-card index-card"><header class="bill-head"><p class="eyebrow"><span class="stage stage-open">Refundable Review</span><span class="stage">Signed Evidence</span></p><h1>Good PRs earn trust.<br>Spam earns a cost.</h1><p>Known contributors and Clean PR Passport holders pass at zero bond. Unknown contributors and bots can request a refundable review bond or a Portable Cover vouch.</p></header>
 <dl class="facts"><div><dt>Active bonds</dt><dd>${count(s.active_bonds)}</dd></div><div><dt>Released bonds</dt><dd>${count(s.released_bonds)}</dd></div><div><dt>Forfeit rate</dt><dd>${count(s.global_forfeit_rate_bps)} bps · ${count(s.released_bonds) + count(s.forfeited_bonds)} resolved records</dd></div><div><dt>Operator / team</dt><dd>${count(s.operator_and_team_bonds)}</dd></div><div><dt>Independent</dt><dd>${count(s.independent_bonds)}</dd></div><div><dt>Unregistered</dt><dd>${count(s.unregistered_bonds)}</dd></div></dl>
 <section><h2>Install your review gate</h2><form class="topup-form" method="GET" action="/bond"><label for="repo">Repository</label><input id="repo" name="repo" maxlength="140" value="${esc(options.repo)}" required><label for="maintainer">Maintainer handle</label><input id="maintainer" name="maintainer" maxlength="24" value="${esc(options.maintainer)}" required><label for="bond-credits">Bond Credits</label><input id="bond-credits" name="bond_credits" type="number" min="0.1" max="1000" step="0.000001" value="${credits}" required><button type="submit">Customize Workflow</button></form>
 <p>Set <code>VALUN_BOND_IDENTITIES</code> in repository variables to link verified GitHub logins to Valun handles. The gate reads PR metadata and diff bytes only.</p>
+<p>New repo? The unified <a href="/gate">PR Gate</a> (<code>fitzss/valun-open@v0.9.12</code>, <code>mode: 'unified-gate'</code>) checks bonds, passports, peer vouches and AI slop in one fork-safe Action; this bond-only workflow remains for repos that want bonds alone.</p>
 <h3>Install workflow</h3><pre class="bill-cmd"><code>${escapeHtml(payload.init_command ?? '')}</code></pre><h3>Inspect signed records</h3><pre class="bill-cmd"><code>${escapeHtml(payload.inspect_command ?? '')}</code></pre><h3>.github/workflows/valun-bond-gate.yml</h3><pre class="bill-cmd"><code>${escapeHtml(workflow)}</code></pre></section>
 ${table('Actuarial Agent Reliability · by harness', payload.by_harness ?? [], 'agent_harness')}${table('Actuarial Agent Reliability · by backer', payload.by_backer ?? [], 'backer_handle')}
 <section><h2>Recent bond records</h2><ul class="index-list">${(payload.recent_bonds ?? []).map(b => `<li class="index-item"><div><p class="index-meta"><span class="stage">${({active: 'Bond Active', released: 'Bond Released', forfeited: 'Bond Forfeited'})[b.state] ?? 'State Unknown'}</span><span class="tag">${esc(b.who_runs)}</span></p><p>${esc(b.repo)} #${count(b.pr_number)} · @${esc(b.contributor_handle)}</p></div><p>${esc(b.amount_display)}</p></li>`).join('')}</ul>${payload.recent_bonds?.length ? '' : '<p>No bonds recorded yet.</p>'}</section>
 <p class="honesty">${esc(EVIDENCE_NOTICE)}</p><nav aria-label="Next steps"><a href="${prefix}/claim">Claim your profile</a> · <a href="${prefix}/cover">Portable Cover</a></nav><p class="provenance">${BOND_PROTOCOL} · ${PASSPORT_PROTOCOL}</p></article></main></body></html>`;
 }
 
-export function createBondResponse(pilot, query, {origin = 'https://valun.tech', isGitBillsHost = false, format = 'html', client = 'valun==0.8.34'} = {}) {
+export function createBondResponse(pilot, query, {origin = 'https://valun.tech', isGitBillsHost = false, format = 'html', client = 'valun==0.9.12'} = {}) {
   const options = pageOptions(query, client);
   const resolvedFormat = options.format ?? format;
   if (!['html', 'json'].includes(resolvedFormat)) invalidQuery();
