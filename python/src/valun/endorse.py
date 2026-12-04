@@ -32,6 +32,10 @@ def _round_velocity(gross: int, face: int) -> float:
     return ((gross * 100 + face // 2) // face) / 100 if face > 0 else 0.0
 
 
+def _round_velocity_bps(gross: int, face: int) -> int:
+    return (gross * 10000 + face // 2) // face if face > 0 else 0
+
+
 def create_endorse_chain_id():
     return 'vend_' + secrets.token_hex(8)
 
@@ -132,7 +136,7 @@ def endorse_hop_digest(hop):
 
 def verify_endorsement_chain(hops, *, now_ms=None):
     if not isinstance(hops, list) or not hops:
-        return {'ok': False, 'reason': 'empty_chain', 'hop_count': 0, 'velocity_multiplier': 0, 'loop_closed': False}
+        return {'ok': False, 'reason': 'empty_chain', 'hop_count': 0, 'velocity_multiplier': 0, 'velocity_bps': 0, 'loop_closed': False}
     first = hops[0]
     if not isinstance(first, dict):
         return {'ok': False, 'reason': 'invalid_hop', 'hop_index': 1}
@@ -194,6 +198,7 @@ def verify_endorsement_chain(hops, *, now_ms=None):
         'total_endorsed_micro_credits': capped_total,
         'total_endorsed_micro_credits_str': str(total_volume),
         'velocity_multiplier': _round_velocity(total_volume, face),
+        'velocity_bps': _round_velocity_bps(total_volume, face),
         'distinct_holders_velocity': len(signer_keys),
         'loop_closed': len(set(parties)) < len(parties),
         'chain_sha256': prev_hash,

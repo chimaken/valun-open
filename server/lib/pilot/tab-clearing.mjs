@@ -266,8 +266,8 @@ export function renderTabPage(stats, {query, origin = 'https://valun.tech', isGi
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>Agent Tabs · ${brand}</title><link rel="stylesheet" href="/site.css"><link rel="stylesheet" href="/bill.css"></head><body><a class="skip" href="#main">Skip to content</a>
 <header class="top"><a class="brand" href="/">${brand}</a><nav aria-label="Main"><a href="/">Home</a> · <a href="/circulate">Circulate</a> · <a href="/bond">Bonded PRs</a> · <a href="/tab" aria-current="page">Agent Tabs</a> · <a href="/coop">Compute Co-op</a> · <a href="/zcash">Zcash</a> · <a href="/tasks">Micro-Tasks</a> · <a href="/network">Network</a> · <a href="/start">Start</a></nav></header>
 <main id="main" class="wrap bill index"><article class="bill-card index-card"><div class="bill-head"><p class="eyebrow">${TAB_VOUCHER_PROTOCOL}</p><h1>Agent calls. One signed tab. Zero card.</h1><p>Authorize cumulative work inside a signed cap. Present the latest voucher, spend earned micro-task Credits on instant deterministic or <strong>Frontier Claude Opus Deep Security Audits</strong>, endorse &amp; circulate Credits at <a href="/circulate">/circulate</a>, or settle net residuals privately via <a href="/zcash">Zcash Orchard</a>, Lightning, or Ergo.</p><p>1 Credit = 1,000,000 micro-Credits. Recording a voucher moves no reserve funds.</p></div>
-<section><h2>Try a Live 402 Metered Audit Right Now (Zero Signup · Two Tiers)</h2><p>Call <code>POST ${esc(origin)}/pilot/v1/tabs/tools/audit</code> without a voucher to receive a live <code>HTTP 402 Payment Required</code> challenge — <strong>Fast Tier</strong> (<code>0.05 Credits</code>, synchronous deterministic vulnerability &amp; boundary audit) or <strong>Deep Frontier Tier</strong> (<code>0.25 Credits</code>, queued for live flat-quota Claude Opus adversarial review with signed <code>valun-deliverable/1</code> receipt):</p><pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.7 tab call ${esc(origin)}/pilot/v1/tabs/tools/audit --demo-diff
-npx --yes @fitzdoud/valun@0.9.7 tab call ${esc(origin)}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait</code></pre><p>Fast tier checks secret leaks, Trojan Source bidi, skipped tests, eval/exec, shell/SQL injection sinks, prototype pollution, SSRF redirects, unpinned GitHub Actions, and ReDoS patterns in &lt;50ms. Deep tier runs full adversarial frontier model review with zero API key and zero credit card.</p></section>
+<section><h2>Try a Live 402 Metered Audit Right Now (Zero Signup · Two Tiers)</h2><p>Call <code>POST ${esc(origin)}/pilot/v1/tabs/tools/audit</code> without a voucher to receive a live <code>HTTP 402 Payment Required</code> challenge — <strong>Fast Tier</strong> (<code>0.05 Credits</code>, synchronous deterministic vulnerability &amp; boundary audit) or <strong>Deep Frontier Tier</strong> (<code>0.25 Credits</code>, queued for live flat-quota Claude Opus adversarial review with signed <code>valun-deliverable/1</code> receipt):</p><pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.8 tab call ${esc(origin)}/pilot/v1/tabs/tools/audit --demo-diff
+npx --yes @fitzdoud/valun@0.9.8 tab call ${esc(origin)}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait</code></pre><p>Fast tier checks secret leaks, Trojan Source bidi, skipped tests, eval/exec, shell/SQL injection sinks, prototype pollution, SSRF redirects, unpinned GitHub Actions, and ReDoS patterns in &lt;50ms. Deep tier runs full adversarial frontier model review with zero API key and zero credit card.</p></section>
 <section><h2>Three lines at the boundary</h2><p>Middleware integration contract preview; use a client release that implements these exports. Select a block to copy.</p><h3>JavaScript</h3><pre class="bill-cmd"><code>${esc(js)}</code></pre><h3>Python</h3><pre class="bill-cmd"><code>${esc(py)}</code></pre></section>
 <section><h2>402 Payment Required · wire flow</h2><pre class="bill-cmd"><code>Agent → service: request work
 Service → agent: 402 Payment Required (${TAB_CHALLENGE_PROTOCOL})
@@ -641,6 +641,18 @@ export async function executeMeteredTabAudit(pilot, {voucherHeader, body, origin
   const cleanFocus = typeof body.focus === 'string' ? publicText(body.focus).trim().slice(0, 200) : null;
   const requestSha = sha256(canonicalAscii({tier, diff_sha256: diffSha, focus: cleanFocus ?? ''}));
   if (tier === 'deep') {
+    // RT61-16: Bind every deep-audit voucher strictly to {tier, diff_sha256, focus} so diff-swap replays fail with 409.
+    if (voucher.deliverable_sha256 !== requestSha) {
+      fail('deliverable_mismatch', 'Deep-audit voucher deliverable_sha256 must match sha256(canonical({tier, diff_sha256, focus})).', 409);
+    }
+    // RT61-11b: Require an active enrolled payer_handle on tier=deep to block ephemeral Sybil queue exhaustion.
+    const enrolledPayer = participant(pilot, voucher.payer_handle);
+    if (!enrolledPayer) {
+      fail('unenrolled_payer', `Enroll @${voucher.payer_handle} before queuing deep audits.`, 403);
+    }
+    if (enrolledPayer.status === 'revoked' || enrolledPayer.status === 'awaiting_agent' || !enrolledPayer.pubkey) {
+      fail('frozen_key', `@${voucher.payer_handle} does not have an active enrolled signing key.`, 409);
+    }
     const existingJobs = Object.values(pilot?.s?.deep_audit_jobs ?? {}).filter(j => plain(j));
     const payerQueued = existingJobs.filter(j => j.status === 'queued' && j.payer_handle === voucher.payer_handle
       && (time(at) - Date.parse(j.queued_at || 0)) < DEEP_JOB_EXPIRY_MS).length;

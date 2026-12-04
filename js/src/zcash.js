@@ -431,7 +431,10 @@ export function evaluateZcashSettlementReceipt(receipt) {
 }
 
 export function chainWitnessSigningStatement(unsignedBody) {
-  const bodyDigest = sha256(canonical(unsignedBody));
+  const cleanBody = {...unsignedBody};
+  delete cleanBody.witness_sig;
+  delete cleanBody.envelope_sha256;
+  const bodyDigest = sha256(canonical(cleanBody));
   return [
     CHAIN_WITNESS_PROTOCOL,
     String(unsignedBody.rail),

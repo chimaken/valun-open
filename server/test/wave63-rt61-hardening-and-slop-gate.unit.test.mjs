@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import {canonical, canonicalAscii, safeTechnicalText} from '../lib/pilot/core.mjs';
+import {canonical, canonicalAscii, sha256, safeTechnicalText} from '../lib/pilot/core.mjs';
 import {generateKeypair, schnorrSign} from '../lib/pilot/gitbills-claim.mjs';
 import {
   endorseStatement, endorseHopDigest, recordEndorsement, getEndorsementChain,
@@ -127,12 +127,14 @@ test('Wave 63 RT61-02/11/12/13/14: Revoked tab key blocked, queue protects paid 
   assert.ok(sig.signals.some(s => s.rule === 'unpinned_github_action'));
 
   // RT61-04 + RT61-12: safeTechnicalText preserves token/wallet in findings & external_buyer_completed tracks independent buyer
+  const evilFocus = 'Check token wallet auth';
+  const evilReqSha = sha256(canonicalAscii({diff_sha256: sha256(evilLine), focus: evilFocus, tier: 'deep'}));
   const vOk = signVoucher(kPayer.priv, {
     network: 'valun-testnet-1', tab_id: 'vtab_aabbccddeeff0011', payer_handle: 'alice-dev', payee_handle: TAB_DEEP_AUDIT_PAYEE,
     payer_pubkey: kPayer.pub, call_seq: 1, cumulative_amount: TAB_DEEP_AUDIT_UNIT_PRICE, unit_price: TAB_DEEP_AUDIT_UNIT_PRICE,
-    mandate_cap: 5_000_000, deliverable_sha256: '0'.repeat(64), backer_handle: 'none', expires_at: FUTURE,
+    mandate_cap: 5_000_000, deliverable_sha256: evilReqSha, backer_handle: 'none', expires_at: FUTURE,
   });
-  const q = await executeMeteredTabAudit(pilot, {voucherHeader: encHdr(vOk), body: {diff: evilLine, tier: 'deep', focus: 'Check token wallet auth'}, now: NOW});
+  const q = await executeMeteredTabAudit(pilot, {voucherHeader: encHdr(vOk), body: {diff: evilLine, tier: 'deep', focus: evilFocus}, now: NOW});
   assert.equal(q.status, 202);
   assert.equal(q.body.job.focus, 'Check token wallet auth');
   assert.equal(q.body.job.buyer_evidence_group, 'independent');

@@ -453,7 +453,8 @@ def evaluate_zcash_settlement_receipt(receipt: dict) -> dict:
 
 
 def chain_witness_signing_statement(unsigned_body: dict) -> str:
-    body_digest = sha256(canonical(unsigned_body))
+    clean_body = {k: v for k, v in unsigned_body.items() if k not in ('witness_sig', 'envelope_sha256')}
+    body_digest = sha256(canonical(clean_body))
     lines = [
         CHAIN_WITNESS_PROTOCOL,
         str(unsigned_body['rail']),

@@ -3,6 +3,16 @@
 Release notes for the two packages in this repository: `valun` (Python, PyPI) and `@fitzdoud/valun` (JavaScript, npm).
 The Hermes plugin keeps its own changelog in [hermes-plugin-valun](https://github.com/fitzss/hermes-plugin-valun).
 
+## 0.9.8 (2026-12-04)
+
+### Added
+- **Zcash Phase Z3 16 Canonical Golden Vectors (`spec/vectors/zcash_phase_z3_vectors.json`):** adds 16 cross-runtime integer-only golden vectors (`suite_sha256: 7152f847...`) verified across Python, browser-safe JS, and server (`V01`–`V16`: pinned Orchard/Sapling testnet+mainnet, unpinned pubkey, `RT60-08` caller memo mismatch, unsigned legacy refusal, anti-UFVK, spending-key refusal, transparent TLV/vout refusal, underpaid zatoshi, provisional confirmations, block reorg revocation `reorged_out`, multi-action batch tx, and cross-`ref_id` replay).
+- **Shareable `/gate?pr=owner/repo#N` Permalinks & Real OSS Presets (`server/` sync `325d808`, `skill_pin` `c29d344c2c2e`):** `/gate` and `/gate.js` now support auto-running `?pr=` permalinks with 1-click shareable scorecard link copy plus live presets from our 30-PR real-world OSS benchmark (`ZcashFoundation/zebra#12741`, `crewAIInc/crewAI#5951`, `modelcontextprotocol/typescript-sdk#3065`).
+
+### Fixed
+- **Wave 65 Hardened `valun-slop-gate/2` & `valun-gate/1` (`RT63-01`–`RT63-08`, `0.00%` Real OSS FPR):** closes zero-width/homoglyph/Git C-octal path evasions, multi-file decoy combinations via file-role partitioning, JS/Python `re.ASCII`/`asciiTrim` digest splits (`182/182` parity), CommonMark inline backtick comment breakout (`safeMarkdownInline`), multiline `origin` injection (`cleanGateOrigin`), and 3-way `gate_sha256` core unification across server, JS, and Python; fixes external OSS false positives (`zero_dependency_repo: false` outside `fitzss/valun-open`, `chore(deps)` yanked/advisory lockfile exemption eliminating `ZcashFoundation/zebra#12741` FP to `0/15 = 0.00%` FPR and `100%` precision across 30 real OSS PRs across 15 repos, raising static catch rate 3.5x to `7/15 = 46.67%` in `<1.2ms`); raises `MAX_MICROTASK_DIFF_BYTES` / unified gate cap from `64 KiB` to `256 KiB` (`262,144` bytes, unblocking `modelcontextprotocol/typescript-sdk#3065` at `69.6 KiB`).
+- **Residual `RT61` Closures (`RT61-16`, `RT61-11b`, `RT61-08b`, `RT61-17b`, `RT61-05g`):** enforces `voucher.deliverable_sha256 === requestSha` (`409 deliverable_mismatch`) and enrolled active `payer_handle` (`403 unenrolled_payer`) on `tier=deep` 402 audits; tightens `examples/deep-audit-worker/worker.py` `MODEL_RE` to forbid leading `-`; adds missing `from pathlib import Path` in `valun endorse --profile-dir`; emits integer `velocity_bps` alongside `velocity_multiplier` in `valun-endorse/1` summaries; makes `chainWitnessSigningStatement` idempotent on signed envelopes.
+
 ## 0.9.7 (2026-12-04)
 
 ### Added

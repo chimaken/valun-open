@@ -40,7 +40,7 @@ SECRET_RES = [
     re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----'),
 ]
 JOB_ID_RE = re.compile(r'^vda_[0-9a-f]{16}$')
-MODEL_RE = re.compile(r'^[A-Za-z0-9._-]{1,64}$')
+MODEL_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
 LOOPBACK_HOSTS = frozenset({'localhost', '127.0.0.1', '::1'})
 SAFE_ENV_KEYS = ('PATH', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP', 'SYSTEMROOT', 'ANTHROPIC_API_KEY')
 

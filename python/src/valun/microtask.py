@@ -14,7 +14,7 @@ MICROTASK_CLASSES = (
     'doc_verifier',
     'eval_canary',
 )
-MAX_MICROTASK_DIFF_BYTES = 65_536
+MAX_MICROTASK_DIFF_BYTES = 262_144
 
 _SLOP_BODY_PATTERNS = (
     ('bounty_farmer_payout_tag', re.compile(r'<!--\s*(?:issuehunt|algora|gitcoin|polar)-payout\s*:', re.I)),

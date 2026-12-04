@@ -7,10 +7,10 @@ import {auditPrDiff} from './gitbills-audit.mjs';
 import {buildContributorPassport, listPrBonds} from './bonds.mjs';
 import {buildEndorsementStats} from './endorse.mjs';
 import {CURATED_VALUN_MICROTASKS, detectMicrotaskId, gradeMicrotaskSubmission} from './microtasks.mjs';
-import {SLOP_GATE_PROTOCOL, evaluatePrSlopGate} from './slop-gate.mjs';
+import {SLOP_GATE_PROTOCOL, evaluatePrSlopGate, safeMarkdownInline, cleanGateOrigin} from './slop-gate.mjs';
 
 export const GATE_EVAL_PROTOCOL = 'valun-gate/1';
-const MAX_DIFF_BYTES = 65_536;
+const MAX_DIFF_BYTES = 262_144;
 const REPO_RE = /^[a-z0-9_.-]{1,39}\/[a-z0-9_.-]{1,100}$/i;
 const HANDLE_RE = /^[a-z][a-z0-9_-]{2,23}$/;
 const MAINTAINER_ASSOC = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
@@ -20,17 +20,6 @@ const DOC_ONLY_RE = /\.(?:md|markdown|txt|rst)$/i;
 const fail = (code, message, status = 400) => { throw new PilotError(code, message, status); };
 const plain = v => v !== null && typeof v === 'object' && [Object.prototype, null].includes(Object.getPrototypeOf(v));
 const canonicalAscii = v => canonical(v).replace(/[\x7f-\uffff]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
-const mdSafe = v => String(v ?? '').replace(/[\r\n\x00-\x1f\x7f]+/g, ' ').replaceAll('`', '\\`').replaceAll('**', '\\*\\*');
-
-function cleanOriginOf(origin = 'https://valun.tech') {
-  try {
-    const u = new URL(origin);
-    if (u.protocol === 'https:' || (u.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname))) {
-      return u.origin;
-    }
-  } catch { /* fall back */ }
-  return 'https://valun.tech';
-}
 
 function findMatchingEndorsement(pilot, {repo, prNumber, valunHandle, nowMs, origin}) {
   const stats = buildEndorsementStats(pilot, {origin});
@@ -140,7 +129,7 @@ export function evaluateUnifiedPrGate(pilot, input = {}, {origin = 'https://valu
   const prTitle = typeof input.pr_title === 'string' ? input.pr_title.slice(0, 1000) : '';
   const prBody = typeof input.pr_body === 'string' ? input.pr_body.slice(0, 16_384) : '';
   const combinedText = `${prTitle}\n${prBody}`;
-  const cleanOrigin = cleanOriginOf(origin);
+  const cleanOrigin = cleanGateOrigin(origin);
   const nowMs = now ?? (typeof pilot?.now === 'function' ? pilot.now() : Date.now());
 
   const detectedTaskId = (typeof input.task_id === 'string' && input.task_id.trim())
@@ -160,6 +149,7 @@ export function evaluateUnifiedPrGate(pilot, input = {}, {origin = 'https://valu
   const rawAudit = auditPrDiff(input.diff, prNumber ? {repo, pull_number: prNumber} : {});
 
   const slopGate = evaluatePrSlopGate({
+    repo,
     title: prTitle,
     body: prBody,
     diff: input.diff,
@@ -232,13 +222,13 @@ export function evaluateUnifiedPrGate(pilot, input = {}, {origin = 'https://valu
     decision = 'pass_endorsed_pr';
     pass = true;
     bondAction = 'endorsed_vouch_pr';
-    headline = `Passed via Cryptographic Endorsement (\`@${mdSafe(endorsement.endorser_handle)}\` -> \`@${mdSafe(endorsement.endorsee_handle)}\`, ${endorsement.hop_count} hop${endorsement.hop_count === 1 ? '' : 's'})`;
+    headline = `Passed via Cryptographic Endorsement (${safeMarkdownInline(`@${endorsement.endorser_handle}`)} -> ${safeMarkdownInline(`@${endorsement.endorsee_handle}`)}, ${endorsement.hop_count} hop${endorsement.hop_count === 1 ? '' : 's'})`;
     svgBadgeMarkdown = endorsement.markdown_badge;
   } else if (passport) {
     decision = 'pass_clean_pr_passport';
     pass = true;
     bondAction = 'zero_bond_passport';
-    headline = `Passed at 0 Bond (Clean-PR Passport: \`@${mdSafe(passport.handle)}\`, ${passport.clean_prs} clean PR${passport.clean_prs === 1 ? '' : 's'})`;
+    headline = `Passed at 0 Bond (Clean-PR Passport: ${safeMarkdownInline(`@${passport.handle}`)}, ${passport.clean_prs} clean PR${passport.clean_prs === 1 ? '' : 's'})`;
     svgBadgeMarkdown = `[![Valun Clean-PR Passport](${passport.badge_svg_url})](${cleanOrigin}/bond)`;
   } else if (bond) {
     decision = 'pass_refundable_bond';
@@ -271,16 +261,16 @@ export function evaluateUnifiedPrGate(pilot, input = {}, {origin = 'https://valu
   }
   lines.push(
     `- **Decision:** \`${decision}\` · **Bond action:** \`${bondAction}\``,
-    `- **Diff audit:** ${paths.length ? paths.map(p => `\`${mdSafe(p)}\``).join(', ') : 'none'} (+${rawAudit.lines_added}/-${rawAudit.lines_removed}, ${grade.added_test_assertions} test assertion(s), sha256 \`${grade.diff_sha256.slice(0, 16)}…\`)`,
+    `- **Diff audit:** ${paths.length ? paths.map(p => safeMarkdownInline(p)).join(', ') : 'none'} (+${grade.lines_added}/-${grade.lines_removed}, ${grade.added_test_assertions} test assertion(s), sha256 \`${grade.diff_sha256.slice(0, 16)}…\`)`,
   );
   if (resolvedTask) {
     lines.push(`- **Micro-task:** \`${resolvedTask.task_id}\` (${resolvedTask.reward_credits_display} ready on merge + CI green)`);
   }
   if (slopReasons.length) {
-    lines.push(`- **Slop flags:** ${slopReasons.map(r => `\`${mdSafe(r)}\``).join(', ')}`);
+    lines.push(`- **Slop flags:** ${slopReasons.map(r => safeMarkdownInline(r)).join(', ')}`);
   }
   if (scopeReasons.length) {
-    lines.push(`- **Scope flags:** ${scopeReasons.map(r => `\`${mdSafe(r)}\``).join(', ')}`);
+    lines.push(`- **Scope flags:** ${scopeReasons.map(r => safeMarkdownInline(r)).join(', ')}`);
   }
   if (decision === 'needs_endorsement_or_bond') {
     lines.push(
@@ -297,9 +287,10 @@ export function evaluateUnifiedPrGate(pilot, input = {}, {origin = 'https://valu
   lines.push('', `<sub>Fork-safe deterministic check (zero untrusted code execution) · [Endorse & Circulate](${cleanOrigin}/circulate) · [Install on your repo in 30s](${cleanOrigin}/gate)</sub>`);
   const prComment = lines.join('\n');
 
+  // RT63-04: Canonical `core` matches `valun-open/js/src/gate.js` and `valun-open/python/src/valun/gate.py`
+  // key-for-key so `gate_sha256` is 3-way byte-identical across server, JS SDK, and Python SDK.
   const core = {
     protocol: GATE_EVAL_PROTOCOL,
-    network: pilot?.network ?? NETWORK,
     repo,
     pr_number: prNumber,
     pr_author: prAuthor || null,
@@ -314,20 +305,21 @@ export function evaluateUnifiedPrGate(pilot, input = {}, {origin = 'https://valu
     task_id: resolvedTask?.task_id ?? null,
     diff_sha256: grade.diff_sha256,
     changed_paths: paths,
-    lines_added: rawAudit.lines_added,
-    lines_removed: rawAudit.lines_removed,
+    lines_added: grade.lines_added,
+    lines_removed: grade.lines_removed,
     added_test_assertions: grade.added_test_assertions,
     slop_reasons: slopReasons,
     scope_reasons: scopeReasons,
     endorsement,
-    passport: passport ? {handle: passport.handle, clean_prs: passport.clean_prs, forfeited_bonds: passport.forfeited_bonds, badge_svg_url: passport.badge_svg_url} : null,
-    bond,
     vouch_command: vouchCmd,
     svg_badge_markdown: svgBadgeMarkdown,
     tracker_mutated: false,
   };
   return {
     ...core,
+    network: pilot?.network ?? NETWORK,
+    passport: passport ? {handle: passport.handle, clean_prs: passport.clean_prs, forfeited_bonds: passport.forfeited_bonds, badge_svg_url: passport.badge_svg_url} : null,
+    bond,
     gate_sha256: sha256(canonicalAscii(core)),
     pr_comment: prComment,
   };
@@ -464,10 +456,10 @@ export async function fetchPublicGithubPr(parsed, {
   maxDiffBytes = MAX_DIFF_BYTES,
   maxMetaBytes = MAX_PR_META_BYTES,
   timeoutMs = 8000,
-  client = 'valun==0.9.7',
+  client = 'valun==0.9.8',
 } = {}) {
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
-  const version = versionMatch ? versionMatch[1] : '0.9.7';
+  const version = versionMatch ? versionMatch[1] : '0.9.8';
   const apiUrl = `${GITHUB_API_ORIGIN}/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo_name)}/pulls/${parsed.pr_number}`;
   const baseHeaders = {
     'User-Agent': `valun-gate/${version}`,
@@ -534,7 +526,7 @@ export async function evaluatePublicGithubPrUrl(pilot, input = {}, {
   now,
   fetchImpl = globalThis.fetch,
   githubToken,
-  client = 'valun==0.9.7',
+  client = 'valun==0.9.8',
 } = {}) {
   if (!plain(input)) fail('invalid_gate_request', 'URL gate evaluation input must be a JSON object.');
   const parsed = parseGithubPrUrl(input);
@@ -559,7 +551,7 @@ export async function evaluatePublicGithubPrUrl(pilot, input = {}, {
   }, {origin, now});
 
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
-  const version = versionMatch ? versionMatch[1] : '0.9.7';
+  const version = versionMatch ? versionMatch[1] : '0.9.8';
   const maint = typeof input.maintainer_handle === 'string' && HANDLE_RE.test(input.maintainer_handle.trim())
     ? input.maintainer_handle.trim()
     : 'valun-auditor';

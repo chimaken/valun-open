@@ -8615,6 +8615,7 @@ def cmd_task(args):
 
 def cmd_endorse(args):
     """Sign a valun-endorse/1 Bill-of-Exchange endorsement hop offline, optionally POSTing to a Valun server."""
+    from pathlib import Path
     import urllib.error
     import urllib.request
     from . import basis as vb, endorse as ve

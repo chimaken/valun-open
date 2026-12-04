@@ -14,7 +14,7 @@ export const MICROTASK_CLASSES = Object.freeze([
   'doc_verifier',
   'eval_canary',
 ]);
-export const MAX_MICROTASK_DIFF_BYTES = 65_536;
+export const MAX_MICROTASK_DIFF_BYTES = 262_144;
 
 const SLOP_BODY_PATTERNS = Object.freeze([
   ['bounty_farmer_payout_tag', /<!--\s*(?:issuehunt|algora|gitcoin|polar)-payout\s*:/i],

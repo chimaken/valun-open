@@ -4332,7 +4332,7 @@ export namespace microtask {
   const MICROTASK_GRADE_PROTOCOL: 'valun-microtask-grade/1';
   const MICROTASK_GATE_PROTOCOL: 'valun-microtask-gate/1';
   const MICROTASK_CLASSES: readonly string[];
-  const MAX_MICROTASK_DIFF_BYTES: 65536;
+  const MAX_MICROTASK_DIFF_BYTES: 262144;
   const CURATED_VALUN_MICROTASKS: readonly Record<string, any>[];
   function evaluateReputationTier(input?: Record<string, any>): Record<string, any>;
   function simulateMicrotaskEconomy(input?: Record<string, any>): Record<string, any>;
@@ -4346,7 +4346,7 @@ export const MICROTASK_PROTOCOL: 'valun-microtask/1';
 export const MICROTASK_GRADE_PROTOCOL: 'valun-microtask-grade/1';
 export const MICROTASK_GATE_PROTOCOL: 'valun-microtask-gate/1';
 export const MICROTASK_CLASSES: readonly string[];
-export const MAX_MICROTASK_DIFF_BYTES: 65536;
+export const MAX_MICROTASK_DIFF_BYTES: 262144;
 export const CURATED_VALUN_MICROTASKS: readonly Record<string, any>[];
 export function evaluateReputationTier(input?: Record<string, any>): Record<string, any>;
 export function simulateMicrotaskEconomy(input?: Record<string, any>): Record<string, any>;

@@ -3,7 +3,7 @@ import {canonical, sha256} from './engine_common.js';
 import {evaluateBondGate} from './bond.js';
 import {verifyEndorsementHop} from './endorse.js';
 import {CURATED_VALUN_MICROTASKS, detectMicrotaskId, gradeMicrotaskSubmission} from './microtask.js';
-import {SLOP_GATE_PROTOCOL, evaluatePrSlopGate} from './slop_gate.js';
+import {SLOP_GATE_PROTOCOL, evaluatePrSlopGate, safeMarkdownInline, cleanGateOrigin} from './slop_gate.js';
 
 export const GATE_PROTOCOL = 'valun-gate/1';
 const REPO_RE = /^[a-z0-9_.-]{1,39}\/[a-z0-9_.-]{1,100}$/i;
@@ -12,8 +12,6 @@ const MAINTAINER_ASSOC = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 const CLAIM_FIX_RE = /\b(?:fixes|closes|resolves|bounty)\s*#?\d+\b/i;
 const DOC_ONLY_RE = /\.(?:md|markdown|txt|rst)$/i;
 const AI_ARTIFACT_LEAF = new Set(['.gitignore', '.ds_store']);
-
-const mdSafe = v => String(v ?? '').replace(/[\r\n\x00-\x1f\x7f]+/g, ' ').replaceAll('`', '\\`').replaceAll('**', '\\*\\*');
 
 function fail(code, message) {
   const err = new Error(message);
@@ -63,7 +61,7 @@ export function evaluateUnifiedPrGate({
   const assoc = typeof author_association === 'string' ? author_association.trim().toUpperCase() : 'NONE';
   const isBot = author_is_bot === true || /\[bot\]$/i.test(String(pr_author || ''));
   const valunHandle = typeof valun_handle === 'string' && HANDLE_RE.test(valun_handle.trim()) ? valun_handle.trim() : null;
-  const cleanOrigin = typeof origin === 'string' && /^https?:\/\/[^\s/]+/.test(origin) ? origin.replace(/\/+$/, '') : 'https://valun.tech';
+  const cleanOrigin = cleanGateOrigin(origin);
   const combinedText = `${typeof pr_title === 'string' ? pr_title : ''}\n${typeof pr_body === 'string' ? pr_body : ''}`;
 
   const detectedTaskId = (typeof task_id === 'string' && task_id.trim())
@@ -80,6 +78,7 @@ export function evaluateUnifiedPrGate({
   });
 
   const slopGate = evaluatePrSlopGate({
+    repo: cleanRepo,
     title: typeof pr_title === 'string' ? pr_title : '',
     body: typeof pr_body === 'string' ? pr_body : '',
     diff,
@@ -171,7 +170,7 @@ export function evaluateUnifiedPrGate({
     decision = 'pass_endorsed_pr';
     pass = true;
     bondAction = 'endorsed_vouch_pr';
-    headline = `Passed via Cryptographic Endorsement (\`@${mdSafe(verifiedEndorsement.endorser_handle)}\` -> \`@${mdSafe(verifiedEndorsement.endorsee_handle)}\`)`;
+    headline = `Passed via Cryptographic Endorsement (${safeMarkdownInline(`@${verifiedEndorsement.endorser_handle}`)} -> ${safeMarkdownInline(`@${verifiedEndorsement.endorsee_handle}`)})`;
     svgBadgeMarkdown = verifiedEndorsement.markdown_badge;
   } else if (passportOk) {
     decision = 'pass_clean_pr_passport';
@@ -203,10 +202,10 @@ export function evaluateUnifiedPrGate({
   if (svgBadgeMarkdown) lines.push(svgBadgeMarkdown, '');
   lines.push(
     `- **Decision:** \`${decision}\` · **Bond action:** \`${bondAction}\``,
-    `- **Diff audit:** ${paths.length ? paths.map(p => `\`${mdSafe(p)}\``).join(', ') : 'none'} (+${grade.lines_added}/-${grade.lines_removed}, ${grade.added_test_assertions} test assertion(s), sha256 \`${grade.diff_sha256.slice(0, 16)}…\`)`,
+    `- **Diff audit:** ${paths.length ? paths.map(p => safeMarkdownInline(p)).join(', ') : 'none'} (+${grade.lines_added}/-${grade.lines_removed}, ${grade.added_test_assertions} test assertion(s), sha256 \`${grade.diff_sha256.slice(0, 16)}…\`)`,
   );
-  if (slopReasons.length) lines.push(`- **Slop flags:** ${slopReasons.map(r => `\`${mdSafe(r)}\``).join(', ')}`);
-  if (scopeReasons.length) lines.push(`- **Scope flags:** ${scopeReasons.map(r => `\`${mdSafe(r)}\``).join(', ')}`);
+  if (slopReasons.length) lines.push(`- **Slop flags:** ${slopReasons.map(r => safeMarkdownInline(r)).join(', ')}`);
+  if (scopeReasons.length) lines.push(`- **Scope flags:** ${scopeReasons.map(r => safeMarkdownInline(r)).join(', ')}`);
   if (decision === 'needs_endorsement_or_bond') {
     lines.push(
       '',

@@ -1,14 +1,21 @@
 export const SLOP_GATE_PROTOCOL: 'valun-slop-gate/2';
 export const SLOP_SCORE_THRESHOLD: 50;
+export const DEFAULT_MAX_DIFF_BYTES: 524288;
+export function asciiTrim(s: unknown): string;
+export function foldForMatch(s: unknown): string;
 export function canonicalAscii(value: unknown): string;
 export function sha256Hex(text: string): string;
-export function parseUnifiedDiff(diffText: string): {
+export function safeMarkdownInline(value: unknown, maxLen?: number): string;
+export function cleanGateOrigin(origin?: string): string;
+export function parseUnifiedDiff(diffText: string, maxBytes?: number): {
   files: Array<{oldPath: string | null; newPath: string | null; isNewFile: boolean; added: string[]; removed: string[]}>;
   changedPaths: string[];
   linesAdded: number;
   linesRemoved: number;
+  truncated: boolean;
 };
 export function evaluatePrSlopGate(input?: {
+  repo?: string;
   title?: string;
   pr_title?: string;
   body?: string;
@@ -17,6 +24,7 @@ export function evaluatePrSlopGate(input?: {
   issue?: Record<string, any> | null;
   zero_dependency_repo?: boolean;
   repo_roots?: string[];
+  max_diff_bytes?: number;
 }): {
   protocol: 'valun-slop-gate/2';
   verdict: 'rejected_slop' | 'clean';

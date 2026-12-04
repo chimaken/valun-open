@@ -24,6 +24,10 @@ function roundVelocity(grossBig, faceBig) {
   return faceBig > 0n ? Number((grossBig * 100n + faceBig / 2n) / faceBig) / 100 : 0;
 }
 
+function roundVelocityBps(grossBig, faceBig) {
+  return faceBig > 0n ? Number((grossBig * 10000n + faceBig / 2n) / faceBig) : 0;
+}
+
 export function createEndorseChainId() {
   return 'vend_' + bytesToHex(randomBytes(8));
 }
@@ -102,7 +106,7 @@ export function endorseHopDigest(hop) {
 
 export function verifyEndorsementChain(hops, {nowMs = Date.now()} = {}) {
   if (!Array.isArray(hops) || hops.length === 0) {
-    return {ok: false, reason: 'empty_chain', hop_count: 0, velocity_multiplier: 0, loop_closed: false};
+    return {ok: false, reason: 'empty_chain', hop_count: 0, velocity_multiplier: 0, velocity_bps: 0, loop_closed: false};
   }
   const first = hops[0];
   if (!first || typeof first !== 'object' || Array.isArray(first)) {
@@ -167,6 +171,7 @@ export function verifyEndorsementChain(hops, {nowMs = Date.now()} = {}) {
     total_endorsed_micro_credits: totalVolume,
     total_endorsed_micro_credits_str: totalVolumeBig.toString(),
     velocity_multiplier: roundVelocity(totalVolumeBig, faceBig),
+    velocity_bps: roundVelocityBps(totalVolumeBig, faceBig),
     distinct_holders_velocity: signerKeys.size,
     loop_closed,
     chain_sha256: prevHash,

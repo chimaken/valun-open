@@ -58,6 +58,7 @@ const publicText = v => safeTechnicalText(v, 300);
 const display = n => SCALE === CREDIT_SCALE ? creditsText(n) : formatCredits(n, {scale: CREDIT_SCALE});
 const cmp = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const roundVelocity = (grossBig, faceBig) => faceBig > 0n ? Number((grossBig * 100n + faceBig / 2n) / faceBig) / 100 : 0;
+const roundVelocityBps = (grossBig, faceBig) => faceBig > 0n ? Number((grossBig * 10000n + faceBig / 2n) / faceBig) : 0;
 
 const utcTime = value => {
   if (!matches(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/, value)) return NaN;
@@ -216,6 +217,7 @@ function summarizeChain(pilot, chain, origin = 'https://valun.tech') {
     total_endorsed_micro_credits_str: totalEndorsedBig.toString(),
     total_endorsed_display: display(totalEndorsedBig),
     velocity_multiplier: velocityMultiplier,
+    velocity_bps: roundVelocityBps(totalEndorsedBig, faceBig),
     distinct_holders_velocity: distinctHoldersVelocity,
     loop_closed: loopClosed,
     latest_purpose: last.purpose,
@@ -370,6 +372,7 @@ export function buildEndorsementStats(pilot, {origin = 'https://valun.tech'} = {
       total_endorsed_micro_credits: capSafe(totalEndorsedBig),
       total_endorsed_micro_credits_str: totalEndorsedBig.toString(),
       velocity_multiplier: roundVelocity(totalEndorsedBig, totalOriginBig),
+      velocity_bps: roundVelocityBps(totalEndorsedBig, totalOriginBig),
       chains,
     };
   };
@@ -442,7 +445,7 @@ export function renderCirculatePage({stats, tasks = [], deepAuditStats = null, q
   const allChains = [...(stats.independent.chains || []), ...(stats.operator_and_team.chains || []), ...(stats.unknown.chains || [])];
   const featured = selectedChainId ? allChains.find(c => c.chain_id === selectedChainId) : allChains[0] || null;
 
-  const cliCmd = `npx --yes @fitzdoud/valun@0.9.7 endorse --to ${toHandle} --purpose ${purpose} --target ${targetRef} --amount ${amountMicro} --post ${cleanOrigin}`;
+  const cliCmd = `npx --yes @fitzdoud/valun@0.9.8 endorse --to ${toHandle} --purpose ${purpose} --target ${targetRef} --amount ${amountMicro} --post ${cleanOrigin}`;
   const openTasks = tasks.filter(t => t.status !== 'settled_mainnet_proof2');
 
   const renderGroup = (label, grp) => `<section><h3>${esc(label)} (${grp.chain_count} chains · ${grp.total_hops} hops · ${grp.velocity_multiplier}x velocity · ${grp.closed_loops} closed loops)</h3>
@@ -469,8 +472,8 @@ ${featured ? `<section><h2>Featured Circulating Bill (${esc(featured.chain_id)})
 <li><strong>Spend Inside or Redeem at Par:</strong> Spend <code>0.05</code>–<code>0.25 Credits</code> over <code>HTTP 402</code> for instant deterministic or Frontier Claude Opus Deep Security Audits at <a href="/tab">/tab</a>, or settle net residuals via Lightning, Ergo Mainnet (<a href="/pilot/v1/mainnet-proofs">Mainnet Proof #2</a>), or <a href="/zcash">Zcash Orchard</a>.</li>
 </ol>
 ${deepSummary}
-<pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.7 loop
-npx --yes @fitzdoud/valun@0.9.7 tab call ${esc(cleanOrigin)}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait</code></pre>
+<pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.8 loop
+npx --yes @fitzdoud/valun@0.9.8 tab call ${esc(cleanOrigin)}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait</code></pre>
 </section>
 
 <section><h2>Endorse &amp; Relay Builder (Generate Your Signed Hop Command)</h2>

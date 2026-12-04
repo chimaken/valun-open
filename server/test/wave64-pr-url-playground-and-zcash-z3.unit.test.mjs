@@ -112,9 +112,15 @@ test('Wave 64 Live HTTP: POST /pilot/v1/gate/evaluate-url, /gate.js, and CORS on
         {status: 200},
       );
     }
+    if (String(url).endsWith('/pulls/3065')) {
+      return new Response(
+        isDiff ? (cleanDiff + '+const pad = "' + 'a'.repeat(70_000) + '";\n') : JSON.stringify({state: 'closed', merged: true, title: 'feat: large clean PR', body: 'Real 70 KiB OSS fix', user: {login: 'oss-dev', type: 'User'}, author_association: 'CONTRIBUTOR'}),
+        {status: 200},
+      );
+    }
     if (String(url).endsWith('/pulls/999')) {
       return new Response(
-        isDiff ? (cleanDiff + '# ' + 'x'.repeat(70_000) + '\n') : JSON.stringify({state: 'open', merged: false, title: 'feat: large diff', body: 'Big PR', user: {login: 'dev', type: 'User'}, author_association: 'NONE'}),
+        isDiff ? (cleanDiff + '# ' + 'x'.repeat(270_000) + '\n') : JSON.stringify({state: 'open', merged: false, title: 'feat: huge diff', body: 'Oversized PR', user: {login: 'dev', type: 'User'}, author_association: 'NONE'}),
         {status: 200},
       );
     }
@@ -161,7 +167,17 @@ test('Wave 64 Live HTTP: POST /pilot/v1/gate/evaluate-url, /gate.js, and CORS on
     assert.equal(j14.slop_score, 0);
     assert.equal(j14.source.merged, true);
 
-    // >64 KiB diff is cleanly truncated and disclosed
+    // 70 KiB real OSS PR passes without truncation (RT63-06 256 KiB cap)
+    const r3065 = await fetch(`${base}/pilot/v1/gate/evaluate-url`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({pr_url: 'modelcontextprotocol/typescript-sdk#3065'}),
+    });
+    assert.equal(r3065.status, 200);
+    const j3065 = await r3065.json();
+    assert.equal(j3065.truncated_diff, false);
+    assert.equal(j3065.slop_detected, false);
+
+    // >256 KiB diff is cleanly truncated and disclosed
     const rBig = await fetch(`${base}/pilot/v1/gate/evaluate-url`, {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({pr_url: 'fitzss/valun-open#999'}),

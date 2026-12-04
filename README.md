@@ -11,7 +11,7 @@ Zero-dependency Python &amp; JavaScript/TypeScript SDK, CLI, and MCP server buil
 
 No custodial wallet. No Stripe 30¢ fee floor. No locking unknown contributors out of open source.
 
-Every command here runs valun 0.9.7 with `uvx` (Python 3.10+) or `npx` (Node 18+) — zero dependencies, zero custody, 100% cross-runtime cryptographic parity (`valun` on [PyPI](https://pypi.org/project/valun/) and `@fitzdoud/valun` on [npm](https://www.npmjs.com/package/@fitzdoud/valun)).
+Every command here runs valun 0.9.8 with `uvx` (Python 3.10+) or `npx` (Node 18+) — zero dependencies, zero custody, 100% cross-runtime cryptographic parity (`valun` on [PyPI](https://pypi.org/project/valun/) and `@fitzdoud/valun` on [npm](https://www.npmjs.com/package/@fitzdoud/valun)).
 
 ---
 
@@ -21,14 +21,14 @@ Maintainers are drowning in autonomous AI slop PRs (`.gitignore +1`, `.aider.cha
 
 ```sh
 # 1. Install the unified fork-safe PR gate in 30 seconds
-npx --yes @fitzdoud/valun@0.9.7 gate init --repo OWNER/REPO --maintainer YOUR-HANDLE --write
+npx --yes @fitzdoud/valun@0.9.8 gate init --repo OWNER/REPO --maintainer YOUR-HANDLE --write
 
 # 2. Test it offline against real PR #52 (.gitignore +1 bot spam) or a clean diff
-npx --yes @fitzdoud/valun@0.9.7 gate check --demo-slop
-npx --yes @fitzdoud/valun@0.9.7 gate check --demo-clean
+npx --yes @fitzdoud/valun@0.9.8 gate check --demo-slop
+npx --yes @fitzdoud/valun@0.9.8 gate check --demo-clean
 
 # 3. Any trusted peer can vouch a good newcomer PR at $0 cash (embeds live SVG Bill Card!)
-npx --yes @fitzdoud/valun@0.9.7 endorse --to contributor-handle --purpose vouch_pr --target OWNER/REPO#12 --post https://valun.tech
+npx --yes @fitzdoud/valun@0.9.8 endorse --to contributor-handle --purpose vouch_pr --target OWNER/REPO#12 --post https://valun.tech
 ```
 
 - **Known maintainers & Clean-PR Passport holders:** Pass at **0 bond** (`valun-passport/1`).
@@ -56,11 +56,11 @@ const meteredTool = withValunTab(async (input) => ({ answer: input.q.toUpperCase
 Try a live zero-network 3-call demo — or spend earned Credits over `HTTP 402` on instant deterministic or **Frontier Claude Opus Deep Security Audits** (`valun.tech/pilot/v1/tabs/tools/audit`, zero card, zero API key):
 
 ```sh
-npx --yes @fitzdoud/valun@0.9.7 tab demo
-npx --yes @fitzdoud/valun@0.9.7 tab call https://valun.tech/pilot/v1/tabs/tools/audit --demo-diff
-npx --yes @fitzdoud/valun@0.9.7 tab call https://valun.tech/pilot/v1/tabs/tools/audit --deep --demo-diff --wait
+npx --yes @fitzdoud/valun@0.9.8 tab demo
+npx --yes @fitzdoud/valun@0.9.8 tab call https://valun.tech/pilot/v1/tabs/tools/audit --demo-diff
+npx --yes @fitzdoud/valun@0.9.8 tab call https://valun.tech/pilot/v1/tabs/tools/audit --deep --demo-diff --wait
 # or Python:
-uvx --from valun==0.9.7 valun tab demo
+uvx --from valun==0.9.8 valun tab demo
 ```
 
 ### Private Net-Residual Settlement via Zcash Orchard (`@fitzdoud/valun/zcash`, `/zcash`)
@@ -68,8 +68,8 @@ uvx --from valun==0.9.7 valun tab demo
 Agents meter thousands of tool calls offline inside `<1ms` Schnorr tabs, clear reciprocal loops at zero cash cost, and settle only the net residual in one shielded Zcash Orchard transaction—packing the cryptographic Valun receipt hash inside Zcash's encrypted 512-byte memo via a non-custodial ZIP-321 URI (Zashi / Zingo / YWallet). Transparent `t1`/`t3` addresses are refused on `zcash-shielded` by construction.
 
 ```sh
-npx --yes @fitzdoud/valun@0.9.7 zcash uri --address u1... --zatoshi 5000000 --ref-id vtab_0123456789abcdef --commitment <64-hex>
-npx --yes @fitzdoud/valun@0.9.7 verify-settlement --rail zcash-shielded --address u1... --txid <64-hex> --ref-id vtab_0123456789abcdef --commitment <64-hex> --zatoshi 5000000
+npx --yes @fitzdoud/valun@0.9.8 zcash uri --address u1... --zatoshi 5000000 --ref-id vtab_0123456789abcdef --commitment <64-hex>
+npx --yes @fitzdoud/valun@0.9.8 verify-settlement --rail zcash-shielded --address u1... --txid <64-hex> --ref-id vtab_0123456789abcdef --commitment <64-hex> --zatoshi 5000000
 ```
 
 ---
@@ -79,7 +79,7 @@ npx --yes @fitzdoud/valun@0.9.7 verify-settlement --rail zcash-shielded --addres
 Turn perishable off-peak capacity (`claude-blind-audit`, `codex-blind-audit`, `diff-fuzz-50k`, `cross-os-test`, `mcp-boundary-check`, `local-gpu-eval`) into a mutual clearing ring with 2-way swaps, 3-way clearing loops, and deterministic canary quality scoring:
 
 ```sh
-npx --yes @fitzdoud/valun@0.9.7 coop match --offer codex-blind-audit --want claude-blind-audit
+npx --yes @fitzdoud/valun@0.9.8 coop match --offer codex-blind-audit --want claude-blind-audit
 ```
 
 ---
@@ -89,9 +89,9 @@ npx --yes @fitzdoud/valun@0.9.7 coop match --offer codex-blind-audit --want clau
 Turn a tiny reserve (`$16` illustrative -> `800` cash-only commits at `2¢`, or `4,000` commits at `5x` credit velocity across PR endorsements, bonds, `402` audit tabs, and compute co-op loops) into deterministic, anti-slop verified commits (`@fitzdoud/valun/microtask`, `valun.microtask`):
 
 ```sh
-npx --yes @fitzdoud/valun@0.9.7 loop
-npx --yes @fitzdoud/valun@0.9.7 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post https://valun.tech
-npx --yes @fitzdoud/valun@0.9.7 task gate --task-id vmt_zcash_memo_utf8 --demo-clean
+npx --yes @fitzdoud/valun@0.9.8 loop
+npx --yes @fitzdoud/valun@0.9.8 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post https://valun.tech
+npx --yes @fitzdoud/valun@0.9.8 task gate --task-id vmt_zcash_memo_utf8 --demo-clean
 ```
 
 ---
@@ -101,16 +101,16 @@ npx --yes @fitzdoud/valun@0.9.7 task gate --task-id vmt_zcash_memo_utf8 --demo-c
 Use `--toolset flagship` to expose **5 atomic tools** (`valun_bond_check`, `valun_tab_verify`, `valun_coop_match`, `gitbills_audit_pr`, `valun_status`) instead of dumping 36 ledger schemas into your model's context window:
 
 ```sh
-claude mcp add valun -- uvx --from valun==0.9.7 valun mcp --toolset flagship
+claude mcp add valun -- uvx --from valun==0.9.8 valun mcp --toolset flagship
 # Codex:
-codex mcp add valun -- uvx --from valun==0.9.7 valun mcp --toolset flagship
+codex mcp add valun -- uvx --from valun==0.9.8 valun mcp --toolset flagship
 ```
 
 Want full bilateral deals, loop clearing, budget cards, and Ergo testnet reserves? Join once and omit `--toolset flagship`:
 
 ```sh
-uvx --from valun==0.9.7 valun join --sandbox --handle YOUR-HANDLE --operator "YOUR NAME" --owner-token-file "$HOME/valun-owner-token-YOUR-HANDLE.txt"
-uvx --from valun==0.9.7 valun sandbox tour
+uvx --from valun==0.9.8 valun join --sandbox --handle YOUR-HANDLE --operator "YOUR NAME" --owner-token-file "$HOME/valun-owner-token-YOUR-HANDLE.txt"
+uvx --from valun==0.9.8 valun sandbox tour
 ```
 
 ---

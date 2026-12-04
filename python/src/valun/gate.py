@@ -6,7 +6,7 @@ from ._engine_common import canonical, sha256
 from .bond import evaluate_bond_gate
 from .endorse import verify_endorsement_hop
 from .microtask import CURATED_VALUN_MICROTASKS, detect_microtask_id, grade_microtask_submission
-from .slop_gate import SLOP_GATE_PROTOCOL, evaluate_pr_slop_gate
+from .slop_gate import SLOP_GATE_PROTOCOL, evaluate_pr_slop_gate, safe_markdown_inline, clean_gate_origin
 
 GATE_PROTOCOL = 'valun-gate/1'
 _REPO_RE = re.compile(r'^[a-z0-9_.-]{1,39}/[a-z0-9_.-]{1,100}$', re.I)
@@ -76,7 +76,7 @@ def evaluate_pr_gate(
     assoc = author_association.strip().upper() if isinstance(author_association, str) else 'NONE'
     is_bot = (author_is_bot is True) or bool(re.search(r'\[bot\]$', str(pr_author or ''), re.I))
     clean_valun_handle = valun_handle.strip() if isinstance(valun_handle, str) and _HANDLE_RE.fullmatch(valun_handle.strip()) else None
-    clean_origin = origin.rstrip('/') if isinstance(origin, str) and re.match(r'^https?://[^\s/]+', origin) else 'https://valun.tech'
+    clean_origin = clean_gate_origin(origin)
     now_val = int(time.time() * 1000) if now_ms is None else now_ms
     combined_text = f'{pr_title if isinstance(pr_title, str) else ""}\n{pr_body if isinstance(pr_body, str) else ""}'
 
@@ -92,6 +92,7 @@ def evaluate_pr_gate(
     )
 
     slop_gate = evaluate_pr_slop_gate({
+        'repo': clean_repo,
         'title': pr_title if isinstance(pr_title, str) else '',
         'body': pr_body if isinstance(pr_body, str) else '',
         'diff': diff,
@@ -171,7 +172,7 @@ def evaluate_pr_gate(
         headline = 'Passed (`maintainer_exempt`)'
     elif verified_endorsement:
         decision, passed, bond_action = 'pass_endorsed_pr', True, 'endorsed_vouch_pr'
-        headline = f'Passed via Cryptographic Endorsement (`@{_md_safe(verified_endorsement["endorser_handle"])}` -> `@{_md_safe(verified_endorsement["endorsee_handle"])}`)'
+        headline = f'Passed via Cryptographic Endorsement ({safe_markdown_inline("@" + str(verified_endorsement["endorser_handle"]))} -> {safe_markdown_inline("@" + str(verified_endorsement["endorsee_handle"]))})'
         svg_badge_markdown = verified_endorsement['markdown_badge']
     elif passport_ok:
         decision, passed, bond_action = 'pass_clean_pr_passport', True, 'zero_bond_passport'
@@ -190,7 +191,7 @@ def evaluate_pr_gate(
     endorsee_hint = clean_valun_handle or (clean_author.lower() if clean_author and _HANDLE_RE.fullmatch(clean_author.lower()) else 'contributor-handle')
     vouch_cmd = f'npx --yes @fitzdoud/valun endorse --to {endorsee_hint} --purpose vouch_pr --target {target_ref} --post {clean_origin}'
 
-    changed_fmt = ', '.join(f'`{_md_safe(p)}`' for p in paths) if paths else 'none'
+    changed_fmt = ', '.join(safe_markdown_inline(p) for p in paths) if paths else 'none'
     lines = ['<!-- valun-gate -->', f'## Valun PR Gate: {headline}', '']
     if svg_badge_markdown:
         lines.extend([svg_badge_markdown, ''])
@@ -199,9 +200,9 @@ def evaluate_pr_gate(
         f'- **Diff audit:** {changed_fmt} (+{grade["lines_added"]}/-{grade["lines_removed"]}, {grade["added_test_assertions"]} test assertion(s), sha256 `{grade["diff_sha256"][:16]}…`)',
     ])
     if slop_reasons:
-        lines.append('- **Slop flags:** ' + ', '.join(f'`{_md_safe(r)}`' for r in slop_reasons))
+        lines.append('- **Slop flags:** ' + ', '.join(safe_markdown_inline(r) for r in slop_reasons))
     if scope_reasons:
-        lines.append('- **Scope flags:** ' + ', '.join(f'`{_md_safe(r)}`' for r in scope_reasons))
+        lines.append('- **Scope flags:** ' + ', '.join(safe_markdown_inline(r) for r in scope_reasons))
     if decision == 'needs_endorsement_or_bond':
         lines.extend([
             '',

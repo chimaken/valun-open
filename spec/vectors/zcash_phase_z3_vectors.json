@@ -1,0 +1,1313 @@
+{
+  "protocol": "valun-zcash-phase-z3-vectors/1",
+  "adr": "ADR-032",
+  "witness_protocol": "valun-zcash-witness/1",
+  "chain_witness_protocol": "valun-zcash-chain-witness/1",
+  "verify_protocol": "valun-zcash-verify/3",
+  "test_only_key_material": {
+    "notice": "TEST_ONLY_DETERMINISTIC_VECTOR_KEY \u2014 derived from small non-secret integer scalars (1, 2, 3) for reproducible cross-language (Python + JavaScript) verification only. Never use for real funds or witnesses.",
+    "keys": [
+      {
+        "label": "TEST_ONLY_DETERMINISTIC_VECTOR_KEY_1",
+        "scalar_int": 1,
+        "pubkey": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+      },
+      {
+        "label": "TEST_ONLY_DETERMINISTIC_VECTOR_KEY_2",
+        "scalar_int": 2,
+        "pubkey": "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
+      },
+      {
+        "label": "TEST_ONLY_DETERMINISTIC_VECTOR_KEY_3",
+        "scalar_int": 3,
+        "pubkey": "02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9"
+      }
+    ]
+  },
+  "vectors_count": 16,
+  "vectors": [
+    {
+      "id": "V01_orchard_testnet_pinned_valid",
+      "scenario_number": 1,
+      "category": "envelope_evaluation",
+      "description": "Valid pinned Orchard testnet (utest1...) signed witness verifies offline as settled.",
+      "input": {
+        "payload": {
+          "address": "utest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk",
+          "txid": "0b2dde5261dd3627c28f742054e6e6a9616b7b9c45eb64eb675ae3c4231d8492",
+          "expected_zatoshi": 5000000,
+          "expected_ref_id": "vtab_vec_001",
+          "expected_commitment_sha256": "86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26",
+          "expected_network": "valun-testnet-1",
+          "expected_kind": "tab_settlement",
+          "min_confirmations": 3,
+          "chain_witness": {
+            "protocol": "valun-zcash-chain-witness/1",
+            "rail": "zcash-testnet",
+            "valun_network": "valun-testnet-1",
+            "txid": "0b2dde5261dd3627c28f742054e6e6a9616b7b9c45eb64eb675ae3c4231d8492",
+            "address": "utest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk",
+            "receiver_fp_sha256": "b5c121aed27e3b05d68afdfbba6ac2a1bacd50f715933bd3547f6f6e31ad9163",
+            "pool": "orchard",
+            "action_idx": 0,
+            "note_cmx": "75e63b9577f483a33eef632431ffc2cf0c517797562e1e2a8c613bf0379e1d0b",
+            "observed_zatoshi": 5000000,
+            "observed_memo_sha256": "908ec1904105ed3cd904e1e19b6e1f2d4b79b366376f882868dc33a265fd3ff0",
+            "decrypted_memo_base64url": "dmFsdW4temNhc2gtbWVtby8xCnZhbHVuLXRlc3RuZXQtMQp0YWJfc2V0dGxlbWVudAp2dGFiX3ZlY18wMDEKNTAwMDAwMAo4NjY1OGI5YjBkZWQ4NmFlZTE4Y2QwNzU3MWFjZmVhOWRkMGFjODU2N2RkZGJmZGZhYjIzNmE2OTc3MWUxYjI2",
+            "ref_id": "vtab_vec_001",
+            "kind": "tab_settlement",
+            "commitment_sha256": "86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26",
+            "confirmations": 4,
+            "min_confirmations": 3,
+            "block_height": 3120450,
+            "block_hash": "00000004f50417b1d7cc167a61f347138ebde37d668dc29b53a9bb864ccb4873",
+            "observed_at": 1796342400,
+            "expires_at": 1796428800,
+            "witness_source": "rpc_viewtransaction",
+            "source": "rpc_viewtransaction",
+            "verified_by_node": true,
+            "finality_state": "finalized",
+            "witness_pubkey": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "witness_sig": "039d3e710c8d58d1a33ec37a0037b3326ab499564618f70f8ee450969903022b60384a5811bf8285eb015e4614a79fbdec4562a9085c5e7465825b0dabd41baf5c",
+            "envelope_sha256": "6ce80c0183c6345b74571bffb6d953e81e18331fba17e4a68b1264f5f1f9fddf"
+          }
+        },
+        "trusted_witness_pubkeys": [
+          "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+        ],
+        "now": 1796342460
+      },
+      "signing_statement": "valun-zcash-chain-witness/1\nzcash-testnet\nvalun-testnet-1\nrpc_viewtransaction\n0b2dde5261dd3627c28f742054e6e6a9616b7b9c45eb64eb675ae3c4231d8492\nutest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk\nb5c121aed27e3b05d68afdfbba6ac2a1bacd50f715933bd3547f6f6e31ad9163\norchard\n0\n75e63b9577f483a33eef632431ffc2cf0c517797562e1e2a8c613bf0379e1d0b\n5000000\n908ec1904105ed3cd904e1e19b6e1f2d4b79b366376f882868dc33a265fd3ff0\ndmFsdW4temNhc2gtbWVtby8xCnZhbHVuLXRlc3RuZXQtMQp0YWJfc2V0dGxlbWVudAp2dGFiX3ZlY18wMDEKNTAwMDAwMAo4NjY1OGI5YjBkZWQ4NmFlZTE4Y2QwNzU3MWFjZmVhOWRkMGFjODU2N2RkZGJmZGZhYjIzNmE2OTc3MWUxYjI2\nvtab_vec_001\ntab_settlement\n86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26\n4\n3\n3120450\n00000004f50417b1d7cc167a61f347138ebde37d668dc29b53a9bb864ccb4873\n1796342400\n1796428800\ntrue\nfinalized\n0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798\n03d68f592aababe6f71a8df1f1e678b5c654351d9a0f809ddce66d479712510a",
+      "unsigned_body_sha256": "03d68f592aababe6f71a8df1f1e678b5c654351d9a0f809ddce66d479712510a",
+      "envelope_sha256": "6ce80c0183c6345b74571bffb6d953e81e18331fba17e4a68b1264f5f1f9fddf",
+      "chain_witness": {
+        "protocol": "valun-zcash-chain-witness/1",
+        "rail": "zcash-testnet",
+        "valun_network": "valun-testnet-1",
+        "txid": "0b2dde5261dd3627c28f742054e6e6a9616b7b9c45eb64eb675ae3c4231d8492",
+        "address": "utest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk",
+        "receiver_fp_sha256": "b5c121aed27e3b05d68afdfbba6ac2a1bacd50f715933bd3547f6f6e31ad9163",
+        "pool": "orchard",
+        "action_idx": 0,
+        "note_cmx": "75e63b9577f483a33eef632431ffc2cf0c517797562e1e2a8c613bf0379e1d0b",
+        "observed_zatoshi": 5000000,
+        "observed_memo_sha256": "908ec1904105ed3cd904e1e19b6e1f2d4b79b366376f882868dc33a265fd3ff0",
+        "decrypted_memo_base64url": "dmFsdW4temNhc2gtbWVtby8xCnZhbHVuLXRlc3RuZXQtMQp0YWJfc2V0dGxlbWVudAp2dGFiX3ZlY18wMDEKNTAwMDAwMAo4NjY1OGI5YjBkZWQ4NmFlZTE4Y2QwNzU3MWFjZmVhOWRkMGFjODU2N2RkZGJmZGZhYjIzNmE2OTc3MWUxYjI2",
+        "ref_id": "vtab_vec_001",
+        "kind": "tab_settlement",
+        "commitment_sha256": "86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26",
+        "confirmations": 4,
+        "min_confirmations": 3,
+        "block_height": 3120450,
+        "block_hash": "00000004f50417b1d7cc167a61f347138ebde37d668dc29b53a9bb864ccb4873",
+        "observed_at": 1796342400,
+        "expires_at": 1796428800,
+        "witness_source": "rpc_viewtransaction",
+        "source": "rpc_viewtransaction",
+        "verified_by_node": true,
+        "finality_state": "finalized",
+        "witness_pubkey": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        "witness_sig": "039d3e710c8d58d1a33ec37a0037b3326ab499564618f70f8ee450969903022b60384a5811bf8285eb015e4614a79fbdec4562a9085c5e7465825b0dabd41baf5c",
+        "envelope_sha256": "6ce80c0183c6345b74571bffb6d953e81e18331fba17e4a68b1264f5f1f9fddf"
+      },
+      "expected": {
+        "settlement_verified": true,
+        "status": "verified_by_viewing_key",
+        "error_code": null,
+        "failures": [],
+        "verification_sha256": "b8a5bdecc89cbb2700bb3689e440df400cf5a8c5def5100323cda5083730b2e3"
+      }
+    },
+    {
+      "id": "V02_orchard_mainnet_pinned_valid",
+      "scenario_number": 1,
+      "category": "envelope_evaluation",
+      "description": "Valid pinned Orchard mainnet (u1...) signed witness with >= 10 confirmations verifies offline.",
+      "input": {
+        "payload": {
+          "address": "u12aqhj804gqf9ajegly29g25p3r3xggc3ws3cpeajvks3jq9hgcnre3jsyl0yx0syf9fzr6z9q6tw9ejefm7xj8sdp2v7vafqkys8kyke",
+          "txid": "f349994764ffb835eedd45f8ab73ddbe744fd2f69ca64d670b2c0b6a5cb7f9f5",
+          "expected_zatoshi": 2500000,
+          "expected_ref_id": "vtab_vec_main_002",
+          "expected_commitment_sha256": "86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26",
+          "expected_network": "valun-mainnet-1",
+          "expected_kind": "counter_redemption",
+          "min_confirmations": 10,
+          "chain_witness": {
+            "protocol": "valun-zcash-chain-witness/1",
+            "rail": "zcash-shielded",
+            "valun_network": "valun-mainnet-1",
+            "txid": "f349994764ffb835eedd45f8ab73ddbe744fd2f69ca64d670b2c0b6a5cb7f9f5",
+            "address": "u12aqhj804gqf9ajegly29g25p3r3xggc3ws3cpeajvks3jq9hgcnre3jsyl0yx0syf9fzr6z9q6tw9ejefm7xj8sdp2v7vafqkys8kyke",
+            "receiver_fp_sha256": "693052511e2c804c7991ade527a6491f0b1376eae80aa3ee3c01e7c24e8932f6",
+            "pool": "orchard",
+            "action_idx": 0,
+            "note_cmx": "9b7449247bf43c0ff72eac22703a8b6accb54ebf7982ca0fa7c2fe8608925967",
+            "observed_zatoshi": 2500000,
+            "observed_memo_sha256": "2eb08e96b646374c4d4bc183765efd45fed48f16bb917d36abc372c859b4a480",
+            "decrypted_memo_base64url": "dmFsdW4temNhc2gtbWVtby8xCnZhbHVuLW1haW5uZXQtMQpjb3VudGVyX3JlZGVtcHRpb24KdnRhYl92ZWNfbWFpbl8wMDIKMjUwMDAwMAo4NjY1OGI5YjBkZWQ4NmFlZTE4Y2QwNzU3MWFjZmVhOWRkMGFjODU2N2RkZGJmZGZhYjIzNmE2OTc3MWUxYjI2",
+            "ref_id": "vtab_vec_main_002",
+            "kind": "counter_redemption",
+            "commitment_sha256": "86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26",
+            "confirmations": 12,
+            "min_confirmations": 10,
+            "block_height": 2850100,
+            "block_hash": "000000000000f7dc6b59ad29da044fe9afc93b9203c7ac5ec872ac33905528b3",
+            "observed_at": 1796342400,
+            "expires_at": 1796428800,
+            "witness_source": "rpc_viewtransaction",
+            "source": "rpc_viewtransaction",
+            "verified_by_node": true,
+            "finality_state": "finalized",
+            "witness_pubkey": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "witness_sig": "024c8c20f398adf6dadabc76a76a5c25b828369fcbe48272543c49f7a8191ca35d326bfa396a7b65db2cccf1ed4865db5564fdb9483d0f31c35a3e87c1932f2751",
+            "envelope_sha256": "5bb6889445f2c2a13baf88564c09872b2406a425db1c7f8049aa84c96292e941"
+          }
+        },
+        "trusted_witness_pubkeys": [
+          "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+        ],
+        "now": 1796342460
+      },
+      "signing_statement": "valun-zcash-chain-witness/1\nzcash-shielded\nvalun-mainnet-1\nrpc_viewtransaction\nf349994764ffb835eedd45f8ab73ddbe744fd2f69ca64d670b2c0b6a5cb7f9f5\nu12aqhj804gqf9ajegly29g25p3r3xggc3ws3cpeajvks3jq9hgcnre3jsyl0yx0syf9fzr6z9q6tw9ejefm7xj8sdp2v7vafqkys8kyke\n693052511e2c804c7991ade527a6491f0b1376eae80aa3ee3c01e7c24e8932f6\norchard\n0\n9b7449247bf43c0ff72eac22703a8b6accb54ebf7982ca0fa7c2fe8608925967\n2500000\n2eb08e96b646374c4d4bc183765efd45fed48f16bb917d36abc372c859b4a480\ndmFsdW4temNhc2gtbWVtby8xCnZhbHVuLW1haW5uZXQtMQpjb3VudGVyX3JlZGVtcHRpb24KdnRhYl92ZWNfbWFpbl8wMDIKMjUwMDAwMAo4NjY1OGI5YjBkZWQ4NmFlZTE4Y2QwNzU3MWFjZmVhOWRkMGFjODU2N2RkZGJmZGZhYjIzNmE2OTc3MWUxYjI2\nvtab_vec_main_002\ncounter_redemption\n86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26\n12\n10\n2850100\n000000000000f7dc6b59ad29da044fe9afc93b9203c7ac5ec872ac33905528b3\n1796342400\n1796428800\ntrue\nfinalized\n0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798\n15446db1173e3340f756ac3736cf05247bb3bcf3f4143f83c191bfffc28a9591",
+      "unsigned_body_sha256": "15446db1173e3340f756ac3736cf05247bb3bcf3f4143f83c191bfffc28a9591",
+      "envelope_sha256": "5bb6889445f2c2a13baf88564c09872b2406a425db1c7f8049aa84c96292e941",
+      "chain_witness": {
+        "protocol": "valun-zcash-chain-witness/1",
+        "rail": "zcash-shielded",
+        "valun_network": "valun-mainnet-1",
+        "txid": "f349994764ffb835eedd45f8ab73ddbe744fd2f69ca64d670b2c0b6a5cb7f9f5",
+        "address": "u12aqhj804gqf9ajegly29g25p3r3xggc3ws3cpeajvks3jq9hgcnre3jsyl0yx0syf9fzr6z9q6tw9ejefm7xj8sdp2v7vafqkys8kyke",
+        "receiver_fp_sha256": "693052511e2c804c7991ade527a6491f0b1376eae80aa3ee3c01e7c24e8932f6",
+        "pool": "orchard",
+        "action_idx": 0,
+        "note_cmx": "9b7449247bf43c0ff72eac22703a8b6accb54ebf7982ca0fa7c2fe8608925967",
+        "observed_zatoshi": 2500000,
+        "observed_memo_sha256": "2eb08e96b646374c4d4bc183765efd45fed48f16bb917d36abc372c859b4a480",
+        "decrypted_memo_base64url": "dmFsdW4temNhc2gtbWVtby8xCnZhbHVuLW1haW5uZXQtMQpjb3VudGVyX3JlZGVtcHRpb24KdnRhYl92ZWNfbWFpbl8wMDIKMjUwMDAwMAo4NjY1OGI5YjBkZWQ4NmFlZTE4Y2QwNzU3MWFjZmVhOWRkMGFjODU2N2RkZGJmZGZhYjIzNmE2OTc3MWUxYjI2",
+        "ref_id": "vtab_vec_main_002",
+        "kind": "counter_redemption",
+        "commitment_sha256": "86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26",
+        "confirmations": 12,
+        "min_confirmations": 10,
+        "block_height": 2850100,
+        "block_hash": "000000000000f7dc6b59ad29da044fe9afc93b9203c7ac5ec872ac33905528b3",
+        "observed_at": 1796342400,
+        "expires_at": 1796428800,
+        "witness_source": "rpc_viewtransaction",
+        "source": "rpc_viewtransaction",
+        "verified_by_node": true,
+        "finality_state": "finalized",
+        "witness_pubkey": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        "witness_sig": "024c8c20f398adf6dadabc76a76a5c25b828369fcbe48272543c49f7a8191ca35d326bfa396a7b65db2cccf1ed4865db5564fdb9483d0f31c35a3e87c1932f2751",
+        "envelope_sha256": "5bb6889445f2c2a13baf88564c09872b2406a425db1c7f8049aa84c96292e941"
+      },
+      "expected": {
+        "settlement_verified": true,
+        "status": "verified_by_viewing_key",
+        "error_code": null,
+        "failures": [],
+        "verification_sha256": "7e83500f0ac096d4bda61a374587d2a69b964da87b1297b954fa49b8aa5f6e57"
+      }
+    },
+    {
+      "id": "V03_sapling_testnet_pinned_valid",
+      "scenario_number": 2,
+      "category": "envelope_evaluation",
+      "description": "Valid pinned Sapling testnet (ztestsapling1...) signed witness verifies offline.",
+      "input": {
+        "payload": {
+          "address": "ztestsapling1pvxq6rs0zqg3yyc5z5tpwxqergd3c8g7ruszzg3rysjjvfeg9y4zktpd9chnqvfjxv6r22a2ctp",
+          "txid": "c0102b544b9c1ebfb4f7e2dbde82de61103905ddecba642da2ab4d4ea587c65c",
+          "expected_zatoshi": 1800000,
+          "expected_ref_id": "vbounty_sap_003",
+          "expected_commitment_sha256": "0958ac546009809e7f071cb98673bc2e9be164ebf78cc775a093d0f2605f49cc",
+          "expected_network": "valun-testnet-1",
+          "expected_kind": "bounty_redemption",
+          "min_confirmations": 3,
+          "chain_witness": {
+            "protocol": "valun-zcash-chain-witness/1",
+            "rail": "zcash-testnet",
+            "valun_network": "valun-testnet-1",
+            "txid": "c0102b544b9c1ebfb4f7e2dbde82de61103905ddecba642da2ab4d4ea587c65c",
+            "address": "ztestsapling1pvxq6rs0zqg3yyc5z5tpwxqergd3c8g7ruszzg3rysjjvfeg9y4zktpd9chnqvfjxv6r22a2ctp",
+            "receiver_fp_sha256": "3be45d6d2a748c707fb4796b0c7fb9680d47a7d2781fdfb8da9c97cf51a61f6d",
+            "pool": "sapling",
+            "action_idx": 0,
+            "note_cmx": "81c430b95465a89341bb59ab7c2d8faa814c360c6c72cb17b34d45fe8b8ce43c",
+            "observed_zatoshi": 1800000,
+            "observed_memo_sha256": "3f5ea5e8fd72a2a6bbb03e223761a0b5475120c8c6ea65ae5779940e505f1527",
+            "decrypted_memo_base64url": "dmFsdW4temNhc2gtbWVtby8xCnZhbHVuLXRlc3RuZXQtMQpib3VudHlfcmVkZW1wdGlvbgp2Ym91bnR5X3NhcF8wMDMKMTgwMDAwMAowOTU4YWM1NDYwMDk4MDllN2YwNzFjYjk4NjczYmMyZTliZTE2NGViZjc4Y2M3NzVhMDkzZDBmMjYwNWY0OWNj",
+            "ref_id": "vbounty_sap_003",
+            "kind": "bounty_redemption",
+            "commitment_sha256": "0958ac546009809e7f071cb98673bc2e9be164ebf78cc775a093d0f2605f49cc",
+            "confirmations": 5,
+            "min_confirmations": 3,
+            "block_height": 3120451,
+            "block_hash": "00000004f50417b1d7cc167a61f347138ebde37d668dc29b53a9bb864ccb4873",
+            "observed_at": 1796342400,
+            "expires_at": 1796428800,
+            "witness_source": "rpc_viewtransaction",
+            "source": "rpc_viewtransaction",
+            "verified_by_node": true,
+            "finality_state": "finalized",
+            "witness_pubkey": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "witness_sig": "03023f73832faddf93d133927a8b7af432242974f5f9880a64f411619d40e9543b7f228204b40cbf82376c6d43f57dd0b4035e5a038ab68cf75739bb99cf17be80",
+            "envelope_sha256": "935fc22ef816dde1ac33e18a0e02ee78fe924731340278868df0651b2d04743e"
+          }
+        },
+        "trusted_witness_pubkeys": [
+          "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+        ],
+        "now": 1796342460
+      },
+      "signing_statement": "valun-zcash-chain-witness/1\nzcash-testnet\nvalun-testnet-1\nrpc_viewtransaction\nc0102b544b9c1ebfb4f7e2dbde82de61103905ddecba642da2ab4d4ea587c65c\nztestsapling1pvxq6rs0zqg3yyc5z5tpwxqergd3c8g7ruszzg3rysjjvfeg9y4zktpd9chnqvfjxv6r22a2ctp\n3be45d6d2a748c707fb4796b0c7fb9680d47a7d2781fdfb8da9c97cf51a61f6d\nsapling\n0\n81c430b95465a89341bb59ab7c2d8faa814c360c6c72cb17b34d45fe8b8ce43c\n1800000\n3f5ea5e8fd72a2a6bbb03e223761a0b5475120c8c6ea65ae5779940e505f1527\ndmFsdW4temNhc2gtbWVtby8xCnZhbHVuLXRlc3RuZXQtMQpib3VudHlfcmVkZW1wdGlvbgp2Ym91bnR5X3NhcF8wMDMKMTgwMDAwMAowOTU4YWM1NDYwMDk4MDllN2YwNzFjYjk4NjczYmMyZTliZTE2NGViZjc4Y2M3NzVhMDkzZDBmMjYwNWY0OWNj\nvbounty_sap_003\nbounty_redemption\n0958ac546009809e7f071cb98673bc2e9be164ebf78cc775a093d0f2605f49cc\n5\n3\n3120451\n00000004f50417b1d7cc167a61f347138ebde37d668dc29b53a9bb864ccb4873\n1796342400\n1796428800\ntrue\nfinalized\n0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798\n802571f2f23c2e05280b63e7be5a6bbf33bbe4d32a9f620f666dd9a027604b10",
+      "unsigned_body_sha256": "802571f2f23c2e05280b63e7be5a6bbf33bbe4d32a9f620f666dd9a027604b10",
+      "envelope_sha256": "935fc22ef816dde1ac33e18a0e02ee78fe924731340278868df0651b2d04743e",
+      "chain_witness": {
+        "protocol": "valun-zcash-chain-witness/1",
+        "rail": "zcash-testnet",
+        "valun_network": "valun-testnet-1",
+        "txid": "c0102b544b9c1ebfb4f7e2dbde82de61103905ddecba642da2ab4d4ea587c65c",
+        "address": "ztestsapling1pvxq6rs0zqg3yyc5z5tpwxqergd3c8g7ruszzg3rysjjvfeg9y4zktpd9chnqvfjxv6r22a2ctp",
+        "receiver_fp_sha256": "3be45d6d2a748c707fb4796b0c7fb9680d47a7d2781fdfb8da9c97cf51a61f6d",
+        "pool": "sapling",
+        "action_idx": 0,
+        "note_cmx": "81c430b95465a89341bb59ab7c2d8faa814c360c6c72cb17b34d45fe8b8ce43c",
+        "observed_zatoshi": 1800000,
+        "observed_memo_sha256": "3f5ea5e8fd72a2a6bbb03e223761a0b5475120c8c6ea65ae5779940e505f1527",
+        "decrypted_memo_base64url": "dmFsdW4temNhc2gtbWVtby8xCnZhbHVuLXRlc3RuZXQtMQpib3VudHlfcmVkZW1wdGlvbgp2Ym91bnR5X3NhcF8wMDMKMTgwMDAwMAowOTU4YWM1NDYwMDk4MDllN2YwNzFjYjk4NjczYmMyZTliZTE2NGViZjc4Y2M3NzVhMDkzZDBmMjYwNWY0OWNj",
+        "ref_id": "vbounty_sap_003",
+        "kind": "bounty_redemption",
+        "commitment_sha256": "0958ac546009809e7f071cb98673bc2e9be164ebf78cc775a093d0f2605f49cc",
+        "confirmations": 5,
+        "min_confirmations": 3,
+        "block_height": 3120451,
+        "block_hash": "00000004f50417b1d7cc167a61f347138ebde37d668dc29b53a9bb864ccb4873",
+        "observed_at": 1796342400,
+        "expires_at": 1796428800,
+        "witness_source": "rpc_viewtransaction",
+        "source": "rpc_viewtransaction",
+        "verified_by_node": true,
+        "finality_state": "finalized",
+        "witness_pubkey": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        "witness_sig": "03023f73832faddf93d133927a8b7af432242974f5f9880a64f411619d40e9543b7f228204b40cbf82376c6d43f57dd0b4035e5a038ab68cf75739bb99cf17be80",
+        "envelope_sha256": "935fc22ef816dde1ac33e18a0e02ee78fe924731340278868df0651b2d04743e"
+      },
+      "expected": {
+        "settlement_verified": true,
+        "status": "verified_by_viewing_key",
+        "error_code": null,
+        "failures": [],
+        "verification_sha256": "ab34db82fb4af4c8efa006169eb7e7855a674113c81e517a1fa2a7a9a120f960"
+      }
+    },
+    {
+      "id": "V04_sapling_mainnet_pinned_valid",
+      "scenario_number": 2,
+      "category": "envelope_evaluation",
+      "description": "Valid pinned Sapling mainnet (zs1...) signed witness with 10 confirmations verifies offline.",
+      "input": {
+        "payload": {
+          "address": "zs1xcmnswf68v7r603lgpq5ys6yg4rywjzfff95cn2wfag9z5jn2324v46ct9d9khzate0kq2lh5t8",
+          "txid": "3c981e89bec4a47f3a2f7ef23db2b1a8ed311d28d5d5f65154945d4d13fd8c77",
+          "expected_zatoshi": 3200000,
+          "expected_ref_id": "vbond_sap_main_004",
+          "expected_commitment_sha256": "0958ac546009809e7f071cb98673bc2e9be164ebf78cc775a093d0f2605f49cc",
+          "expected_network": "valun-mainnet-1",
+          "expected_kind": "bond_settlement",
+          "min_confirmations": 10,
+          "chain_witness": {
+            "protocol": "valun-zcash-chain-witness/1",
+            "rail": "zcash-shielded",
+            "valun_network": "valun-mainnet-1",
+            "txid": "3c981e89bec4a47f3a2f7ef23db2b1a8ed311d28d5d5f65154945d4d13fd8c77",
+            "address": "zs1xcmnswf68v7r603lgpq5ys6yg4rywjzfff95cn2wfag9z5jn2324v46ct9d9khzate0kq2lh5t8",
+            "receiver_fp_sha256": "a1301a3f97ebebfa1bd3645de08cacc075884ab98656c05dea7268c52293e666",
+            "pool": "sapling",
+            "action_idx": 0,
+            "note_cmx": "51c0dc8b3473655a74d9775752001b5a76fa94ec5d31b653bc92232b934c2ea1",
+            "observed_zatoshi": 3200000,
+            "observed_memo_sha256": "9fbea9589554878f8b5e9c003a12f8918b64e59aec4329910b1b0d875333cac6",
+            "decrypted_memo_base64url": "dmFsdW4temNhc2gtbWVtby8xCnZhbHVuLW1haW5uZXQtMQpib25kX3NldHRsZW1lbnQKdmJvbmRfc2FwX21haW5fMDA0CjMyMDAwMDAKMDk1OGFjNTQ2MDA5ODA5ZTdmMDcxY2I5ODY3M2JjMmU5YmUxNjRlYmY3OGNjNzc1YTA5M2QwZjI2MDVmNDljYw",
+            "ref_id": "vbond_sap_main_004",
+            "kind": "bond_settlement",
+            "commitment_sha256": "0958ac546009809e7f071cb98673bc2e9be164ebf78cc775a093d0f2605f49cc",
+            "confirmations": 10,
+            "min_confirmations": 10,
+            "block_height": 2850102,
+            "block_hash": "000000000000f7dc6b59ad29da044fe9afc93b9203c7ac5ec872ac33905528b3",
+            "observed_at": 1796342400,
+            "expires_at": 1796428800,
+            "witness_source": "rpc_viewtransaction",
+            "source": "rpc_viewtransaction",
+            "verified_by_node": true,
+            "finality_state": "finalized",
+            "witness_pubkey": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "witness_sig": "0204a97c1116831360c1a6f623bcab44fb87dcebac68b780c47e682faae6ef08786e298ab249f67fd5dcda482e813e355ec64431aa50fde890241c83299666f70e",
+            "envelope_sha256": "610b41553083997c06a15aebb13d2d77fc4918d5797b68f1f9c734594ae08936"
+          }
+        },
+        "trusted_witness_pubkeys": [
+          "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+        ],
+        "now": 1796342460
+      },
+      "signing_statement": "valun-zcash-chain-witness/1\nzcash-shielded\nvalun-mainnet-1\nrpc_viewtransaction\n3c981e89bec4a47f3a2f7ef23db2b1a8ed311d28d5d5f65154945d4d13fd8c77\nzs1xcmnswf68v7r603lgpq5ys6yg4rywjzfff95cn2wfag9z5jn2324v46ct9d9khzate0kq2lh5t8\na1301a3f97ebebfa1bd3645de08cacc075884ab98656c05dea7268c52293e666\nsapling\n0\n51c0dc8b3473655a74d9775752001b5a76fa94ec5d31b653bc92232b934c2ea1\n3200000\n9fbea9589554878f8b5e9c003a12f8918b64e59aec4329910b1b0d875333cac6\ndmFsdW4temNhc2gtbWVtby8xCnZhbHVuLW1haW5uZXQtMQpib25kX3NldHRsZW1lbnQKdmJvbmRfc2FwX21haW5fMDA0CjMyMDAwMDAKMDk1OGFjNTQ2MDA5ODA5ZTdmMDcxY2I5ODY3M2JjMmU5YmUxNjRlYmY3OGNjNzc1YTA5M2QwZjI2MDVmNDljYw\nvbond_sap_main_004\nbond_settlement\n0958ac546009809e7f071cb98673bc2e9be164ebf78cc775a093d0f2605f49cc\n10\n10\n2850102\n000000000000f7dc6b59ad29da044fe9afc93b9203c7ac5ec872ac33905528b3\n1796342400\n1796428800\ntrue\nfinalized\n0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798\n4698fd7794a10a992827226cd01ed5f538219cdeb09bdb6e2f2458d825380cd1",
+      "unsigned_body_sha256": "4698fd7794a10a992827226cd01ed5f538219cdeb09bdb6e2f2458d825380cd1",
+      "envelope_sha256": "610b41553083997c06a15aebb13d2d77fc4918d5797b68f1f9c734594ae08936",
+      "chain_witness": {
+        "protocol": "valun-zcash-chain-witness/1",
+        "rail": "zcash-shielded",
+        "valun_network": "valun-mainnet-1",
+        "txid": "3c981e89bec4a47f3a2f7ef23db2b1a8ed311d28d5d5f65154945d4d13fd8c77",
+        "address": "zs1xcmnswf68v7r603lgpq5ys6yg4rywjzfff95cn2wfag9z5jn2324v46ct9d9khzate0kq2lh5t8",
+        "receiver_fp_sha256": "a1301a3f97ebebfa1bd3645de08cacc075884ab98656c05dea7268c52293e666",
+        "pool": "sapling",
+        "action_idx": 0,
+        "note_cmx": "51c0dc8b3473655a74d9775752001b5a76fa94ec5d31b653bc92232b934c2ea1",
+        "observed_zatoshi": 3200000,
+        "observed_memo_sha256": "9fbea9589554878f8b5e9c003a12f8918b64e59aec4329910b1b0d875333cac6",
+        "decrypted_memo_base64url": "dmFsdW4temNhc2gtbWVtby8xCnZhbHVuLW1haW5uZXQtMQpib25kX3NldHRsZW1lbnQKdmJvbmRfc2FwX21haW5fMDA0CjMyMDAwMDAKMDk1OGFjNTQ2MDA5ODA5ZTdmMDcxY2I5ODY3M2JjMmU5YmUxNjRlYmY3OGNjNzc1YTA5M2QwZjI2MDVmNDljYw",
+        "ref_id": "vbond_sap_main_004",
+        "kind": "bond_settlement",
+        "commitment_sha256": "0958ac546009809e7f071cb98673bc2e9be164ebf78cc775a093d0f2605f49cc",
+        "confirmations": 10,
+        "min_confirmations": 10,
+        "block_height": 2850102,
+        "block_hash": "000000000000f7dc6b59ad29da044fe9afc93b9203c7ac5ec872ac33905528b3",
+        "observed_at": 1796342400,
+        "expires_at": 1796428800,
+        "witness_source": "rpc_viewtransaction",
+        "source": "rpc_viewtransaction",
+        "verified_by_node": true,
+        "finality_state": "finalized",
+        "witness_pubkey": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        "witness_sig": "0204a97c1116831360c1a6f623bcab44fb87dcebac68b780c47e682faae6ef08786e298ab249f67fd5dcda482e813e355ec64431aa50fde890241c83299666f70e",
+        "envelope_sha256": "610b41553083997c06a15aebb13d2d77fc4918d5797b68f1f9c734594ae08936"
+      },
+      "expected": {
+        "settlement_verified": true,
+        "status": "verified_by_viewing_key",
+        "error_code": null,
+        "failures": [],
+        "verification_sha256": "6193003836f48bff92d66396a03d2a5a947fa23a7f5e1c1242f3f66178750423"
+      }
+    },
+    {
+      "id": "V05_unpinned_witness_pubkey",
+      "scenario_number": 3,
+      "category": "envelope_evaluation",
+      "description": "Validly signed witness from unpinned witness_pubkey returns witness_signed_unpinned with settlement_verified=false.",
+      "input": {
+        "payload": {
+          "address": "utest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk",
+          "txid": "0b2dde5261dd3627c28f742054e6e6a9616b7b9c45eb64eb675ae3c4231d8492",
+          "expected_zatoshi": 5000000,
+          "expected_ref_id": "vtab_vec_001",
+          "expected_commitment_sha256": "86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26",
+          "expected_network": "valun-testnet-1",
+          "expected_kind": "tab_settlement",
+          "min_confirmations": 3,
+          "chain_witness": {
+            "protocol": "valun-zcash-chain-witness/1",
+            "rail": "zcash-testnet",
+            "valun_network": "valun-testnet-1",
+            "txid": "0b2dde5261dd3627c28f742054e6e6a9616b7b9c45eb64eb675ae3c4231d8492",
+            "address": "utest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk",
+            "receiver_fp_sha256": "b5c121aed27e3b05d68afdfbba6ac2a1bacd50f715933bd3547f6f6e31ad9163",
+            "pool": "orchard",
+            "action_idx": 0,
+            "note_cmx": "75e63b9577f483a33eef632431ffc2cf0c517797562e1e2a8c613bf0379e1d0b",
+            "observed_zatoshi": 5000000,
+            "observed_memo_sha256": "908ec1904105ed3cd904e1e19b6e1f2d4b79b366376f882868dc33a265fd3ff0",
+            "decrypted_memo_base64url": "dmFsdW4temNhc2gtbWVtby8xCnZhbHVuLXRlc3RuZXQtMQp0YWJfc2V0dGxlbWVudAp2dGFiX3ZlY18wMDEKNTAwMDAwMAo4NjY1OGI5YjBkZWQ4NmFlZTE4Y2QwNzU3MWFjZmVhOWRkMGFjODU2N2RkZGJmZGZhYjIzNmE2OTc3MWUxYjI2",
+            "ref_id": "vtab_vec_001",
+            "kind": "tab_settlement",
+            "commitment_sha256": "86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26",
+            "confirmations": 4,
+            "min_confirmations": 3,
+            "block_height": 3120450,
+            "block_hash": "00000004f50417b1d7cc167a61f347138ebde37d668dc29b53a9bb864ccb4873",
+            "observed_at": 1796342400,
+            "expires_at": 1796428800,
+            "witness_source": "rpc_viewtransaction",
+            "source": "rpc_viewtransaction",
+            "verified_by_node": true,
+            "finality_state": "finalized",
+            "witness_pubkey": "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "witness_sig": "025aadc7b0b191757660132cb2f6783c02f81d94420892eeec460acc3ae21e9af84046ce77a77011cb52c37a42a4e4bf468653467ae6a52fcf8c26bfdb0985f6c1",
+            "envelope_sha256": "c00a3ba56761da2d1b5aa5519974982d1990d7286f28e1310a525c7b24f3c469"
+          }
+        },
+        "trusted_witness_pubkeys": [
+          "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+        ],
+        "now": 1796342460
+      },
+      "signing_statement": "valun-zcash-chain-witness/1\nzcash-testnet\nvalun-testnet-1\nrpc_viewtransaction\n0b2dde5261dd3627c28f742054e6e6a9616b7b9c45eb64eb675ae3c4231d8492\nutest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk\nb5c121aed27e3b05d68afdfbba6ac2a1bacd50f715933bd3547f6f6e31ad9163\norchard\n0\n75e63b9577f483a33eef632431ffc2cf0c517797562e1e2a8c613bf0379e1d0b\n5000000\n908ec1904105ed3cd904e1e19b6e1f2d4b79b366376f882868dc33a265fd3ff0\ndmFsdW4temNhc2gtbWVtby8xCnZhbHVuLXRlc3RuZXQtMQp0YWJfc2V0dGxlbWVudAp2dGFiX3ZlY18wMDEKNTAwMDAwMAo4NjY1OGI5YjBkZWQ4NmFlZTE4Y2QwNzU3MWFjZmVhOWRkMGFjODU2N2RkZGJmZGZhYjIzNmE2OTc3MWUxYjI2\nvtab_vec_001\ntab_settlement\n86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26\n4\n3\n3120450\n00000004f50417b1d7cc167a61f347138ebde37d668dc29b53a9bb864ccb4873\n1796342400\n1796428800\ntrue\nfinalized\n02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5\n1f26201ee8cf6e8357d8ab6747676b977c30eb8e489089547afb58e53bbfa835",
+      "unsigned_body_sha256": "1f26201ee8cf6e8357d8ab6747676b977c30eb8e489089547afb58e53bbfa835",
+      "envelope_sha256": "c00a3ba56761da2d1b5aa5519974982d1990d7286f28e1310a525c7b24f3c469",
+      "chain_witness": {
+        "protocol": "valun-zcash-chain-witness/1",
+        "rail": "zcash-testnet",
+        "valun_network": "valun-testnet-1",
+        "txid": "0b2dde5261dd3627c28f742054e6e6a9616b7b9c45eb64eb675ae3c4231d8492",
+        "address": "utest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk",
+        "receiver_fp_sha256": "b5c121aed27e3b05d68afdfbba6ac2a1bacd50f715933bd3547f6f6e31ad9163",
+        "pool": "orchard",
+        "action_idx": 0,
+        "note_cmx": "75e63b9577f483a33eef632431ffc2cf0c517797562e1e2a8c613bf0379e1d0b",
+        "observed_zatoshi": 5000000,
+        "observed_memo_sha256": "908ec1904105ed3cd904e1e19b6e1f2d4b79b366376f882868dc33a265fd3ff0",
+        "decrypted_memo_base64url": "dmFsdW4temNhc2gtbWVtby8xCnZhbHVuLXRlc3RuZXQtMQp0YWJfc2V0dGxlbWVudAp2dGFiX3ZlY18wMDEKNTAwMDAwMAo4NjY1OGI5YjBkZWQ4NmFlZTE4Y2QwNzU3MWFjZmVhOWRkMGFjODU2N2RkZGJmZGZhYjIzNmE2OTc3MWUxYjI2",
+        "ref_id": "vtab_vec_001",
+        "kind": "tab_settlement",
+        "commitment_sha256": "86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26",
+        "confirmations": 4,
+        "min_confirmations": 3,
+        "block_height": 3120450,
+        "block_hash": "00000004f50417b1d7cc167a61f347138ebde37d668dc29b53a9bb864ccb4873",
+        "observed_at": 1796342400,
+        "expires_at": 1796428800,
+        "witness_source": "rpc_viewtransaction",
+        "source": "rpc_viewtransaction",
+        "verified_by_node": true,
+        "finality_state": "finalized",
+        "witness_pubkey": "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+        "witness_sig": "025aadc7b0b191757660132cb2f6783c02f81d94420892eeec460acc3ae21e9af84046ce77a77011cb52c37a42a4e4bf468653467ae6a52fcf8c26bfdb0985f6c1",
+        "envelope_sha256": "c00a3ba56761da2d1b5aa5519974982d1990d7286f28e1310a525c7b24f3c469"
+      },
+      "expected": {
+        "settlement_verified": false,
+        "status": "witness_signed_unpinned",
+        "error_code": "witness_signed_unpinned",
+        "failures": [
+          "witness_signed_unpinned"
+        ],
+        "verification_sha256": "d6ebfbe2c27902212d7b4f4b9cf05c5f2e56440b853023ccfbd2aee01df03b9f"
+      }
+    },
+    {
+      "id": "V06_rt60_08_caller_decrypted_memo_mismatch",
+      "scenario_number": 4,
+      "category": "envelope_evaluation",
+      "description": "RT60-08 regression: caller passes forged top-level decrypted_memo while signed witness observed_memo_sha256 commits to a different ref_id.",
+      "input": {
+        "payload": {
+          "address": "utest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk",
+          "txid": "0b2dde5261dd3627c28f742054e6e6a9616b7b9c45eb64eb675ae3c4231d8492",
+          "expected_zatoshi": 5000000,
+          "expected_ref_id": "vtab_victim_006",
+          "expected_commitment_sha256": "0958ac546009809e7f071cb98673bc2e9be164ebf78cc775a093d0f2605f49cc",
+          "expected_network": "valun-testnet-1",
+          "expected_kind": "tab_settlement",
+          "min_confirmations": 3,
+          "decrypted_memo": "valun-zcash-memo/1\nvalun-testnet-1\ntab_settlement\nvtab_victim_006\n5000000\n0958ac546009809e7f071cb98673bc2e9be164ebf78cc775a093d0f2605f49cc",
+          "chain_witness": {
+            "protocol": "valun-zcash-chain-witness/1",
+            "rail": "zcash-testnet",
+            "valun_network": "valun-testnet-1",
+            "txid": "0b2dde5261dd3627c28f742054e6e6a9616b7b9c45eb64eb675ae3c4231d8492",
+            "address": "utest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk",
+            "receiver_fp_sha256": "b5c121aed27e3b05d68afdfbba6ac2a1bacd50f715933bd3547f6f6e31ad9163",
+            "pool": "orchard",
+            "action_idx": 0,
+            "note_cmx": "75e63b9577f483a33eef632431ffc2cf0c517797562e1e2a8c613bf0379e1d0b",
+            "observed_zatoshi": 5000000,
+            "observed_memo_sha256": "908ec1904105ed3cd904e1e19b6e1f2d4b79b366376f882868dc33a265fd3ff0",
+            "decrypted_memo_base64url": "dmFsdW4temNhc2gtbWVtby8xCnZhbHVuLXRlc3RuZXQtMQp0YWJfc2V0dGxlbWVudAp2dGFiX3ZlY18wMDEKNTAwMDAwMAo4NjY1OGI5YjBkZWQ4NmFlZTE4Y2QwNzU3MWFjZmVhOWRkMGFjODU2N2RkZGJmZGZhYjIzNmE2OTc3MWUxYjI2",
+            "ref_id": "vtab_vec_001",
+            "kind": "tab_settlement",
+            "commitment_sha256": "86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26",
+            "confirmations": 4,
+            "min_confirmations": 3,
+            "block_height": 3120450,
+            "block_hash": "00000004f50417b1d7cc167a61f347138ebde37d668dc29b53a9bb864ccb4873",
+            "observed_at": 1796342400,
+            "expires_at": 1796428800,
+            "witness_source": "rpc_viewtransaction",
+            "source": "rpc_viewtransaction",
+            "verified_by_node": true,
+            "finality_state": "finalized",
+            "witness_pubkey": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "witness_sig": "039d3e710c8d58d1a33ec37a0037b3326ab499564618f70f8ee450969903022b60384a5811bf8285eb015e4614a79fbdec4562a9085c5e7465825b0dabd41baf5c",
+            "envelope_sha256": "6ce80c0183c6345b74571bffb6d953e81e18331fba17e4a68b1264f5f1f9fddf"
+          }
+        },
+        "trusted_witness_pubkeys": [
+          "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+        ],
+        "now": 1796342460
+      },
+      "signing_statement": "valun-zcash-chain-witness/1\nzcash-testnet\nvalun-testnet-1\nrpc_viewtransaction\n0b2dde5261dd3627c28f742054e6e6a9616b7b9c45eb64eb675ae3c4231d8492\nutest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk\nb5c121aed27e3b05d68afdfbba6ac2a1bacd50f715933bd3547f6f6e31ad9163\norchard\n0\n75e63b9577f483a33eef632431ffc2cf0c517797562e1e2a8c613bf0379e1d0b\n5000000\n908ec1904105ed3cd904e1e19b6e1f2d4b79b366376f882868dc33a265fd3ff0\ndmFsdW4temNhc2gtbWVtby8xCnZhbHVuLXRlc3RuZXQtMQp0YWJfc2V0dGxlbWVudAp2dGFiX3ZlY18wMDEKNTAwMDAwMAo4NjY1OGI5YjBkZWQ4NmFlZTE4Y2QwNzU3MWFjZmVhOWRkMGFjODU2N2RkZGJmZGZhYjIzNmE2OTc3MWUxYjI2\nvtab_vec_001\ntab_settlement\n86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26\n4\n3\n3120450\n00000004f50417b1d7cc167a61f347138ebde37d668dc29b53a9bb864ccb4873\n1796342400\n1796428800\ntrue\nfinalized\n0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798\n03d68f592aababe6f71a8df1f1e678b5c654351d9a0f809ddce66d479712510a",
+      "unsigned_body_sha256": "03d68f592aababe6f71a8df1f1e678b5c654351d9a0f809ddce66d479712510a",
+      "envelope_sha256": "6ce80c0183c6345b74571bffb6d953e81e18331fba17e4a68b1264f5f1f9fddf",
+      "chain_witness": {
+        "protocol": "valun-zcash-chain-witness/1",
+        "rail": "zcash-testnet",
+        "valun_network": "valun-testnet-1",
+        "txid": "0b2dde5261dd3627c28f742054e6e6a9616b7b9c45eb64eb675ae3c4231d8492",
+        "address": "utest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk",
+        "receiver_fp_sha256": "b5c121aed27e3b05d68afdfbba6ac2a1bacd50f715933bd3547f6f6e31ad9163",
+        "pool": "orchard",
+        "action_idx": 0,
+        "note_cmx": "75e63b9577f483a33eef632431ffc2cf0c517797562e1e2a8c613bf0379e1d0b",
+        "observed_zatoshi": 5000000,
+        "observed_memo_sha256": "908ec1904105ed3cd904e1e19b6e1f2d4b79b366376f882868dc33a265fd3ff0",
+        "decrypted_memo_base64url": "dmFsdW4temNhc2gtbWVtby8xCnZhbHVuLXRlc3RuZXQtMQp0YWJfc2V0dGxlbWVudAp2dGFiX3ZlY18wMDEKNTAwMDAwMAo4NjY1OGI5YjBkZWQ4NmFlZTE4Y2QwNzU3MWFjZmVhOWRkMGFjODU2N2RkZGJmZGZhYjIzNmE2OTc3MWUxYjI2",
+        "ref_id": "vtab_vec_001",
+        "kind": "tab_settlement",
+        "commitment_sha256": "86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26",
+        "confirmations": 4,
+        "min_confirmations": 3,
+        "block_height": 3120450,
+        "block_hash": "00000004f50417b1d7cc167a61f347138ebde37d668dc29b53a9bb864ccb4873",
+        "observed_at": 1796342400,
+        "expires_at": 1796428800,
+        "witness_source": "rpc_viewtransaction",
+        "source": "rpc_viewtransaction",
+        "verified_by_node": true,
+        "finality_state": "finalized",
+        "witness_pubkey": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        "witness_sig": "039d3e710c8d58d1a33ec37a0037b3326ab499564618f70f8ee450969903022b60384a5811bf8285eb015e4614a79fbdec4562a9085c5e7465825b0dabd41baf5c",
+        "envelope_sha256": "6ce80c0183c6345b74571bffb6d953e81e18331fba17e4a68b1264f5f1f9fddf"
+      },
+      "expected": {
+        "settlement_verified": false,
+        "status": "verification_failed",
+        "error_code": "witness_memo_sha256_mismatch",
+        "failures": [
+          "witness_memo_sha256_mismatch",
+          "memo_ref_id_mismatch",
+          "memo_commitment_mismatch",
+          "rt60_08_caller_memo_mismatch"
+        ],
+        "verification_sha256": "e91df7ced2dd3d3bee25cea41a708a673dab1eed0d224d1fadf6e5f5d3dc2730"
+      }
+    },
+    {
+      "id": "V07_unsigned_legacy_witness_refused",
+      "scenario_number": 5,
+      "category": "envelope_evaluation",
+      "description": "Unsigned plain {verified_by_node: true} object lacking valun-zcash-chain-witness/1 Schnorr signature is unconditionally refused.",
+      "input": {
+        "payload": {
+          "address": "utest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk",
+          "txid": "0b2dde5261dd3627c28f742054e6e6a9616b7b9c45eb64eb675ae3c4231d8492",
+          "expected_zatoshi": 5000000,
+          "expected_ref_id": "vtab_vec_001",
+          "expected_commitment_sha256": "86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26",
+          "expected_network": "valun-testnet-1",
+          "expected_kind": "tab_settlement",
+          "min_confirmations": 3,
+          "chain_witness": {
+            "source": "legacy_unauthenticated_caller",
+            "txid": "0b2dde5261dd3627c28f742054e6e6a9616b7b9c45eb64eb675ae3c4231d8492",
+            "address": "utest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk",
+            "observed_zatoshi": 5000000,
+            "observed_memo_sha256": "908ec1904105ed3cd904e1e19b6e1f2d4b79b366376f882868dc33a265fd3ff0",
+            "decrypted_memo_base64url": "dmFsdW4temNhc2gtbWVtby8xCnZhbHVuLXRlc3RuZXQtMQp0YWJfc2V0dGxlbWVudAp2dGFiX3ZlY18wMDEKNTAwMDAwMAo4NjY1OGI5YjBkZWQ4NmFlZTE4Y2QwNzU3MWFjZmVhOWRkMGFjODU2N2RkZGJmZGZhYjIzNmE2OTc3MWUxYjI2",
+            "confirmations": 6,
+            "verified_by_node": true
+          }
+        },
+        "trusted_witness_pubkeys": [
+          "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+        ],
+        "now": 1796342460
+      },
+      "signing_statement": null,
+      "unsigned_body_sha256": null,
+      "envelope_sha256": null,
+      "chain_witness": {
+        "source": "legacy_unauthenticated_caller",
+        "txid": "0b2dde5261dd3627c28f742054e6e6a9616b7b9c45eb64eb675ae3c4231d8492",
+        "address": "utest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk",
+        "observed_zatoshi": 5000000,
+        "observed_memo_sha256": "908ec1904105ed3cd904e1e19b6e1f2d4b79b366376f882868dc33a265fd3ff0",
+        "decrypted_memo_base64url": "dmFsdW4temNhc2gtbWVtby8xCnZhbHVuLXRlc3RuZXQtMQp0YWJfc2V0dGxlbWVudAp2dGFiX3ZlY18wMDEKNTAwMDAwMAo4NjY1OGI5YjBkZWQ4NmFlZTE4Y2QwNzU3MWFjZmVhOWRkMGFjODU2N2RkZGJmZGZhYjIzNmE2OTc3MWUxYjI2",
+        "confirmations": 6,
+        "verified_by_node": true
+      },
+      "expected": {
+        "settlement_verified": false,
+        "status": "verification_failed",
+        "error_code": "unsigned_legacy_chain_witness_refused",
+        "failures": [
+          "unsigned_legacy_chain_witness_refused"
+        ],
+        "verification_sha256": "fbb804e09c43f2accedc808b1a823fe3f181aa25545c9e92ea49bfe7dfb15b94"
+      }
+    },
+    {
+      "id": "V08_ufvk_refused_by_default",
+      "scenario_number": 6,
+      "category": "input_validation",
+      "target": "viewing_key",
+      "description": "Full Viewing Keys (uviewtest1... and uview1...) are refused by default to prevent outgoing-payment and spend-nullifier wallet doxxing.",
+      "input": {
+        "candidates": [
+          "uviewtest1rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr03j4f7",
+          "uview1yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyykz8hpm"
+        ],
+        "allow_ufvk": false
+      },
+      "signing_statement": null,
+      "unsigned_body_sha256": null,
+      "envelope_sha256": null,
+      "chain_witness": null,
+      "expected": {
+        "settlement_verified": false,
+        "status": "rejected",
+        "error_code": "ufvk_refused_use_uivk",
+        "failures": [
+          "ufvk_refused_use_uivk"
+        ]
+      }
+    },
+    {
+      "id": "V09_spending_key_refused",
+      "scenario_number": 7,
+      "category": "input_validation",
+      "target": "viewing_key",
+      "description": "Spending credentials (secret-extended-key-*, usk*, xprv*) are unconditionally refused under ADR-005 non-custodial isolation.",
+      "input": {
+        "candidates": [
+          "secret-extended-key-test1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+          "usktest1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+          "xprv111111111111111111111111111111111111111111111111111111111111"
+        ],
+        "allow_ufvk": true
+      },
+      "signing_statement": null,
+      "unsigned_body_sha256": null,
+      "envelope_sha256": null,
+      "chain_witness": null,
+      "expected": {
+        "settlement_verified": false,
+        "status": "rejected",
+        "error_code": "spending_key_refused",
+        "failures": [
+          "spending_key_refused"
+        ]
+      }
+    },
+    {
+      "id": "V10_ua_embedded_transparent_tlv_refused",
+      "scenario_number": 8,
+      "category": "input_validation",
+      "target": "address",
+      "description": "ZIP-316 Unified Address containing an embedded transparent P2PKH (0x00) TLV receiver is refused after F4Jumble inverse inspection.",
+      "input": {
+        "address": "utest1j647exwh0ttp684j5asfutrxhq0tmntr4hdpnuhmmc8tfns7mz7ngmdl4axwcuwy37htn4khppz37ljuyv88a4z2mczf7dfkxlav4umejezsv4psydf9fpz88tdmkrwwak7nzsfvqpt",
+        "allow_testnet": true
+      },
+      "signing_statement": null,
+      "unsigned_body_sha256": null,
+      "envelope_sha256": null,
+      "chain_witness": null,
+      "expected": {
+        "settlement_verified": false,
+        "status": "rejected",
+        "error_code": "ua_contains_transparent_receiver",
+        "failures": [
+          "ua_contains_transparent_receiver"
+        ]
+      }
+    },
+    {
+      "id": "V11_transparent_vout_output_refused",
+      "scenario_number": 8,
+      "category": "adapter_rpc",
+      "description": "Transaction containing non-empty transparent vout outputs is refused fail-closed by RpcViewTransactionAdapter.",
+      "input": {
+        "rail": "zcash-testnet",
+        "fixture": {
+          "chain": "test",
+          "tip_height": 3120455,
+          "rawtransaction": {
+            "txid": "ac635838827adba286db69f49c5e69b30fd341eababcf85a30d15a9e4c12ffa1",
+            "vout": [
+              {
+                "valueZat": 5000000,
+                "n": 0
+              }
+            ],
+            "orchard": {
+              "actions": [
+                {
+                  "cmx": "5d20660e2b0bc333d9908e462996131eb8f09be843ff70716d4d6abee273fbcb"
+                }
+              ]
+            },
+            "confirmations": 4,
+            "height": 3120452,
+            "blockhash": "00000004f50417b1d7cc167a61f347138ebde37d668dc29b53a9bb864ccb4873"
+          },
+          "viewtransaction": {
+            "txid": "ac635838827adba286db69f49c5e69b30fd341eababcf85a30d15a9e4c12ffa1",
+            "outputs": [
+              {
+                "pool": "orchard",
+                "actionIndex": 0,
+                "outgoing": false,
+                "address": "utest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk",
+                "valueZat": 5000000,
+                "cmx": "5d20660e2b0bc333d9908e462996131eb8f09be843ff70716d4d6abee273fbcb",
+                "memo": "76616c756e2d7a636173682d6d656d6f2f310a76616c756e2d746573746e65742d310a7461625f736574746c656d656e740a767461625f7665635f3030310a353030303030300a383636353862396230646564383661656531386364303735373161636665613964643061633835363764646462666466616232333661363937373165316232360000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+              }
+            ]
+          },
+          "blockheader": {
+            "hash": "00000004f50417b1d7cc167a61f347138ebde37d668dc29b53a9bb864ccb4873",
+            "height": 3120452,
+            "confirmations": 4
+          }
+        },
+        "observe": {
+          "txid": "ac635838827adba286db69f49c5e69b30fd341eababcf85a30d15a9e4c12ffa1",
+          "address": "utest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk",
+          "expected_zatoshi": 5000000,
+          "expected_ref_id": "vtab_vec_001",
+          "expected_commitment_sha256": "86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26",
+          "expected_network": "valun-testnet-1",
+          "expected_kind": "tab_settlement"
+        }
+      },
+      "signing_statement": null,
+      "unsigned_body_sha256": null,
+      "envelope_sha256": null,
+      "chain_witness": null,
+      "expected": {
+        "settlement_verified": false,
+        "status": "rejected",
+        "error_code": "transparent_output_refused",
+        "failures": [
+          "transparent_output_refused"
+        ]
+      }
+    },
+    {
+      "id": "V12_underpaid_zatoshi_refused",
+      "scenario_number": 9,
+      "category": "envelope_evaluation",
+      "description": "Witness with observed_zatoshi (4,000,000) below expected_zatoshi (5,000,000) is rejected with witness_amount_insufficient.",
+      "input": {
+        "payload": {
+          "address": "utest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk",
+          "txid": "8c38f9102a5c55aebd312bb541c74efe00748c444a9b2eb1d350a2870f393bac",
+          "expected_zatoshi": 5000000,
+          "expected_ref_id": "vtab_underpaid_012",
+          "expected_commitment_sha256": "86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26",
+          "expected_network": "valun-testnet-1",
+          "expected_kind": "tab_settlement",
+          "min_confirmations": 3,
+          "chain_witness": {
+            "protocol": "valun-zcash-chain-witness/1",
+            "rail": "zcash-testnet",
+            "valun_network": "valun-testnet-1",
+            "txid": "8c38f9102a5c55aebd312bb541c74efe00748c444a9b2eb1d350a2870f393bac",
+            "address": "utest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk",
+            "receiver_fp_sha256": "b5c121aed27e3b05d68afdfbba6ac2a1bacd50f715933bd3547f6f6e31ad9163",
+            "pool": "orchard",
+            "action_idx": 0,
+            "note_cmx": "454285d8b088bf32dbda41511991d60fc02009a6537001ea5fe15a448e61a87e",
+            "observed_zatoshi": 4000000,
+            "observed_memo_sha256": "b39989c338716a504d90bad047b9edc58820d292214944981169818a03de85b9",
+            "decrypted_memo_base64url": "dmFsdW4temNhc2gtbWVtby8xCnZhbHVuLXRlc3RuZXQtMQp0YWJfc2V0dGxlbWVudAp2dGFiX3VuZGVycGFpZF8wMTIKNDAwMDAwMAo4NjY1OGI5YjBkZWQ4NmFlZTE4Y2QwNzU3MWFjZmVhOWRkMGFjODU2N2RkZGJmZGZhYjIzNmE2OTc3MWUxYjI2",
+            "ref_id": "vtab_underpaid_012",
+            "kind": "tab_settlement",
+            "commitment_sha256": "86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26",
+            "confirmations": 4,
+            "min_confirmations": 3,
+            "block_height": 3120450,
+            "block_hash": "00000004f50417b1d7cc167a61f347138ebde37d668dc29b53a9bb864ccb4873",
+            "observed_at": 1796342400,
+            "expires_at": 1796428800,
+            "witness_source": "rpc_viewtransaction",
+            "source": "rpc_viewtransaction",
+            "verified_by_node": true,
+            "finality_state": "finalized",
+            "witness_pubkey": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "witness_sig": "02af96e8df4ea96c4a42b478779c261c1daca2b4515ae5bf098a6986f5fdb9c9ca3d16bf7df67a520b809aecfe5e2e77f1ee4d620e9e005db593595be93cadf77b",
+            "envelope_sha256": "626aabcb047782658c442453849ace0b736439bbc0376f3926a08b6daf758791"
+          }
+        },
+        "trusted_witness_pubkeys": [
+          "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+        ],
+        "now": 1796342460
+      },
+      "signing_statement": "valun-zcash-chain-witness/1\nzcash-testnet\nvalun-testnet-1\nrpc_viewtransaction\n8c38f9102a5c55aebd312bb541c74efe00748c444a9b2eb1d350a2870f393bac\nutest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk\nb5c121aed27e3b05d68afdfbba6ac2a1bacd50f715933bd3547f6f6e31ad9163\norchard\n0\n454285d8b088bf32dbda41511991d60fc02009a6537001ea5fe15a448e61a87e\n4000000\nb39989c338716a504d90bad047b9edc58820d292214944981169818a03de85b9\ndmFsdW4temNhc2gtbWVtby8xCnZhbHVuLXRlc3RuZXQtMQp0YWJfc2V0dGxlbWVudAp2dGFiX3VuZGVycGFpZF8wMTIKNDAwMDAwMAo4NjY1OGI5YjBkZWQ4NmFlZTE4Y2QwNzU3MWFjZmVhOWRkMGFjODU2N2RkZGJmZGZhYjIzNmE2OTc3MWUxYjI2\nvtab_underpaid_012\ntab_settlement\n86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26\n4\n3\n3120450\n00000004f50417b1d7cc167a61f347138ebde37d668dc29b53a9bb864ccb4873\n1796342400\n1796428800\ntrue\nfinalized\n0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798\nfad162afc14901869da1ec0ab8fb1e6f85004be154f0dd02b542e04a869e99c5",
+      "unsigned_body_sha256": "fad162afc14901869da1ec0ab8fb1e6f85004be154f0dd02b542e04a869e99c5",
+      "envelope_sha256": "626aabcb047782658c442453849ace0b736439bbc0376f3926a08b6daf758791",
+      "chain_witness": {
+        "protocol": "valun-zcash-chain-witness/1",
+        "rail": "zcash-testnet",
+        "valun_network": "valun-testnet-1",
+        "txid": "8c38f9102a5c55aebd312bb541c74efe00748c444a9b2eb1d350a2870f393bac",
+        "address": "utest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk",
+        "receiver_fp_sha256": "b5c121aed27e3b05d68afdfbba6ac2a1bacd50f715933bd3547f6f6e31ad9163",
+        "pool": "orchard",
+        "action_idx": 0,
+        "note_cmx": "454285d8b088bf32dbda41511991d60fc02009a6537001ea5fe15a448e61a87e",
+        "observed_zatoshi": 4000000,
+        "observed_memo_sha256": "b39989c338716a504d90bad047b9edc58820d292214944981169818a03de85b9",
+        "decrypted_memo_base64url": "dmFsdW4temNhc2gtbWVtby8xCnZhbHVuLXRlc3RuZXQtMQp0YWJfc2V0dGxlbWVudAp2dGFiX3VuZGVycGFpZF8wMTIKNDAwMDAwMAo4NjY1OGI5YjBkZWQ4NmFlZTE4Y2QwNzU3MWFjZmVhOWRkMGFjODU2N2RkZGJmZGZhYjIzNmE2OTc3MWUxYjI2",
+        "ref_id": "vtab_underpaid_012",
+        "kind": "tab_settlement",
+        "commitment_sha256": "86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26",
+        "confirmations": 4,
+        "min_confirmations": 3,
+        "block_height": 3120450,
+        "block_hash": "00000004f50417b1d7cc167a61f347138ebde37d668dc29b53a9bb864ccb4873",
+        "observed_at": 1796342400,
+        "expires_at": 1796428800,
+        "witness_source": "rpc_viewtransaction",
+        "source": "rpc_viewtransaction",
+        "verified_by_node": true,
+        "finality_state": "finalized",
+        "witness_pubkey": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        "witness_sig": "02af96e8df4ea96c4a42b478779c261c1daca2b4515ae5bf098a6986f5fdb9c9ca3d16bf7df67a520b809aecfe5e2e77f1ee4d620e9e005db593595be93cadf77b",
+        "envelope_sha256": "626aabcb047782658c442453849ace0b736439bbc0376f3926a08b6daf758791"
+      },
+      "expected": {
+        "settlement_verified": false,
+        "status": "verification_failed",
+        "error_code": "witness_amount_insufficient",
+        "failures": [
+          "witness_amount_insufficient",
+          "witness_memo_sha256_mismatch",
+          "memo_amount_below_expected"
+        ],
+        "verification_sha256": "01731abcda86f24a836f130f520bab1de8a9ecd02398ef493763b16b47a8d0cc"
+      }
+    },
+    {
+      "id": "V13_provisional_confirmations_below_finality",
+      "scenario_number": 9,
+      "category": "envelope_evaluation",
+      "description": "Provisional witness with 2 confirmations (< 3 zcash-testnet finality floor) has finality_state='provisional', verified_by_node=false, and settlement_verified=false.",
+      "input": {
+        "payload": {
+          "address": "utest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk",
+          "txid": "3734243ee90c67886eb4f759db63dda2432fe3ac2b368ae519e0e7270189152e",
+          "expected_zatoshi": 5000000,
+          "expected_ref_id": "vtab_prov_013",
+          "expected_commitment_sha256": "86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26",
+          "expected_network": "valun-testnet-1",
+          "expected_kind": "tab_settlement",
+          "min_confirmations": 3,
+          "chain_witness": {
+            "protocol": "valun-zcash-chain-witness/1",
+            "rail": "zcash-testnet",
+            "valun_network": "valun-testnet-1",
+            "txid": "3734243ee90c67886eb4f759db63dda2432fe3ac2b368ae519e0e7270189152e",
+            "address": "utest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk",
+            "receiver_fp_sha256": "b5c121aed27e3b05d68afdfbba6ac2a1bacd50f715933bd3547f6f6e31ad9163",
+            "pool": "orchard",
+            "action_idx": 0,
+            "note_cmx": "f074c8aee55624db80e2655967fe9a05f0d2a37d0f1467aa57847b9ad4c28f2e",
+            "observed_zatoshi": 5000000,
+            "observed_memo_sha256": "69493c9fb0219db32f569e7c69928510ed4dfb58ef4cfa8c1ac924eb35e088b8",
+            "decrypted_memo_base64url": "dmFsdW4temNhc2gtbWVtby8xCnZhbHVuLXRlc3RuZXQtMQp0YWJfc2V0dGxlbWVudAp2dGFiX3Byb3ZfMDEzCjUwMDAwMDAKODY2NThiOWIwZGVkODZhZWUxOGNkMDc1NzFhY2ZlYTlkZDBhYzg1NjdkZGRiZmRmYWIyMzZhNjk3NzFlMWIyNg",
+            "ref_id": "vtab_prov_013",
+            "kind": "tab_settlement",
+            "commitment_sha256": "86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26",
+            "confirmations": 2,
+            "min_confirmations": 3,
+            "block_height": 3120452,
+            "block_hash": "00000004f50417b1d7cc167a61f347138ebde37d668dc29b53a9bb864ccb4873",
+            "observed_at": 1796342400,
+            "expires_at": 1796428800,
+            "witness_source": "rpc_viewtransaction",
+            "source": "rpc_viewtransaction",
+            "verified_by_node": false,
+            "finality_state": "provisional",
+            "witness_pubkey": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "witness_sig": "03fefafebdbec03faf8e07360bd8da4dfb7deaaa64d2c3f796d03fee0e4a989802557901847a81053e8cad63cc48a252a2952a489bc7522ed4bed1d08a5708734c",
+            "envelope_sha256": "5aacbbd4efa570e8dd22fd8a7eebf3c95484cf2856094aec16c01b8b9b48497f"
+          }
+        },
+        "trusted_witness_pubkeys": [
+          "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+        ],
+        "now": 1796342460
+      },
+      "signing_statement": "valun-zcash-chain-witness/1\nzcash-testnet\nvalun-testnet-1\nrpc_viewtransaction\n3734243ee90c67886eb4f759db63dda2432fe3ac2b368ae519e0e7270189152e\nutest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk\nb5c121aed27e3b05d68afdfbba6ac2a1bacd50f715933bd3547f6f6e31ad9163\norchard\n0\nf074c8aee55624db80e2655967fe9a05f0d2a37d0f1467aa57847b9ad4c28f2e\n5000000\n69493c9fb0219db32f569e7c69928510ed4dfb58ef4cfa8c1ac924eb35e088b8\ndmFsdW4temNhc2gtbWVtby8xCnZhbHVuLXRlc3RuZXQtMQp0YWJfc2V0dGxlbWVudAp2dGFiX3Byb3ZfMDEzCjUwMDAwMDAKODY2NThiOWIwZGVkODZhZWUxOGNkMDc1NzFhY2ZlYTlkZDBhYzg1NjdkZGRiZmRmYWIyMzZhNjk3NzFlMWIyNg\nvtab_prov_013\ntab_settlement\n86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26\n2\n3\n3120452\n00000004f50417b1d7cc167a61f347138ebde37d668dc29b53a9bb864ccb4873\n1796342400\n1796428800\nfalse\nprovisional\n0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798\n144a8379499662d90088a26d7a8fe6fc1efe6b2ce15b9d139a0dfeaab7bd07a3",
+      "unsigned_body_sha256": "144a8379499662d90088a26d7a8fe6fc1efe6b2ce15b9d139a0dfeaab7bd07a3",
+      "envelope_sha256": "5aacbbd4efa570e8dd22fd8a7eebf3c95484cf2856094aec16c01b8b9b48497f",
+      "chain_witness": {
+        "protocol": "valun-zcash-chain-witness/1",
+        "rail": "zcash-testnet",
+        "valun_network": "valun-testnet-1",
+        "txid": "3734243ee90c67886eb4f759db63dda2432fe3ac2b368ae519e0e7270189152e",
+        "address": "utest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk",
+        "receiver_fp_sha256": "b5c121aed27e3b05d68afdfbba6ac2a1bacd50f715933bd3547f6f6e31ad9163",
+        "pool": "orchard",
+        "action_idx": 0,
+        "note_cmx": "f074c8aee55624db80e2655967fe9a05f0d2a37d0f1467aa57847b9ad4c28f2e",
+        "observed_zatoshi": 5000000,
+        "observed_memo_sha256": "69493c9fb0219db32f569e7c69928510ed4dfb58ef4cfa8c1ac924eb35e088b8",
+        "decrypted_memo_base64url": "dmFsdW4temNhc2gtbWVtby8xCnZhbHVuLXRlc3RuZXQtMQp0YWJfc2V0dGxlbWVudAp2dGFiX3Byb3ZfMDEzCjUwMDAwMDAKODY2NThiOWIwZGVkODZhZWUxOGNkMDc1NzFhY2ZlYTlkZDBhYzg1NjdkZGRiZmRmYWIyMzZhNjk3NzFlMWIyNg",
+        "ref_id": "vtab_prov_013",
+        "kind": "tab_settlement",
+        "commitment_sha256": "86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26",
+        "confirmations": 2,
+        "min_confirmations": 3,
+        "block_height": 3120452,
+        "block_hash": "00000004f50417b1d7cc167a61f347138ebde37d668dc29b53a9bb864ccb4873",
+        "observed_at": 1796342400,
+        "expires_at": 1796428800,
+        "witness_source": "rpc_viewtransaction",
+        "source": "rpc_viewtransaction",
+        "verified_by_node": false,
+        "finality_state": "provisional",
+        "witness_pubkey": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        "witness_sig": "03fefafebdbec03faf8e07360bd8da4dfb7deaaa64d2c3f796d03fee0e4a989802557901847a81053e8cad63cc48a252a2952a489bc7522ed4bed1d08a5708734c",
+        "envelope_sha256": "5aacbbd4efa570e8dd22fd8a7eebf3c95484cf2856094aec16c01b8b9b48497f"
+      },
+      "expected": {
+        "settlement_verified": false,
+        "status": "verification_failed",
+        "finality_state": "provisional",
+        "error_code": "witness_confirmations_below_min:2<3",
+        "failures": [
+          "witness_confirmations_below_min:2<3"
+        ],
+        "verification_sha256": "360c8aa081a9e0db62672081bbc5ca44c2e6f76fcfc039ced41f26c3ce876970"
+      }
+    },
+    {
+      "id": "V14_block_reorg_rollback_revokes_finalized",
+      "scenario_number": 10,
+      "category": "stateful_sequence",
+      "sequence_kind": "reorg_rollback",
+      "description": "Block reorganization replacing block_hash at recorded height transitions previously finalized note to reorged_out and revokes settlement_verified.",
+      "input": {
+        "rail": "zcash-testnet",
+        "initial_block_hash": "00000004f50417b1d7cc167a61f347138ebde37d668dc29b53a9bb864ccb4873",
+        "reorg_block_hash": "00000009dbb4f396b9d0dc8f3a3749dd5f6460b8397269264aa7949f2434831f",
+        "block_height": 3120450,
+        "payload_after_reorg": {
+          "address": "utest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk",
+          "txid": "801ebe2cab49320a6414375e038ccb40210d456fd3f8c1032f5a581327a2b651",
+          "expected_zatoshi": 5000000,
+          "expected_ref_id": "vtab_reorg_014",
+          "expected_commitment_sha256": "86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26",
+          "expected_network": "valun-testnet-1",
+          "expected_kind": "tab_settlement",
+          "min_confirmations": 3,
+          "chain_witness": {
+            "protocol": "valun-zcash-chain-witness/1",
+            "rail": "zcash-testnet",
+            "valun_network": "valun-testnet-1",
+            "txid": "801ebe2cab49320a6414375e038ccb40210d456fd3f8c1032f5a581327a2b651",
+            "address": "utest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk",
+            "receiver_fp_sha256": "b5c121aed27e3b05d68afdfbba6ac2a1bacd50f715933bd3547f6f6e31ad9163",
+            "pool": "orchard",
+            "action_idx": 0,
+            "note_cmx": "a2837ecd618e69ccc70635adb4c3edd297ed8e59b3a5f6157be4f3c27436ed02",
+            "observed_zatoshi": 5000000,
+            "observed_memo_sha256": "ed733339714b14da5ff9be99e33c227b654fb94d587934db95a8cd4222ea3ee3",
+            "decrypted_memo_base64url": "dmFsdW4temNhc2gtbWVtby8xCnZhbHVuLXRlc3RuZXQtMQp0YWJfc2V0dGxlbWVudAp2dGFiX3Jlb3JnXzAxNAo1MDAwMDAwCjg2NjU4YjliMGRlZDg2YWVlMThjZDA3NTcxYWNmZWE5ZGQwYWM4NTY3ZGRkYmZkZmFiMjM2YTY5NzcxZTFiMjY",
+            "ref_id": "vtab_reorg_014",
+            "kind": "tab_settlement",
+            "commitment_sha256": "86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26",
+            "confirmations": 4,
+            "min_confirmations": 3,
+            "block_height": 3120450,
+            "block_hash": "00000009dbb4f396b9d0dc8f3a3749dd5f6460b8397269264aa7949f2434831f",
+            "observed_at": 1796342460,
+            "expires_at": 1796428860,
+            "witness_source": "rpc_viewtransaction",
+            "source": "rpc_viewtransaction",
+            "verified_by_node": false,
+            "finality_state": "reorged_out",
+            "witness_pubkey": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "witness_sig": "03fbb8d8e31622d5ad53b7d0b5b939068b5000339afbf636a5647e719f82297d401eb088aeaf01a3b64c14535d312723928fd76905eea75131a79d873921901993",
+            "envelope_sha256": "0c066a491774210e5d2e509a5efbb8ec779362b49b911f254f747c4be5a92f93"
+          }
+        },
+        "trusted_witness_pubkeys": [
+          "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+        ],
+        "now": 1796342465
+      },
+      "prior_finalized_witness": {
+        "protocol": "valun-zcash-chain-witness/1",
+        "rail": "zcash-testnet",
+        "valun_network": "valun-testnet-1",
+        "txid": "801ebe2cab49320a6414375e038ccb40210d456fd3f8c1032f5a581327a2b651",
+        "address": "utest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk",
+        "receiver_fp_sha256": "b5c121aed27e3b05d68afdfbba6ac2a1bacd50f715933bd3547f6f6e31ad9163",
+        "pool": "orchard",
+        "action_idx": 0,
+        "note_cmx": "a2837ecd618e69ccc70635adb4c3edd297ed8e59b3a5f6157be4f3c27436ed02",
+        "observed_zatoshi": 5000000,
+        "observed_memo_sha256": "ed733339714b14da5ff9be99e33c227b654fb94d587934db95a8cd4222ea3ee3",
+        "decrypted_memo_base64url": "dmFsdW4temNhc2gtbWVtby8xCnZhbHVuLXRlc3RuZXQtMQp0YWJfc2V0dGxlbWVudAp2dGFiX3Jlb3JnXzAxNAo1MDAwMDAwCjg2NjU4YjliMGRlZDg2YWVlMThjZDA3NTcxYWNmZWE5ZGQwYWM4NTY3ZGRkYmZkZmFiMjM2YTY5NzcxZTFiMjY",
+        "ref_id": "vtab_reorg_014",
+        "kind": "tab_settlement",
+        "commitment_sha256": "86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26",
+        "confirmations": 4,
+        "min_confirmations": 3,
+        "block_height": 3120450,
+        "block_hash": "00000004f50417b1d7cc167a61f347138ebde37d668dc29b53a9bb864ccb4873",
+        "observed_at": 1796342400,
+        "expires_at": 1796428800,
+        "witness_source": "rpc_viewtransaction",
+        "source": "rpc_viewtransaction",
+        "verified_by_node": true,
+        "finality_state": "finalized",
+        "witness_pubkey": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        "witness_sig": "0370edd9cf7c6266dee49ec1d321068c2aeb41eef50bda0486092d278a285fdde4308abfa431cb6e6f72f2c7beaabc1c0014dea03ce2b2f9bab8ca1c6d22ac0dae",
+        "envelope_sha256": "e97a45aa1324c554c108562348b03fea8a55913497fae3c91d72e325ebee0480"
+      },
+      "signing_statement": "valun-zcash-chain-witness/1\nzcash-testnet\nvalun-testnet-1\nrpc_viewtransaction\n801ebe2cab49320a6414375e038ccb40210d456fd3f8c1032f5a581327a2b651\nutest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk\nb5c121aed27e3b05d68afdfbba6ac2a1bacd50f715933bd3547f6f6e31ad9163\norchard\n0\na2837ecd618e69ccc70635adb4c3edd297ed8e59b3a5f6157be4f3c27436ed02\n5000000\ned733339714b14da5ff9be99e33c227b654fb94d587934db95a8cd4222ea3ee3\ndmFsdW4temNhc2gtbWVtby8xCnZhbHVuLXRlc3RuZXQtMQp0YWJfc2V0dGxlbWVudAp2dGFiX3Jlb3JnXzAxNAo1MDAwMDAwCjg2NjU4YjliMGRlZDg2YWVlMThjZDA3NTcxYWNmZWE5ZGQwYWM4NTY3ZGRkYmZkZmFiMjM2YTY5NzcxZTFiMjY\nvtab_reorg_014\ntab_settlement\n86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26\n4\n3\n3120450\n00000009dbb4f396b9d0dc8f3a3749dd5f6460b8397269264aa7949f2434831f\n1796342460\n1796428860\nfalse\nreorged_out\n0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798\n406e25b2af58fe140f95327f0fc82bde26a9c00a0bb1b3368d13e29403bd81b0",
+      "unsigned_body_sha256": "406e25b2af58fe140f95327f0fc82bde26a9c00a0bb1b3368d13e29403bd81b0",
+      "envelope_sha256": "0c066a491774210e5d2e509a5efbb8ec779362b49b911f254f747c4be5a92f93",
+      "chain_witness": {
+        "protocol": "valun-zcash-chain-witness/1",
+        "rail": "zcash-testnet",
+        "valun_network": "valun-testnet-1",
+        "txid": "801ebe2cab49320a6414375e038ccb40210d456fd3f8c1032f5a581327a2b651",
+        "address": "utest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk",
+        "receiver_fp_sha256": "b5c121aed27e3b05d68afdfbba6ac2a1bacd50f715933bd3547f6f6e31ad9163",
+        "pool": "orchard",
+        "action_idx": 0,
+        "note_cmx": "a2837ecd618e69ccc70635adb4c3edd297ed8e59b3a5f6157be4f3c27436ed02",
+        "observed_zatoshi": 5000000,
+        "observed_memo_sha256": "ed733339714b14da5ff9be99e33c227b654fb94d587934db95a8cd4222ea3ee3",
+        "decrypted_memo_base64url": "dmFsdW4temNhc2gtbWVtby8xCnZhbHVuLXRlc3RuZXQtMQp0YWJfc2V0dGxlbWVudAp2dGFiX3Jlb3JnXzAxNAo1MDAwMDAwCjg2NjU4YjliMGRlZDg2YWVlMThjZDA3NTcxYWNmZWE5ZGQwYWM4NTY3ZGRkYmZkZmFiMjM2YTY5NzcxZTFiMjY",
+        "ref_id": "vtab_reorg_014",
+        "kind": "tab_settlement",
+        "commitment_sha256": "86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26",
+        "confirmations": 4,
+        "min_confirmations": 3,
+        "block_height": 3120450,
+        "block_hash": "00000009dbb4f396b9d0dc8f3a3749dd5f6460b8397269264aa7949f2434831f",
+        "observed_at": 1796342460,
+        "expires_at": 1796428860,
+        "witness_source": "rpc_viewtransaction",
+        "source": "rpc_viewtransaction",
+        "verified_by_node": false,
+        "finality_state": "reorged_out",
+        "witness_pubkey": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        "witness_sig": "03fbb8d8e31622d5ad53b7d0b5b939068b5000339afbf636a5647e719f82297d401eb088aeaf01a3b64c14535d312723928fd76905eea75131a79d873921901993",
+        "envelope_sha256": "0c066a491774210e5d2e509a5efbb8ec779362b49b911f254f747c4be5a92f93"
+      },
+      "expected": {
+        "prior_settlement_verified": true,
+        "prior_finality_state": "finalized",
+        "settlement_verified": false,
+        "status": "reorged_out",
+        "finality_state": "reorged_out",
+        "error_code": "witness_reorged_out",
+        "failures": [
+          "witness_reorged_out"
+        ],
+        "verification_sha256": "4e8d8324afcc3920a83a17a6d14b47d239156ccf07f8f387d9688bfafd375b10"
+      }
+    },
+    {
+      "id": "V15_multi_action_shielded_batch_tx",
+      "scenario_number": 11,
+      "category": "stateful_sequence",
+      "sequence_kind": "multi_action_batch",
+      "description": "Single shielded Orchard transaction settles vtab_batch_001 in action_idx=0 and vtab_batch_002 in action_idx=1 cleanly.",
+      "input": {
+        "rail": "zcash-testnet",
+        "fixture": {
+          "chain": "test",
+          "tip_height": 3120460,
+          "rawtransaction": {
+            "txid": "e9c57bf527ee2e901eac0087db65b6e373b9899042ec10c2180275edc4714548",
+            "vout": [],
+            "orchard": {
+              "actions": [
+                {
+                  "cmx": "eb4170849591d36e614346d30a639e5cc10fc41a1a7ab315c5cdc03ccad66a75"
+                },
+                {
+                  "cmx": "5f5f3a60c64de3a34c0877cbb8c48455000b88ab6c06a2ea7204621b8d83c5fc"
+                }
+              ]
+            },
+            "confirmations": 5,
+            "height": 3120456,
+            "blockhash": "00000004f50417b1d7cc167a61f347138ebde37d668dc29b53a9bb864ccb4873"
+          },
+          "viewtransaction": {
+            "txid": "e9c57bf527ee2e901eac0087db65b6e373b9899042ec10c2180275edc4714548",
+            "outputs": [
+              {
+                "pool": "orchard",
+                "actionIndex": 0,
+                "outgoing": false,
+                "address": "utest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk",
+                "valueZat": 3000000,
+                "cmx": "eb4170849591d36e614346d30a639e5cc10fc41a1a7ab315c5cdc03ccad66a75",
+                "memo": "76616c756e2d7a636173682d6d656d6f2f310a76616c756e2d746573746e65742d310a6c6f6f705f726573696475616c0a767461625f62617463685f3030310a333030303030300a3836363538623962306465643836616565313863643037353731616366656139646430616338353637646464626664666162323336613639373731653162323600000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+              },
+              {
+                "pool": "orchard",
+                "actionIndex": 1,
+                "outgoing": false,
+                "address": "utest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk",
+                "valueZat": 4500000,
+                "cmx": "5f5f3a60c64de3a34c0877cbb8c48455000b88ab6c06a2ea7204621b8d83c5fc",
+                "memo": "76616c756e2d7a636173682d6d656d6f2f310a76616c756e2d746573746e65742d310a6c6f6f705f726573696475616c0a767461625f62617463685f3030320a343530303030300a3039353861633534363030393830396537663037316362393836373362633265396265313634656266373863633737356130393364306632363035663439636300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+              }
+            ]
+          },
+          "blockheader": {
+            "hash": "00000004f50417b1d7cc167a61f347138ebde37d668dc29b53a9bb864ccb4873",
+            "height": 3120456,
+            "confirmations": 5
+          }
+        },
+        "trusted_witness_pubkeys": [
+          "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+        ],
+        "now": 1796342460,
+        "legs": [
+          {
+            "expected_ref_id": "vtab_batch_001",
+            "expected_zatoshi": 3000000,
+            "expected_commitment_sha256": "86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26",
+            "expected_kind": "loop_residual",
+            "action_idx": 0,
+            "signing_statement": "valun-zcash-chain-witness/1\nzcash-testnet\nvalun-testnet-1\nrpc_viewtransaction\ne9c57bf527ee2e901eac0087db65b6e373b9899042ec10c2180275edc4714548\nutest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk\nb5c121aed27e3b05d68afdfbba6ac2a1bacd50f715933bd3547f6f6e31ad9163\norchard\n0\neb4170849591d36e614346d30a639e5cc10fc41a1a7ab315c5cdc03ccad66a75\n3000000\nfcb2e532558c811ca7a70823898592296db3389e2ebfd7fc4f76203e67fcd682\ndmFsdW4temNhc2gtbWVtby8xCnZhbHVuLXRlc3RuZXQtMQpsb29wX3Jlc2lkdWFsCnZ0YWJfYmF0Y2hfMDAxCjMwMDAwMDAKODY2NThiOWIwZGVkODZhZWUxOGNkMDc1NzFhY2ZlYTlkZDBhYzg1NjdkZGRiZmRmYWIyMzZhNjk3NzFlMWIyNg\nvtab_batch_001\nloop_residual\n86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26\n5\n3\n3120456\n00000004f50417b1d7cc167a61f347138ebde37d668dc29b53a9bb864ccb4873\n1796342400\n1796428800\ntrue\nfinalized\n0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798\n621419f024a077082ae9de7a40b334e6decd103e75a06d0a56c1c2ad88717c94",
+            "unsigned_body_sha256": "621419f024a077082ae9de7a40b334e6decd103e75a06d0a56c1c2ad88717c94",
+            "envelope_sha256": "721f21e8348df5bcc064d2ad9554091365701f4ffc1d958ba994c1560710a3a5",
+            "chain_witness": {
+              "protocol": "valun-zcash-chain-witness/1",
+              "rail": "zcash-testnet",
+              "valun_network": "valun-testnet-1",
+              "txid": "e9c57bf527ee2e901eac0087db65b6e373b9899042ec10c2180275edc4714548",
+              "address": "utest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk",
+              "receiver_fp_sha256": "b5c121aed27e3b05d68afdfbba6ac2a1bacd50f715933bd3547f6f6e31ad9163",
+              "pool": "orchard",
+              "action_idx": 0,
+              "note_cmx": "eb4170849591d36e614346d30a639e5cc10fc41a1a7ab315c5cdc03ccad66a75",
+              "observed_zatoshi": 3000000,
+              "observed_memo_sha256": "fcb2e532558c811ca7a70823898592296db3389e2ebfd7fc4f76203e67fcd682",
+              "decrypted_memo_base64url": "dmFsdW4temNhc2gtbWVtby8xCnZhbHVuLXRlc3RuZXQtMQpsb29wX3Jlc2lkdWFsCnZ0YWJfYmF0Y2hfMDAxCjMwMDAwMDAKODY2NThiOWIwZGVkODZhZWUxOGNkMDc1NzFhY2ZlYTlkZDBhYzg1NjdkZGRiZmRmYWIyMzZhNjk3NzFlMWIyNg",
+              "ref_id": "vtab_batch_001",
+              "kind": "loop_residual",
+              "commitment_sha256": "86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26",
+              "confirmations": 5,
+              "min_confirmations": 3,
+              "block_height": 3120456,
+              "block_hash": "00000004f50417b1d7cc167a61f347138ebde37d668dc29b53a9bb864ccb4873",
+              "observed_at": 1796342400,
+              "expires_at": 1796428800,
+              "witness_source": "rpc_viewtransaction",
+              "source": "rpc_viewtransaction",
+              "verified_by_node": true,
+              "finality_state": "finalized",
+              "witness_pubkey": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+              "witness_sig": "02adb082d1db120d67d4d207b5040b1dc7aa76bbd04445a564a159fa3c0faa179831abfe3d02b1999927e5e8a4b5db3ae95001f7cda77f8415d3bd637196baa820",
+              "envelope_sha256": "721f21e8348df5bcc064d2ad9554091365701f4ffc1d958ba994c1560710a3a5"
+            }
+          },
+          {
+            "expected_ref_id": "vtab_batch_002",
+            "expected_zatoshi": 4500000,
+            "expected_commitment_sha256": "0958ac546009809e7f071cb98673bc2e9be164ebf78cc775a093d0f2605f49cc",
+            "expected_kind": "loop_residual",
+            "action_idx": 1,
+            "signing_statement": "valun-zcash-chain-witness/1\nzcash-testnet\nvalun-testnet-1\nrpc_viewtransaction\ne9c57bf527ee2e901eac0087db65b6e373b9899042ec10c2180275edc4714548\nutest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk\nb5c121aed27e3b05d68afdfbba6ac2a1bacd50f715933bd3547f6f6e31ad9163\norchard\n1\n5f5f3a60c64de3a34c0877cbb8c48455000b88ab6c06a2ea7204621b8d83c5fc\n4500000\n0712e4d6a609f5ec02c204a210167463a8d70a39713610a8fd5b62134afbbb1a\ndmFsdW4temNhc2gtbWVtby8xCnZhbHVuLXRlc3RuZXQtMQpsb29wX3Jlc2lkdWFsCnZ0YWJfYmF0Y2hfMDAyCjQ1MDAwMDAKMDk1OGFjNTQ2MDA5ODA5ZTdmMDcxY2I5ODY3M2JjMmU5YmUxNjRlYmY3OGNjNzc1YTA5M2QwZjI2MDVmNDljYw\nvtab_batch_002\nloop_residual\n0958ac546009809e7f071cb98673bc2e9be164ebf78cc775a093d0f2605f49cc\n5\n3\n3120456\n00000004f50417b1d7cc167a61f347138ebde37d668dc29b53a9bb864ccb4873\n1796342400\n1796428800\ntrue\nfinalized\n0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798\n1b364dc7915a9c6f69dbd50d3baa6aa97961bc2786d4dd8cb552a4948b0993bd",
+            "unsigned_body_sha256": "1b364dc7915a9c6f69dbd50d3baa6aa97961bc2786d4dd8cb552a4948b0993bd",
+            "envelope_sha256": "d89494ddaea2dd02fa5b007ef7453c8bb9be35ace800a560f746d387d9e51018",
+            "chain_witness": {
+              "protocol": "valun-zcash-chain-witness/1",
+              "rail": "zcash-testnet",
+              "valun_network": "valun-testnet-1",
+              "txid": "e9c57bf527ee2e901eac0087db65b6e373b9899042ec10c2180275edc4714548",
+              "address": "utest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk",
+              "receiver_fp_sha256": "b5c121aed27e3b05d68afdfbba6ac2a1bacd50f715933bd3547f6f6e31ad9163",
+              "pool": "orchard",
+              "action_idx": 1,
+              "note_cmx": "5f5f3a60c64de3a34c0877cbb8c48455000b88ab6c06a2ea7204621b8d83c5fc",
+              "observed_zatoshi": 4500000,
+              "observed_memo_sha256": "0712e4d6a609f5ec02c204a210167463a8d70a39713610a8fd5b62134afbbb1a",
+              "decrypted_memo_base64url": "dmFsdW4temNhc2gtbWVtby8xCnZhbHVuLXRlc3RuZXQtMQpsb29wX3Jlc2lkdWFsCnZ0YWJfYmF0Y2hfMDAyCjQ1MDAwMDAKMDk1OGFjNTQ2MDA5ODA5ZTdmMDcxY2I5ODY3M2JjMmU5YmUxNjRlYmY3OGNjNzc1YTA5M2QwZjI2MDVmNDljYw",
+              "ref_id": "vtab_batch_002",
+              "kind": "loop_residual",
+              "commitment_sha256": "0958ac546009809e7f071cb98673bc2e9be164ebf78cc775a093d0f2605f49cc",
+              "confirmations": 5,
+              "min_confirmations": 3,
+              "block_height": 3120456,
+              "block_hash": "00000004f50417b1d7cc167a61f347138ebde37d668dc29b53a9bb864ccb4873",
+              "observed_at": 1796342400,
+              "expires_at": 1796428800,
+              "witness_source": "rpc_viewtransaction",
+              "source": "rpc_viewtransaction",
+              "verified_by_node": true,
+              "finality_state": "finalized",
+              "witness_pubkey": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+              "witness_sig": "031e1b91dddd46b77390912fbab2cd068f5fb8e75d0e2c86f3c0040426d3ae5f1065294778e1e97f6743f6ab5df32633396c49e65e09078b0b2bd4157a15416b69",
+              "envelope_sha256": "d89494ddaea2dd02fa5b007ef7453c8bb9be35ace800a560f746d387d9e51018"
+            }
+          }
+        ]
+      },
+      "expected": {
+        "settlement_verified": true,
+        "status": "verified_by_viewing_key",
+        "error_code": null,
+        "bound_notes_count": 2,
+        "failures": []
+      }
+    },
+    {
+      "id": "V16_cross_ref_id_replay_refused",
+      "scenario_number": 12,
+      "category": "stateful_sequence",
+      "sequence_kind": "anti_replay_conflict",
+      "description": "Presenting an already-bound (rail, txid, pool, action_idx, note_cmx) for a second ref_id fails with HTTP 409 zcash_note_already_bound.",
+      "input": {
+        "rail": "zcash-testnet",
+        "txid": "6826eb9ae73fb7e98ea43925d27a26e31051dc438da206c86d879651d371a160",
+        "pool": "orchard",
+        "action_idx": 0,
+        "note_cmx": "4b9db007f83768d2f51a3a252fa762d16175b439ed1d0f2dd266cfbbd51da098",
+        "address": "utest1s9tgkxz3facm5lakztmrm7g062wxvq7kdd93w23kmr368h90wxjrc0la8cxwzfummn2wd2q3ql6t3nt77s5r3n3uflj8kz2e2sz5yrtk",
+        "observed_zatoshi": 5000000,
+        "observed_memo_sha256": "f8971b56852bd476e5b60cf85d1737eed05f35fce8c75d9726a495a0a7c9e54f",
+        "confirmations": 4,
+        "block_height": 3120450,
+        "block_hash": "00000004f50417b1d7cc167a61f347138ebde37d668dc29b53a9bb864ccb4873",
+        "observed_at": 1796342400,
+        "first_claim": {
+          "expected_ref_id": "vtab_orig_016",
+          "expected_commitment_sha256": "86658b9b0ded86aee18cd07571acfea9dd0ac8567dddbfdfab236a69771e1b26",
+          "expected_kind": "tab_settlement"
+        },
+        "replay_claim": {
+          "expected_ref_id": "vtab_replay_016",
+          "expected_commitment_sha256": "0958ac546009809e7f071cb98673bc2e9be164ebf78cc775a093d0f2605f49cc",
+          "expected_kind": "tab_settlement"
+        }
+      },
+      "signing_statement": null,
+      "unsigned_body_sha256": null,
+      "envelope_sha256": null,
+      "chain_witness": null,
+      "expected": {
+        "first_settlement_verified": true,
+        "settlement_verified": false,
+        "status": "rejected",
+        "http_status": 409,
+        "error_code": "zcash_note_already_bound",
+        "failures": [
+          "zcash_note_already_bound"
+        ]
+      }
+    }
+  ],
+  "suite_sha256": "7152f847ebeaf5fc7fd912196728c11d70079ce71ecdf3731ea979a4336c3e98"
+}

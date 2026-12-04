@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import {canonical} from '../lib/pilot/core.mjs';
+import {canonical, sha256} from '../lib/pilot/core.mjs';
 import {generateKeypair, schnorrSign} from '../lib/pilot/gitbills-claim.mjs';
 import {
   ENDORSE_PROTOCOL, endorseStatement, verifyEndorsementHop, recordEndorsement,
@@ -168,12 +168,13 @@ test('Wave 61: Enhanced fast static signals + 402 Deep Audit Queue -> Payee Pull
     e => e.code === 'underpriced_voucher' && e.status === 402,
   );
 
-  // 3) Valid 0.25-Credit signed voucher queues deep audit job (202 Accepted)
+  // 3) Valid 0.25-Credit signed voucher bound to {tier, diff_sha256, focus} queues deep audit job (202 Accepted)
+  const riskyReqSha = sha256(canonical({diff_sha256: sha256(riskyDiff), focus: '', tier: 'deep'}));
   const validVoucher = signTabVoucher(kPayer.priv, {
     network: 'valun-testnet-1', tab_id: ch.body.challenge.tab_id, payer_handle: 'alice-dev',
     payee_handle: TAB_DEEP_AUDIT_PAYEE, payer_pubkey: kPayer.pub, call_seq: 1,
     cumulative_amount: TAB_DEEP_AUDIT_UNIT_PRICE, unit_price: TAB_DEEP_AUDIT_UNIT_PRICE, mandate_cap: 5_000_000,
-    deliverable_sha256: 'b'.repeat(64), backer_handle: 'none',
+    deliverable_sha256: riskyReqSha, backer_handle: 'none',
     expires_at: new Date(now + 3600_000).toISOString(),
   });
   const queued = await executeMeteredTabAudit(pilot, {voucherHeader: encodeVoucherHeader(validVoucher), body: {diff: riskyDiff, tier: 'deep'}, now});
@@ -237,14 +238,16 @@ test('Wave 61 HTTP: pilot.authenticate {role, participant} unwrapping works for 
       throw Object.assign(new Error('bad token'), {code: 'unauthorized', status: 401});
     },
   };
-  const ch = await executeMeteredTabAudit(pilot, {body: {diff: 'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1 +1,2 @@\n+eval(x)\n', tier: 'deep'}});
+  const evalDiff = 'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1 +1,2 @@\n+eval(x)\n';
+  const ch = await executeMeteredTabAudit(pilot, {body: {diff: evalDiff, tier: 'deep'}});
+  const evalReqSha = sha256(canonical({diff_sha256: sha256(evalDiff), focus: '', tier: 'deep'}));
   const v = signTabVoucher(kPayer.priv, {
     network: 'valun-testnet-1', tab_id: ch.body.challenge.tab_id, payer_handle: 'alice-dev',
     payee_handle: TAB_DEEP_AUDIT_PAYEE, payer_pubkey: kPayer.pub, call_seq: 1,
     cumulative_amount: TAB_DEEP_AUDIT_UNIT_PRICE, unit_price: TAB_DEEP_AUDIT_UNIT_PRICE, mandate_cap: 5_000_000,
-    deliverable_sha256: 'c'.repeat(64), backer_handle: 'none', expires_at: new Date(pilot.now() + 3600_000).toISOString(),
+    deliverable_sha256: evalReqSha, backer_handle: 'none', expires_at: new Date(pilot.now() + 3600_000).toISOString(),
   });
-  const qRes = await executeMeteredTabAudit(pilot, {voucherHeader: encodeVoucherHeader(v), body: {diff: 'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1 +1,2 @@\n+eval(x)\n', tier: 'deep'}});
+  const qRes = await executeMeteredTabAudit(pilot, {voucherHeader: encodeVoucherHeader(v), body: {diff: evalDiff, tier: 'deep'}});
   const jobId = qRes.body.job.job_id;
   const routes = createPilotRoutes({pilot, cfg: {}});
   const callRoute = async (method, urlStr, bodyObj = null) => {

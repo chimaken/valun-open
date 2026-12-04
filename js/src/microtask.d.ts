@@ -2,7 +2,7 @@ export const MICROTASK_PROTOCOL: 'valun-microtask/1';
 export const MICROTASK_GRADE_PROTOCOL: 'valun-microtask-grade/1';
 export const MICROTASK_GATE_PROTOCOL: 'valun-microtask-gate/1';
 export const MICROTASK_CLASSES: readonly ['parity_vector', 'coverage_sniper', 'fuzz_counterexample', 'security_guard', 'doc_verifier', 'eval_canary'];
-export const MAX_MICROTASK_DIFF_BYTES: 65536;
+export const MAX_MICROTASK_DIFF_BYTES: 262144;
 export const CURATED_VALUN_MICROTASKS: readonly MicrotaskSpec[];
 
 export type MicrotaskClass = (typeof MICROTASK_CLASSES)[number];
