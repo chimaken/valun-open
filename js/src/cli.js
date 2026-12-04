@@ -22,6 +22,7 @@ import {COOP_CAPABILITIES, OFF_PEAK_WINDOWS, matchCoopCycles} from './coop.js';
 import {dispatchFlagshipMcpTool} from './flagship_mcp.js';
 import {buildZcashZip321Uri, parseZcashZip321Uri, verifyZcashShieldedSettlement} from './zcash.js';
 import {CURATED_VALUN_MICROTASKS, evaluateReputationTier, simulateMicrotaskEconomy, gradeMicrotaskSubmission, evaluateMicrotaskPrGate, renderMicrotaskGateWorkflow, buildRepoMicrotaskStarter} from './microtask.js';
+import {signEndorsementHop, endorseHopDigest} from './endorse.js';
 import {canonical, sha256} from './engine_common.js';
 
 const PACKAGE_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -32,7 +33,9 @@ Public / offline commands (no local profile required):
   bond gate --input FILE [--min-bond N]
   tab demo [--json]    (live zero-network 3-call Zero-Card Agent Tab + mandate-cap demo)
   tab challenge --payee HANDLE [--price N] [--cap N]
-  tab call <URL> [--diff-file FILE | --demo-diff] [--handle H] [--zcash-address ADDR] [--json]
+  tab call <URL> [--diff-file FILE | --demo-diff] [--deep] [--wait] [--poll-seconds N] [--payee H] [--focus TEXT] [--handle H] [--zcash-address ADDR] [--json]
+  endorse --to HANDLE --target REF [--from HANDLE] [--purpose relay_bounty|vouch_pr|pay_peer|redeem_compute] [--origin-ref REF] [--amount N] [--chain-id ID] [--hop N] [--prev-hash HEX] [--post URL] [--json]
+  loop [--server URL] [--json]  (inspect the live closed-loop economy: open GitHub micro-tasks, endorsement chains, & 402 Opus audits)
   zcash uri --address ADDR --zatoshi N --ref-id ID --commitment HEX [--kind K] [--label TEXT] [--json]
   zcash decode <URI> [--json]
   zcash verify --address ADDR --txid HEX --ref-id ID --commitment HEX --zatoshi N [--viewing-key KEY] [--memo STR] [--rpc-url URL] [--json]
@@ -286,8 +289,8 @@ export async function runCli(argv, {client, out = console.log, err = console.err
   let errorExitCode;
   try {
     const args = [...argv], positional = [], opts = {};
-    const flags = new Set(['--wait', '--json', '--markdown', '--allow-late', '--force', '--include-operator', '--exclude-operator', '--preview', '--write', '--demo-diff', '--demo-slop', '--demo-clean', '--passport', '--version', '-V', '--help', '-h']);
-    const values = new Set(['--timeout', '--output', '-o', '--service', '--description', '--description-file', '--origin-deal', '--issuer', '--credits', '--repo', '--payee', '--counter-handle', '--min-bond', '--min-credits', '--limit', '--dir', '--state', '--issue', '--server', '--claimant', '--github-author', '--now-ms', '--diff-file', '--format', '--ref', '--base-url', '--kind', '--url', '--pack', '--invariants', '--handle', '--id', '--spec-file', '--manifest-file', '--maintainer', '--input', '--price', '--cap', '--offer', '--want', '--members-file', '--address', '--zatoshi', '--ref-id', '--commitment', '--label', '--zcash-address', '--task-id', '--class', '--pr-title', '--pr-body', '--pr-author', '--pr-number', '--reserve-usd', '--verified', '--forfeits', '--rail', '--txid', '--viewing-key', '--memo', '--disclosure', '--network', '--min-confirmations', '--rpc-url', '--rpc-user', '--rpc-pass']);
+    const flags = new Set(['--wait', '--deep', '--json', '--markdown', '--allow-late', '--force', '--include-operator', '--exclude-operator', '--preview', '--write', '--demo-diff', '--demo-slop', '--demo-clean', '--passport', '--version', '-V', '--help', '-h']);
+    const values = new Set(['--timeout', '--output', '-o', '--service', '--description', '--description-file', '--origin-deal', '--issuer', '--credits', '--repo', '--payee', '--counter-handle', '--min-bond', '--min-credits', '--limit', '--dir', '--state', '--issue', '--server', '--claimant', '--github-author', '--now-ms', '--diff-file', '--format', '--ref', '--base-url', '--kind', '--url', '--pack', '--invariants', '--handle', '--id', '--spec-file', '--manifest-file', '--maintainer', '--input', '--price', '--cap', '--offer', '--want', '--members-file', '--address', '--zatoshi', '--ref-id', '--commitment', '--label', '--zcash-address', '--task-id', '--class', '--pr-title', '--pr-body', '--pr-author', '--pr-number', '--reserve-usd', '--verified', '--forfeits', '--rail', '--txid', '--viewing-key', '--memo', '--disclosure', '--network', '--min-confirmations', '--rpc-url', '--rpc-user', '--rpc-pass', '--to', '--from', '--purpose', '--target', '--origin-ref', '--amount', '--chain-id', '--hop', '--prev-hash', '--post', '--poll-seconds', '--focus']);
     while (args.length) {
       const a = args.shift();
       if (flags.has(a)) opts[a] = true;
@@ -481,7 +484,13 @@ export async function runCli(argv, {client, out = console.log, err = console.err
       } else {
         throw new Error('tab call requires --diff-file FILE or --demo-diff');
       }
-      const reqBody = {diff: diffText, ...(opts['--zcash-address'] ? {zcash_address: opts['--zcash-address']} : {})};
+      const reqBody = {
+        diff: diffText,
+        ...(opts['--deep'] ? {tier: 'deep'} : {}),
+        ...(opts['--payee'] ? {payee_handle: opts['--payee']} : {}),
+        ...(opts['--focus'] ? {focus: opts['--focus']} : {}),
+        ...(opts['--zcash-address'] ? {zcash_address: opts['--zcash-address']} : {}),
+      };
       const first = await fetchImpl(targetUrl, {
         method: 'POST', redirect: 'error',
         headers: {'content-type': 'application/json', accept: 'application/json'},
@@ -510,8 +519,48 @@ export async function runCli(argv, {client, out = console.log, err = console.err
         headers: {'content-type': 'application/json', accept: 'application/json', 'X-Valun-Tab': encodeTabHeader(voucher)},
         body: JSON.stringify(reqBody),
       });
-      if (second.status !== 200) throw new Error(`metered tab call refused (HTTP ${second.status})`);
+      if (second.status !== 200 && second.status !== 202) throw new Error(`metered tab call refused (HTTP ${second.status})`);
       const okBody = await readBoundedJson(second);
+      if (second.status === 202 && okBody.job) {
+        let job = okBody.job;
+        const pollUrl = okBody.poll_url || job.poll_url;
+        const pollSeconds = opts['--poll-seconds'] === undefined ? 90 : Math.max(1, Math.min(300, Number(opts['--poll-seconds'])));
+        if (opts['--wait'] && pollUrl) {
+          const deadline = Date.now() + pollSeconds * 1000;
+          while (job.status !== 'completed' && Date.now() < deadline) {
+            await new Promise(r => setTimeout(r, 2000));
+            const pr = await fetchImpl(pollUrl, {method: 'GET', redirect: 'error', headers: {accept: 'application/json'}});
+            if (pr.ok) job = await readBoundedJson(pr);
+          }
+        }
+        const deepSummary = {
+          protocol: 'valun-tabs-deep-audit/1',
+          challenge_status: 402,
+          call_status: 202,
+          tab_id: challenge.tab_id,
+          unit_price: challenge.unit_price,
+          job_id: job.job_id,
+          status: job.status,
+          poll_url: pollUrl,
+          pre_audit_risk_score: job.pre_audit?.security_signals?.risk_score ?? 0,
+          deep_report: job.deep_report ?? null,
+          deliverable_sha256: job.deliverable_sha256 ?? okBody.receipt?.deliverable_sha256 ?? null,
+        };
+        if (opts['--json']) out(JSON.stringify(deepSummary));
+        else {
+          out(`Live 402 Frontier Deep Audit (${job.job_id} · tab ${challenge.tab_id}):`);
+          out(`  1. Initial POST -> HTTP 402 (${challenge.payee_handle}, ${challenge.unit_price} micro-Credits)`);
+          out(`  2. Signed offline Schnorr voucher -> HTTP 202 (${job.status})`);
+          out(`  3. Pre-audit static risk score: ${deepSummary.pre_audit_risk_score}/100`);
+          if (job.status === 'completed' && job.deep_report) {
+            out(`  4. Frontier verdict (${job.deep_report.model_label}): ${job.deep_report.verdict} — ${job.deep_report.summary}`);
+            out(`  5. Deliverable SHA-256: ${String(job.deliverable_sha256 || '').slice(0, 16)}...`);
+          } else {
+            out(`  4. Poll for frontier report: ${pollUrl}`);
+          }
+        }
+        return 0;
+      }
       const expectedDigest = sha256(canonical(okBody.result));
       const receiptVerified = okBody.receipt?.protocol === 'valun-deliverable/1' && okBody.receipt?.deliverable_sha256 === expectedDigest;
       const summary = {
@@ -525,6 +574,7 @@ export async function runCli(argv, {client, out = console.log, err = console.err
         verdict: okBody.result?.audit?.verdict ?? null,
         secret_findings: okBody.result?.audit?.secret_findings ?? [],
         sensitive_paths: okBody.result?.audit?.sensitive_paths ?? [],
+        security_signals: okBody.result?.security_signals ?? null,
         zcash_zip321: okBody.result?.zcash_zip321 ?? null,
         response: okBody,
       };
@@ -538,6 +588,68 @@ export async function runCli(argv, {client, out = console.log, err = console.err
         if (summary.zcash_zip321?.zip321_uri) out(`  5. Zcash Shielded ZIP-321 URI: ${summary.zcash_zip321.zip321_uri}`);
       }
       return receiptVerified ? 0 : 1;
+    }
+    if (positional[0] === 'endorse' && positional.length === 1) {
+      errorExitCode = 2;
+      if (!opts['--to'] || !opts['--target']) throw new Error('endorse requires --to HANDLE and --target REF');
+      const secret = generateSecret();
+      const hop = signEndorsementHop({
+        network: opts['--network'] ?? 'valun-testnet-1',
+        chain_id: opts['--chain-id'],
+        hop_index: opts['--hop'] === undefined ? 1 : Number(opts['--hop']),
+        prev_hop_sha256: opts['--prev-hash'] ?? '0'.repeat(64),
+        origin_ref: opts['--origin-ref'] ?? 'fitzss/valun-open#43',
+        endorser_handle: opts['--from'] ?? 'cli-endorser',
+        endorsee_handle: opts['--to'],
+        amount_micro_credits: opts['--amount'] === undefined ? 100_000 : Number(opts['--amount']),
+        purpose: opts['--purpose'] ?? 'relay_bounty',
+        target_ref: opts['--target'],
+      }, secret);
+      const digest = endorseHopDigest(hop);
+      let serverRes = null;
+      if (opts['--post']) {
+        const postBase = new URL(opts['--post']);
+        if (!['http:', 'https:'].includes(postBase.protocol)) throw new Error('--post must be an HTTP(S) URL');
+        const r = await fetchImpl(`${postBase.href.replace(/\/+$/, '')}/pilot/v1/endorse`, {
+          method: 'POST', redirect: 'error',
+          headers: {'content-type': 'application/json', accept: 'application/json'},
+          body: JSON.stringify(hop),
+        });
+        if (!r.ok) throw new Error(`endorse POST failed (HTTP ${r.status})`);
+        serverRes = await readBoundedJson(r);
+      }
+      const payload = {protocol: 'valun-endorse/1', hop, hop_sha256: digest, ...(serverRes ? {recorded: serverRes} : {})};
+      if (opts['--json']) out(JSON.stringify(payload));
+      else {
+        out(`Signed Endorsement Hop (${hop.chain_id} · hop #${hop.hop_index}):`);
+        out(`  @${hop.endorser_handle} -> @${hop.endorsee_handle} · ${hop.amount_micro_credits} micro-Credits (${hop.purpose}: ${hop.target_ref})`);
+        out(`  Hop SHA-256: ${digest}`);
+        if (serverRes?.chain?.markdown_badge) {
+          out(`  Live Bill SVG: ${serverRes.chain.badge_url}`);
+          out(`  GitHub Embed:  ${serverRes.chain.markdown_badge}`);
+        }
+      }
+      return 0;
+    }
+    if (positional[0] === 'loop' && positional.length === 1) {
+      errorExitCode = 2;
+      const server = opts['--server'] || process.env.VALUN_SERVER || 'https://valun.tech';
+      const data = await publicGet(server, '/pilot/v1/loop', fetchImpl);
+      if (opts['--json']) out(JSON.stringify(data));
+      else {
+        out(`Valun Closed-Loop Economy (${data.canonical_url || server + '/circulate'}):`);
+        out(`  1. EARN:      ${data.open_microtask_count ?? 0} live open GitHub Issues on fitzss/valun-open (${data.settled_microtask_count ?? 0} settled on Mainnet Proof #2)`);
+        const first = (data.open_microtasks || [])[0];
+        if (first) out(`                Top issue: ${first.issue_url || first.task_id} (${first.reward_credits_display})`);
+        const ind = data.endorsements?.independent || {};
+        const op = data.endorsements?.operator_and_team || {};
+        out(`  2. CIRCULATE: ${ind.chain_count ?? 0} independent / ${op.chain_count ?? 0} operator endorsement chains`);
+        const da = data.deep_audits || {};
+        out(`  3. SPEND 402: Frontier Opus Deep Audit queue (${da.unit_price_display || '0.25 Credits'}) — ${da.queued_count ?? 0} queued, ${da.completed_count ?? 0} completed`);
+        if (data.quickstart?.endorse) out(`  Endorse now:  ${data.quickstart.endorse}`);
+        if (data.quickstart?.spend_deep_audit) out(`  Audit now:    ${data.quickstart.spend_deep_audit}`);
+      }
+      return 0;
     }
     if (positional[0] === 'zcash' && positional[1] === 'uri' && positional.length === 2) {
       errorExitCode = 2;

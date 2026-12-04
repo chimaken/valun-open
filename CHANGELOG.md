@@ -3,6 +3,12 @@
 Release notes for the two packages in this repository: `valun` (Python, PyPI) and `@fitzdoud/valun` (JavaScript, npm).
 The Hermes plugin keeps its own changelog in [hermes-plugin-valun](https://github.com/fitzss/hermes-plugin-valun).
 
+## 0.9.4 (2026-12-03)
+
+### Added
+- **Constitutional Endorsement & Circulation Engine (`endorse`: `valun-endorse/1`, `@fitzdoud/valun/endorse`, `valun.endorse`, `valun endorse`, `/circulate`, `/badge/endorse/<id>.svg`, `/og/endorse/<id>.svg`):** offline `secp256k1` Basis Schnorr Bill-of-Exchange endorsement chains letting contributors endorse earned micro-task Credits onward to fund bounties on their own repositories (`relay_bounty`), vouch peer PRs (`vouch_pr`), pay peers (`pay_peer`), or spend on compute (`redeem_compute`), with closed-loop detection, velocity multiplier tracking, and GitHub-embeddable SVG Bill-of-Exchange cards.
+- **Two-Tier `402` Frontier Deep Audit Tabs & Permissionless Pull Worker (`valun-tabs-deep-audit/1`, `valun tab call --deep --wait`, `valun loop`, `examples/deep-audit-worker/`, `examples/microtask-hunter/`):** upgrades `tier=fast` (`0.05 Credits`) with 8 deterministic static vulnerability & agent-boundary detectors and adds `tier=deep` (`0.25 Credits`, default payee `house-opus-auditor`) queued for live flat-quota Claude Opus adversarial security reviews (`$0` marginal spend, zero tool execution, strict prompt-injection fencing), plus live GitHub Issues `#43`–`#51` wired into `CURATED_VALUN_MICROTASKS` and Wave 61 `server/` sync (`85ef781`, `skill_pin` `9e53d70fccac`).
+
 ## 0.9.3 (2026-12-03)
 
 ### Added

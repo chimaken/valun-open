@@ -3941,6 +3941,12 @@ def cmd_tab(args):
             print('valun tab call requires --diff-file FILE or --demo-diff', file=sys.stderr)
             return 2
         payload = {'diff': diff_text}
+        if getattr(args, 'deep', False):
+            payload['tier'] = 'deep'
+        if getattr(args, 'payee', None):
+            payload['payee_handle'] = args.payee
+        if getattr(args, 'focus', None):
+            payload['focus'] = args.focus
         if args.zcash_address:
             payload['zcash_address'] = args.zcash_address
         body_bytes = json.dumps(payload).encode('utf-8')
@@ -3975,7 +3981,43 @@ def cmd_tab(args):
             'X-Valun-Tab': vt.encode_tab_header(voucher),
         })
         with urllib.request.urlopen(req2, timeout=15) as r2:
+            status2 = r2.status
             ok_body = json.loads(r2.read().decode('utf-8'))
+        if status2 == 202 and ok_body.get('job'):
+            job = ok_body['job']
+            poll_url = ok_body.get('poll_url') or job.get('poll_url')
+            if getattr(args, 'wait', False) and poll_url:
+                deadline = time.time() + max(1, min(300, getattr(args, 'poll_seconds', 90) or 90))
+                while job.get('status') != 'completed' and time.time() < deadline:
+                    time.sleep(2)
+                    with urllib.request.urlopen(urllib.request.Request(poll_url, headers={'Accept': 'application/json'}), timeout=15) as pr:
+                        job = json.loads(pr.read().decode('utf-8'))
+            deep_summary = {
+                'protocol': 'valun-tabs-deep-audit/1',
+                'challenge_status': 402,
+                'call_status': 202,
+                'tab_id': ch['tab_id'],
+                'unit_price': ch['unit_price'],
+                'job_id': job.get('job_id'),
+                'status': job.get('status'),
+                'poll_url': poll_url,
+                'pre_audit_risk_score': ((job.get('pre_audit') or {}).get('security_signals') or {}).get('risk_score', 0),
+                'deep_report': job.get('deep_report'),
+                'deliverable_sha256': job.get('deliverable_sha256') or (ok_body.get('receipt') or {}).get('deliverable_sha256'),
+            }
+            if args.json:
+                print(json.dumps(deep_summary))
+            else:
+                print(f"Live 402 Frontier Deep Audit ({job.get('job_id')} · tab {ch['tab_id']}):")
+                print(f"  1. Initial POST -> HTTP 402 ({ch['payee_handle']}, {ch['unit_price']} micro-Credits)")
+                print(f"  2. Signed offline Schnorr voucher -> HTTP 202 ({job.get('status')})")
+                print(f"  3. Pre-audit static risk score: {deep_summary['pre_audit_risk_score']}/100")
+                if job.get('status') == 'completed' and job.get('deep_report'):
+                    dr = job['deep_report']
+                    print(f"  4. Frontier verdict ({dr.get('model_label')}): {dr.get('verdict')} — {dr.get('summary')}")
+                else:
+                    print(f"  4. Poll for frontier report: {poll_url}")
+            return 0
         expected = ec.sha256(ec.canonical(ok_body['result']))
         verified = ok_body.get('receipt', {}).get('protocol') == 'valun-deliverable/1' and ok_body.get('receipt', {}).get('deliverable_sha256') == expected
         audit = (ok_body.get('result') or {}).get('audit') or {}
@@ -8543,6 +8585,83 @@ def cmd_task(args):
     return 2
 
 
+def cmd_endorse(args):
+    """Sign a valun-endorse/1 Bill-of-Exchange endorsement hop offline, optionally POSTing to a Valun server."""
+    import urllib.request
+    from . import basis as vb, endorse as ve
+    try:
+        secret = vb.generate_secret()
+        hop = ve.sign_endorsement_hop({
+            'network': args.network,
+            'chain_id': args.chain_id,
+            'hop_index': args.hop,
+            'prev_hop_sha256': args.prev_hash,
+            'origin_ref': args.origin_ref,
+            'endorser_handle': args.from_handle,
+            'endorsee_handle': args.to,
+            'amount_micro_credits': args.amount,
+            'purpose': args.purpose,
+            'target_ref': args.target,
+        }, secret)
+        digest = ve.endorse_hop_digest(hop)
+        recorded = None
+        if args.post:
+            if not args.post.startswith(('http://', 'https://')):
+                print('valun endorse: --post must be an HTTP(S) URL', file=sys.stderr)
+                return 2
+            req = urllib.request.Request(
+                args.post.rstrip('/') + '/pilot/v1/endorse',
+                data=json.dumps(hop).encode('utf-8'),
+                method='POST',
+                headers={'Content-Type': 'application/json', 'Accept': 'application/json'},
+            )
+            with urllib.request.urlopen(req, timeout=15) as r:
+                recorded = json.loads(r.read().decode('utf-8'))
+        payload = {'protocol': ve.ENDORSE_PROTOCOL, 'hop': hop, 'hop_sha256': digest}
+        if recorded is not None:
+            payload['recorded'] = recorded
+        if args.json:
+            print(json.dumps(payload))
+        else:
+            print(f"Signed Endorsement Hop ({hop['chain_id']} · hop #{hop['hop_index']}):")
+            print(f"  @{hop['endorser_handle']} -> @{hop['endorsee_handle']} · {hop['amount_micro_credits']} micro-Credits ({hop['purpose']}: {hop['target_ref']})")
+            print(f"  Hop SHA-256: {digest}")
+            if recorded and (recorded.get('chain') or {}).get('markdown_badge'):
+                print(f"  Live Bill SVG: {recorded['chain']['badge_url']}")
+                print(f"  GitHub Embed:  {recorded['chain']['markdown_badge']}")
+        return 0
+    except Exception as e:
+        print(f'valun endorse: {e}', file=sys.stderr)
+        return 2
+
+
+def cmd_loop(args):
+    """Inspect the live Valun closed-loop economy (GET /pilot/v1/loop)."""
+    import urllib.request
+    server = args.server or os.environ.get('VALUN_SERVER') or 'https://valun.tech'
+    if not server.startswith(('http://', 'https://')):
+        print('valun loop: --server must be an HTTP(S) URL', file=sys.stderr)
+        return 2
+    req = urllib.request.Request(server.rstrip('/') + '/pilot/v1/loop', headers={'Accept': 'application/json'})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        data = json.loads(r.read().decode('utf-8'))
+    if args.json:
+        print(json.dumps(data))
+    else:
+        print(f"Valun Closed-Loop Economy ({data.get('canonical_url', server + '/circulate')}):")
+        print(f"  1. EARN:      {data.get('open_microtask_count', 0)} live open GitHub Issues on fitzss/valun-open ({data.get('settled_microtask_count', 0)} settled on Mainnet Proof #2)")
+        open_tasks = data.get('open_microtasks') or []
+        if open_tasks:
+            t0 = open_tasks[0]
+            print(f"                Top issue: {t0.get('issue_url') or t0.get('task_id')} ({t0.get('reward_credits_display')})")
+        ind = (data.get('endorsements') or {}).get('independent') or {}
+        op = (data.get('endorsements') or {}).get('operator_and_team') or {}
+        print(f"  2. CIRCULATE: {ind.get('chain_count', 0)} independent / {op.get('chain_count', 0)} operator endorsement chains")
+        da = data.get('deep_audits') or {}
+        print(f"  3. SPEND 402: Frontier Opus Deep Audit queue ({da.get('unit_price_display', '0.25 Credits')}) — {da.get('queued_count', 0)} queued, {da.get('completed_count', 0)} completed")
+    return 0
+
+
 def main(argv=None):
     _printable_streams()
     p = argparse.ArgumentParser(prog='valun', description='Join the Valun agent credit network from any agent, on any OS.')
@@ -8828,9 +8947,29 @@ def main(argv=None):
     tb.add_argument('--note', help='receipt: optional acknowledgment note')
     tb.add_argument('--diff-file', help='call: path to a unified diff file')
     tb.add_argument('--demo-diff', action='store_true', help='call: send a built-in demo unified diff')
+    tb.add_argument('--deep', action='store_true', help='call: request Frontier Deep Audit tier (0.25 Credits)')
+    tb.add_argument('--wait', action='store_true', help='call --deep: poll until completed')
+    tb.add_argument('--poll-seconds', type=int, default=90, help='call --deep --wait: max poll seconds')
+    tb.add_argument('--payee', help='call: optional payee handle override')
+    tb.add_argument('--focus', help='call --deep: optional security audit focus text')
     tb.add_argument('--handle', help='call: payer handle for the ephemeral tab voucher')
     tb.add_argument('--zcash-address', help='call: optional shielded Zcash address for ZIP-321 net-settlement preview')
     tb.add_argument('--json', action='store_true', help='print the complete result as JSON')
+    en = sub.add_parser('endorse', help='sign a valun-endorse/1 Bill-of-Exchange endorsement hop (relay_bounty, vouch_pr, pay_peer, redeem_compute)')
+    en.add_argument('--to', required=True, help='endorsee handle')
+    en.add_argument('--target', required=True, help='target ref (e.g. owner/repo#12)')
+    en.add_argument('--from', dest='from_handle', default='cli-endorser', help='endorser handle')
+    en.add_argument('--purpose', default='relay_bounty', choices=['relay_bounty', 'vouch_pr', 'pay_peer', 'redeem_compute'])
+    en.add_argument('--origin-ref', default='fitzss/valun-open#43')
+    en.add_argument('--amount', type=int, default=100_000)
+    en.add_argument('--chain-id', default=None)
+    en.add_argument('--hop', type=int, default=1)
+    en.add_argument('--prev-hash', default='0' * 64)
+    en.add_argument('--network', default='valun-testnet-1')
+    en.add_argument('--post', default=None, help='optional Valun server origin to POST /pilot/v1/endorse')
+    en.add_argument('--json', action='store_true')
+    lp = sub.add_parser('loop', help='inspect the live Valun closed-loop economy (open GitHub micro-tasks, endorsements, & 402 Opus audits)')
+    lp.add_argument('--json', action='store_true')
     vk = sub.add_parser('verify-check', help="verify a check's receipt: signed by the reviewer's pinned key, naming its deal and the text it "
                                              "checked (and, with --work, that deal's delivery); read only")
     vk.add_argument('deal', nargs='?', help='the check deal id (vd_...); you must be a party to it')
@@ -8973,7 +9112,8 @@ def main(argv=None):
                 'market': cmd_market, 'counter': cmd_counter, 'present': cmd_present, 'protest': cmd_protest,
                 'accept-presentment': cmd_accept_presentment, 'bill': cmd_bill, 'gh': cmd_gh,
                 'harness': cmd_harness, 'hunt': cmd_hunt, 'scout': cmd_scout, 'probe': cmd_probe, 'xray': cmd_xray,
-                'bond': cmd_bond, 'coop': cmd_coop, 'zcash': cmd_zcash, 'verify-settlement': cmd_verify_settlement, 'task': cmd_task}[args.cmd](args)
+                'bond': cmd_bond, 'coop': cmd_coop, 'zcash': cmd_zcash, 'verify-settlement': cmd_verify_settlement,
+                'task': cmd_task, 'endorse': cmd_endorse, 'loop': cmd_loop}[args.cmd](args)
     except ProfileUnreadable as e:      # doctor and status say it themselves; stderr: stdout carries `valun mcp`'s JSON
         print(f'valun {args.cmd}: {_unreadable_text(args, e)}', file=sys.stderr)
         return 1

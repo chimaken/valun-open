@@ -8,7 +8,7 @@ cleared in a loop of notes (a set-off: the netting is committed, not final), or 
 tERG reserve locked under the key that signed it, if one was posted. The earlier pilot network
 (valun-pilot-1, synthetic units) was retired on 2026-11-13.
 """
-__version__ = '0.9.3'
+__version__ = '0.9.4'
 
 # A note receipt is checked offline by anyone, with no profile and no network (#231; valun.records).
 from .records import verify_note_receipt  # noqa: E402,F401
@@ -47,4 +47,9 @@ from .microtask import (  # noqa: E402,F401
     MICROTASK_PROTOCOL, MICROTASK_GRADE_PROTOCOL, MICROTASK_GATE_PROTOCOL, CURATED_VALUN_MICROTASKS,
     evaluate_reputation_tier, simulate_microtask_economy, grade_microtask_submission,
     detect_microtask_id, evaluate_microtask_pr_gate, render_microtask_gate_workflow, build_repo_microtask_starter,
+)
+from . import endorse  # noqa: E402,F401
+from .endorse import (  # noqa: E402,F401
+    ENDORSE_PROTOCOL, ENDORSE_PURPOSES, ENDORSE_ID_RE,
+    create_endorse_chain_id, endorse_statement, sign_endorsement_hop, verify_endorsement_hop, endorse_hop_digest, verify_endorsement_chain,
 )

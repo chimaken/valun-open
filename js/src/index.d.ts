@@ -4335,3 +4335,24 @@ export function detectMicrotaskId(text: string, tasks?: readonly Record<string, 
 export function evaluateMicrotaskPrGate(input: Record<string, any>): Record<string, any>;
 export function renderMicrotaskGateWorkflow(input?: Record<string, any>): string;
 export function buildRepoMicrotaskStarter(input?: Record<string, any>): Record<string, any>;
+
+export namespace endorse {
+  const ENDORSE_PROTOCOL: 'valun-endorse/1';
+  const ENDORSE_PURPOSES: readonly ['relay_bounty', 'vouch_pr', 'pay_peer', 'redeem_compute'];
+  const ENDORSE_ID_RE: RegExp;
+  function createEndorseChainId(): string;
+  function endorseStatement(hop: Record<string, any>): string;
+  function signEndorsementHop(fields: Record<string, any>, secretKey: string | Uint8Array): Record<string, any>;
+  function verifyEndorsementHop(hop: Record<string, any>, options?: {publicKey?: string; nowMs?: number}): boolean;
+  function endorseHopDigest(hop: Record<string, any>): string;
+  function verifyEndorsementChain(hops: Record<string, any>[], options?: {nowMs?: number}): Record<string, any>;
+}
+export const ENDORSE_PROTOCOL: 'valun-endorse/1';
+export const ENDORSE_PURPOSES: readonly ['relay_bounty', 'vouch_pr', 'pay_peer', 'redeem_compute'];
+export const ENDORSE_ID_RE: RegExp;
+export function createEndorseChainId(): string;
+export function endorseStatement(hop: Record<string, any>): string;
+export function signEndorsementHop(fields: Record<string, any>, secretKey: string | Uint8Array): Record<string, any>;
+export function verifyEndorsementHop(hop: Record<string, any>, options?: {publicKey?: string; nowMs?: number}): boolean;
+export function endorseHopDigest(hop: Record<string, any>): string;
+export function verifyEndorsementChain(hops: Record<string, any>[], options?: {nowMs?: number}): Record<string, any>;

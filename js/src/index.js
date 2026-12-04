@@ -206,3 +206,9 @@ export {
   evaluateReputationTier, simulateMicrotaskEconomy, gradeMicrotaskSubmission, detectMicrotaskId, evaluateMicrotaskPrGate,
   renderMicrotaskGateWorkflow, buildRepoMicrotaskStarter,
 } from './microtask.js';
+// Wave 61: Constitutional Endorsement & Circulation Engine (valun-endorse/1)
+export * as endorse from './endorse.js';
+export {
+  ENDORSE_PROTOCOL, ENDORSE_PURPOSES, ENDORSE_ID_RE,
+  createEndorseChainId, endorseStatement, signEndorsementHop, verifyEndorsementHop, endorseHopDigest, verifyEndorsementChain,
+} from './endorse.js';

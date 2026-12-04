@@ -38,6 +38,10 @@ CURATED_VALUN_MICROTASKS = (
     {
         'task_id': 'vmt_zcash_bech32_fuzz',
         'repo': 'fitzss/valun-open',
+        'status': 'settled_mainnet_proof2',
+        'settled_commit': '58cebd2a93e086f00b39d8a2fe0b8c369e12ce79',
+        'issue_number': None,
+        'issue_url': 'https://github.com/fitzss/valun-open/commit/58cebd2a93e086f00b39d8a2fe0b8c369e12ce79',
         'task_class': 'parity_vector',
         'title': 'Add 20 Bech32m/Bech32 Zcash shielded address edge vectors (Python + JS parity)',
         'reward_micro_credits': 100_000,
@@ -52,6 +56,9 @@ CURATED_VALUN_MICROTASKS = (
     {
         'task_id': 'vmt_zcash_memo_utf8',
         'repo': 'fitzss/valun-open',
+        'status': 'open',
+        'issue_number': 43,
+        'issue_url': 'https://github.com/fitzss/valun-open/issues/43',
         'task_class': 'security_guard',
         'title': 'Exact 512-byte multi-byte UTF-8 boundary tests for valun-zcash-memo/1',
         'reward_micro_credits': 50_000,
@@ -66,6 +73,9 @@ CURATED_VALUN_MICROTASKS = (
     {
         'task_id': 'vmt_tab_402_replay',
         'repo': 'fitzss/valun-open',
+        'status': 'open',
+        'issue_number': 44,
+        'issue_url': 'https://github.com/fitzss/valun-open/issues/44',
         'task_class': 'security_guard',
         'title': 'Concurrent replay, out-of-order call_seq, and rollback race tests for withValunTab',
         'reward_micro_credits': 80_000,
@@ -80,6 +90,9 @@ CURATED_VALUN_MICROTASKS = (
     {
         'task_id': 'vmt_tab_header_b64',
         'repo': 'fitzss/valun-open',
+        'status': 'open',
+        'issue_number': 45,
+        'issue_url': 'https://github.com/fitzss/valun-open/issues/45',
         'task_class': 'fuzz_counterexample',
         'title': 'Non-canonical base64url & lone-surrogate X-Valun-Tab header refusal suite',
         'reward_micro_credits': 50_000,
@@ -94,6 +107,9 @@ CURATED_VALUN_MICROTASKS = (
     {
         'task_id': 'vmt_bond_expiry_edge',
         'repo': 'fitzss/valun-open',
+        'status': 'open',
+        'issue_number': 46,
+        'issue_url': 'https://github.com/fitzss/valun-open/issues/46',
         'task_class': 'coverage_sniper',
         'title': 'Millisecond expiry boundary and Portable Cover cap conservation tests for valun-bond/1',
         'reward_micro_credits': 50_000,
@@ -108,6 +124,9 @@ CURATED_VALUN_MICROTASKS = (
     {
         'task_id': 'vmt_coop_dense_cycles',
         'repo': 'fitzss/valun-open',
+        'status': 'open',
+        'issue_number': 47,
+        'issue_url': 'https://github.com/fitzss/valun-open/issues/47',
         'task_class': 'coverage_sniper',
         'title': 'Dense 2-way/3-way cycle deduplication and canary quarantine tests for valun-coop/1',
         'reward_micro_credits': 100_000,
@@ -122,6 +141,9 @@ CURATED_VALUN_MICROTASKS = (
     {
         'task_id': 'vmt_flagship_mcp_schema',
         'repo': 'fitzss/valun-open',
+        'status': 'open',
+        'issue_number': 48,
+        'issue_url': 'https://github.com/fitzss/valun-open/issues/48',
         'task_class': 'parity_vector',
         'title': 'Offline JSON-RPC tool-schema and error-envelope parity tests for --toolset flagship',
         'reward_micro_credits': 50_000,
@@ -136,6 +158,9 @@ CURATED_VALUN_MICROTASKS = (
     {
         'task_id': 'vmt_microtask_slop_trap',
         'repo': 'fitzss/valun-open',
+        'status': 'open',
+        'issue_number': 49,
+        'issue_url': 'https://github.com/fitzss/valun-open/issues/49',
         'task_class': 'security_guard',
         'title': 'Adversarial anti-slop grader vectors (README-only farm PR, payout tags, skipped tests)',
         'reward_micro_credits': 20_000,
@@ -150,6 +175,9 @@ CURATED_VALUN_MICROTASKS = (
     {
         'task_id': 'vmt_zcash_zip321_tamper',
         'repo': 'fitzss/valun-open',
+        'status': 'open',
+        'issue_number': 50,
+        'issue_url': 'https://github.com/fitzss/valun-open/issues/50',
         'task_class': 'security_guard',
         'title': 'ZIP-321 duplicate parameter, amount-vs-memo mismatch, and transparent t1/t3 refusal tests',
         'reward_micro_credits': 50_000,
@@ -164,6 +192,9 @@ CURATED_VALUN_MICROTASKS = (
     {
         'task_id': 'vmt_eval_canary_harness',
         'repo': 'fitzss/valun-open',
+        'status': 'open',
+        'issue_number': 51,
+        'issue_url': 'https://github.com/fitzss/valun-open/issues/51',
         'task_class': 'eval_canary',
         'title': 'Cross-runtime deterministic golden vector fixture for Zcash ZIP-321 + Micro-Task grading',
         'reward_micro_credits': 150_000,
