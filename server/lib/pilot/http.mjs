@@ -73,7 +73,7 @@ import {
   ENDORSE_ID_RE, ENDORSE_BADGE_HEADERS, recordEndorsement, getEndorsementChain, buildEndorsementStats,
   createCirculateResponse, renderEndorseBadgeSvg, renderEndorseOgSvg,
 } from './endorse.mjs';
-import {evaluateUnifiedPrGate, evaluatePublicGithubPrUrl} from './gate-eval.mjs';
+import {evaluateUnifiedPrGate, evaluatePublicGithubPrUrl, scanPublicGithubRepoQueue} from './gate-eval.mjs';
 
 // Shared by the live pilot and the stateless fallback: onboarding needs no tracker.
 const INSTALL_HEADERS = Object.freeze({
@@ -882,8 +882,8 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
         mainnet_proofs_url: `${origin}/pilot/v1/mainnet-proofs`,
         quickstart: {
           earn: openTasks[0]?.issue_url || `${origin}/tasks`,
-          endorse: `npx --yes @fitzdoud/valun@0.9.8 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
-          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.8 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
+          endorse: `npx --yes @fitzdoud/valun@0.9.9 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
+          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.9 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
         },
         tracker_mutated: false,
       }, undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
@@ -920,6 +920,18 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       const body = await readJson(req, 4096);
       const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
       const result = await evaluatePublicGithubPrUrl(pilot, body, {
+        origin,
+        fetchImpl: cfg.fetchImpl ?? globalThis.fetch,
+        githubToken: process.env.GITHUB_TOKEN || undefined,
+        client: CLIENT,
+      });
+      return send(res, 200, result, undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
+    }
+    if (P && p === '/gate/scan-repo') {
+      readBudget(req, clientIp);
+      const body = await readJson(req, 4096);
+      const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
+      const result = await scanPublicGithubRepoQueue(pilot, body, {
         origin,
         fetchImpl: cfg.fetchImpl ?? globalThis.fetch,
         githubToken: process.env.GITHUB_TOKEN || undefined,

@@ -10,6 +10,7 @@ import {CURATED_VALUN_MICROTASKS, detectMicrotaskId, gradeMicrotaskSubmission} f
 import {SLOP_GATE_PROTOCOL, evaluatePrSlopGate, safeMarkdownInline, cleanGateOrigin} from './slop-gate.mjs';
 
 export const GATE_EVAL_PROTOCOL = 'valun-gate/1';
+export const GATE_REPO_SCAN_PROTOCOL = 'valun-gate-repo-scan/1';
 const MAX_DIFF_BYTES = 262_144;
 const REPO_RE = /^[a-z0-9_.-]{1,39}\/[a-z0-9_.-]{1,100}$/i;
 const HANDLE_RE = /^[a-z][a-z0-9_-]{2,23}$/;
@@ -250,10 +251,14 @@ export function evaluateUnifiedPrGate(pilot, input = {}, {origin = 'https://valu
   const targetRef = prNumber ? `${repo}#${prNumber}` : repo;
   const endorseeHint = valunHandle || (prAuthor && HANDLE_RE.test(prAuthor.toLowerCase()) ? prAuthor.toLowerCase() : 'contributor-handle');
   const vouchCmd = `npx --yes @fitzdoud/valun endorse --to ${endorseeHint} --purpose vouch_pr --target ${targetRef} --post ${cleanOrigin}`;
+  const scorecardUrl = prNumber ? `${cleanOrigin}/gate?pr=${encodeURIComponent(targetRef)}` : `${cleanOrigin}/gate?repo=${encodeURIComponent(repo)}`;
+  const gateBadgeUrl = `${cleanOrigin}/badge/gate.svg?decision=${encodeURIComponent(decision)}&score=${slopGate.score}&repo=${encodeURIComponent(repo)}${prNumber ? `&pr=${prNumber}` : ''}`;
 
   const lines = [
     '<!-- valun-gate -->',
     `## Valun PR Gate: ${headline}`,
+    '',
+    `[![Valun PR Gate](${gateBadgeUrl})](${scorecardUrl})`,
     '',
   ];
   if (svgBadgeMarkdown) {
@@ -284,7 +289,7 @@ export function evaluateUnifiedPrGate(pilot, input = {}, {origin = 'https://valu
       `3. **Post a Refundable PR Bond:** 100% released on merge or good-faith close at ${cleanOrigin}/bond`,
     );
   }
-  lines.push('', `<sub>Fork-safe deterministic check (zero untrusted code execution) · [Endorse & Circulate](${cleanOrigin}/circulate) · [Install on your repo in 30s](${cleanOrigin}/gate)</sub>`);
+  lines.push('', `<sub>Fork-safe deterministic check (zero untrusted code execution) · [Live Scorecard](${scorecardUrl}) · [Endorse & Circulate](${cleanOrigin}/circulate) · [Install on your repo in 30s](${cleanOrigin}/gate)</sub>`);
   const prComment = lines.join('\n');
 
   // RT63-04: Canonical `core` matches `valun-open/js/src/gate.js` and `valun-open/python/src/valun/gate.py`
@@ -456,10 +461,10 @@ export async function fetchPublicGithubPr(parsed, {
   maxDiffBytes = MAX_DIFF_BYTES,
   maxMetaBytes = MAX_PR_META_BYTES,
   timeoutMs = 8000,
-  client = 'valun==0.9.8',
+  client = 'valun==0.9.9',
 } = {}) {
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
-  const version = versionMatch ? versionMatch[1] : '0.9.8';
+  const version = versionMatch ? versionMatch[1] : '0.9.9';
   const apiUrl = `${GITHUB_API_ORIGIN}/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo_name)}/pulls/${parsed.pr_number}`;
   const baseHeaders = {
     'User-Agent': `valun-gate/${version}`,
@@ -526,7 +531,7 @@ export async function evaluatePublicGithubPrUrl(pilot, input = {}, {
   now,
   fetchImpl = globalThis.fetch,
   githubToken,
-  client = 'valun==0.9.8',
+  client = 'valun==0.9.9',
 } = {}) {
   if (!plain(input)) fail('invalid_gate_request', 'URL gate evaluation input must be a JSON object.');
   const parsed = parseGithubPrUrl(input);
@@ -551,7 +556,7 @@ export async function evaluatePublicGithubPrUrl(pilot, input = {}, {
   }, {origin, now});
 
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
-  const version = versionMatch ? versionMatch[1] : '0.9.8';
+  const version = versionMatch ? versionMatch[1] : '0.9.9';
   const maint = typeof input.maintainer_handle === 'string' && HANDLE_RE.test(input.maintainer_handle.trim())
     ? input.maintainer_handle.trim()
     : 'valun-auditor';
@@ -600,5 +605,214 @@ export async function evaluatePublicGithubPrUrl(pilot, input = {}, {
       truncated_diff: fetched.truncated_diff,
     },
     workflow_yaml: workflowYaml,
+  };
+}
+
+export async function scanPublicGithubRepoQueue(pilot, input = {}, {
+  origin = 'https://valun.tech',
+  now,
+  fetchImpl = globalThis.fetch,
+  githubToken,
+  client = 'valun==0.9.9',
+  timeoutMs = 8000,
+} = {}) {
+  if (!plain(input)) fail('invalid_gate_request', 'Repo scan input must be a JSON object.');
+  const rawRepo = typeof input.repo === 'string' ? input.repo.trim() : '';
+  const cleanedRepo = rawRepo.replace(/^https?:\/\/github\.com\//i, '').replace(/\/+$/, '');
+  const parts = cleanedRepo.split('/');
+  if (parts.length !== 2 || !OWNER_SEG_RE.test(parts[0]) || !REPO_SEG_RE.test(parts[1])
+    || parts[0] === '.' || parts[0] === '..' || parts[1] === '.' || parts[1] === '..') {
+    fail('invalid_repo', 'Provide repo as owner/repo (or https://github.com/owner/repo).');
+  }
+  const [owner, repoName] = parts;
+  const repo = `${owner}/${repoName}`.toLowerCase();
+  const rawLimit = input.limit === undefined ? 8 : Number(input.limit);
+  if (!Number.isSafeInteger(rawLimit) || rawLimit < 1 || rawLimit > 10) {
+    fail('invalid_query', 'limit must be an integer between 1 and 10.');
+  }
+  const state = typeof input.state === 'string' ? input.state.trim().toLowerCase() : 'open';
+  if (!['open', 'closed', 'all'].includes(state)) {
+    fail('invalid_query', 'state must be one of: open, closed, all.');
+  }
+
+  const cleanOrigin = cleanGateOrigin(origin);
+  const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
+  const version = versionMatch ? versionMatch[1] : '0.9.9';
+  const baseHeaders = {
+    'User-Agent': `valun-gate/${version}`,
+    'X-GitHub-Api-Version': '2022-11-28',
+    ...(typeof githubToken === 'string' && githubToken.trim() ? {Authorization: `Bearer ${githubToken.trim()}`} : {}),
+  };
+
+  const t0 = Date.now();
+  const listUrl = `${GITHUB_API_ORIGIN}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}/pulls?state=${state}&per_page=${rawLimit}&sort=updated&direction=desc`;
+  let listRes;
+  try {
+    listRes = await fetchImpl(listUrl, {
+      headers: {...baseHeaders, Accept: 'application/vnd.github+json'},
+      redirect: 'error',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err) {
+    if (err instanceof PilotError) throw err;
+    fail('github_fetch_failed', 'Could not reach GitHub API to list public pull requests.', 502);
+  }
+  if (listRes.status === 404) fail('repo_not_found', `Public repository ${repo} was not found.`, 404);
+  if (listRes.status === 403 || listRes.status === 429) fail('github_rate_limited', 'GitHub API rate limit reached; retry shortly or run valun gate scan locally.', 429);
+  if (!listRes.ok) fail('github_fetch_failed', `GitHub API returned HTTP ${listRes.status}.`, 502);
+
+  const listRead = await readBoundedResponseText(listRes, 262_144, {truncateOnLimit: false});
+  let rawPrs;
+  try { rawPrs = JSON.parse(listRead.text); } catch { fail('github_fetch_failed', 'GitHub API returned malformed PR list JSON.', 502); }
+  if (!Array.isArray(rawPrs)) fail('github_fetch_failed', 'GitHub API returned unexpected PR list shape.', 502);
+
+  const slice = rawPrs.slice(0, rawLimit).filter(p => plain(p) && Number.isSafeInteger(p.number) && p.number >= 1);
+  const scored = [];
+  const batchSize = 4;
+  for (let i = 0; i < slice.length; i += batchSize) {
+    const chunk = slice.slice(i, i + batchSize);
+    const batchResults = await Promise.all(chunk.map(async pr => {
+      const diffUrl = `${GITHUB_API_ORIGIN}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}/pulls/${pr.number}`;
+      let diffRes;
+      try {
+        diffRes = await fetchImpl(diffUrl, {
+          headers: {...baseHeaders, Accept: 'application/vnd.github.diff'},
+          redirect: 'error',
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+      } catch {
+        return {pr_number: pr.number, error: 'github_fetch_failed'};
+      }
+      if (diffRes.status === 403 || diffRes.status === 429) return {pr_number: pr.number, error: 'github_rate_limited'};
+      if (!diffRes.ok) return {pr_number: pr.number, error: `http_${diffRes.status}`};
+      const diffRead = await readBoundedResponseText(diffRes, MAX_DIFF_BYTES, {truncateOnLimit: true});
+      const prAuthor = typeof pr.user?.login === 'string' ? pr.user.login : '';
+      const authorAssoc = typeof pr.author_association === 'string' ? pr.author_association : 'NONE';
+      const authorIsBot = pr.user?.type === 'Bot';
+      const prTitle = typeof pr.title === 'string' ? pr.title : '';
+      const prBody = typeof pr.body === 'string' ? pr.body : '';
+      if (!diffRead.text || !diffRead.text.trim()) {
+        return {
+          pr_number: pr.number,
+          pr_url: `https://github.com/${owner}/${repoName}/pull/${pr.number}`,
+          title: prTitle.slice(0, 200),
+          author: prAuthor || null,
+          author_association: authorAssoc,
+          state: typeof pr.state === 'string' ? pr.state : 'unknown',
+          merged: Boolean(pr.merged_at),
+          decision: 'reject_slop',
+          pass: false,
+          slop_detected: true,
+          slop_score: 80,
+          slop_reasons: ['empty_or_unparseable_diff'],
+          scope_reasons: [],
+          files_changed: 0,
+          lines_added: 0,
+          lines_removed: 0,
+          diff_bytes: 0,
+          truncated_diff: false,
+          diff_sha256: null,
+          gate_sha256: null,
+          permalink_url: `${cleanOrigin}/gate?pr=${encodeURIComponent(`${repo}#${pr.number}`)}`,
+          badge_svg_url: `${cleanOrigin}/badge/gate.svg?decision=reject_slop&score=80&repo=${encodeURIComponent(repo)}&pr=${pr.number}`,
+        };
+      }
+      const ev = evaluateUnifiedPrGate(pilot, {
+        repo,
+        pr_number: pr.number,
+        pr_author: prAuthor,
+        author_association: authorAssoc,
+        author_is_bot: authorIsBot,
+        pr_title: prTitle,
+        pr_body: prBody,
+        diff: diffRead.text,
+      }, {origin: cleanOrigin, now});
+      const scopeReasons = [...ev.scope_reasons];
+      if (diffRead.truncated && !scopeReasons.includes('truncated_diff_manual_review')) {
+        scopeReasons.push('truncated_diff_manual_review');
+      }
+      return {
+        pr_number: pr.number,
+        pr_url: `https://github.com/${owner}/${repoName}/pull/${pr.number}`,
+        title: prTitle.slice(0, 200),
+        author: ev.pr_author,
+        author_association: authorAssoc,
+        state: typeof pr.state === 'string' ? pr.state : 'unknown',
+        merged: Boolean(pr.merged_at),
+        decision: ev.decision,
+        pass: ev.pass,
+        slop_detected: ev.slop_detected,
+        slop_score: ev.slop_score,
+        slop_reasons: ev.slop_reasons,
+        scope_reasons: scopeReasons,
+        files_changed: ev.changed_paths.length,
+        lines_added: ev.lines_added,
+        lines_removed: ev.lines_removed,
+        diff_bytes: diffRead.bytes,
+        truncated_diff: diffRead.truncated,
+        diff_sha256: ev.diff_sha256,
+        gate_sha256: ev.gate_sha256,
+        permalink_url: `${cleanOrigin}/gate?pr=${encodeURIComponent(`${repo}#${pr.number}`)}`,
+        badge_svg_url: `${cleanOrigin}/badge/gate.svg?decision=${encodeURIComponent(ev.decision)}&score=${ev.slop_score}&repo=${encodeURIComponent(repo)}&pr=${pr.number}`,
+      };
+    }));
+    for (const item of batchResults) {
+      if (item.error === 'github_rate_limited') {
+        fail('github_rate_limited', 'GitHub API rate limit reached while fetching PR diffs; retry shortly or run valun gate scan locally.', 429);
+      }
+      if (!item.error) scored.push(item);
+    }
+  }
+
+  const maintainerPrs = scored.filter(p => MAINTAINER_ASSOC.has(String(p.author_association || '').toUpperCase())).length;
+  const externalPrs = scored.length - maintainerPrs;
+  const slopFlagged = scored.filter(p => p.slop_detected).length;
+  const cleanDiffs = scored.length - slopFlagged;
+  const avgSlopScore = scored.length ? Math.round(scored.reduce((a, p) => a + (p.slop_score || 0), 0) / scored.length) : 0;
+  const maint = typeof input.maintainer_handle === 'string' && HANDLE_RE.test(input.maintainer_handle.trim())
+    ? input.maintainer_handle.trim()
+    : 'valun-auditor';
+  const workflowYaml = [
+    'name: Valun Anti-Slop & Endorsement Gate',
+    'on:',
+    '  pull_request_target:',
+    '    types: [opened, edited, synchronize, reopened]',
+    'permissions:',
+    '  contents: read',
+    '  pull-requests: write',
+    'jobs:',
+    '  valun-gate:',
+    '    runs-on: ubuntu-24.04',
+    '    timeout-minutes: 2',
+    '    steps:',
+    `      - name: Evaluate PR (${repo})`,
+    `        uses: fitzss/valun-open@v${version}`,
+    '        with:',
+    "          mode: 'unified-gate'",
+    `          payee: '${maint}'`,
+    "          policy-mode: 'advisory'",
+    "          fail-on-slop: 'true'",
+    "          post-comment: 'true'",
+  ].join('\n');
+
+  return {
+    protocol: GATE_REPO_SCAN_PROTOCOL,
+    repo,
+    state,
+    limit: rawLimit,
+    scanned_at: new Date(now ?? Date.now()).toISOString(),
+    summary: {
+      total_scanned: scored.length,
+      external_prs: externalPrs,
+      maintainer_prs: maintainerPrs,
+      slop_flagged: slopFlagged,
+      clean_diffs: cleanDiffs,
+      avg_slop_score: avgSlopScore,
+      elapsed_ms: Math.max(1, Date.now() - t0),
+    },
+    prs: scored,
+    shareable_url: `${cleanOrigin}/gate?scan=${encodeURIComponent(repo)}`,
+    workflow_yaml: workflowYaml,
+    tracker_mutated: false,
   };
 }

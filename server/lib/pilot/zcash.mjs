@@ -823,13 +823,13 @@ export function renderZcashPage(quote, {origin = 'https://valun.tech', isGitBill
 <pre class="bill-cmd"><code>${esc(quote.memo.text)}</code></pre>
 <p class="honesty">${illustrative ? 'Preview uses a non-spendable illustrative utest1 address until you enter your own shielded address. ' : ''}${esc(quote.evidence_notice)}</p></section>
 <section><h2>Phase Z2: Viewing-Key &amp; ZIP-311 Settlement Verifier (<code>valun-zcash-verify/2</code>)</h2><p>Never trust a bare txid. Verify a shielded settlement selectively with an Incoming Viewing Key (<code>uivk1...</code> / <code>uview1...</code>) or ZIP-311 payment disclosure against your own <code>zcashd</code> / <code>lightwalletd</code> node:</p><pre class="bill-cmd"><code># Offline structural + memo verification (returns status: awaiting_chain_witness)
-npx --yes @fitzdoud/valun@0.9.8 verify-settlement --rail zcash-shielded \
+npx --yes @fitzdoud/valun@0.9.9 verify-settlement --rail zcash-shielded \
   --address ${esc(quote.address)} --txid &lt;64-hex-txid&gt; \
   --ref-id ${esc(quote.memo.ref_id)} --commitment ${esc(quote.memo.commitment_sha256)} \
   --zatoshi ${quote.amount_zatoshi} --viewing-key &lt;uivk1...&gt; --memo ${esc(quote.memo.memo_base64url)}
 
 # Live node witness verification (promotes to verified_by_viewing_key on &gt;=1 conf)
-npx --yes @fitzdoud/valun@0.9.8 verify-settlement --rail zcash-shielded ... --rpc-url http://127.0.0.1:8232</code></pre><p>HTTP endpoint: <code>POST /pilot/v1/zcash/verify</code> (zero custody, zero tracker mutation, never fakes chain confirmations).</p></section>
+npx --yes @fitzdoud/valun@0.9.9 verify-settlement --rail zcash-shielded ... --rpc-url http://127.0.0.1:8232</code></pre><p>HTTP endpoint: <code>POST /pilot/v1/zcash/verify</code> (zero custody, zero tracker mutation, never fakes chain confirmations).</p></section>
 <section><h2>Zero-Dependency SDK Parity (Browser-Safe JS &amp; Python)</h2><h3>JavaScript</h3><pre class="bill-cmd"><code>${esc(js)}</code></pre><h3>Python</h3><pre class="bill-cmd"><code>${esc(py)}</code></pre><p>Transparent <code>t1</code>/<code>t3</code> addresses are refused on the <code>zcash-shielded</code> rail by construction. Settlement is recorded as verified only when an independent Viewing Key or ZIP-311 payment disclosure confirms recipient, zatoshi, memo SHA-256, and confirmations &gt;= 1.</p></section>
 </article></main><footer class="foot"><p>${ZCASH_PROTOCOL} · ${esc(publicText(origin))}/zcash</p></footer></body></html>`;
 }

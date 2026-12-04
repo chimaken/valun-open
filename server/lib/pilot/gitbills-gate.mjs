@@ -20,11 +20,29 @@ export const GATE_SCRIPT_HEADERS = Object.freeze({
   'Referrer-Policy': 'no-referrer',
   'Cache-Control': 'public, max-age=300',
 });
+export const GATE_SVG_HEADERS = Object.freeze({
+  'Content-Type': 'image/svg+xml; charset=utf-8',
+  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'Access-Control-Allow-Origin': '*',
+  'Cache-Control': 'public, max-age=300',
+});
 
 const REPO_RE = /^[A-Za-z0-9_.-]{1,39}\/[A-Za-z0-9_.-]{1,100}$/;
 const PAYEE_RE = /^(?:vp_[0-9a-f]{12}|[a-z][a-z0-9_-]{2,23})$/;
 const HANDLE_RE = /^[a-z][a-z0-9_-]{2,23}$/;
-const KNOWN_PARAMS = new Set(['repo', 'payee', 'ref', 'pr']);
+const KNOWN_PARAMS = new Set(['repo', 'payee', 'ref', 'pr', 'scan']);
+const GATE_DECISIONS = Object.freeze({
+  reject_slop: {label: 'SLOP BLOCKED', color: '#dc2626', accent: '#991b1b'},
+  pass_endorsed_pr: {label: 'ENDORSED PR', color: '#059669', accent: '#047857'},
+  pass_clean_pr_passport: {label: 'CLEAN PASSPORT', color: '#059669', accent: '#047857'},
+  pass_refundable_bond: {label: 'BONDED PR', color: '#0284c7', accent: '#0369a1'},
+  pass_maintainer: {label: 'MAINTAINER', color: '#0284c7', accent: '#0369a1'},
+  pass_microtask_clean: {label: 'CLEAN TASK', color: '#059669', accent: '#047857'},
+  needs_endorsement_or_bond: {label: 'CLEAN · VOUCH/BOND', color: '#d97706', accent: '#b45309'},
+  revision_required_microtask: {label: 'NEEDS REVISION', color: '#d97706', accent: '#b45309'},
+});
 const PR_SHORT_RE = /^[A-Za-z0-9_.-]{1,39}\/[A-Za-z0-9_.-]{1,100}#[1-9][0-9]{0,7}$/;
 const PR_URL_RE = /^https:\/\/github\.com\/([A-Za-z0-9_.-]{1,39})\/([A-Za-z0-9_.-]{1,100})\/pull\/([1-9][0-9]{0,7})(?:\/(?:files|commits|checks))?\/?$/;
 const FORBIDDEN = /nanoerg|terg|ergo|test\s*coins|blockchain|on-chain|bitcoin|lightning|crypto|wallet|gas fees|tokens?|mainnet|testnet|satoshis?|\bsats\b/i;
@@ -100,7 +118,7 @@ function parseGateQuery(query) {
   } else invalidQuery();
 
   const seen = new Set();
-  let repo = null, payee = null, ref = null, pr = null;
+  let repo = null, payee = null, ref = null, pr = null, scan = null;
   for (const [k, raw] of entries) {
     if (!KNOWN_PARAMS.has(k) || seen.has(k)) invalidQuery();
     seen.add(k);
@@ -110,14 +128,15 @@ function parseGateQuery(query) {
     if (k === 'payee') { if (!PAYEE_RE.test(val) || FORBIDDEN.test(val)) invalidQuery(); payee = val; }
     if (k === 'ref') { if (!HANDLE_RE.test(val) || FORBIDDEN.test(val)) invalidQuery(); ref = val; }
     if (k === 'pr') { const norm = normalizePrQuery(val); if (!norm) invalidQuery(); pr = norm; }
+    if (k === 'scan') { if (!validRepo(val)) invalidQuery(); scan = val; }
   }
-  return {repo, payee, ref, pr};
+  return {repo, payee, ref, pr, scan};
 }
 
-export function buildGatePayload({query, client = 'valun==0.9.8'} = {}) {
-  const {repo, payee, ref, pr} = parseGateQuery(query);
+export function buildGatePayload({query, client = 'valun==0.9.9'} = {}) {
+  const {repo, payee, ref, pr, scan} = parseGateQuery(query);
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(client);
-  const version = versionMatch ? versionMatch[1] : '0.9.8';
+  const version = versionMatch ? versionMatch[1] : '0.9.9';
   const effectiveRepo = repo ?? 'example-org/example-repo';
   const effectivePayee = payee ?? 'valun-auditor';
 
@@ -156,6 +175,7 @@ export function buildGatePayload({query, client = 'valun==0.9.8'} = {}) {
     payee: effectivePayee,
     referral: ref,
     initial_pr: pr,
+    initial_scan: scan,
     client_version: version,
     fork_safe: true,
     executes_untrusted_pr_code: false,
@@ -164,6 +184,9 @@ export function buildGatePayload({query, client = 'valun==0.9.8'} = {}) {
     vouch_command: vouchCommand,
     evaluate_endpoint: 'POST /pilot/v1/gate/evaluate',
     evaluate_url_endpoint: 'POST /pilot/v1/gate/evaluate-url',
+    scan_repo_endpoint: 'POST /pilot/v1/gate/scan-repo',
+    badge_svg_endpoint: 'GET /badge/gate.svg',
+    og_svg_endpoint: 'GET /og/gate.svg',
     workflow_path: '.github/workflows/valun-pr-gate.yml',
     workflow_yaml: workflowYaml,
     caught_in_the_wild: WILD_EXHIBITS,
@@ -308,6 +331,125 @@ export function renderGateClientScript() {
       runCheck(initPr.trim());
     }
   } catch (e) {}
+
+  var scanForm = document.getElementById('repo-scan-form');
+  var scanInput = document.getElementById('repo-scan-input');
+  var scanBtn = document.getElementById('repo-scan-btn');
+  var scanOut = document.getElementById('gate-scan-result');
+
+  function renderScanError(msg) {
+    if (!scanOut) return;
+    scanOut.textContent = '';
+    scanOut.appendChild(el('p', msg, 'err'));
+  }
+
+  function renderScanResult(data) {
+    if (!scanOut) return;
+    scanOut.textContent = '';
+    var sum = data.summary || {};
+    scanOut.appendChild(el(
+      'h3',
+      String(data.repo || '') + ' — Scanned ' + String(sum.total_scanned ?? 0) + ' PR(s): '
+        + String(sum.slop_flagged ?? 0) + ' Slop Flagged · ' + String(sum.clean_diffs ?? 0)
+        + ' Clean (' + String(sum.external_prs ?? 0) + ' External) in ' + String(sum.elapsed_ms ?? 0) + 'ms',
+    ));
+    var shareUrl = '';
+    try {
+      var u = new URL(window.location.href);
+      u.searchParams.set('scan', String(data.repo || ''));
+      shareUrl = u.toString();
+      if (window.history && typeof window.history.replaceState === 'function') {
+        window.history.replaceState(null, '', u.pathname + u.search);
+      }
+    } catch (e) {}
+    if (shareUrl && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      var cbtn = el('button', 'Copy Shareable Queue Report Link', 'btn');
+      cbtn.type = 'button';
+      cbtn.addEventListener('click', function () {
+        navigator.clipboard.writeText(shareUrl).then(function () {
+          cbtn.textContent = 'Copied Queue Link';
+          setTimeout(function () { cbtn.textContent = 'Copy Shareable Queue Report Link'; }, 1500);
+        }).catch(function () {});
+      });
+      scanOut.appendChild(cbtn);
+    }
+    var prs = Array.isArray(data.prs) ? data.prs : [];
+    if (!prs.length) {
+      scanOut.appendChild(el('p', 'No matching pull requests found in this queue.'));
+    } else {
+      var list = document.createElement('ul');
+      for (var k = 0; k < prs.length; k++) {
+        (function (item) {
+          var li = document.createElement('li');
+          var statusText = item.slop_detected ? 'SLOP BLOCKED' : (item.pass ? 'FAST-TRACK' : 'CLEAN');
+          li.appendChild(el('strong', '#' + String(item.pr_number) + ' · ' + statusText + ' (' + String(item.slop_score ?? 0) + '/100)'));
+          li.appendChild(document.createTextNode(' — ' + String(item.title || '') + (item.author ? ' (@' + item.author + ')' : '') + ' · +' + String(item.lines_added ?? 0) + '/-' + String(item.lines_removed ?? 0) + ' '));
+          if (Array.isArray(item.slop_reasons) && item.slop_reasons.length) {
+            li.appendChild(el('code', item.slop_reasons.join(', ')));
+            li.appendChild(document.createTextNode(' '));
+          }
+          var inspectBtn = el('button', 'Inspect PR', 'btn');
+          inspectBtn.type = 'button';
+          inspectBtn.addEventListener('click', function () {
+            runCheck(String(data.repo || '') + '#' + String(item.pr_number));
+            if (form && typeof form.scrollIntoView === 'function') form.scrollIntoView({behavior: 'smooth'});
+          });
+          li.appendChild(inspectBtn);
+          list.appendChild(li);
+        })(prs[k]);
+      }
+      scanOut.appendChild(list);
+    }
+    if (data.workflow_yaml) addCopyBlock(scanOut, 'Tailored .github/workflows/valun-gate.yml for ' + String(data.repo || ''), data.workflow_yaml);
+  }
+
+  function runRepoScan(repoRef) {
+    if (!scanForm || !scanInput || !scanOut) return;
+    var val = String(repoRef || '').trim();
+    if (!val) {
+      renderScanError('Enter a public GitHub repository (owner/repo).');
+      return;
+    }
+    scanInput.value = val;
+    if (scanBtn) scanBtn.disabled = true;
+    scanOut.textContent = 'Scanning recent public pull requests (zero checkout)...';
+    fetch('/pilot/v1/gate/scan-repo', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({repo: val, limit: 8, state: 'open'}),
+    }).then(function (r) {
+      return r.json().then(function (j) { return {ok: r.ok, status: r.status, body: j}; });
+    }).then(function (res) {
+      if (!res.ok) {
+        renderScanError((res.body && res.body.message) ? res.body.message : ('Repo scan failed (HTTP ' + res.status + ').'));
+      } else {
+        renderScanResult(res.body);
+      }
+    }).catch(function () {
+      renderScanError('Could not reach /pilot/v1/gate/scan-repo.');
+    }).finally(function () {
+      if (scanBtn) scanBtn.disabled = false;
+    });
+  }
+
+  if (scanForm && scanInput) {
+    scanForm.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      runRepoScan(scanInput.value);
+    });
+    var scanPresets = document.querySelectorAll('[data-repo-scan-preset]');
+    for (var j = 0; j < scanPresets.length; j++) {
+      scanPresets[j].addEventListener('click', function (ev) {
+        runRepoScan(ev.currentTarget.getAttribute('data-repo-scan-preset'));
+      });
+    }
+    try {
+      var initScan = new URLSearchParams(window.location.search).get('scan');
+      if (initScan && initScan.trim()) {
+        runRepoScan(initScan.trim());
+      }
+    } catch (e) {}
+  }
 })();
 `;
 }
@@ -331,6 +473,9 @@ export function renderGatePage(payload, {isGitBillsHost = false} = {}) {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="${esc(GATE_CSP)}">
   <meta name="referrer" content="no-referrer">
+  <meta property="og:title" content="Valun PR Gate — Block AI PR Slop in &lt;1.2ms (0% OSS False Positives)">
+  <meta property="og:description" content="Fork-safe zero-checkout PR gate benchmarked on 30 real PRs across 15 OSS repos: 15/15 merged PRs pass cleanly, 7/15 junk PRs blocked cold in &lt;1.2ms.">
+  <meta property="og:image" content="/og/gate.svg${payload.initial_pr ? `?repo=${encodeURIComponent(payload.initial_pr.split('#')[0])}&amp;pr=${encodeURIComponent(payload.initial_pr.split('#')[1] || '')}` : ''}">
   <title>Block AI PR Slop in &lt;50ms · GitBills PR Gate</title>
   <link rel="stylesheet" href="/site.css">
   <link rel="stylesheet" href="/loop.css">
@@ -370,6 +515,23 @@ export function renderGatePage(payload, {isGitBillsHost = false} = {}) {
       <div id="gate-live-result" aria-live="polite"></div>
     </section>
 
+    <section class="card" aria-labelledby="scan-queue-head">
+      <h2 id="scan-queue-head">Scan Any Public Repo's Open PR Queue (Last 8 PRs, Zero Checkout)</h2>
+      <p>Enter any public <code>owner/repo</code> (or share <code>?scan=owner/repo</code>) to score its latest open pull requests in parallel with zero fork code execution and zero login.</p>
+      <form id="repo-scan-form" method="GET" action="${pagePath}">
+        <label for="repo-scan-input">Public GitHub Repository (owner/repo)</label>
+        <input id="repo-scan-input" name="scan" type="text" maxlength="140" placeholder="owner/repo" value="${esc(payload.initial_scan ?? 'fitzss/valun-open')}">
+        <button id="repo-scan-btn" class="btn" type="submit">Scan Open PR Queue</button>
+      </form>
+      <p>Instant live queues:
+        <button class="btn" type="button" data-repo-scan-preset="continuedev/continue">continuedev/continue</button>
+        <button class="btn" type="button" data-repo-scan-preset="biomejs/biome">biomejs/biome</button>
+        <button class="btn" type="button" data-repo-scan-preset="astral-sh/uv">astral-sh/uv</button>
+        <button class="btn" type="button" data-repo-scan-preset="fitzss/valun-open">fitzss/valun-open</button>
+      </p>
+      <div id="gate-scan-result" aria-live="polite"></div>
+    </section>
+
     <section class="card" aria-labelledby="wild-head">
       <h2 id="wild-head">Caught Live on fitzss/valun-open</h2>
       <ul>${exhibitsHtml}</ul>
@@ -391,7 +553,7 @@ export function renderGatePage(payload, {isGitBillsHost = false} = {}) {
       <pre><code>${esc(payload.vouch_command)}</code></pre>
       <h3>Generated <code>${esc(payload.workflow_path)}</code></h3>
       <pre><code>${esc(payload.workflow_yaml)}</code></pre>
-      <p>Live evaluation API: <code>${esc(payload.evaluate_endpoint)}</code> · <code>${esc(payload.evaluate_url_endpoint)}</code> · <a href="/circulate">Endorse &amp; Circulate</a> · <a href="/bond">Bonded PRs</a> · <a href="/tasks">Micro-Tasks</a></p>
+      <p>Live evaluation API: <code>${esc(payload.evaluate_endpoint)}</code> · <code>${esc(payload.evaluate_url_endpoint)}</code> · <code>${esc(payload.scan_repo_endpoint)}</code> · <code>${esc(payload.badge_svg_endpoint)}</code> · <a href="/circulate">Endorse &amp; Circulate</a> · <a href="/bond">Bonded PRs</a> · <a href="/tasks">Micro-Tasks</a></p>
     </section>
     <p class="provenance">${GATE_PROTOCOL}</p>
   </main>
@@ -400,7 +562,7 @@ export function renderGatePage(payload, {isGitBillsHost = false} = {}) {
 </html>`;
 }
 
-export function createGateResponse(query, {isGitBillsHost = false, format = 'html', client = 'valun==0.9.8'} = {}) {
+export function createGateResponse(query, {isGitBillsHost = false, format = 'html', client = 'valun==0.9.9'} = {}) {
   try {
     if (!['html', 'json'].includes(format)) invalidQuery();
     const payload = buildGatePayload({query, client});
@@ -422,4 +584,59 @@ export function createGateResponse(query, {isGitBillsHost = false, format = 'htm
         : `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Invalid gate query</title></head><body><main><h1>Invalid gate query</h1><p>${esc(json.message)}</p></main></body></html>`,
     };
   }
+}
+
+function parseGateBadgeParams(query) {
+  const sp = query instanceof URLSearchParams ? query : new URLSearchParams(typeof query === 'string' ? query : '');
+  const rawDecision = (sp.get('decision') || 'pass_clean_pr_passport').trim();
+  const meta = Object.hasOwn(GATE_DECISIONS, rawDecision) ? GATE_DECISIONS[rawDecision] : GATE_DECISIONS.needs_endorsement_or_bond;
+  const rawScore = sp.get('score');
+  const scoreNum = rawScore !== null && /^[0-9]{1,3}$/.test(rawScore.trim()) ? Math.min(100, Number(rawScore.trim())) : 0;
+  const rawRepo = (sp.get('repo') || '').trim();
+  const repo = validRepo(rawRepo) ? rawRepo : 'public/repo';
+  const rawPr = (sp.get('pr') || '').trim();
+  const pr = /^[1-9][0-9]{0,7}$/.test(rawPr) ? rawPr : null;
+  const target = pr ? `${repo}#${pr}` : repo;
+  return {decision: Object.hasOwn(GATE_DECISIONS, rawDecision) ? rawDecision : 'needs_endorsement_or_bond', meta, score: scoreNum, repo, pr, target};
+}
+
+export function renderGateBadgeSvg(query) {
+  const {meta, score} = parseGateBadgeParams(query);
+  const left = 'valun gate';
+  const right = `${meta.label} · ${score}/100`;
+  const leftW = 76;
+  const rightW = Math.max(96, right.length * 7 + 16);
+  const totalW = leftW + rightW;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${totalW}" height="20" role="img" aria-label="${esc(left)}: ${esc(right)}">`
+    + `<title>${esc(left)}: ${esc(right)}</title>`
+    + `<linearGradient id="g" x2="0" y2="100%"><stop offset="0" stop-color="#fff" stop-opacity=".1"/><stop offset="1" stop-opacity=".1"/></linearGradient>`
+    + `<clipPath id="r"><rect width="${totalW}" height="20" rx="3" fill="#fff"/></clipPath>`
+    + `<g clip-path="url(#r)"><rect width="${leftW}" height="20" fill="#1e293b"/><rect x="${leftW}" width="${rightW}" height="20" fill="${meta.color}"/><rect width="${totalW}" height="20" fill="url(#g)"/></g>`
+    + `<g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="11">`
+    + `<text x="${Math.round(leftW / 2)}" y="14">${esc(left)}</text>`
+    + `<text x="${leftW + Math.round(rightW / 2)}" y="14" font-weight="bold">${esc(right)}</text>`
+    + `</g></svg>`;
+}
+
+export function renderGateOgSvg(query) {
+  const {meta, score, target} = parseGateBadgeParams(query);
+  const clippedTarget = target.length > 52 ? `${target.slice(0, 49)}...` : target;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-label="Valun PR Gate Scorecard">`
+    + `<rect width="1200" height="630" fill="#0f172a"/>`
+    + `<rect x="48" y="48" width="1104" height="534" rx="24" fill="#1e293b" stroke="${meta.color}" stroke-width="4"/>`
+    + `<text x="96" y="132" fill="#94a3b8" font-family="system-ui,-apple-system,sans-serif" font-size="28" font-weight="600">VALUN PR GATE · FORK-SAFE ZERO-CHECKOUT SCORECARD</text>`
+    + `<text x="96" y="232" fill="#f8fafc" font-family="system-ui,-apple-system,sans-serif" font-size="54" font-weight="700">${esc(clippedTarget)}</text>`
+    + `<rect x="96" y="276" width="440" height="72" rx="14" fill="${meta.color}"/>`
+    + `<text x="316" y="323" text-anchor="middle" fill="#ffffff" font-family="system-ui,-apple-system,sans-serif" font-size="34" font-weight="700">${esc(meta.label)} · ${score}/100</text>`
+    + `<text x="96" y="424" fill="#cbd5e1" font-family="system-ui,-apple-system,sans-serif" font-size="28">Benchmarked on 30 real PRs across 15 OSS repos: 0.00% false positives · &lt;1.2ms static catch</text>`
+    + `<text x="96" y="518" fill="#64748b" font-family="monospace" font-size="24">valun.tech/gate · valun-slop-gate/2 + valun-gate/1 · Zero untrusted code execution</text>`
+    + `</svg>`;
+}
+
+export function createGateBadgeResponse(query) {
+  return {status: 200, headers: GATE_SVG_HEADERS, body: renderGateBadgeSvg(query)};
+}
+
+export function createGateOgResponse(query) {
+  return {status: 200, headers: GATE_SVG_HEADERS, body: renderGateOgSvg(query)};
 }

@@ -18,7 +18,7 @@ import {createCombineDemoResponse} from './pilot/gitbills-demo.mjs';
 import {renderGitBillsProbePage} from './pilot/gitbills-probe.mjs';
 import {createSpecialistsResponse} from './pilot/gitbills-specialists.mjs';
 import {createClaimResponse, renderClaimClientScript, CLAIM_SCRIPT_HEADERS} from './pilot/gitbills-claim.mjs';
-import {createGateResponse, renderGateClientScript, GATE_SCRIPT_HEADERS} from './pilot/gitbills-gate.mjs';
+import {createGateResponse, renderGateClientScript, GATE_SCRIPT_HEADERS, createGateBadgeResponse, createGateOgResponse} from './pilot/gitbills-gate.mjs';
 import {createPortableCoverResponse} from './pilot/gitbills-cover.mjs';
 import {createProbePreviewResponse} from './pilot/gitbills-probe-preview.mjs';
 import {createXrayResponse, renderXrayBadgeSvg, renderXrayOgSvg} from './pilot/gitbills-xray.mjs';
@@ -616,6 +616,14 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
         return send(res, 400, notFoundBadge('pioneer'), BADGE_TYPE, {...BADGE_HEADERS, 'Cache-Control': 'no-store'});
       }
     }
+    if (GH && p === '/badge/gate.svg') {
+      const r = createGateBadgeResponse(url.searchParams);
+      return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+    }
+    if (GH && p === '/og/gate.svg') {
+      const r = createGateOgResponse(url.searchParams);
+      return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+    }
     if (GH && (lm = /^\/badge\/pr\/([^/]{1,39})\/([^/]{1,100})\/([1-9][0-9]{0,7})\.svg$/.exec(p))) {
       if (pilotRoutes?.prAuditBadge) return pilotRoutes.prAuditBadge(req, res, `${lm[1]}/${lm[2]}#${lm[3]}`, send, clientIp);
       return send(res, 503, prAuditErrorBadge('unavailable'), BADGE_TYPE, {...BADGE_HEADERS, 'Cache-Control': 'no-store'});
@@ -735,7 +743,7 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
         || p === '/pilot/v1/tabs/settle' || p === '/pilot/v1/tabs/tools/audit' || p === '/pilot/v1/tabs/tools/deep-audit'
         || p === '/pilot/v1/endorse' || p === '/pilot/v1/zcash/verify'
         || p === '/pilot/v1/microtasks/grade' || p === '/pilot/v1/microtasks/gate'
-        || p === '/pilot/v1/gate/evaluate' || p === '/pilot/v1/gate/evaluate-url'
+        || p === '/pilot/v1/gate/evaluate' || p === '/pilot/v1/gate/evaluate-url' || p === '/pilot/v1/gate/scan-repo'
         || p === '/pilot/v1/coop/register' || p === '/pilot/v1/coop/canary' || p === '/pilot/v1/coop/match')))
       && p.startsWith('/pilot/v1/') ? {'Access-Control-Allow-Origin': '*'} : null;
   }

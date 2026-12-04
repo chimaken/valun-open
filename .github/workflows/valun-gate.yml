@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 3
     steps:
       - name: Evaluate PR with Valun Unified Gate
-        uses: fitzss/valun-open@v0.9.8
+        uses: fitzss/valun-open@v0.9.9
         with:
           mode: 'unified-gate'
           payee: 'valun-auditor'

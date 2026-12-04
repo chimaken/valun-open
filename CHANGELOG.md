@@ -3,6 +3,13 @@
 Release notes for the two packages in this repository: `valun` (Python, PyPI) and `@fitzdoud/valun` (JavaScript, npm).
 The Hermes plugin keeps its own changelog in [hermes-plugin-valun](https://github.com/fitzss/hermes-plugin-valun).
 
+## 0.9.9 (2026-12-04)
+
+### Added
+- **Live Public Repo PR Queue Scanner (`POST /pilot/v1/gate/scan-repo`, `/gate?scan=owner/repo`, & `valun gate scan --repo owner/repo`):** adds both a stateless, SSRF-pinned read-only repo PR queue scanner (`1..10` recent PRs, `<= 256 KiB` bounded diff streams, zero code checkout) on `valun.tech/gate` (with `?scan=owner/repo` shareable permalinks, 1-click presets, and per-PR scorecard drilldowns) and a matching `valun gate scan` CLI subcommand in both Python and JavaScript (`--limit`, `--state`, `--server`, `--json`, no-redirect enforcement).
+- **Stateless Embeddable Gate SVG Badges & Social Preview Cards (`GET /badge/gate.svg`, `GET /og/gate.svg`, & clickable PR comment badges):** serves sandboxed SVG shields (`Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`, `Access-Control-Allow-Origin: *`, zero GitHub API hits) and embeds clickable `[![Valun PR Gate](.../badge/gate.svg?...)](.../gate?pr=...)` + `[Live Scorecard]` links in sticky `<!-- valun-gate -->` comments identically across server, JS, and Python.
+- **Live Dogfooding (`.github/workflows/valun-gate.yml` & `server/` sync `b23110f`, `skill_pin` `b53892816a8c`):** replaces the legacy inline Node workflow on `fitzss/valun-open` with the first-class fork-safe composite Action (`uses: fitzss/valun-open@v0.9.9`, `mode: 'unified-gate'`), and raises `--diff-file` / `_UNIFIED_DIFF_MAX_BYTES` in `cli.js`, `cli.py`, and `scripts/gh_action_runner.py` from `64 KiB` to `256 KiB`.
+
 ## 0.9.8 (2026-12-04)
 
 ### Added

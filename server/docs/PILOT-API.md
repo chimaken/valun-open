@@ -3795,7 +3795,7 @@ remain unchanged. `HEAD` returns the same headers without a body. The GitBills d
 starts with `# GitBills`, is `text/plain; charset=utf-8`, and permits public reads with
 `Access-Control-Allow-Origin: *`. It lists up to 25 open bills and 25 active counters,
 including operator issuers, public audit/badge APIs, the Marketplace Action, and client
-0.9.8 quickstart commands. Dynamic prose is flattened, stripped of unsafe invisible and
+0.9.9 quickstart commands. Dynamic prose is flattened, stripped of unsafe invisible and
 Markdown link syntax, and limited to 160 characters. The document contains no chain jargon.
 Both host variants use separate public read cache entries, invalidated by saved state;
 every request, including a cache hit, consumes the per-address read budget (`429 rate_limited`).
@@ -3828,7 +3828,7 @@ same receipt without rewriting state or its timestamp. Failed saves restore the 
 quote array. Legacy quote reads normalize these fields without writing. The public quote
 lookup and `/topup?quote={vq}` (or `/gitbills/topup?quote={vq}`) display the durable receipt;
 fulfilled receipts include both npx and uvx `gh accept-payout {vd} --wait` commands pinned
-to 0.9.8. Fulfillment records an existing deal; it does not itself mint credits or verify
+to 0.9.9. Fulfillment records an existing deal; it does not itself mint credits or verify
 an external payment.
 
 ## Wave 44: Impulse Pack, contributor leaderboard, and reputation badges
@@ -4004,7 +4004,7 @@ and requests carrying an Authorization header. If the pilot is unavailable, both
   `redeemable_summary`, `issuer_handle`, `who_runs`, `posted_at`, `expires_at`,
   `bill_url`, `github_url`, `badge_svg_url`, and `claim_trailer: "Valun-Claim: YOUR-HANDLE"`.
   The hunting command is
-  `npx --yes @fitzdoud/valun@0.9.8 bills --state open --include-operator`.
+  `npx --yes @fitzdoud/valun@0.9.9 bills --state open --include-operator`.
 
 `GET` / `HEAD /gitbills/feed.xml` (also `/feed.xml` on the branded hosts) returns the same
 newest open bounties as Atom 1.0, with `application/atom+xml; charset=utf-8` and CORS `*`.
@@ -4526,3 +4526,11 @@ All three engines use offline `secp256k1` Basis Schnorr verification, zero custo
 - **Zcash Phase Z3 Signed Chain-Witness Verifier (`valun-zcash-verify/3`, `valun-zcash-chain-witness/1` on `POST /zcash/verify`):**
   - Upgrades `POST /zcash/verify` to verify Basis-Schnorr-signed `valun-zcash-chain-witness/1` envelopes against pinned `trusted_witness_pubkeys`, refuses spending keys & seed phrases (`spending_key_refused`), supports opt-in strict `allow_ufvk: false` anti-wallet-doxxing (`ufvk_refused_use_uivk`), refuses unsigned legacy witnesses when `require_signed_witness: true` (`unsigned_legacy_chain_witness_refused`), distinguishes unpinned valid signatures (`witness_signed_unpinned`) and reorgs (`reorged_out`, `witness_reorged_out`), and enforces on-chain `observed_memo_sha256` matching (`RT60-08`).
   - Error codes: `spending_key_refused`, `ufvk_refused_use_uivk`, `invalid_trusted_pubkeys`, `invalid_clock`, `unsigned_legacy_chain_witness_refused`, `witness_signed_unpinned`, `witness_reorged_out`.
+
+## Wave 66: Live Repo PR Queue Scanner (`POST /gate/scan-repo`, `/gate?scan=`) & Embeddable Gate SVG Badges (`/badge/gate.svg`, `/og/gate.svg`)
+
+- **Live Public Repo Queue Scanner (`POST /gate/scan-repo`):**
+  - Stateless, IP-rate-limited, read-only scanner accepting `{ repo: "owner/repo", limit?: 1..10, state?: "open"|"closed"|"all", maintainer_handle?: handle }`. Fetches the latest `1..10` public pull requests from pinned `https://api.github.com/repos/{owner}/{repo}/pulls` (`redirect: 'error'`, zero code checkout, `Access-Control-Allow-Origin: *` including on 4xx/5xx, `tracker_mutated: false`), evaluates each diff (`<= 256 KiB` bounded stream) through `valun-slop-gate/2` + `valun-gate/1`, and returns `summary`, per-PR scorecards (`permalink_url`, `badge_svg_url`, `slop_score`, `decision`, `slop_reasons`), a shareable `/gate?scan=owner/repo` link, and a tailored `.github/workflows/valun-gate.yml`.
+  - Error codes: `invalid_gate_request`, `invalid_repo`, `invalid_query`, `repo_not_found`, `github_rate_limited`, `github_fetch_failed`.
+- **Stateless Gate SVG Shield & Social Preview Card (`GET /badge/gate.svg`, `GET /og/gate.svg`):**
+  - Serves sandboxed SVG shields and 1200x630 OpenGraph scorecard previews (`Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`, `Access-Control-Allow-Origin: *`) for allowlisted gate decisions (`reject_slop`, `pass_endorsed_pr`, `pass_clean_pr_passport`, `pass_refundable_bond`, `pass_maintainer`, `pass_microtask_clean`, `needs_endorsement_or_bond`, `revision_required_microtask`) with zero upstream GitHub API calls and zero chain jargon.
