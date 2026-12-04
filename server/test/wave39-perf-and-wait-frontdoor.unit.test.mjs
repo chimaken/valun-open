@@ -338,10 +338,10 @@ function pageClean(r, css) {
 const presentFor = (handle, pin) => `uvx --from ${pin} valun present ${handle} --service code-review --description "Describe your request" --wait`;
 
 test('c) presentCommand and ghAcceptPayoutCommand end with --wait, pinned to the docs\' client or the first release that waits', () => {
-  assert.equal(CLIENT, 'valun==0.9.2');
+  assert.equal(CLIENT, 'valun==0.9.3');
   assert.equal(WAIT_MIN_CLIENT, 'valun==0.8.27');
   assert.equal(GH_SETUP_MIN_CLIENT, WAIT_MIN_CLIENT, 'the repository section names one release with all its commands');
-  for (const [client, pin] of [[CLIENT, CLIENT], ['valun==0.8.21', WAIT_MIN_CLIENT], [undefined, WAIT_MIN_CLIENT], ['nonsense', WAIT_MIN_CLIENT], ['valun==0.9.2', 'valun==0.9.2']]) {
+  for (const [client, pin] of [[CLIENT, CLIENT], ['valun==0.8.21', WAIT_MIN_CLIENT], [undefined, WAIT_MIN_CLIENT], ['nonsense', WAIT_MIN_CLIENT], ['valun==0.9.3', 'valun==0.9.3']]) {
     assert.equal(presentCommand('alice-ctr', 'code-review', client), presentFor('alice-ctr', pin), String(client));
     assert.equal(D.ghAcceptPayoutCommand(client), `uvx --from ${pin} valun gh accept-payout DEAL_ID --wait`, String(client));
   }

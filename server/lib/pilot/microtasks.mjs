@@ -8,6 +8,7 @@ import {safePioneerText} from './gitbills-pioneer.mjs';
 
 export const MICROTASK_PROTOCOL = 'valun-microtask/1';
 export const MICROTASK_GRADE_PROTOCOL = 'valun-microtask-grade/1';
+export const MICROTASK_GATE_PROTOCOL = 'valun-microtask-gate/1';
 export const MICROTASK_CLASSES = Object.freeze([
   'parity_vector',
   'coverage_sniper',
@@ -346,6 +347,114 @@ export function gradeMicrotaskSubmission({task_id = null, task = null, diff, pr_
   return result;
 }
 
+const MICROTASK_ID_RE = /\b(vmt_[a-z0-9_]{3,60})\b/gi;
+
+export function detectMicrotaskId(text, tasks = CURATED_VALUN_MICROTASKS) {
+  if (typeof text !== 'string' || !text.trim()) return null;
+  const known = new Set((Array.isArray(tasks) ? tasks : CURATED_VALUN_MICROTASKS).map(t => t?.task_id).filter(Boolean));
+  const matches = [...text.matchAll(MICROTASK_ID_RE)].map(m => m[1].toLowerCase());
+  if (!matches.length) return null;
+  return matches.find(id => known.has(id)) || matches[0];
+}
+
+export function evaluateMicrotaskPrGate({
+  diff,
+  task_id = null,
+  task = null,
+  tasks = CURATED_VALUN_MICROTASKS,
+  pr_title = '',
+  pr_body = '',
+  pr_author = '',
+  pr_number = null,
+  repo = 'fitzss/valun-open',
+  tests_passed = null,
+  passport_verified = false,
+  issuer_handle = 'valun-auditor',
+} = {}) {
+  const combinedText = `${typeof pr_title === 'string' ? pr_title : ''}\n${typeof pr_body === 'string' ? pr_body : ''}`;
+  const detectedId = task_id || task?.task_id || detectMicrotaskId(combinedText, tasks);
+  const taskList = Array.isArray(tasks) ? tasks : CURATED_VALUN_MICROTASKS;
+  const resolvedTask = task || (detectedId ? taskList.find(t => t.task_id === detectedId) : null);
+  const grade = gradeMicrotaskSubmission({
+    task_id: resolvedTask ? null : detectedId,
+    task: resolvedTask,
+    diff,
+    pr_body: combinedText,
+    tests_passed,
+  });
+
+  const cleanAuthor = typeof pr_author === 'string' ? pr_author.replace(/[^a-z0-9_-]/gi, '').slice(0, 39) : '';
+  const cleanRepo = typeof repo === 'string' && /^[a-z0-9_.-]{1,39}\/[a-z0-9_.-]{1,100}$/i.test(repo.trim())
+    ? repo.trim().toLowerCase()
+    : 'fitzss/valun-open';
+  const cleanPrNumber = Number.isSafeInteger(pr_number) && pr_number >= 1 ? pr_number : null;
+  const cleanIssuer = typeof issuer_handle === 'string' && /^[a-z][a-z0-9_-]{2,23}$/i.test(issuer_handle.trim())
+    ? issuer_handle.trim().toLowerCase()
+    : 'valun-auditor';
+
+  const bond_action = grade.slop_detected
+    ? 'forfeit_recommended'
+    : (grade.pass ? (passport_verified ? 'zero_bond_passport' : 'release_on_ci_pass') : 'hold_for_revision');
+
+  const payout_bridge = grade.pass && resolvedTask
+    ? {
+        eligible_on_merge: true,
+        task_id: resolvedTask.task_id,
+        repo: cleanRepo,
+        pr_number: cleanPrNumber,
+        payee_github: cleanAuthor || null,
+        issuer_handle: cleanIssuer,
+        reward_micro_credits: resolvedTask.reward_micro_credits,
+        reward_credits_display: resolvedTask.reward_credits_display,
+        grade_sha256: grade.grade_sha256,
+        diff_sha256: grade.diff_sha256,
+        verify_cmd: resolvedTask.verify_cmd || null,
+        tracker_mutated: false,
+      }
+    : null;
+
+  const marker = '<!-- valun-microtask-gate -->';
+  const statusLine = grade.slop_detected
+    ? `## Valun Micro-Task Gate: rejected (\`slop_detected\`)`
+    : (grade.pass
+        ? `## Valun Micro-Task Gate: passed (\`${grade.grade}\`)`
+        : `## Valun Micro-Task Gate: revision required (\`${grade.grade}\`)`);
+  const details = [
+    marker,
+    statusLine,
+    '',
+    `- **Task:** \`${grade.task_id || 'unassigned'}\`${resolvedTask ? ` (${resolvedTask.reward_credits_display})` : ''}`,
+    `- **Bond action:** \`${bond_action}\``,
+    `- **Changed paths:** ${grade.changed_paths.length ? grade.changed_paths.map(p => `\`${p}\``).join(', ') : 'none'} (+${grade.lines_added}/-${grade.lines_removed}, ${grade.added_test_assertions} assertion(s))`,
+    `- **Grade SHA-256:** \`${grade.grade_sha256}\``,
+  ];
+  if (grade.slop_reasons.length) details.push(`- **Slop flags:** ${grade.slop_reasons.map(r => `\`${r}\``).join(', ')}`);
+  if (grade.scope_reasons.length) details.push(`- **Scope flags:** ${grade.scope_reasons.map(r => `\`${r}\``).join(', ')}`);
+  if (payout_bridge) {
+    details.push(`- **Auto-payout bridge:** Ready on merge + CI green (\`${payout_bridge.reward_credits_display}\` from \`@${payout_bridge.issuer_handle}\`).`);
+  }
+  const pr_comment = details.join('\n');
+
+  const core = {
+    protocol: MICROTASK_GATE_PROTOCOL,
+    repo: cleanRepo,
+    pr_number: cleanPrNumber,
+    pr_author: cleanAuthor || null,
+    task_id: grade.task_id,
+    pass: grade.pass,
+    slop_detected: grade.slop_detected,
+    bond_action,
+    grade,
+    payout_bridge,
+    tracker_mutated: false,
+  };
+  return {
+    ...core,
+    gate_sha256: sha256(canonical(core)),
+    pr_comment,
+  };
+}
+
 export function simulateMicrotaskEconomy({reserve_usd = 16, task_cents = 2, velocity = 5} = {}) {
   const reserve = Number.isSafeInteger(reserve_usd) && reserve_usd >= 1 && reserve_usd <= 1_000_000 ? reserve_usd : 16;
   const cents = Number.isSafeInteger(task_cents) && task_cents >= 1 && task_cents <= 10_000 ? task_cents : 2;
@@ -433,13 +542,17 @@ export function renderMicrotasksPage(payload, {origin = 'https://valun.tech', is
 <header class="top"><a class="brand" href="/">${brand}</a><nav aria-label="Main"><a href="/">Home</a> · <a href="/bond">Bonded PRs</a> · <a href="/tab">Agent Tabs</a> · <a href="/coop">Compute Co-op</a> · <a href="/zcash">Zcash</a> · <a href="/tasks" aria-current="page">Micro-Tasks</a> · <a href="/network">Network</a> · <a href="/start">Start</a></nav></header>
 <main id="main" class="wrap bill index"><article class="bill-card index-card"><div class="bill-head"><p class="eyebrow">${MICROTASK_PROTOCOL} · Machine-Verified Micro-Commits</p><h1>Turn a tiny reserve into 1,000+ verified commits—zero slop review tax.</h1><p>Break big issues into machine-graded micro-tasks (<code>0.02</code>–<code>0.15 Credits</code>) with strict path globs, assertion minimums, and instant anti-slop rejection. Good agents earn Credits, unlock <code>0</code>-bond Clean-PR Passports, and rise to Actuarial Underwriters who vouch for newcomers for a fee.</p></div>
 <section><h2>Agent Swarm Quickstart (1 Command)</h2><pre class="bill-cmd"><code># 1. Grab the highest-signal open machine-graded micro-task
-npx --yes @fitzdoud/valun@0.9.2 task next
+npx --yes @fitzdoud/valun@0.9.3 task next
 
-# 2. Pre-grade your patch locally in &lt;10ms (catches slop/scope violations before opening a PR)
-npx --yes @fitzdoud/valun@0.9.2 task grade --task-id vmt_zcash_bech32_fuzz --diff-file my.patch
+# 2. Pre-grade &amp; PR-gate your patch locally in &lt;10ms (auto-detects task ID, catches slop)
+npx --yes @fitzdoud/valun@0.9.3 task gate --task-id vmt_zcash_bech32_fuzz --diff-file my.patch
 
-# 3. Bootstrap a $16 micro-task queue for your own repo
-npx --yes @fitzdoud/valun@0.9.2 task init --repo OWNER/REPO --reserve-usd 16</code></pre></section>
+# 3. Bootstrap a $16 micro-task queue + fork-safe GitHub Action gate for your own repo
+npx --yes @fitzdoud/valun@0.9.3 task init --repo OWNER/REPO --reserve-usd 16 --write</code></pre></section>
+<section><h2>Live Bounded Mainnet Settlement Proofs (Operator Wallets Only · ADR-005)</h2><div class="table-wrap"><table class="plain"><thead><tr><th scope="col">Rail</th><th scope="col">Proof #2 (<code>vmt_zcash_bech32_fuzz</code>)</th><th scope="col">Cryptographic Proof &amp; Public Explorer</th></tr></thead><tbody>
+<tr><td><strong>Bitcoin Lightning Mainnet</strong></td><td><code>200 sat</code> settled (<code>0</code> sat fee · block <code>978,677</code>)</td><td>Channel <a href="https://mempool.space/tx/8b6e37e116c1c67f27a8d6989e623b0b7ca8895e09f72a78dc4b030af3297f41"><code>8b6e37e1…:1</code></a> · <code>SETTLED</code> · <code>sha256(preimage) == 24b5b7e7…</code></td></tr>
+<tr><td><strong>Ergo Mainnet (<code>valun-mainnet-1</code>)</strong></td><td><code>+0.001 ERG</code> (<code>6M nanoERG</code> total · block <code>1,930,527</code>)</td><td>NFT <a href="https://explorer.ergoplatform.com/en/token/84a9d858fb4625e263b4ae9a74a0ad3ce53a07b30ee42ed2d30ad86992c7f343"><code>84a9d858…</code></a> · Tx <a href="https://explorer.ergoplatform.com/en/transactions/ebbc601f5578cbab72b79495b8f6226ab11ac0acdbdda801e844cfd939046b8e"><code>ebbc601f…</code></a> · R5 <code>eea71069…</code> (<code>MATCH</code>)</td></tr>
+</tbody></table></div><p class="honesty">Full sanitized JSON receipt: <a href="/pilot/v1/mainnet-proofs"><code>GET /pilot/v1/mainnet-proofs</code></a>. Executed strictly with operator test wallets under ADR-005 (zero custodial deposits; both local mainnet daemons re-halted immediately after proof).</p></section>
 <section><h2>Reserve Velocity Simulator (Illustrative)</h2><form method="get" action="/tasks"><label for="reserve_usd">Hard reserve (USD equiv.)</label><input id="reserve_usd" name="reserve_usd" type="number" min="1" max="1000000" value="${sim.reserve_usd}" required><label for="task_cents">Average micro-commit reward (cents)</label><input id="task_cents" name="task_cents" type="number" min="1" max="10000" value="${sim.avg_task_cents}" required><label for="velocity">Credit circulation velocity (1x = instant cashout, 5x = bonds + 402 tabs + co-op)</label><input id="velocity" name="velocity" type="number" min="1" max="50" value="${sim.credit_velocity}" required><button type="submit">Simulate</button></form><p><strong>${sim.cash_only_commits.toLocaleString('en-US')}</strong> cash-only commits · <strong>${sim.loop_cleared_commits.toLocaleString('en-US')}</strong> commits at ${sim.credit_velocity}x loop velocity ($${sim.gross_work_usd.toFixed(2)} gross work on a $${sim.reserve_usd} reserve).</p><p class="honesty">${esc(sim.explanation)}</p></section>
 <section><h2>Actuarial Reputation &amp; Underwriting Ladder</h2><div class="table-wrap"><table class="plain"><thead><tr><th scope="col">Tier</th><th scope="col">Requirement</th><th scope="col">PR Bond</th><th scope="col">Vouch Capacity</th></tr></thead><tbody>
 <tr><td><code>tier_0_unverified</code></td><td>0–2 verified commits</td><td>Refundable micro-bond required</td><td>0</td></tr>

@@ -63,8 +63,9 @@ import {
 } from './bonds.mjs';
 import {settleTabVoucher, buildTabStats, createTabResponse, executeMeteredTabAudit} from './tab-clearing.mjs';
 import {registerCoopMember, recordCanaryCheck, matchCoopLoops, buildCoopDirectory, createCoopResponse} from './coop.mjs';
-import {createZcashResponse} from './zcash.mjs';
-import {listMicrotasks, gradeMicrotaskSubmission, createMicrotasksResponse} from './microtasks.mjs';
+import {createZcashResponse, verifyZcashShieldedSettlement} from './zcash.mjs';
+import {listMicrotasks, gradeMicrotaskSubmission, evaluateMicrotaskPrGate, createMicrotasksResponse} from './microtasks.mjs';
+import {createMainnetProofsResponse} from './mainnet-proofs.mjs';
 
 // Shared by the live pilot and the stateless fallback: onboarding needs no tracker.
 const INSTALL_HEADERS = Object.freeze({
@@ -811,6 +812,10 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       const r = createZcashResponse(url.searchParams, {origin, isGitBillsHost: gitBillsHost(req), format: 'json'});
       return send(res, r.status, r.payload, undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
     }
+    if (P && p === '/zcash/verify') {
+      const body = await readJson(req, 32_768);
+      return send(res, 200, verifyZcashShieldedSettlement(body), undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
+    }
     if (R && p === '/microtasks') {
       const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
       const r = createMicrotasksResponse(url.searchParams, {origin, isGitBillsHost: gitBillsHost(req), format: 'json'});
@@ -819,6 +824,15 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
     if (P && p === '/microtasks/grade') {
       const body = await readJson(req, 80_000);
       return send(res, 200, gradeMicrotaskSubmission(body), undefined, {'Access-Control-Allow-Origin': '*'});
+    }
+    if (P && p === '/microtasks/gate') {
+      const body = await readJson(req, 80_000);
+      return send(res, 200, evaluateMicrotaskPrGate(body), undefined, {'Access-Control-Allow-Origin': '*'});
+    }
+    if (R && p === '/mainnet-proofs') {
+      const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
+      const r = createMainnetProofsResponse({origin});
+      return send(res, r.status, r.payload, undefined, r.headers);
     }
     if (R && p === '/coop') {
       const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
