@@ -43,10 +43,11 @@ _PR_GATE_SPEC = (
 
 _ENDORSE_VERIFY_SPEC = (
     'valun_endorse_verify',
-    'Verify one or more signed valun-endorse/1 endorsement hops offline (secp256k1 Basis Schnorr signatures, chain hash continuity, velocity_bps, loop closure, optional target_ref and public_key match). Read-only; zero signing.',
+    'Verify signed valun-endorse/1 endorsement hops or a valun-pr-outcome/1 PR outcome attestation offline (secp256k1 Basis Schnorr signatures, chain hash continuity, velocity_bps, loop closure, optional target_ref and public_key match). Read-only; zero signing.',
     {
         'hop': {'type': 'object'},
         'hops': {'type': 'array', 'minItems': 1, 'maxItems': 32, 'items': {'type': 'object'}},
+        'outcome': {'type': 'object'},
         'public_key': {'type': 'string', 'pattern': r'^0[23][0-9a-f]{64}$', 'maxLength': 66},
         'target_ref': {'type': 'string', 'maxLength': 160},
     },
@@ -70,10 +71,11 @@ _ENGINE_SPECS = [
     ),
     (
         'valun_tab_verify',
-        'Verify an offline secp256k1 Schnorr valun-tab-voucher/1 or build a 402 valun-tab-challenge/1 payload in <1ms. No profile needed.',
+        'Verify an offline secp256k1 Schnorr valun-tab-voucher/1, valun-claim-spend/1 transferable claim spend, or build a 402 valun-tab-challenge/1 payload in <1ms. No profile needed.',
         {
-            'mode': {'type': 'string', 'enum': ['verify', 'challenge'], 'default': 'verify'},
+            'mode': {'type': 'string', 'enum': ['verify', 'challenge', 'claim_spend'], 'default': 'verify'},
             'voucher': {'type': 'object'},
+            'claim_spend': {'type': 'object'},
             'public_key': {'type': 'string', 'pattern': r'^0[23][0-9a-f]{64}$', 'maxLength': 66},
             'payee_handle': {'type': 'string', 'pattern': r'^[a-z][a-z0-9_-]{2,23}$', 'maxLength': 24},
             'unit_price': {'type': 'integer', 'minimum': 1, 'maximum': 1000000000, 'default': 50000},
@@ -200,8 +202,39 @@ def dispatch_flagship_mcp_tool(name, args=None, *, base_url='https://valun.tech'
         if name == 'valun_endorse_verify':
             has_hop = 'hop' in args and args['hop'] is not None
             has_hops = 'hops' in args and args['hops'] is not None
+            has_outcome = 'outcome' in args and args['outcome'] is not None
+            if has_outcome and not has_hop and not has_hops:
+                out_obj = args['outcome']
+                if not isinstance(out_obj, dict):
+                    return _mcp_result({'error': 'bad_arguments', 'message': 'outcome must be a valun-pr-outcome/1 object.'}, True)
+                opts = {}
+                if args.get('public_key'):
+                    opts['public_key'] = args['public_key']
+                if now_ms is not None:
+                    opts['now_ms'] = now_ms
+                ok = endorse.verify_pr_outcome(out_obj, **opts)
+                tref = args.get('target_ref')
+                if ok and isinstance(tref, str) and tref.strip():
+                    if str(out_obj.get('target_ref') or '').lower() != tref.strip().lower():
+                        return _mcp_result({'ok': False, 'protocol': 'valun-pr-outcome/1', 'reason': 'target_ref_mismatch', 'chain_id': out_obj.get('chain_id')})
+                digest = None
+                if ok:
+                    try:
+                        digest = endorse.pr_outcome_digest(out_obj)
+                    except Exception:
+                        digest = None
+                return _mcp_result({
+                    'ok': ok,
+                    'protocol': 'valun-pr-outcome/1',
+                    'chain_id': out_obj.get('chain_id'),
+                    'hop_index': out_obj.get('hop_index'),
+                    'target_ref': out_obj.get('target_ref'),
+                    'outcome': out_obj.get('outcome'),
+                    'attester_handle': out_obj.get('attester_handle'),
+                    'outcome_sha256': digest,
+                })
             if not has_hop and not has_hops:
-                return _mcp_result({'error': 'bad_arguments', 'message': 'Provide hop (object) or hops (non-empty array).'}, True)
+                return _mcp_result({'error': 'bad_arguments', 'message': 'Provide hop (object), hops (non-empty array), or outcome (object).'}, True)
             if has_hops and not isinstance(args['hops'], list):
                 return _mcp_result({'error': 'bad_arguments', 'message': 'hops must be an array of endorsement hop objects.'}, True)
             if has_hop and not isinstance(args['hop'], dict):
@@ -265,7 +298,37 @@ def dispatch_flagship_mcp_tool(name, args=None, *, base_url='https://valun.tech'
                     'call_seq': voucher.get('call_seq'),
                     'cumulative_amount': voucher.get('cumulative_amount'),
                 })
-            return _mcp_result({'error': 'bad_arguments', 'message': 'mode must be verify or challenge'}, True)
+            if mode == 'claim_spend':
+                cs = args.get('claim_spend')
+                if not isinstance(cs, dict):
+                    return _mcp_result({'error': 'bad_arguments', 'message': 'claim_spend is required for claim_spend mode'}, True)
+                opts = {}
+                if args.get('public_key'):
+                    opts['public_key'] = args['public_key']
+                if now_ms is not None:
+                    opts['now_ms'] = now_ms
+                ok = tab.verify_claim_spend(cs, **opts)
+                amt = cs.get('amount_micro_credits')
+                cons = cs.get('consideration_micro_credits')
+                pct = None
+                if isinstance(amt, int) and not isinstance(amt, bool) and amt > 0 and isinstance(cons, int) and not isinstance(cons, bool) and cons > 0:
+                    pct = int((cons * 10000 + amt // 2) // amt) / 100.0
+                    if pct == int(pct):
+                        pct = int(pct)
+                return _mcp_result({
+                    'protocol': 'valun-claim-spend/1',
+                    'ok': ok,
+                    'claim_kind': cs.get('claim_kind'),
+                    'claim_id': cs.get('claim_id'),
+                    'issuer_handle': cs.get('issuer_handle'),
+                    'spender_handle': cs.get('spender_handle'),
+                    'payee_handle': cs.get('payee_handle'),
+                    'amount_micro_credits': amt,
+                    'consideration_micro_credits': cons,
+                    'implied_pct_of_face': pct,
+                    'nonce': cs.get('nonce'),
+                })
+            return _mcp_result({'error': 'bad_arguments', 'message': 'mode must be verify, challenge, or claim_spend'}, True)
         if name == 'valun_coop_match':
             for opt_key in ('offer', 'want', 'handle'):
                 if opt_key in args and args[opt_key] is None:

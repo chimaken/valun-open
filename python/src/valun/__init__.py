@@ -31,7 +31,11 @@ from .skill_pin import PINNED_SKILL_SHA256, PINNED_CLIENT_VERSION, verify_skill_
 from . import probe_preview  # noqa: E402,F401
 from .probe_preview import PROBE_PREVIEW_PROTOCOL, preview_probe, validate_preview_target_url, safe_preview_text, ProbePreviewError  # noqa: E402,F401
 from . import tab, bond, coop, flagship_mcp  # noqa: E402,F401
-from .tab import create_tab_challenge, sign_tab_voucher, verify_tab_voucher, with_valun_tab, TabClient  # noqa: E402,F401
+from .tab import (  # noqa: E402,F401
+    create_tab_challenge, sign_tab_voucher, verify_tab_voucher, with_valun_tab, TabClient,
+    CLAIM_SPEND_PROTOCOL, CLAIM_KINDS, CLAIM_NONCE_RE, create_claim_nonce, claim_spend_statement,
+    sign_claim_spend, verify_claim_spend, encode_claim_header, decode_claim_header,
+)
 from .bond import sign_pr_bond, verify_pr_bond, evaluate_bond_gate, render_bond_workflow_yaml  # noqa: E402,F401
 from .coop import COOP_CAPABILITIES, OFF_PEAK_WINDOWS, sign_coop_registration, verify_coop_registration, match_coop_cycles  # noqa: E402,F401
 from .flagship_mcp import FLAGSHIP_TOOL_NAMES, GATE_TOOL_NAMES, flagship_mcp_tools, gate_mcp_tools, pr_gate_mcp_tool, endorse_verify_mcp_tool, dispatch_flagship_mcp_tool  # noqa: E402,F401
@@ -52,8 +56,9 @@ from .microtask import (  # noqa: E402,F401
 )
 from . import endorse  # noqa: E402,F401
 from .endorse import (  # noqa: E402,F401
-    ENDORSE_PROTOCOL, ENDORSE_PURPOSES, ENDORSE_ID_RE,
+    ENDORSE_PROTOCOL, PR_OUTCOME_PROTOCOL, ENDORSE_PURPOSES, PR_OUTCOMES, ENDORSE_ID_RE,
     create_endorse_chain_id, endorse_statement, sign_endorsement_hop, verify_endorsement_hop, endorse_hop_digest, verify_endorsement_chain,
+    pr_outcome_statement, sign_pr_outcome, verify_pr_outcome, pr_outcome_digest,
 )
 from . import gate  # noqa: E402,F401
 from .gate import (  # noqa: E402,F401

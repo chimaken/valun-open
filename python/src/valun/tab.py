@@ -13,6 +13,18 @@ _STATE_LOCK = threading.RLock()
 _DEFAULT_STORES = {}
 _EMPTY_HASH = '0' * 64
 _TAB_ID_RE = re.compile(r'^vtab_[0-9a-f]{16}$')
+CLAIM_SPEND_PROTOCOL = 'valun-claim-spend/1'
+CLAIM_KINDS = ('endorsement_chain', 'backed_deal_transfer')
+CLAIM_NONCE_RE = re.compile(r'^vcls_[0-9a-f]{16}$')
+_ENDORSE_CHAIN_ID_RE = re.compile(r'^vend_[0-9a-f]{16}$')
+_BASIS_TRANSFER_ID_RE = re.compile(r'^[A-Za-z0-9_-]{4,64}$')
+_HANDLE_RE = re.compile(r'^[a-z][a-z0-9_-]{2,23}$')
+_MAX_CLAIM_LIFETIME_MS = 30 * 86400_000
+_CLAIM_SPEND_FIELDS = frozenset({
+    'protocol', 'network', 'claim_kind', 'claim_id', 'issuer_handle', 'spender_handle',
+    'spender_pubkey', 'payee_handle', 'backer_handle', 'amount_micro_credits',
+    'consideration_micro_credits', 'deliverable_sha256', 'nonce', 'expires_at', 'signature',
+})
 _VOUCHER_FIELDS = frozenset({
     'network', 'tab_id', 'payer_handle', 'payee_handle', 'payer_pubkey',
     'call_seq', 'cumulative_amount', 'unit_price', 'mandate_cap',
@@ -106,6 +118,97 @@ def decode_tab_header(header):
         raise ValueError('invalid tab header') from e
 
 
+def create_claim_nonce():
+    return 'vcls_' + secrets.token_hex(8)
+
+
+def claim_spend_statement(c):
+    if not isinstance(c, dict):
+        raise ValueError('invalid claim spend')
+    if c.get('protocol') != CLAIM_SPEND_PROTOCOL:
+        raise ValueError('invalid protocol')
+    text(c['network'], 'network')
+    if c.get('claim_kind') not in CLAIM_KINDS:
+        raise ValueError('invalid claim_kind')
+    id_re = _ENDORSE_CHAIN_ID_RE if c['claim_kind'] == 'endorsement_chain' else _BASIS_TRANSFER_ID_RE
+    if not isinstance(c.get('claim_id'), str) or not id_re.fullmatch(c['claim_id']):
+        raise ValueError('invalid claim_id')
+    for hf in ('issuer_handle', 'spender_handle', 'payee_handle'):
+        if not isinstance(c.get(hf), str) or not _HANDLE_RE.fullmatch(c[hf]):
+            raise ValueError(f'invalid {hf}')
+    if len({c['issuer_handle'], c['spender_handle'], c['payee_handle']}) != 3:
+        raise ValueError('circular claim parties')
+    backer = c.get('backer_handle') or 'none'
+    if backer != 'none' and (not isinstance(backer, str) or not _HANDLE_RE.fullmatch(backer) or backer == c['spender_handle']):
+        raise ValueError('invalid backer_handle')
+    integer(c['amount_micro_credits'], 'amount_micro_credits', 1)
+    if c['amount_micro_credits'] > 1_000_000_000_000:
+        raise ValueError('amount_micro_credits out of range')
+    integer(c['consideration_micro_credits'], 'consideration_micro_credits', 1)
+    if c['consideration_micro_credits'] > c['amount_micro_credits']:
+        raise ValueError('consideration exceeds amount')
+    hex_value(c['deliverable_sha256'], 32)
+    if not isinstance(c.get('nonce'), str) or not CLAIM_NONCE_RE.fullmatch(c['nonce']):
+        raise ValueError('invalid nonce')
+    expiry(c['expires_at'])
+    return statement(CLAIM_SPEND_PROTOCOL, [
+        c['network'],
+        c['claim_kind'],
+        c['claim_id'],
+        c['issuer_handle'],
+        c['spender_handle'],
+        c['payee_handle'],
+        backer,
+        c['amount_micro_credits'],
+        c['consideration_micro_credits'],
+        c['deliverable_sha256'].lower(),
+        c['nonce'],
+        c['expires_at'],
+    ])
+
+
+def sign_claim_spend(c, secret):
+    amount = c['amount_micro_credits']
+    clean = dict(
+        protocol=CLAIM_SPEND_PROTOCOL,
+        network=c.get('network', 'valun-testnet-1'),
+        claim_kind=c.get('claim_kind', 'endorsement_chain'),
+        claim_id=c['claim_id'],
+        issuer_handle=c['issuer_handle'],
+        spender_handle=c['spender_handle'],
+        payee_handle=c['payee_handle'],
+        backer_handle=c.get('backer_handle') or 'none',
+        amount_micro_credits=amount,
+        consideration_micro_credits=c.get('consideration_micro_credits', amount),
+        deliverable_sha256=str(c.get('deliverable_sha256', _EMPTY_HASH)).lower(),
+        nonce=c.get('nonce') or create_claim_nonce(),
+        expires_at=c.get('expires_at') or _default_expiry(),
+    )
+    return signed(clean, secret, claim_spend_statement, key_field='spender_pubkey', sig_field='signature')
+
+
+def verify_claim_spend(c, **options):
+    if not isinstance(c, dict):
+        return False
+    if any(not isinstance(k, str) or k not in _CLAIM_SPEND_FIELDS for k in c):
+        return False
+    if any(k != 'backer_handle' and k not in c for k in _CLAIM_SPEND_FIELDS):
+        return False
+    try:
+        exp_ms = expiry(c['expires_at'])
+    except (ValueError, KeyError, TypeError, OverflowError, OSError):
+        return False
+    now_ms = int(time.time() * 1000) if options.get('now_ms') is None else options['now_ms']
+    if exp_ms <= now_ms or exp_ms > now_ms + _MAX_CLAIM_LIFETIME_MS:
+        return False
+    opts = dict(options, now_ms=now_ms)
+    return verified(c, claim_spend_statement, key_field='spender_pubkey', sig_field='signature', **opts)
+
+
+encode_claim_header = encode_tab_header
+decode_claim_header = decode_tab_header
+
+
 def _receipt(v, digest):
     return dict(protocol='valun-deliverable/1', network=v['network'], tab_id=v['tab_id'], call_seq=v['call_seq'],
                 cumulative_amount=v['cumulative_amount'], deliverable_sha256=digest)
@@ -123,12 +226,15 @@ def _default_store(network, payee_handle):
         return _DEFAULT_STORES[key]
 
 
-def with_valun_tab(handler, *, store=None, payer_public_key=None, resolve_payer=None, accepted_backers=None,
-                   mode='tool', now_ms=None, **options):
+def with_valun_tab(handler, *, store=None, payer_public_key=None, resolve_payer=None, resolve_spender=None,
+                   accepted_backers=None, accepted_issuers=None, accept_transferable_claims=False,
+                   verify_claim=None, mode='tool', now_ms=None, **options):
     challenge = create_tab_challenge(options)
     store = _default_store(challenge['network'], challenge['payee_handle']) if store is None else store
-    if not isinstance(payer_public_key, str) and not callable(resolve_payer):
-        raise ValueError('payer_public_key or resolve_payer is required')
+    if not isinstance(payer_public_key, str) and not callable(resolve_payer) and not callable(resolve_spender):
+        raise ValueError('payer_public_key, resolve_payer, or resolve_spender is required')
+    if accept_transferable_claims and not callable(verify_claim):
+        raise ValueError('verify_claim is required when accept_transferable_claims is True')
     if mode not in ('tool', 'http'):
         raise ValueError('invalid mode')
 
@@ -149,12 +255,82 @@ def with_valun_tab(handler, *, store=None, payer_public_key=None, resolve_payer=
     def lock(key):
         return store.with_lock(key) if hasattr(store, 'with_lock') else _STATE_LOCK
 
+    def _parse_claim_decision(decision, claim):
+        if decision is True:
+            return claim['amount_micro_credits']
+        if isinstance(decision, dict) and decision.get('ok') is True:
+            cap = decision.get('max_amount_micro_credits')
+            if isinstance(cap, int) and not isinstance(cap, bool) and cap >= claim['amount_micro_credits']:
+                return cap
+        raise ValueError('claim policy refused')
+
+    def _begin_claim_validate(ctx_map):
+        raw_headers = ctx_map.get('headers')
+        headers = raw_headers if isinstance(raw_headers, dict) else {}
+        claim_header = headers.get('x-valun-claim') or headers.get('X-Valun-Claim')
+        if claim_header is not None:
+            if not isinstance(claim_header, str):
+                raise ValueError('invalid claim header')
+            c = decode_claim_header(claim_header) if claim_header else None
+        else:
+            c = ctx_map.get('claim')
+        if c is None:
+            return None
+        if not isinstance(c, dict):
+            raise ValueError('invalid claim')
+        resolver = resolve_spender or resolve_payer
+        key = resolver(c['spender_handle']) if resolver else payer_public_key
+        now_val = now_ms() if callable(now_ms) else now_ms
+        if not key or not verify_claim_spend(c, public_key=key, now_ms=now_val):
+            raise ValueError('invalid claim')
+        if c['network'] != challenge['network'] or c['payee_handle'] != challenge['payee_handle']:
+            raise ValueError('challenge mismatch')
+        if c['consideration_micro_credits'] < challenge['unit_price']:
+            raise ValueError('underpriced claim')
+        if accepted_backers is not None and (c.get('backer_handle') or 'none') not in accepted_backers:
+            raise ValueError('backer refused')
+        if accepted_issuers is not None and c['issuer_handle'] not in accepted_issuers:
+            raise ValueError('issuer refused')
+        return c
+
+    def _commit_claim_lock(c, claim_cap):
+        store_key = f"claim:{c['nonce']}"
+        spent_key = f"claim_spent:{c['claim_kind']}:{c['claim_id']}"
+        with lock(spent_key):
+            if store.get(store_key) is not None:
+                return None, None, dict(status=402, challenge=challenge, error='replay_nonce')
+            prior_spent = store.get(spent_key) or 0
+            if not isinstance(prior_spent, int) or isinstance(prior_spent, bool) or prior_spent < 0 or prior_spent + c['amount_micro_credits'] > claim_cap:
+                return None, None, dict(status=402, challenge=challenge, error='insufficient_claim_balance')
+            put(store_key, dict(c, _pending=True))
+            put(spent_key, prior_spent + c['amount_micro_credits'])
+        return dict(c, _is_claim=True, _store_key=store_key, _spent_key=spent_key, _prior_spent=prior_spent), None, None
+
     def begin(ctx):
+        ctx_map = ctx if isinstance(ctx, dict) else {}
+        raw_headers = ctx_map.get('headers')
+        headers = raw_headers if isinstance(raw_headers, dict) else {}
+        header = headers.get('x-valun-tab') or headers.get('X-Valun-Tab')
+        claim_header = headers.get('x-valun-claim') or headers.get('X-Valun-Claim')
+        has_tab = (isinstance(header, str) and len(header) > 0) or (ctx_map.get('voucher') is not None)
+        has_claim = (isinstance(claim_header, str) and len(claim_header) > 0) or (ctx_map.get('claim') is not None)
+        if has_tab and has_claim:
+            return None, None, dict(status=402, challenge=challenge, error='ambiguous_payment_header')
+        if has_claim and accept_transferable_claims:
+            try:
+                c = _begin_claim_validate(ctx_map)
+                if c is None:
+                    return None, None, dict(status=402, challenge=challenge)
+                decision = verify_claim(c)
+                if inspect.isawaitable(decision):
+                    if hasattr(decision, 'close'):
+                        decision.close()
+                    raise ValueError('async verify_claim requires async handler')
+                claim_cap = _parse_claim_decision(decision, c)
+            except (ValueError, KeyError, TypeError, AttributeError):
+                return None, None, dict(status=402, challenge=challenge, error='invalid_claim_spend')
+            return _commit_claim_lock(c, claim_cap)
         try:
-            ctx_map = ctx if isinstance(ctx, dict) else {}
-            raw_headers = ctx_map.get('headers')
-            headers = raw_headers if isinstance(raw_headers, dict) else {}
-            header = headers.get('x-valun-tab') or headers.get('X-Valun-Tab')
             if header is not None:
                 if not isinstance(header, str):
                     raise ValueError('invalid tab header')
@@ -186,6 +362,14 @@ def with_valun_tab(handler, *, store=None, payer_public_key=None, resolve_payer=
         return v, prev, None
 
     def rollback(v, prev):
+        if v.get('_is_claim'):
+            with lock(v['_spent_key']):
+                remove(v['_store_key'])
+                if v.get('_prior_spent', 0) == 0:
+                    remove(v['_spent_key'])
+                else:
+                    put(v['_spent_key'], v['_prior_spent'])
+            return
         with lock(v['tab_id']):
             if prev is None:
                 remove(v['tab_id'])
@@ -194,6 +378,13 @@ def with_valun_tab(handler, *, store=None, payer_public_key=None, resolve_payer=
 
     def finish(v, result, digest=None):
         digest = sha256(canonical(result)) if digest is None else digest
+        if v.get('_is_claim'):
+            clean = {k: val for k, val in v.items() if not k.startswith('_')}
+            with lock(v['_spent_key']):
+                put(v['_store_key'], dict(clean, deliverable_sha256=digest))
+            r = dict(protocol='valun-deliverable/1', network=clean['network'], tab_id=clean['nonce'],
+                     call_seq=1, cumulative_amount=clean['consideration_micro_credits'], deliverable_sha256=digest)
+            return dict(status=200, payment_mode='transferable_claim', result=result, receipt=r)
         with lock(v['tab_id']):
             put(v['tab_id'], dict(v, deliverable_sha256=digest))
         return dict(status=200, result=result, receipt=_receipt(v, digest))
@@ -204,7 +395,28 @@ def with_valun_tab(handler, *, store=None, payer_public_key=None, resolve_payer=
 
         async def async_wrapped(value, ctx=None):
             ctx = ctx if isinstance(ctx, dict) else {}
-            v, prev, error = begin(ctx)
+            raw_headers = ctx.get('headers')
+            headers = raw_headers if isinstance(raw_headers, dict) else {}
+            header = headers.get('x-valun-tab') or headers.get('X-Valun-Tab')
+            claim_header = headers.get('x-valun-claim') or headers.get('X-Valun-Claim')
+            has_tab = (isinstance(header, str) and len(header) > 0) or (ctx.get('voucher') is not None)
+            has_claim = (isinstance(claim_header, str) and len(claim_header) > 0) or (ctx.get('claim') is not None)
+            if has_tab and has_claim:
+                return dict(status=402, challenge=challenge, error='ambiguous_payment_header')
+            if has_claim and accept_transferable_claims:
+                try:
+                    c = _begin_claim_validate(ctx)
+                    if c is None:
+                        return dict(status=402, challenge=challenge)
+                    decision = verify_claim(c)
+                    if inspect.isawaitable(decision):
+                        decision = await decision
+                    claim_cap = _parse_claim_decision(decision, c)
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    return dict(status=402, challenge=challenge, error='invalid_claim_spend')
+                v, prev, error = _commit_claim_lock(c, claim_cap)
+            else:
+                v, prev, error = begin(ctx)
             if error:
                 return error
             try:

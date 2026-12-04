@@ -4364,7 +4364,9 @@ export function buildRepoMicrotaskStarter(input?: Record<string, any>): Record<s
 
 export namespace endorse {
   const ENDORSE_PROTOCOL: 'valun-endorse/1';
+  const PR_OUTCOME_PROTOCOL: 'valun-pr-outcome/1';
   const ENDORSE_PURPOSES: readonly ['relay_bounty', 'vouch_pr', 'pay_peer', 'redeem_compute'];
+  const PR_OUTCOMES: readonly ['merged', 'closed_unmerged', 'slop_rejected'];
   const ENDORSE_ID_RE: RegExp;
   function createEndorseChainId(): string;
   function endorseStatement(hop: Record<string, any>): string;
@@ -4372,9 +4374,15 @@ export namespace endorse {
   function verifyEndorsementHop(hop: Record<string, any>, options?: {publicKey?: string; nowMs?: number}): boolean;
   function endorseHopDigest(hop: Record<string, any>): string;
   function verifyEndorsementChain(hops: Record<string, any>[], options?: {nowMs?: number}): Record<string, any>;
+  function prOutcomeStatement(outcome: Record<string, any>): string;
+  function signPrOutcome(fields: Record<string, any>, secretKey: string | Uint8Array): Record<string, any>;
+  function verifyPrOutcome(outcome: Record<string, any>, options?: {publicKey?: string; nowMs?: number}): boolean;
+  function prOutcomeDigest(outcome: Record<string, any>): string;
 }
 export const ENDORSE_PROTOCOL: 'valun-endorse/1';
+export const PR_OUTCOME_PROTOCOL: 'valun-pr-outcome/1';
 export const ENDORSE_PURPOSES: readonly ['relay_bounty', 'vouch_pr', 'pay_peer', 'redeem_compute'];
+export const PR_OUTCOMES: readonly ['merged', 'closed_unmerged', 'slop_rejected'];
 export const ENDORSE_ID_RE: RegExp;
 export function createEndorseChainId(): string;
 export function endorseStatement(hop: Record<string, any>): string;
@@ -4382,6 +4390,19 @@ export function signEndorsementHop(fields: Record<string, any>, secretKey: strin
 export function verifyEndorsementHop(hop: Record<string, any>, options?: {publicKey?: string; nowMs?: number}): boolean;
 export function endorseHopDigest(hop: Record<string, any>): string;
 export function verifyEndorsementChain(hops: Record<string, any>[], options?: {nowMs?: number}): Record<string, any>;
+export function prOutcomeStatement(outcome: Record<string, any>): string;
+export function signPrOutcome(fields: Record<string, any>, secretKey: string | Uint8Array): Record<string, any>;
+export function verifyPrOutcome(outcome: Record<string, any>, options?: {publicKey?: string; nowMs?: number}): boolean;
+export function prOutcomeDigest(outcome: Record<string, any>): string;
+export const CLAIM_SPEND_PROTOCOL: 'valun-claim-spend/1';
+export const CLAIM_KINDS: readonly ['endorsement_chain', 'backed_deal_transfer'];
+export const CLAIM_NONCE_RE: RegExp;
+export function createClaimNonce(): string;
+export function claimSpendStatement(claim: Record<string, any>): string;
+export function signClaimSpend(claim: Record<string, any>, secret: string | Uint8Array): Record<string, any>;
+export function verifyClaimSpend(claim: Record<string, any>, options?: {publicKey?: string; nowMs?: number}): boolean;
+export function encodeClaimHeader(claim: object): string;
+export function decodeClaimHeader(header: string): Record<string, any>;
 
 export namespace gate {
   const GATE_PROTOCOL: 'valun-gate/1';

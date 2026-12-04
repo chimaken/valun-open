@@ -11,8 +11,15 @@ from . import basis
 from ._engine_common import text, integer, hex_value, expiry, statement, signed, verified, sha256
 
 ENDORSE_PROTOCOL = 'valun-endorse/1'
+PR_OUTCOME_PROTOCOL = 'valun-pr-outcome/1'
 ENDORSE_PURPOSES = ('relay_bounty', 'vouch_pr', 'pay_peer', 'redeem_compute')
+PR_OUTCOMES = ('merged', 'closed_unmerged', 'slop_rejected')
 ENDORSE_ID_RE = re.compile(r'^vend_[0-9a-f]{16}$')
+_OUTCOME_FIELDS = frozenset({
+    'protocol', 'network', 'chain_id', 'hop_index', 'target_ref', 'outcome',
+    'attester_handle', 'attester_pubkey', 'evidence_sha256', 'attested_at', 'signature',
+})
+_MAX_OUTCOME_FUTURE_SKEW_MS = 300_000
 
 _HANDLE_RE = re.compile(r'^[a-z][a-z0-9_-]{2,23}$')
 _REF_RE = re.compile(r'^[A-Za-z0-9_./#:-]{2,120}$')
@@ -203,3 +210,89 @@ def verify_endorsement_chain(hops, *, now_ms=None):
         'loop_closed': len(set(parties)) < len(parties),
         'chain_sha256': prev_hash,
     }
+
+
+def _now_iso():
+    dt = datetime.datetime.fromtimestamp(time.time(), tz=datetime.timezone.utc)
+    return dt.strftime('%Y-%m-%dT%H:%M:%S.') + f'{dt.microsecond // 1000:03d}Z'
+
+
+def pr_outcome_statement(o):
+    if not isinstance(o, dict):
+        raise ValueError('invalid pr outcome')
+    if o.get('protocol') != PR_OUTCOME_PROTOCOL:
+        raise ValueError('invalid protocol')
+    text(o['network'], 'network')
+    if not isinstance(o.get('chain_id'), str) or not ENDORSE_ID_RE.fullmatch(o['chain_id']):
+        raise ValueError('invalid chain_id')
+    integer(o['hop_index'], 'hop_index', 1)
+    if o['hop_index'] > 32:
+        raise ValueError('invalid hop_index')
+    if not isinstance(o.get('target_ref'), str) or not _REF_RE.fullmatch(o['target_ref']):
+        raise ValueError('invalid target_ref')
+    if o.get('outcome') not in PR_OUTCOMES:
+        raise ValueError('invalid outcome')
+    if not isinstance(o.get('attester_handle'), str) or not _HANDLE_RE.fullmatch(o['attester_handle']):
+        raise ValueError('invalid attester_handle')
+    if not isinstance(o.get('attester_pubkey'), str) or not _PUBKEY_RE.fullmatch(o['attester_pubkey']):
+        raise ValueError('invalid attester_pubkey')
+    hex_value(o['evidence_sha256'], 32)
+    if not isinstance(o.get('attested_at'), str) or not _ISO_UTC_RE.fullmatch(o['attested_at']):
+        raise ValueError('invalid attested_at')
+    expiry(o['attested_at'])
+    return statement(PR_OUTCOME_PROTOCOL, [
+        o['network'],
+        o['chain_id'],
+        o['hop_index'],
+        o['target_ref'],
+        o['outcome'],
+        o['attester_handle'],
+        o['attester_pubkey'].lower(),
+        o['evidence_sha256'].lower(),
+        o['attested_at'],
+    ])
+
+
+def sign_pr_outcome(fields, secret_key):
+    key = bytes.fromhex(hex_value(secret_key)) if isinstance(secret_key, str) else secret_key
+    attester_pubkey = basis.public_key(key).hex()
+    o = {
+        'protocol': PR_OUTCOME_PROTOCOL,
+        'network': fields.get('network', 'valun-testnet-1'),
+        'chain_id': fields['chain_id'],
+        'hop_index': fields.get('hop_index', 1),
+        'target_ref': fields['target_ref'],
+        'outcome': fields['outcome'],
+        'attester_handle': fields['attester_handle'],
+        'attester_pubkey': attester_pubkey,
+        'evidence_sha256': str(fields.get('evidence_sha256') or _ZERO_HASH).lower(),
+        'attested_at': fields.get('attested_at') or _now_iso(),
+    }
+    return signed(o, key, pr_outcome_statement, key_field='attester_pubkey', sig_field='signature')
+
+
+def verify_pr_outcome(o, *, public_key=None, now_ms=None):
+    if not isinstance(o, dict):
+        return False
+    if set(o.keys()) != _OUTCOME_FIELDS:
+        return False
+    att_raw = o.get('attested_at')
+    if not isinstance(att_raw, str) or not _ISO_UTC_RE.fullmatch(att_raw):
+        return False
+    try:
+        att_ms = expiry(att_raw)
+    except (ValueError, TypeError, OverflowError, OSError):
+        return False
+    now = int(time.time() * 1000) if now_ms is None else now_ms
+    if att_ms > now + _MAX_OUTCOME_FUTURE_SKEW_MS or att_ms < now - _MAX_LIFETIME_MS:
+        return False
+    return verified(o, pr_outcome_statement, public_key=public_key, now_ms=0,
+                    key_field='attester_pubkey', sig_field='signature')
+
+
+def pr_outcome_digest(o):
+    stmt = pr_outcome_statement(o)
+    sig = o.get('signature')
+    if not isinstance(sig, str) or not _SIG_RE.fullmatch(sig):
+        raise ValueError('invalid signature')
+    return sha256(f'{stmt}\n{sig.lower()}')

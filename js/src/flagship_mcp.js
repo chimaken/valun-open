@@ -1,9 +1,9 @@
 /** Curated 5-tool Wave 57 Flagship MCP surface (100% Python/JS schema & result parity). */
 import {evaluateBondGate, renderBondWorkflowYaml} from './bond.js';
-import {createTabChallenge, verifyTabVoucher} from './tab.js';
+import {createTabChallenge, verifyTabVoucher, verifyClaimSpend} from './tab.js';
 import {matchCoopCycles, COOP_CAPABILITIES} from './coop.js';
 import {evaluateUnifiedPrGate} from './gate.js';
-import {verifyEndorsementChain} from './endorse.js';
+import {verifyEndorsementChain, verifyPrOutcome, prOutcomeDigest} from './endorse.js';
 import {gitbillsMcpTools, dispatchGitbillsMcpTool} from './gitbills_mcp.js';
 
 export const FLAGSHIP_TOOL_NAMES = Object.freeze([
@@ -46,10 +46,11 @@ const PR_GATE_SPEC = [
 
 const ENDORSE_VERIFY_SPEC = [
   'valun_endorse_verify',
-  'Verify one or more signed valun-endorse/1 endorsement hops offline (secp256k1 Basis Schnorr signatures, chain hash continuity, velocity_bps, loop closure, optional target_ref and public_key match). Read-only; zero signing.',
+  'Verify signed valun-endorse/1 endorsement hops or a valun-pr-outcome/1 PR outcome attestation offline (secp256k1 Basis Schnorr signatures, chain hash continuity, velocity_bps, loop closure, optional target_ref and public_key match). Read-only; zero signing.',
   {
     hop: {type: 'object'},
     hops: {type: 'array', minItems: 1, maxItems: 32, items: {type: 'object'}},
+    outcome: {type: 'object'},
     public_key: {type: 'string', pattern: '^0[23][0-9a-f]{64}$', maxLength: 66},
     target_ref: {type: 'string', maxLength: 160},
   },
@@ -73,10 +74,11 @@ const ENGINE_SPECS = [
   ],
   [
     'valun_tab_verify',
-    'Verify an offline secp256k1 Schnorr valun-tab-voucher/1 or build a 402 valun-tab-challenge/1 payload in <1ms. No profile needed.',
+    'Verify an offline secp256k1 Schnorr valun-tab-voucher/1, valun-claim-spend/1 transferable claim spend, or build a 402 valun-tab-challenge/1 payload in <1ms. No profile needed.',
     {
-      mode: {type: 'string', enum: ['verify', 'challenge'], default: 'verify'},
+      mode: {type: 'string', enum: ['verify', 'challenge', 'claim_spend'], default: 'verify'},
       voucher: {type: 'object'},
+      claim_spend: {type: 'object'},
       public_key: {type: 'string', pattern: '^0[23][0-9a-f]{64}$', maxLength: 66},
       payee_handle: {type: 'string', pattern: '^[a-z][a-z0-9_-]{2,23}$', maxLength: 24},
       unit_price: {type: 'integer', minimum: 1, maximum: 1000000000, default: 50000},
@@ -189,8 +191,35 @@ export async function dispatchFlagshipMcpTool(name, args = {}, options = {}) {
     if (name === 'valun_endorse_verify') {
       const hasHop = Object.hasOwn(a, 'hop') && a.hop !== undefined && a.hop !== null;
       const hasHops = Object.hasOwn(a, 'hops') && a.hops !== undefined && a.hops !== null;
+      const hasOutcome = Object.hasOwn(a, 'outcome') && a.outcome !== undefined && a.outcome !== null;
+      if (hasOutcome && !hasHop && !hasHops) {
+        if (typeof a.outcome !== 'object' || Array.isArray(a.outcome)) {
+          return mcpResult({error: 'bad_arguments', message: 'outcome must be a valun-pr-outcome/1 object.'}, true);
+        }
+        const ok = verifyPrOutcome(a.outcome, {
+          ...(a.public_key ? {publicKey: a.public_key} : {}),
+          nowMs: options.nowMs ?? Date.now(),
+        });
+        if (ok && typeof a.target_ref === 'string' && a.target_ref.trim()) {
+          if (String(a.outcome.target_ref || '').toLowerCase() !== a.target_ref.trim().toLowerCase()) {
+            return mcpResult({ok: false, protocol: 'valun-pr-outcome/1', reason: 'target_ref_mismatch', chain_id: a.outcome.chain_id ?? null});
+          }
+        }
+        let digest = null;
+        if (ok) { try { digest = prOutcomeDigest(a.outcome); } catch { digest = null; } }
+        return mcpResult({
+          ok,
+          protocol: 'valun-pr-outcome/1',
+          chain_id: a.outcome.chain_id ?? null,
+          hop_index: a.outcome.hop_index ?? null,
+          target_ref: a.outcome.target_ref ?? null,
+          outcome: a.outcome.outcome ?? null,
+          attester_handle: a.outcome.attester_handle ?? null,
+          outcome_sha256: digest,
+        });
+      }
       if (!hasHop && !hasHops) {
-        return mcpResult({error: 'bad_arguments', message: 'Provide hop (object) or hops (non-empty array).'}, true);
+        return mcpResult({error: 'bad_arguments', message: 'Provide hop (object), hops (non-empty array), or outcome (object).'}, true);
       }
       if (hasHops && !Array.isArray(a.hops)) {
         return mcpResult({error: 'bad_arguments', message: 'hops must be an array of endorsement hop objects.'}, true);
@@ -258,7 +287,33 @@ export async function dispatchFlagshipMcpTool(name, args = {}, options = {}) {
         });
         return mcpResult({protocol: 'valun-tab-voucher/1', ok, tab_id: a.voucher.tab_id ?? null, call_seq: a.voucher.call_seq ?? null, cumulative_amount: a.voucher.cumulative_amount ?? null});
       }
-      return mcpResult({error: 'bad_arguments', message: 'mode must be verify or challenge'}, true);
+      if (mode === 'claim_spend') {
+        if (!a.claim_spend || typeof a.claim_spend !== 'object' || Array.isArray(a.claim_spend)) {
+          return mcpResult({error: 'bad_arguments', message: 'claim_spend is required for claim_spend mode'}, true);
+        }
+        const ok = verifyClaimSpend(a.claim_spend, {
+          ...(a.public_key ? {publicKey: a.public_key} : {}),
+          nowMs: options.nowMs ?? Date.now(),
+        });
+        const amt = a.claim_spend.amount_micro_credits;
+        const cons = a.claim_spend.consideration_micro_credits;
+        const pct = (Number.isSafeInteger(amt) && amt > 0 && Number.isSafeInteger(cons) && cons > 0)
+          ? Math.round((cons / amt) * 10000) / 100 : null;
+        return mcpResult({
+          protocol: 'valun-claim-spend/1',
+          ok,
+          claim_kind: a.claim_spend.claim_kind ?? null,
+          claim_id: a.claim_spend.claim_id ?? null,
+          issuer_handle: a.claim_spend.issuer_handle ?? null,
+          spender_handle: a.claim_spend.spender_handle ?? null,
+          payee_handle: a.claim_spend.payee_handle ?? null,
+          amount_micro_credits: amt ?? null,
+          consideration_micro_credits: cons ?? null,
+          implied_pct_of_face: pct,
+          nonce: a.claim_spend.nonce ?? null,
+        });
+      }
+      return mcpResult({error: 'bad_arguments', message: 'mode must be verify, challenge, or claim_spend'}, true);
     }
     if (name === 'valun_coop_match') {
       if (Object.hasOwn(a, 'members') && a.members !== undefined && !Array.isArray(a.members)) {

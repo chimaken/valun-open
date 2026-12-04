@@ -184,7 +184,11 @@ export * as stackXray from './stack_xray.js';
 export {STACK_XRAY_PROTOCOL, analyzeStackXray, detectManifestKind, safeXrayText, StackXrayError} from './stack_xray.js';
 // Wave 57: Bonded PRs, Zero-Card Agent Tabs, Sleeping-Capacity Compute Co-op, and 5-Tool Flagship MCP
 export * as tab from './tab.js';
-export {createTabChallenge, tabVoucherStatement, signTabVoucher, verifyTabVoucher, encodeTabHeader, decodeTabHeader, withValunTab, TabClient} from './tab.js';
+export {
+  createTabChallenge, tabVoucherStatement, signTabVoucher, verifyTabVoucher, encodeTabHeader, decodeTabHeader,
+  CLAIM_SPEND_PROTOCOL, CLAIM_KINDS, CLAIM_NONCE_RE, createClaimNonce, claimSpendStatement, signClaimSpend, verifyClaimSpend, encodeClaimHeader, decodeClaimHeader,
+  withValunTab, TabClient,
+} from './tab.js';
 export * as bond from './bond.js';
 export {BOND_PROTOCOL, AGENT_HARNESSES, FORFEIT_REASONS, RELEASE_OUTCOMES, bondCreateStatement, bondVouchStatement, bondReleaseStatement, bondForfeitStatement, signPrBond, verifyPrBond, signBondVouch, verifyBondVouch, signBondRelease, signBondForfeit, evaluateBondGate, renderBondWorkflowYaml} from './bond.js';
 export * as coop from './coop.js';
@@ -212,8 +216,9 @@ export {
 // Wave 61: Constitutional Endorsement & Circulation Engine (valun-endorse/1)
 export * as endorse from './endorse.js';
 export {
-  ENDORSE_PROTOCOL, ENDORSE_PURPOSES, ENDORSE_ID_RE,
+  ENDORSE_PROTOCOL, PR_OUTCOME_PROTOCOL, ENDORSE_PURPOSES, PR_OUTCOMES, ENDORSE_ID_RE,
   createEndorseChainId, endorseStatement, signEndorsementHop, verifyEndorsementHop, endorseHopDigest, verifyEndorsementChain,
+  prOutcomeStatement, signPrOutcome, verifyPrOutcome, prOutcomeDigest,
 } from './endorse.js';
 // Wave 62: Unified Fork-Safe GitHub PR Endorsement & Anti-Slop Gate (valun-gate/1)
 export * as gate from './gate.js';

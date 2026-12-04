@@ -3966,33 +3966,93 @@ def cmd_tab(args):
                 return 1
             ch_body = json.loads(e.read().decode('utf-8'))
         ch = ch_body.get('challenge', ch_body)
-        secret = vb.generate_secret()
+        using_claim = bool(getattr(args, 'claim_id', None))
+        has_explicit_key = bool(getattr(args, 'secret_key', None) or getattr(args, 'profile_dir', None))
+        explicit_max = getattr(args, 'max_price', None)
+        if explicit_max is None and getattr(args, 'amount', None) is not None:
+            explicit_max = args.amount
+        if (using_claim or has_explicit_key) and (explicit_max is None or not isinstance(explicit_max, int) or explicit_max < 1):
+            print('valun tab call: --claim-id, --secret-key, or --profile-dir requires an explicit positive integer --max-price (or --amount) ceiling', file=sys.stderr)
+            return 2
+        max_price = 1_000_000 if explicit_max is None else explicit_max
+        expected_net = getattr(args, 'network', None) or 'valun-testnet-1'
+        if ch.get('network') != expected_net:
+            print(f"valun tab call: 402 challenge network {ch.get('network')!r} does not match expected {expected_net!r}", file=sys.stderr)
+            return 2
+        if getattr(args, 'payee', None) and ch.get('payee_handle') != args.payee:
+            print(f"valun tab call: 402 challenge payee {ch.get('payee_handle')!r} does not match expected --payee {args.payee!r}", file=sys.stderr)
+            return 2
+        if not isinstance(ch.get('unit_price'), int) or ch['unit_price'] < 1 or ch['unit_price'] > max_price:
+            print(f"valun tab call: 402 challenge unit_price ({ch.get('unit_price')}) exceeds --max-price ({max_price})", file=sys.stderr)
+            return 2
+        # M5: Never silently use ambient VALUN_SIGNING_SECRET on tab call.
+        secret = getattr(args, 'secret_key', None) or None
+        if not secret and getattr(args, 'profile_dir', None):
+            pdir = Path(args.profile_dir)
+            for fname in ('agent.json', 'profile.json', 'credentials.json'):
+                fp = pdir / fname
+                if fp.is_file():
+                    data = json.loads(fp.read_text('utf-8'))
+                    cand = data.get('signing_secret') or data.get('secret_key') or data.get('secret')
+                    if isinstance(cand, str) and re.fullmatch(r'[0-9a-fA-F]{64}', cand.strip()):
+                        secret = cand.strip().lower()
+                        break
+        if isinstance(secret, str):
+            secret = secret.strip().lower()
+            if not re.fullmatch(r'[0-9a-f]{64}', secret):
+                print('valun tab call: --secret-key must be 64 hex characters', file=sys.stderr)
+                return 2
+        if not secret:
+            secret = vb.generate_secret()
         request_commitment = ec.sha256(ec.canonical({
             'tier': 'deep' if getattr(args, 'deep', False) else 'fast',
             'diff_sha256': ec.sha256(diff_text),
             'focus': clean_focus,
         }))
-        voucher = vt.sign_tab_voucher({
-            'network': ch['network'],
-            'tab_id': ch['tab_id'],
-            'payer_handle': args.handle or 'cli-tab-agent',
-            'payee_handle': ch['payee_handle'],
-            'call_seq': 1,
-            'cumulative_amount': ch['unit_price'],
-            'unit_price': ch['unit_price'],
-            'mandate_cap': ch['mandate_cap'],
-            'deliverable_sha256': request_commitment,
-            'backer_handle': 'none',
-            'expires_at': ch['expires_at'],
-        }, secret)
+        req2_headers = {'Content-Type': 'application/json', 'Accept': 'application/json'}
+        if using_claim:
+            if not getattr(args, 'issuer', None):
+                print('valun tab call --claim-id requires --issuer HANDLE', file=sys.stderr)
+                return 2
+            claim_amount = ch['unit_price'] if getattr(args, 'amount', None) is None else args.amount
+            if claim_amount < ch['unit_price'] or claim_amount > max_price:
+                print(f'valun tab call: claim amount ({claim_amount}) must be between unit_price ({ch["unit_price"]}) and --max-price ({max_price})', file=sys.stderr)
+                return 2
+            claim_cons = claim_amount if getattr(args, 'consideration', None) is None else args.consideration
+            claim_spend = vt.sign_claim_spend({
+                'network': ch['network'],
+                'claim_kind': getattr(args, 'claim_kind', None) or 'endorsement_chain',
+                'claim_id': args.claim_id,
+                'issuer_handle': args.issuer,
+                'spender_handle': args.handle or 'cli-tab-agent',
+                'payee_handle': ch['payee_handle'],
+                'backer_handle': getattr(args, 'backer', None) or 'none',
+                'amount_micro_credits': claim_amount,
+                'consideration_micro_credits': claim_cons,
+                'deliverable_sha256': request_commitment,
+                'expires_at': ch['expires_at'],
+            }, secret)
+            req2_headers['X-Valun-Claim'] = vt.encode_claim_header(claim_spend)
+        else:
+            voucher = vt.sign_tab_voucher({
+                'network': ch['network'],
+                'tab_id': ch['tab_id'],
+                'payer_handle': args.handle or 'cli-tab-agent',
+                'payee_handle': ch['payee_handle'],
+                'call_seq': 1,
+                'cumulative_amount': ch['unit_price'],
+                'unit_price': ch['unit_price'],
+                'mandate_cap': ch['mandate_cap'],
+                'deliverable_sha256': request_commitment,
+                'backer_handle': 'none',
+                'expires_at': ch['expires_at'],
+            }, secret)
+            req2_headers['X-Valun-Tab'] = vt.encode_tab_header(voucher)
         class _NoRedir(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, req, fp, code, msg, headers, newurl):
                 raise urllib.error.HTTPError(req.full_url, code, 'Redirect blocked', headers, fp)
         no_redir = urllib.request.build_opener(_NoRedir())
-        req2 = urllib.request.Request(target_url, data=body_bytes, method='POST', headers={
-            'Content-Type': 'application/json', 'Accept': 'application/json',
-            'X-Valun-Tab': vt.encode_tab_header(voucher),
-        })
+        req2 = urllib.request.Request(target_url, data=body_bytes, method='POST', headers=req2_headers)
         with no_redir.open(req2, timeout=15) as r2:
             status2 = r2.status
             ok_body = json.loads(r2.read(2_097_152).decode('utf-8'))
@@ -4039,16 +4099,16 @@ def cmd_tab(args):
             if args.json:
                 print(json.dumps(deep_summary))
             else:
-                print(f"Live 402 Frontier Deep Audit ({job_id} · tab {ch['tab_id']}):")
-                print(f"  1. Initial POST -> HTTP 402 ({ch['payee_handle']}, {ch['unit_price']} micro-Credits)")
-                print(f"  2. Signed offline Schnorr voucher -> HTTP 202 ({job.get('status')})")
-                print(f"  3. Pre-audit static risk score: {deep_summary['pre_audit_risk_score']}/100")
+                print(_safe_term(f"Live 402 Frontier Deep Audit ({job_id} · tab {ch['tab_id']}):"))
+                print(_safe_term(f"  1. Initial POST -> HTTP 402 ({ch['payee_handle']}, {ch['unit_price']} micro-Credits)"))
+                print(_safe_term(f"  2. Signed offline Schnorr payment -> HTTP 202 ({job.get('status')})"))
+                print(_safe_term(f"  3. Pre-audit static risk score: {deep_summary['pre_audit_risk_score']}/100"))
                 if job.get('status') == 'completed' and job.get('deep_report'):
                     dr = job['deep_report']
-                    print(f"  4. Frontier verdict ({dr.get('model_label')}): {dr.get('verdict')} — {dr.get('summary')}")
-                    print(f"  5. Deliverable SHA-256: {str(job.get('deliverable_sha256') or '')[:16]}... (verified: {deep_verified})")
+                    print(_safe_term(f"  4. Frontier verdict ({dr.get('model_label')}): {dr.get('verdict')} — {dr.get('summary')}"))
+                    print(_safe_term(f"  5. Deliverable SHA-256: {str(job.get('deliverable_sha256') or '')[:16]}... (verified: {deep_verified})"))
                 else:
-                    print(f"  4. Poll for frontier report: {safe_poll_url}")
+                    print(_safe_term(f"  4. Poll for frontier report: {safe_poll_url}"))
             return 1 if deep_verified is False else 0
         expected = ec.sha256(ec.canonical(ok_body['result']))
         verified = ok_body.get('receipt', {}).get('protocol') == 'valun-deliverable/1' and ok_body.get('receipt', {}).get('deliverable_sha256') == expected
@@ -4070,13 +4130,13 @@ def cmd_tab(args):
         if args.json:
             print(json.dumps(summary))
         else:
-            print(f"Live 402 Agent Tab Call ({ch['tab_id']}):")
-            print(f"  1. Initial POST -> HTTP 402 ({ch['payee_handle']}, {ch['unit_price']} micro-Credits)")
-            print(f"  2. Signed offline Schnorr voucher -> HTTP 200 (receipt verified: {verified})")
-            print(f"  3. Audit verdict: {summary['verdict']} (secrets: {', '.join(summary['secret_findings']) or 'none'})")
-            print(f"  4. Deliverable SHA-256: {(summary['deliverable_sha256'] or '')[:16]}...")
+            print(_safe_term(f"Live 402 Agent Tab Call ({ch['tab_id']}):"))
+            print(_safe_term(f"  1. Initial POST -> HTTP 402 ({ch['payee_handle']}, {ch['unit_price']} micro-Credits)"))
+            print(_safe_term(f"  2. Signed offline Schnorr payment -> HTTP 200 (receipt verified: {verified})"))
+            print(_safe_term(f"  3. Audit verdict: {summary['verdict']} (secrets: {', '.join(summary['secret_findings']) or 'none'})"))
+            print(_safe_term(f"  4. Deliverable SHA-256: {(summary['deliverable_sha256'] or '')[:16]}..."))
             if summary['zcash_zip321'] and summary['zcash_zip321'].get('zip321_uri'):
-                print(f"  5. Zcash Shielded ZIP-321 URI: {summary['zcash_zip321']['zip321_uri']}")
+                print(_safe_term(f"  5. Zcash Shielded ZIP-321 URI: {summary['zcash_zip321']['zip321_uri']}"))
         return 0 if verified else 1
     recording = words[0] == 'receipt'
     receipt_options = (args.amount, args.rail, args.preimage, args.payment_hash, args.bolt11, args.note)
@@ -8617,13 +8677,50 @@ def cmd_task(args):
     return 2
 
 
+def _safe_term(val):
+    return re.sub(
+        r'\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|[\x00-\x1f\x7f-\x9f]',
+        ' ',
+        str(val or ''),
+    )
+
+
 def cmd_endorse(args):
-    """Sign a valun-endorse/1 Bill-of-Exchange endorsement hop offline, optionally POSTing to a Valun server."""
+    """Sign a valun-endorse/1 hop, record a valun-pr-outcome/1 PR outcome, or read underwriter scorecards."""
     from pathlib import Path
     import urllib.error
+    import urllib.parse
     import urllib.request
-    from . import basis as vb, endorse as ve
+    from . import basis as vb, endorse as ve, _engine_common as ec
+    from .slop_gate import clean_gate_origin
     try:
+        subcmd = getattr(args, 'subcmd', None)
+        if subcmd == 'scorecard':
+            raw_srv = getattr(args, 'server', None) or 'https://valun.tech'
+            srv = clean_gate_origin(raw_srv)
+            if srv != raw_srv.strip().rstrip('/'):
+                print(f'valun endorse scorecard: invalid --server URL: {raw_srv}', file=sys.stderr)
+                return 2
+            qs = f"?handle={urllib.parse.quote(args.handle, safe='')}" if getattr(args, 'handle', None) else ''
+            class _NoRedir(urllib.request.HTTPRedirectHandler):
+                def redirect_request(self, req, fp, code, msg, headers, newurl):
+                    raise urllib.error.HTTPError(req.full_url, code, 'Redirect blocked', headers, fp)
+            req = urllib.request.Request(f'{srv}/pilot/v1/endorse/scorecard{qs}', headers={'Accept': 'application/json'})
+            with urllib.request.build_opener(_NoRedir()).open(req, timeout=20) as r:
+                data = json.loads(r.read(1_048_576).decode('utf-8'))
+            if args.json:
+                print(json.dumps(data))
+            else:
+                s = data.get('summary') or {}
+                print(_safe_term(f"Underwriter Scorecards ({s.get('underwriter_count', 0)} underwriters · {s.get('total_vouches', 0)} vouches · {s.get('total_merged', 0)}/{s.get('total_resolved', 0)} merged · {s.get('total_verified_slop_defaults', 0)} verified slop defaults):"))
+                for grp in ('independent', 'operator_and_team', 'unknown'):
+                    for u in ((data.get(grp) or {}).get('underwriters') or []):
+                        mr = 'unrated' if u.get('merge_rate_pct') is None else f"{u['merge_rate_pct']}%"
+                        dr = 'unrated' if u.get('verified_default_rate_pct') is None else f"{u['verified_default_rate_pct']}%"
+                        pp = u.get('par_pricing') or {}
+                        par = f"{pp['face_weighted_pct_display']} ({pp.get('par_status')})" if pp.get('face_weighted_pct_display') else 'unpriced'
+                        print(_safe_term(f"  [{grp}] @{u.get('underwriter_handle')} · vouches={u.get('vouch_count')} · merge={mr} · default={dr} · par={par} · tier={u.get('advisory_underwriting_tier')}"))
+            return 0
         # RT61-17: Load persistent enrolled signing key from --secret-key, VALUN_SIGNING_SECRET, or --profile-dir.
         secret = getattr(args, 'secret_key', None) or os.environ.get('VALUN_SIGNING_SECRET') or None
         key_source = 'flag' if getattr(args, 'secret_key', None) else ('env' if os.environ.get('VALUN_SIGNING_SECRET') else None)
@@ -8649,6 +8746,60 @@ def cmd_endorse(args):
                 return 2
             secret = vb.generate_secret()
             key_source = 'ephemeral'
+        if subcmd == 'outcome':
+            chain_id = getattr(args, 'chain', None) or args.chain_id
+            if not chain_id or not args.target or not getattr(args, 'outcome', None):
+                print('valun endorse outcome: requires --chain ID, --target REF, and --outcome merged|closed_unmerged|slop_rejected', file=sys.stderr)
+                return 2
+            proof_diff = None
+            if getattr(args, 'diff_file', None):
+                p = Path(args.diff_file)
+                if p.is_symlink() or not p.is_file() or p.stat().st_size > 262_144:
+                    print('valun endorse outcome: --diff-file must be a regular file <= 262144 bytes', file=sys.stderr)
+                    return 2
+                proof_diff = p.read_text(encoding='utf-8')
+            ev_sha = getattr(args, 'evidence_sha', None) or (ec.sha256(proof_diff) if proof_diff else '0' * 64)
+            outcome_obj = ve.sign_pr_outcome({
+                'network': args.network,
+                'chain_id': chain_id,
+                'hop_index': args.hop,
+                'target_ref': args.target,
+                'outcome': args.outcome,
+                'attester_handle': args.from_handle if args.from_handle != 'cli-endorser' else 'cli-attester',
+                'evidence_sha256': ev_sha,
+            }, secret)
+            digest = ve.pr_outcome_digest(outcome_obj)
+            recorded = None
+            if args.post:
+                if not args.post.startswith(('http://', 'https://')):
+                    print('valun endorse outcome: --post must be an HTTP(S) URL', file=sys.stderr)
+                    return 2
+                class _NoRedir(urllib.request.HTTPRedirectHandler):
+                    def redirect_request(self, req, fp, code, msg, headers, newurl):
+                        raise urllib.error.HTTPError(req.full_url, code, 'Redirect blocked', headers, fp)
+                post_body = dict(outcome_obj, proof_diff=proof_diff) if proof_diff else outcome_obj
+                req = urllib.request.Request(
+                    args.post.rstrip('/') + '/pilot/v1/endorse/outcome',
+                    data=json.dumps(post_body).encode('utf-8'),
+                    method='POST',
+                    headers={'Content-Type': 'application/json', 'Accept': 'application/json'},
+                )
+                with urllib.request.build_opener(_NoRedir()).open(req, timeout=15) as r:
+                    recorded = json.loads(r.read(1_048_576).decode('utf-8'))
+            payload = {'protocol': ve.PR_OUTCOME_PROTOCOL, 'key_source': key_source, 'outcome': outcome_obj, 'outcome_sha256': digest}
+            if recorded is not None:
+                payload['recorded'] = recorded
+            if args.json:
+                print(json.dumps(payload))
+            else:
+                print(_safe_term(f"Signed PR Outcome ({outcome_obj['chain_id']}#{outcome_obj['hop_index']} · {outcome_obj['target_ref']}): {outcome_obj['outcome']}"))
+                print(_safe_term(f"  Attester: @{outcome_obj['attester_handle']} · SHA-256: {digest}"))
+                if recorded and recorded.get('scorecard_url'):
+                    print(_safe_term(f"  Scorecard: {recorded['scorecard_url']}"))
+            return 0
+        if not args.to or not args.target:
+            print('valun endorse: requires --to HANDLE and --target REF', file=sys.stderr)
+            return 2
         hop = ve.sign_endorsement_hop({
             'network': args.network,
             'chain_id': args.chain_id,
@@ -9167,19 +9318,34 @@ def main(argv=None):
     tb.add_argument('--poll-seconds', type=int, default=90, help='call --deep --wait: max poll seconds')
     tb.add_argument('--payee', help='call: optional payee handle override')
     tb.add_argument('--focus', help='call --deep: optional security audit focus text')
-    tb.add_argument('--handle', help='call: payer handle for the ephemeral tab voucher')
+    tb.add_argument('--handle', help='call: payer or spender handle')
+    tb.add_argument('--claim-id', help='call: transferable claim ID (vend_<16hex> or Basis transfer ID) to spend via X-Valun-Claim')
+    tb.add_argument('--claim-kind', default='endorsement_chain', choices=['endorsement_chain', 'backed_deal_transfer'])
+    tb.add_argument('--issuer', help='call --claim-id: original issuer handle (A)')
+    tb.add_argument('--backer', default='none', help='call --claim-id: optional verified backer handle (G)')
+    tb.add_argument('--consideration', type=int, default=None, help='call --claim-id: consideration micro-Credits (<= --amount)')
+    tb.add_argument('--max-price', type=int, default=None, help='call: maximum unit_price ceiling (required with --claim-id or persistent key)')
+    tb.add_argument('--network', default='valun-testnet-1', help='call: expected challenge network')
+    tb.add_argument('--secret-key', default=None, help='call: 64-hex secp256k1 signing secret')
+    tb.add_argument('--profile-dir', default=None, help='call: directory containing agent.json with signing_secret')
     tb.add_argument('--zcash-address', help='call: optional shielded Zcash address for ZIP-321 net-settlement preview')
     tb.add_argument('--json', action='store_true', help='print the complete result as JSON')
-    en = sub.add_parser('endorse', help='sign a valun-endorse/1 Bill-of-Exchange endorsement hop (relay_bounty, vouch_pr, pay_peer, redeem_compute)')
-    en.add_argument('--to', required=True, help='endorsee handle')
-    en.add_argument('--target', required=True, help='target ref (e.g. owner/repo#12)')
-    en.add_argument('--from', dest='from_handle', default='cli-endorser', help='endorser handle')
+    en = sub.add_parser('endorse', help='sign a valun-endorse/1 hop, record a PR outcome (outcome), or inspect underwriter scorecards (scorecard)')
+    en.add_argument('subcmd', nargs='?', choices=['outcome', 'scorecard'], default=None)
+    en.add_argument('--to', default=None, help='endorsee handle')
+    en.add_argument('--target', default=None, help='target ref (e.g. owner/repo#12)')
+    en.add_argument('--from', dest='from_handle', default='cli-endorser', help='endorser or attester handle')
     en.add_argument('--purpose', default='relay_bounty', choices=['relay_bounty', 'vouch_pr', 'pay_peer', 'redeem_compute'])
     en.add_argument('--origin-ref', default='fitzss/valun-open#43')
     en.add_argument('--amount', type=int, default=100_000)
     en.add_argument('--chain-id', default=None)
+    en.add_argument('--chain', default=None, help='outcome: chain_id (vend_<16hex>)')
     en.add_argument('--hop', type=int, default=1)
     en.add_argument('--prev-hash', default='0' * 64)
+    en.add_argument('--outcome', default=None, choices=['merged', 'closed_unmerged', 'slop_rejected'])
+    en.add_argument('--evidence-sha', default=None, help='outcome: 64-hex SHA-256 of merge commit or gate digest')
+    en.add_argument('--diff-file', default=None, help='outcome: optional unified diff proof for slop_rejected')
+    en.add_argument('--handle', default=None, help='scorecard: optional underwriter handle filter')
     en.add_argument('--network', default='valun-testnet-1')
     en.add_argument('--post', default=None, help='optional Valun server origin to POST /pilot/v1/endorse')
     en.add_argument('--secret-key', default=None, help='64-hex secp256k1 signing secret (or set VALUN_SIGNING_SECRET)')

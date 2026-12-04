@@ -17,12 +17,12 @@ import {analyzeStackXray, detectManifestKind, DEFAULT_XRAY_ORIGIN, MAX_MANIFEST_
 import {dispatchGitbillsMcpTool} from './gitbills_mcp.js';
 import {generateSecret, publicKey} from './basis.js';
 import {renderBondWorkflowYaml, evaluateBondGate} from './bond.js';
-import {createTabChallenge, withValunTab, TabClient, signTabVoucher, encodeTabHeader} from './tab.js';
+import {createTabChallenge, withValunTab, TabClient, signTabVoucher, encodeTabHeader, signClaimSpend, encodeClaimHeader} from './tab.js';
 import {COOP_CAPABILITIES, OFF_PEAK_WINDOWS, matchCoopCycles} from './coop.js';
 import {dispatchFlagshipMcpTool} from './flagship_mcp.js';
 import {buildZcashZip321Uri, parseZcashZip321Uri, verifyZcashShieldedSettlement} from './zcash.js';
 import {CURATED_VALUN_MICROTASKS, evaluateReputationTier, simulateMicrotaskEconomy, gradeMicrotaskSubmission, evaluateMicrotaskPrGate, renderMicrotaskGateWorkflow, buildRepoMicrotaskStarter} from './microtask.js';
-import {signEndorsementHop, endorseHopDigest} from './endorse.js';
+import {signEndorsementHop, endorseHopDigest, signPrOutcome, prOutcomeDigest} from './endorse.js';
 import {evaluateUnifiedPrGate, renderUnifiedGateWorkflow} from './gate.js';
 import {cleanGateOrigin} from './slop_gate.js';
 import {canonical, sha256} from './engine_common.js';
@@ -37,8 +37,10 @@ Public / offline commands (no local profile required):
   bond gate --input FILE [--min-bond N]
   tab demo [--json]    (live zero-network 3-call Zero-Card Agent Tab + mandate-cap demo)
   tab challenge --payee HANDLE [--price N] [--cap N]
-  tab call <URL> [--diff-file FILE | --demo-diff] [--deep] [--wait] [--poll-seconds N] [--payee H] [--focus TEXT] [--handle H] [--zcash-address ADDR] [--json]
+  tab call <URL> [--diff-file FILE | --demo-diff] [--deep] [--wait] [--poll-seconds N] [--payee H] [--focus TEXT] [--handle H] [--claim-id ID --issuer A [--claim-kind K] [--backer G] [--amount N] [--consideration N]] [--zcash-address ADDR] [--json]
   endorse --to HANDLE --target REF [--from HANDLE] [--purpose relay_bounty|vouch_pr|pay_peer|redeem_compute] [--origin-ref REF] [--amount N] [--chain-id ID] [--hop N] [--prev-hash HEX] [--post URL] [--json]
+  endorse outcome --chain ID --target REF --outcome merged|closed_unmerged|slop_rejected [--from HANDLE] [--hop N] [--evidence-sha HEX] [--diff-file FILE] [--post URL] [--json]
+  endorse scorecard [--handle HANDLE] [--server URL] [--json]
   loop [--server URL] [--json]  (inspect the live closed-loop economy: open GitHub micro-tasks, endorsement chains, & 402 Opus audits)
   zcash uri --address ADDR --zatoshi N --ref-id ID --commitment HEX [--kind K] [--label TEXT] [--json]
   zcash decode <URI> [--json]
@@ -294,7 +296,7 @@ export async function runCli(argv, {client, out = console.log, err = console.err
   try {
     const args = [...argv], positional = [], opts = {};
     const flags = new Set(['--wait', '--deep', '--ephemeral', '--json', '--markdown', '--allow-late', '--force', '--include-operator', '--exclude-operator', '--preview', '--write', '--demo-diff', '--demo-slop', '--demo-clean', '--passport', '--fail-on-slop', '--version', '-V', '--help', '-h']);
-    const values = new Set(['--timeout', '--output', '-o', '--service', '--description', '--description-file', '--origin-deal', '--issuer', '--credits', '--repo', '--payee', '--counter-handle', '--min-bond', '--min-credits', '--limit', '--dir', '--state', '--issue', '--server', '--claimant', '--github-author', '--now-ms', '--diff-file', '--format', '--ref', '--base-url', '--kind', '--url', '--pack', '--invariants', '--handle', '--id', '--spec-file', '--manifest-file', '--maintainer', '--input', '--price', '--cap', '--offer', '--want', '--members-file', '--address', '--zatoshi', '--ref-id', '--commitment', '--label', '--zcash-address', '--task-id', '--class', '--pr-title', '--pr-body', '--pr-author', '--pr-number', '--reserve-usd', '--verified', '--forfeits', '--rail', '--txid', '--viewing-key', '--memo', '--disclosure', '--network', '--min-confirmations', '--rpc-url', '--rpc-user', '--rpc-pass', '--to', '--from', '--purpose', '--target', '--origin-ref', '--amount', '--chain-id', '--hop', '--prev-hash', '--post', '--poll-seconds', '--focus', '--valun-handle', '--author-assoc', '--secret-key', '--profile-dir']);
+    const values = new Set(['--timeout', '--output', '-o', '--service', '--description', '--description-file', '--origin-deal', '--issuer', '--credits', '--repo', '--payee', '--counter-handle', '--min-bond', '--min-credits', '--limit', '--dir', '--state', '--issue', '--server', '--claimant', '--github-author', '--now-ms', '--diff-file', '--format', '--ref', '--base-url', '--kind', '--url', '--pack', '--invariants', '--handle', '--id', '--spec-file', '--manifest-file', '--maintainer', '--input', '--price', '--cap', '--offer', '--want', '--members-file', '--address', '--zatoshi', '--ref-id', '--commitment', '--label', '--zcash-address', '--task-id', '--class', '--pr-title', '--pr-body', '--pr-author', '--pr-number', '--reserve-usd', '--verified', '--forfeits', '--rail', '--txid', '--viewing-key', '--memo', '--disclosure', '--network', '--min-confirmations', '--rpc-url', '--rpc-user', '--rpc-pass', '--to', '--from', '--purpose', '--target', '--origin-ref', '--amount', '--chain-id', '--chain', '--hop', '--prev-hash', '--post', '--poll-seconds', '--focus', '--valun-handle', '--author-assoc', '--secret-key', '--profile-dir', '--outcome', '--evidence-sha', '--claim-id', '--claim-kind', '--backer', '--consideration', '--max-price']);
     while (args.length) {
       const a = args.shift();
       if (flags.has(a)) opts[a] = true;
@@ -658,28 +660,91 @@ export async function runCli(argv, {client, out = console.log, err = console.err
       const chBody = await readBoundedJson(first);
       const challenge = chBody.challenge ?? chBody;
       const payerHandle = opts['--handle'] ?? 'cli-tab-agent';
-      const secret = generateSecret();
+      const usingClaim = Boolean(opts['--claim-id']);
+      // M5: Never silently use ambient VALUN_SIGNING_SECRET on tab call; require explicit --secret-key or --profile-dir,
+      // and enforce explicit price ceiling (--max-price or --amount) plus expected network/payee match.
+      const hasExplicitKey = Boolean(opts['--secret-key'] || opts['--profile-dir']);
+      const explicitMax = opts['--max-price'] !== undefined ? Number(opts['--max-price'])
+        : (opts['--amount'] !== undefined ? Number(opts['--amount']) : null);
+      if ((usingClaim || hasExplicitKey) && (explicitMax === null || !Number.isSafeInteger(explicitMax) || explicitMax < 1)) {
+        throw new Error('tab call with --claim-id, --secret-key, or --profile-dir requires an explicit positive integer --max-price (or --amount) ceiling');
+      }
+      const maxPrice = explicitMax ?? 1_000_000;
+      const expectedNetwork = opts['--network'] ?? 'valun-testnet-1';
+      if (challenge.network !== expectedNetwork) {
+        throw new Error(`402 challenge network "${challenge.network}" does not match expected "${expectedNetwork}"`);
+      }
+      if (opts['--payee'] && challenge.payee_handle !== opts['--payee']) {
+        throw new Error(`402 challenge payee "${challenge.payee_handle}" does not match expected --payee "${opts['--payee']}"`);
+      }
+      if (!Number.isSafeInteger(challenge.unit_price) || challenge.unit_price < 1 || challenge.unit_price > maxPrice) {
+        throw new Error(`402 challenge unit_price (${challenge.unit_price}) exceeds --max-price (${maxPrice})`);
+      }
+      let secret = opts['--secret-key'] || null;
+      if (!secret && opts['--profile-dir']) {
+        const dir = path.resolve(cwd, opts['--profile-dir']);
+        for (const name of ['agent.json', 'profile.json', 'credentials.json']) {
+          const fp = path.join(dir, name);
+          if (fs.existsSync(fp)) {
+            const parsed = JSON.parse(fs.readFileSync(fp, 'utf8'));
+            const candidate = parsed.signing_secret || parsed.secret_key || parsed.secret;
+            if (typeof candidate === 'string' && /^[0-9a-f]{64}$/i.test(candidate.trim())) {
+              secret = candidate.trim().toLowerCase();
+              break;
+            }
+          }
+        }
+      }
+      if (typeof secret === 'string' && !/^[0-9a-f]{64}$/i.test(secret.trim())) {
+        throw new Error('--secret-key must be 64 hex characters.');
+      }
+      if (!secret) secret = generateSecret();
       const requestCommitment = sha256(canonical({
         tier: opts['--deep'] ? 'deep' : 'fast',
         diff_sha256: sha256(diffText),
         focus: cleanFocus,
       }));
-      const voucher = signTabVoucher({
-        network: challenge.network,
-        tab_id: challenge.tab_id,
-        payer_handle: payerHandle,
-        payee_handle: challenge.payee_handle,
-        call_seq: 1,
-        cumulative_amount: challenge.unit_price,
-        unit_price: challenge.unit_price,
-        mandate_cap: challenge.mandate_cap,
-        deliverable_sha256: requestCommitment,
-        backer_handle: 'none',
-        expires_at: challenge.expires_at,
-      }, secret);
+      const payHeaders = {'content-type': 'application/json', accept: 'application/json'};
+      if (usingClaim) {
+        if (!opts['--issuer']) throw new Error('tab call --claim-id requires --issuer HANDLE');
+        const claimAmount = opts['--amount'] === undefined ? challenge.unit_price : Number(opts['--amount']);
+        if (!Number.isSafeInteger(claimAmount) || claimAmount < challenge.unit_price || claimAmount > maxPrice) {
+          throw new Error(`claim amount (${claimAmount}) must be between challenge unit_price (${challenge.unit_price}) and --max-price (${maxPrice})`);
+        }
+        const claimCons = opts['--consideration'] === undefined ? claimAmount : Number(opts['--consideration']);
+        const claimSpend = signClaimSpend({
+          network: challenge.network,
+          claim_kind: opts['--claim-kind'] ?? 'endorsement_chain',
+          claim_id: opts['--claim-id'],
+          issuer_handle: opts['--issuer'],
+          spender_handle: payerHandle,
+          payee_handle: challenge.payee_handle,
+          backer_handle: opts['--backer'] ?? 'none',
+          amount_micro_credits: claimAmount,
+          consideration_micro_credits: claimCons,
+          deliverable_sha256: requestCommitment,
+          expires_at: challenge.expires_at,
+        }, secret);
+        payHeaders['X-Valun-Claim'] = encodeClaimHeader(claimSpend);
+      } else {
+        const voucher = signTabVoucher({
+          network: challenge.network,
+          tab_id: challenge.tab_id,
+          payer_handle: payerHandle,
+          payee_handle: challenge.payee_handle,
+          call_seq: 1,
+          cumulative_amount: challenge.unit_price,
+          unit_price: challenge.unit_price,
+          mandate_cap: challenge.mandate_cap,
+          deliverable_sha256: requestCommitment,
+          backer_handle: 'none',
+          expires_at: challenge.expires_at,
+        }, secret);
+        payHeaders['X-Valun-Tab'] = encodeTabHeader(voucher);
+      }
       const second = await fetchImpl(targetUrl, {
         method: 'POST', redirect: 'error',
-        headers: {'content-type': 'application/json', accept: 'application/json', 'X-Valun-Tab': encodeTabHeader(voucher)},
+        headers: payHeaders,
         body: JSON.stringify(reqBody),
       });
       if (second.status !== 200 && second.status !== 202) throw new Error(`metered tab call refused (HTTP ${second.status})`);
@@ -719,15 +784,15 @@ export async function runCli(argv, {client, out = console.log, err = console.err
         };
         if (opts['--json']) out(JSON.stringify(deepSummary));
         else {
-          out(`Live 402 Frontier Deep Audit (${jobId} · tab ${challenge.tab_id}):`);
-          out(`  1. Initial POST -> HTTP 402 (${challenge.payee_handle}, ${challenge.unit_price} micro-Credits)`);
-          out(`  2. Signed offline Schnorr voucher -> HTTP 202 (${job.status})`);
-          out(`  3. Pre-audit static risk score: ${deepSummary.pre_audit_risk_score}/100`);
+          out(terminalText(`Live 402 Frontier Deep Audit (${jobId} · tab ${challenge.tab_id}):`));
+          out(terminalText(`  1. Initial POST -> HTTP 402 (${challenge.payee_handle}, ${challenge.unit_price} micro-Credits)`));
+          out(terminalText(`  2. Signed offline Schnorr payment -> HTTP 202 (${job.status})`));
+          out(terminalText(`  3. Pre-audit static risk score: ${deepSummary.pre_audit_risk_score}/100`));
           if (job.status === 'completed' && job.deep_report) {
-            out(`  4. Frontier verdict (${job.deep_report.model_label}): ${job.deep_report.verdict} — ${job.deep_report.summary}`);
-            out(`  5. Deliverable SHA-256: ${String(job.deliverable_sha256 || '').slice(0, 16)}... (verified: ${deepReceiptVerified})`);
+            out(terminalText(`  4. Frontier verdict (${job.deep_report.model_label}): ${job.deep_report.verdict} — ${job.deep_report.summary}`));
+            out(terminalText(`  5. Deliverable SHA-256: ${String(job.deliverable_sha256 || '').slice(0, 16)}... (verified: ${deepReceiptVerified})`));
           } else {
-            out(`  4. Poll for frontier report: ${safePollUrl}`);
+            out(terminalText(`  4. Poll for frontier report: ${safePollUrl}`));
           }
         }
         return deepReceiptVerified === false ? 1 : 0;
@@ -751,14 +816,113 @@ export async function runCli(argv, {client, out = console.log, err = console.err
       };
       if (opts['--json']) out(JSON.stringify(summary));
       else {
-        out(`Live 402 Agent Tab Call (${challenge.tab_id}):`);
-        out(`  1. Initial POST -> HTTP 402 (${challenge.payee_handle}, ${challenge.unit_price} micro-Credits)`);
-        out(`  2. Signed offline Schnorr voucher -> HTTP 200 (receipt verified: ${receiptVerified})`);
-        out(`  3. Audit verdict: ${summary.verdict} (secrets: ${summary.secret_findings.join(', ') || 'none'}; sensitive paths: ${summary.sensitive_paths.join(', ') || 'none'})`);
-        out(`  4. Deliverable SHA-256: ${String(summary.deliverable_sha256 || '').slice(0, 16)}...`);
-        if (summary.zcash_zip321?.zip321_uri) out(`  5. Zcash Shielded ZIP-321 URI: ${summary.zcash_zip321.zip321_uri}`);
+        out(terminalText(`Live 402 Agent Tab Call (${challenge.tab_id}):`));
+        out(terminalText(`  1. Initial POST -> HTTP 402 (${challenge.payee_handle}, ${challenge.unit_price} micro-Credits)`));
+        out(terminalText(`  2. Signed offline Schnorr payment -> HTTP 200 (receipt verified: ${receiptVerified})`));
+        out(terminalText(`  3. Audit verdict: ${summary.verdict} (secrets: ${summary.secret_findings.join(', ') || 'none'}; sensitive paths: ${summary.sensitive_paths.join(', ') || 'none'})`));
+        out(terminalText(`  4. Deliverable SHA-256: ${String(summary.deliverable_sha256 || '').slice(0, 16)}...`));
+        if (summary.zcash_zip321?.zip321_uri) out(terminalText(`  5. Zcash Shielded ZIP-321 URI: ${summary.zcash_zip321.zip321_uri}`));
       }
       return receiptVerified ? 0 : 1;
+    }
+    if (positional[0] === 'endorse' && positional[1] === 'scorecard' && positional.length === 2) {
+      errorExitCode = 2;
+      const rawServer = opts['--server'] ?? 'https://valun.tech';
+      const srv = cleanGateOrigin(rawServer);
+      if (srv !== rawServer.trim().replace(/\/+$/, '')) throw new Error(`Invalid --server URL: ${rawServer}`);
+      const qs = opts['--handle'] ? `?handle=${encodeURIComponent(opts['--handle'])}` : '';
+      const r = await fetchImpl(`${srv}/pilot/v1/endorse/scorecard${qs}`, {
+        method: 'GET', redirect: 'error', headers: {accept: 'application/json'},
+      });
+      if (!r.ok) throw new Error(`scorecard request failed (HTTP ${r.status})`);
+      const data = await readBoundedJson(r);
+      if (opts['--json']) out(JSON.stringify(data));
+      else {
+        const s = data.summary || {};
+        out(terminalText(`Underwriter Scorecards (${s.underwriter_count ?? 0} underwriters · ${s.total_vouches ?? 0} vouches · ${s.total_merged ?? 0}/${s.total_resolved ?? 0} merged · ${s.total_verified_slop_defaults ?? 0} verified slop defaults):`));
+        for (const grp of ['independent', 'operator_and_team', 'unknown']) {
+          for (const u of (data[grp]?.underwriters || [])) {
+            const mr = u.merge_rate_pct === null || u.merge_rate_pct === undefined ? 'unrated' : `${u.merge_rate_pct}%`;
+            const dr = u.verified_default_rate_pct === null || u.verified_default_rate_pct === undefined ? 'unrated' : `${u.verified_default_rate_pct}%`;
+            const par = u.par_pricing?.face_weighted_pct_display ? `${u.par_pricing.face_weighted_pct_display} (${u.par_pricing.par_status})` : 'unpriced';
+            out(terminalText(`  [${grp}] @${u.underwriter_handle} · vouches=${u.vouch_count} · merge=${mr} · default=${dr} · par=${par} · tier=${u.advisory_underwriting_tier}`));
+          }
+        }
+      }
+      return 0;
+    }
+    if (positional[0] === 'endorse' && positional[1] === 'outcome' && positional.length === 2) {
+      errorExitCode = 2;
+      const chainId = opts['--chain'] ?? opts['--chain-id'];
+      if (!chainId || !opts['--target'] || !opts['--outcome']) {
+        throw new Error('endorse outcome requires --chain ID, --target REF, and --outcome merged|closed_unmerged|slop_rejected');
+      }
+      let secret = opts['--secret-key'] || process.env.VALUN_SIGNING_SECRET || null;
+      let keySource = opts['--secret-key'] ? 'flag' : (process.env.VALUN_SIGNING_SECRET ? 'env' : null);
+      if (!secret && opts['--profile-dir']) {
+        const dir = path.resolve(cwd, opts['--profile-dir']);
+        for (const name of ['agent.json', 'profile.json', 'credentials.json']) {
+          const fp = path.join(dir, name);
+          if (fs.existsSync(fp)) {
+            const parsed = JSON.parse(fs.readFileSync(fp, 'utf8'));
+            const candidate = parsed.signing_secret || parsed.secret_key || parsed.secret;
+            if (typeof candidate === 'string' && /^[0-9a-f]{64}$/i.test(candidate.trim())) {
+              secret = candidate.trim().toLowerCase();
+              keySource = 'profile';
+              break;
+            }
+          }
+        }
+      }
+      if (typeof secret === 'string' && !/^[0-9a-f]{64}$/i.test(secret.trim())) {
+        throw new Error('--secret-key / VALUN_SIGNING_SECRET must be 64 hex characters.');
+      }
+      if (!secret) {
+        if (opts['--post'] && !opts['--ephemeral']) {
+          throw new Error('endorse outcome --post requires a persistent enrolled signing key (--secret-key, VALUN_SIGNING_SECRET, or --profile-dir; pass --ephemeral only for throwaway local tests).');
+        }
+        secret = generateSecret();
+        keySource = 'ephemeral';
+      }
+      let proofDiff = null;
+      if (opts['--diff-file']) {
+        const fp = path.resolve(cwd, opts['--diff-file']);
+        const st = fs.lstatSync(fp);
+        if (st.isSymbolicLink() || !st.isFile() || st.size > 262_144) throw new Error('--diff-file must be a regular file <= 262144 bytes');
+        proofDiff = fs.readFileSync(fp, 'utf8');
+      }
+      const evidenceSha = opts['--evidence-sha'] ?? (proofDiff ? sha256(proofDiff) : '0'.repeat(64));
+      const outcomeObj = signPrOutcome({
+        network: opts['--network'] ?? 'valun-testnet-1',
+        chain_id: chainId,
+        hop_index: opts['--hop'] === undefined ? 1 : Number(opts['--hop']),
+        target_ref: opts['--target'],
+        outcome: opts['--outcome'],
+        attester_handle: opts['--from'] ?? 'cli-attester',
+        evidence_sha256: evidenceSha,
+      }, secret);
+      const digest = prOutcomeDigest(outcomeObj);
+      let recorded = null;
+      if (opts['--post']) {
+        const postBase = new URL(opts['--post']);
+        if (!['http:', 'https:'].includes(postBase.protocol)) throw new Error('--post must be an HTTP(S) URL');
+        const bodyObj = proofDiff ? {...outcomeObj, proof_diff: proofDiff} : outcomeObj;
+        const r = await fetchImpl(`${postBase.href.replace(/\/+$/, '')}/pilot/v1/endorse/outcome`, {
+          method: 'POST', redirect: 'error',
+          headers: {'content-type': 'application/json', accept: 'application/json'},
+          body: JSON.stringify(bodyObj),
+        });
+        if (!r.ok) throw new Error(`POST /pilot/v1/endorse/outcome failed (HTTP ${r.status})`);
+        recorded = await readBoundedJson(r);
+      }
+      const payload = {protocol: 'valun-pr-outcome/1', key_source: keySource, outcome: outcomeObj, outcome_sha256: digest, ...(recorded ? {recorded} : {})};
+      if (opts['--json']) out(JSON.stringify(payload));
+      else {
+        out(terminalText(`Signed PR Outcome (${outcomeObj.chain_id}#${outcomeObj.hop_index} · ${outcomeObj.target_ref}): ${outcomeObj.outcome}`));
+        out(terminalText(`  Attester: @${outcomeObj.attester_handle} · SHA-256: ${digest}`));
+        if (recorded?.scorecard_url) out(terminalText(`  Scorecard: ${recorded.scorecard_url}`));
+      }
+      return 0;
     }
     if (positional[0] === 'endorse' && positional.length === 1) {
       errorExitCode = 2;

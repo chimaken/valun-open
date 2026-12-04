@@ -5,8 +5,15 @@ import {bytesToHex, hexToBytes} from './bytes.js';
 import {text, integer, hex, expiry, statement, signed, verified, sha256} from './engine_common.js';
 
 export const ENDORSE_PROTOCOL = 'valun-endorse/1';
+export const PR_OUTCOME_PROTOCOL = 'valun-pr-outcome/1';
 export const ENDORSE_PURPOSES = Object.freeze(['relay_bounty', 'vouch_pr', 'pay_peer', 'redeem_compute']);
+export const PR_OUTCOMES = Object.freeze(['merged', 'closed_unmerged', 'slop_rejected']);
 export const ENDORSE_ID_RE = /^vend_[0-9a-f]{16}$/;
+const OUTCOME_FIELDS = new Set([
+  'protocol', 'network', 'chain_id', 'hop_index', 'target_ref', 'outcome',
+  'attester_handle', 'attester_pubkey', 'evidence_sha256', 'attested_at', 'signature',
+]);
+const MAX_OUTCOME_FUTURE_SKEW_MS = 300_000;
 
 const HANDLE_RE = /^[a-z][a-z0-9_-]{2,23}$/;
 const REF_RE = /^[A-Za-z0-9_./#:-]{2,120}$/;
@@ -176,4 +183,71 @@ export function verifyEndorsementChain(hops, {nowMs = Date.now()} = {}) {
     loop_closed,
     chain_sha256: prevHash,
   };
+}
+
+export function prOutcomeStatement(o) {
+  if (!o || typeof o !== 'object') throw new Error('invalid pr outcome');
+  if (o.protocol !== PR_OUTCOME_PROTOCOL) throw new Error('invalid protocol');
+  text(o.network, 'network');
+  if (typeof o.chain_id !== 'string' || !ENDORSE_ID_RE.test(o.chain_id)) throw new Error('invalid chain_id');
+  integer(o.hop_index, 'hop_index', 1);
+  if (o.hop_index > 32) throw new Error('invalid hop_index');
+  if (typeof o.target_ref !== 'string' || !REF_RE.test(o.target_ref)) throw new Error('invalid target_ref');
+  if (!PR_OUTCOMES.includes(o.outcome)) throw new Error('invalid outcome');
+  if (typeof o.attester_handle !== 'string' || !HANDLE_RE.test(o.attester_handle)) throw new Error('invalid attester_handle');
+  if (typeof o.attester_pubkey !== 'string' || !PUBKEY_RE.test(o.attester_pubkey)) throw new Error('invalid attester_pubkey');
+  hex(o.evidence_sha256, 32);
+  if (typeof o.attested_at !== 'string' || !ISO_UTC_RE.test(o.attested_at)) throw new Error('invalid attested_at');
+  expiry(o.attested_at);
+  return statement(PR_OUTCOME_PROTOCOL, [
+    o.network,
+    o.chain_id,
+    o.hop_index,
+    o.target_ref,
+    o.outcome,
+    o.attester_handle,
+    o.attester_pubkey.toLowerCase(),
+    o.evidence_sha256.toLowerCase(),
+    o.attested_at,
+  ]);
+}
+
+export function signPrOutcome(fields, secretKey) {
+  const key = typeof secretKey === 'string' ? hexToBytes(hex(secretKey)) : secretKey;
+  const attesterPubkey = bytesToHex(publicKey(key));
+  const o = {
+    protocol: PR_OUTCOME_PROTOCOL,
+    network: fields.network ?? 'valun-testnet-1',
+    chain_id: fields.chain_id,
+    hop_index: fields.hop_index ?? 1,
+    target_ref: fields.target_ref,
+    outcome: fields.outcome,
+    attester_handle: fields.attester_handle,
+    attester_pubkey: attesterPubkey,
+    evidence_sha256: String(fields.evidence_sha256 ?? ZERO_HASH).toLowerCase(),
+    attested_at: fields.attested_at ?? new Date().toISOString(),
+  };
+  return signed(o, key, prOutcomeStatement, {keyField: 'attester_pubkey', sigField: 'signature'});
+}
+
+export function verifyPrOutcome(o, {publicKey: expectedKey, nowMs = Date.now()} = {}) {
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return false;
+  if (![Object.prototype, null].includes(Object.getPrototypeOf(o))) return false;
+  for (const k of Reflect.ownKeys(o)) {
+    if (typeof k !== 'string' || !OUTCOME_FIELDS.has(k)) return false;
+  }
+  for (const k of OUTCOME_FIELDS) {
+    if (!Object.hasOwn(o, k)) return false;
+  }
+  if (typeof o.attested_at !== 'string' || !ISO_UTC_RE.test(o.attested_at)) return false;
+  let attestedMs;
+  try { attestedMs = expiry(o.attested_at); } catch { return false; }
+  if (!Number.isFinite(nowMs) || attestedMs > nowMs + MAX_OUTCOME_FUTURE_SKEW_MS || attestedMs < nowMs - MAX_LIFETIME_MS) return false;
+  return verified(o, prOutcomeStatement, {publicKey: expectedKey, nowMs: 0, keyField: 'attester_pubkey', sigField: 'signature'});
+}
+
+export function prOutcomeDigest(o) {
+  const stmt = prOutcomeStatement(o);
+  if (typeof o.signature !== 'string' || !SIG_RE.test(o.signature)) throw new Error('invalid signature');
+  return sha256(`${stmt}\n${o.signature.toLowerCase()}`);
 }
