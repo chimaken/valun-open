@@ -133,10 +133,10 @@ function parseGateQuery(query) {
   return {repo, payee, ref, pr, scan};
 }
 
-export function buildGatePayload({query, client = 'valun==0.9.10'} = {}) {
+export function buildGatePayload({query, client = 'valun==0.9.11'} = {}) {
   const {repo, payee, ref, pr, scan} = parseGateQuery(query);
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(client);
-  const version = versionMatch ? versionMatch[1] : '0.9.10';
+  const version = versionMatch ? versionMatch[1] : '0.9.11';
   const effectiveRepo = repo ?? 'example-org/example-repo';
   const effectivePayee = payee ?? 'valun-auditor';
 
@@ -146,6 +146,8 @@ export function buildGatePayload({query, client = 'valun==0.9.10'} = {}) {
     'on:',
     '  pull_request_target:',
     '    types: [opened, edited, synchronize, reopened]',
+    '  issue_comment:',
+    '    types: [created]',
     '',
     'permissions:',
     '  contents: read',
@@ -153,6 +155,7 @@ export function buildGatePayload({query, client = 'valun==0.9.10'} = {}) {
     '',
     'jobs:',
     '  gate:',
+    "    if: github.event_name != 'issue_comment' || (github.event.issue.pull_request && contains(github.event.comment.body, '/valun vouch'))",
     '    runs-on: ubuntu-latest',
     '    steps:',
     `      - name: GitBills Deterministic Pre-Flight (${effectiveRepo})`,
@@ -167,6 +170,7 @@ export function buildGatePayload({query, client = 'valun==0.9.10'} = {}) {
 
   const initCommand = `npx --yes @fitzdoud/valun@${version} gate init --repo ${effectiveRepo} --maintainer ${effectivePayee} --write`;
   const vouchCommand = `npx --yes @fitzdoud/valun@${version} endorse --to contributor-handle --purpose vouch_pr --target ${effectiveRepo}#1 --post https://valun.tech`;
+  const readmeBadgeMarkdown = `[![Valun PR Gate](https://valun.tech/badge/gate.svg?decision=pass_clean_pr_passport&score=0&repo=${encodeURIComponent(effectiveRepo)})](https://valun.tech/gate?scan=${encodeURIComponent(effectiveRepo)})`;
 
   return {
     protocol: GATE_PROTOCOL,
@@ -182,6 +186,7 @@ export function buildGatePayload({query, client = 'valun==0.9.10'} = {}) {
     latency_target_ms: 50,
     init_command: initCommand,
     vouch_command: vouchCommand,
+    readme_badge_markdown: readmeBadgeMarkdown,
     evaluate_endpoint: 'POST /pilot/v1/gate/evaluate',
     evaluate_url_endpoint: 'POST /pilot/v1/gate/evaluate-url',
     scan_repo_endpoint: 'POST /pilot/v1/gate/scan-repo',
@@ -280,6 +285,19 @@ export function renderGateClientScript() {
         });
         out.appendChild(sbtn);
       }
+      if (!data.slop_detected && !data.pass) {
+        var cleanAuthorHandle = String(src.author || '').toLowerCase().replace(/[^a-z0-9_-]/g, '');
+        var vouchHref = '/circulate?purpose=vouch_pr&target=' + encodeURIComponent(shareSlug)
+          + (/^[a-z][a-z0-9_-]{2,23}$/.test(cleanAuthorHandle) ? '&to=' + encodeURIComponent(cleanAuthorHandle) : '');
+        var vlink = el('a', 'Vouch This PR ($0)', 'btn');
+        vlink.setAttribute('href', vouchHref);
+        out.appendChild(document.createTextNode(' '));
+        out.appendChild(vlink);
+      }
+      var prBadgeMd = '[![Valun PR Gate](https://valun.tech/badge/gate.svg?decision=' + encodeURIComponent(String(data.decision || 'needs_endorsement_or_bond'))
+        + '&score=' + String(data.slop_score ?? 0) + '&repo=' + encodeURIComponent(String(src.repo)) + '&pr=' + String(src.pr_number)
+        + ')](https://valun.tech/gate?pr=' + encodeURIComponent(shareSlug) + ')';
+      addCopyBlock(out, 'Embeddable PR Gate Badge Markdown', prBadgeMd);
     }
     if (data.pr_comment) addCopyBlock(out, 'Ready-to-Post PR Scorecard Comment', data.pr_comment);
     if (data.workflow_yaml) addCopyBlock(out, 'Tailored .github/workflows/valun-gate.yml (Zero Checkout)', data.workflow_yaml);
@@ -395,10 +413,25 @@ export function renderGateClientScript() {
             if (form && typeof form.scrollIntoView === 'function') form.scrollIntoView({behavior: 'smooth'});
           });
           li.appendChild(inspectBtn);
+          if (!item.slop_detected && !item.pass && data.repo && item.pr_number) {
+            var qAuthor = String(item.author || '').toLowerCase().replace(/[^a-z0-9_-]/g, '');
+            var qTarget = String(data.repo) + '#' + String(item.pr_number);
+            var qHref = '/circulate?purpose=vouch_pr&target=' + encodeURIComponent(qTarget)
+              + (/^[a-z][a-z0-9_-]{2,23}$/.test(qAuthor) ? '&to=' + encodeURIComponent(qAuthor) : '');
+            var qLink = el('a', 'Vouch ($0)', 'btn');
+            qLink.setAttribute('href', qHref);
+            li.appendChild(document.createTextNode(' '));
+            li.appendChild(qLink);
+          }
           list.appendChild(li);
         })(prs[k]);
       }
       scanOut.appendChild(list);
+    }
+    if (data.repo) {
+      var shieldMd = '[![Valun PR Gate](https://valun.tech/badge/gate.svg?decision=pass_clean_pr_passport&score=0&repo='
+        + encodeURIComponent(String(data.repo)) + ')](https://valun.tech/gate?scan=' + encodeURIComponent(String(data.repo)) + ')';
+      addCopyBlock(scanOut, 'Embeddable README.md / CONTRIBUTING.md Gate Shield', shieldMd);
     }
     if (data.workflow_yaml) addCopyBlock(scanOut, 'Tailored .github/workflows/valun-gate.yml for ' + String(data.repo || ''), data.workflow_yaml);
   }
@@ -549,8 +582,10 @@ export function renderGatePage(payload, {isGitBillsHost = false} = {}) {
       </form>
       <h3>One-Line Repo Init (Unified Endorsement + Anti-Slop Gate)</h3>
       <pre><code>${esc(payload.init_command)}</code></pre>
-      <h3>Peer PR Endorsement (Zero-Cash Vouch)</h3>
+      <h3>Peer PR Endorsement (Zero-Cash Vouch or Native <code>/valun vouch</code> PR Comment)</h3>
       <pre><code>${esc(payload.vouch_command)}</code></pre>
+      <h3>Embeddable <code>README.md</code> / <code>CONTRIBUTING.md</code> Shield</h3>
+      <pre><code>${esc(payload.readme_badge_markdown)}</code></pre>
       <h3>Generated <code>${esc(payload.workflow_path)}</code></h3>
       <pre><code>${esc(payload.workflow_yaml)}</code></pre>
       <p>Live evaluation API: <code>${esc(payload.evaluate_endpoint)}</code> · <code>${esc(payload.evaluate_url_endpoint)}</code> · <code>${esc(payload.scan_repo_endpoint)}</code> · <code>${esc(payload.badge_svg_endpoint)}</code> · <a href="/circulate">Endorse &amp; Circulate</a> · <a href="/bond">Bonded PRs</a> · <a href="/tasks">Micro-Tasks</a></p>
@@ -562,7 +597,7 @@ export function renderGatePage(payload, {isGitBillsHost = false} = {}) {
 </html>`;
 }
 
-export function createGateResponse(query, {isGitBillsHost = false, format = 'html', client = 'valun==0.9.10'} = {}) {
+export function createGateResponse(query, {isGitBillsHost = false, format = 'html', client = 'valun==0.9.11'} = {}) {
   try {
     if (!['html', 'json'].includes(format)) invalidQuery();
     const payload = buildGatePayload({query, client});

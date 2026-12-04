@@ -1,5 +1,5 @@
 /**
- * Hardened Deterministic Zero-Dependency Anti-Slop PR Gate (`valun-slop-gate/2`, v0.9.10 Hardened).
+ * Hardened Deterministic Zero-Dependency Anti-Slop PR Gate (`valun-slop-gate/2`, v0.9.11 Hardened).
  * Closes RT63-01..RT63-06 while preserving:
  *   - 0 external dependencies
  *   - Strictly linear O(N) execution (< 25ms on 64 KiB pathological inputs)

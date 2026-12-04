@@ -3,6 +3,7 @@ import {evaluateBondGate, renderBondWorkflowYaml} from './bond.js';
 import {createTabChallenge, verifyTabVoucher} from './tab.js';
 import {matchCoopCycles, COOP_CAPABILITIES} from './coop.js';
 import {evaluateUnifiedPrGate} from './gate.js';
+import {verifyEndorsementChain} from './endorse.js';
 import {gitbillsMcpTools, dispatchGitbillsMcpTool} from './gitbills_mcp.js';
 
 export const FLAGSHIP_TOOL_NAMES = Object.freeze([
@@ -15,6 +16,7 @@ export const FLAGSHIP_TOOL_NAMES = Object.freeze([
 
 export const GATE_TOOL_NAMES = Object.freeze([
   'valun_pr_gate_evaluate',
+  'valun_endorse_verify',
   'valun_bond_check',
   'gitbills_audit_pr',
 ]);
@@ -23,7 +25,7 @@ const PR_GATE_SPEC = [
   'valun_pr_gate_evaluate',
   'Evaluate a pull request diff with deterministic valun-slop-gate/2 anti-slop scoring and valun-gate/1 endorsement/bond checks offline. Read-only; zero signing.',
   {
-    diff: {type: 'string', minLength: 1, maxLength: 65536},
+    diff: {type: 'string', minLength: 1, maxLength: 262144},
     repo: {type: 'string', pattern: '^[A-Za-z0-9_.-]{1,39}/[A-Za-z0-9_.-]{1,100}$', maxLength: 140},
     pr_number: {type: 'integer', minimum: 1, maximum: 10000000},
     pr_author: {type: 'string', maxLength: 64},
@@ -40,6 +42,18 @@ const PR_GATE_SPEC = [
     bond: {type: 'object'},
   },
   ['diff'],
+];
+
+const ENDORSE_VERIFY_SPEC = [
+  'valun_endorse_verify',
+  'Verify one or more signed valun-endorse/1 endorsement hops offline (secp256k1 Basis Schnorr signatures, chain hash continuity, velocity_bps, loop closure, optional target_ref and public_key match). Read-only; zero signing.',
+  {
+    hop: {type: 'object'},
+    hops: {type: 'array', minItems: 1, maxItems: 32, items: {type: 'object'}},
+    public_key: {type: 'string', pattern: '^0[23][0-9a-f]{64}$', maxLength: 66},
+    target_ref: {type: 'string', maxLength: 160},
+  },
+  [],
 ];
 
 const ENGINE_SPECS = [
@@ -116,10 +130,20 @@ export function prGateMcpTool() {
   };
 }
 
+export function endorseVerifyMcpTool() {
+  const [name, description, properties, required] = ENDORSE_VERIFY_SPEC;
+  return {
+    name,
+    description,
+    inputSchema: structuredClone({type: 'object', properties, required, additionalProperties: false}),
+    annotations: {readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false},
+  };
+}
+
 export function gateMcpTools() {
   const auditPr = gitbillsMcpTools().find(t => t.name === 'gitbills_audit_pr');
   const bondTool = flagshipEngineTools().find(t => t.name === 'valun_bond_check');
-  return [prGateMcpTool(), bondTool, auditPr];
+  return [prGateMcpTool(), endorseVerifyMcpTool(), bondTool, auditPr];
 }
 
 function mcpResult(payload, isError = false) {
@@ -160,6 +184,35 @@ export async function dispatchFlagshipMcpTool(name, args = {}, options = {}) {
         origin: options.baseUrl ?? 'https://valun.tech',
         now_ms: options.nowMs ?? Date.now(),
       });
+      return mcpResult(res);
+    }
+    if (name === 'valun_endorse_verify') {
+      const hasHop = Object.hasOwn(a, 'hop') && a.hop !== undefined && a.hop !== null;
+      const hasHops = Object.hasOwn(a, 'hops') && a.hops !== undefined && a.hops !== null;
+      if (!hasHop && !hasHops) {
+        return mcpResult({error: 'bad_arguments', message: 'Provide hop (object) or hops (non-empty array).'}, true);
+      }
+      if (hasHops && !Array.isArray(a.hops)) {
+        return mcpResult({error: 'bad_arguments', message: 'hops must be an array of endorsement hop objects.'}, true);
+      }
+      if (hasHop && (typeof a.hop !== 'object' || Array.isArray(a.hop))) {
+        return mcpResult({error: 'bad_arguments', message: 'hop must be an endorsement hop object.'}, true);
+      }
+      const list = hasHops ? a.hops : [a.hop];
+      const res = verifyEndorsementChain(list, {nowMs: options.nowMs ?? Date.now()});
+      if (res.ok && typeof a.public_key === 'string' && a.public_key.trim()) {
+        const expectedPk = a.public_key.trim().toLowerCase();
+        if (String(list[0]?.endorser_pubkey || '').toLowerCase() !== expectedPk) {
+          return mcpResult({ok: false, protocol: 'valun-endorse/1', reason: 'public_key_mismatch', hop_count: list.length});
+        }
+      }
+      if (res.ok && typeof a.target_ref === 'string' && a.target_ref.trim()) {
+        const expectedTarget = a.target_ref.trim().toLowerCase();
+        const latestTarget = String(list[list.length - 1]?.target_ref || '').toLowerCase();
+        if (latestTarget !== expectedTarget) {
+          return mcpResult({ok: false, protocol: 'valun-endorse/1', reason: 'target_ref_mismatch', hop_count: list.length});
+        }
+      }
       return mcpResult(res);
     }
     if (name === 'valun_bond_check') {

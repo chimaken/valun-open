@@ -427,12 +427,60 @@ def run_gate_pr(env, out, *, gh_client=None, valun_client=None):
 # ---------- unified-gate (ADR-033 + valun-slop-gate/2) ----------
 _UNIFIED_PASS_DECISIONS = frozenset({
     'pass_maintainer',
+    'pass_maintainer_vouch',
     'pass_endorsed_pr',
     'pass_clean_pr_passport',
     'pass_refundable_bond',
     'pass_microtask_clean',
 })
 _UNIFIED_DIFF_MAX_BYTES = 262_144
+_VOUCH_ASSOC = frozenset({'OWNER', 'MEMBER', 'COLLABORATOR'})
+_VOUCH_CMD_RE = re.compile(r'^\s*/valun\s+vouch(?:\s+@?([a-z0-9][a-z0-9_-]{1,38}))?\s*$', re.I | re.M)
+_VOUCH_MARKER_RE = re.compile(r'<!--\s*valun-vouch:v1\s+sha=([0-9a-f]{40})\s+by=([A-Za-z0-9_-]{1,39})\s*-->')
+_HEX40_RE = re.compile(r'^[0-9a-f]{40}$')
+
+
+def _find_trusted_bot_vouch(gh, repo, number, expected_sha):
+    """Return the collaborator login from a trusted-bot sticky comment bound to exact 40-hex `expected_sha`, else None."""
+    if not expected_sha or not _HEX40_RE.fullmatch(expected_sha):
+        return None
+    try:
+        for page in range(1, STICKY_PAGES_MAX + 1):
+            rows = gh.list_issue_comments(repo, number, page=page, per_page=100)
+            rows = rows if isinstance(rows, list) else []
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                user = row.get('user') if isinstance(row.get('user'), dict) else {}
+                login = user.get('login') if isinstance(user.get('login'), str) else ''
+                text = row.get('body') if isinstance(row.get('body'), str) else ''
+                if login.lower() in STICKY_AUTHORS and text.startswith(STICKY_UNIFIED_MARKER):
+                    m = _VOUCH_MARKER_RE.search(text)
+                    if m and m.group(1) == expected_sha:
+                        return m.group(2)
+            if len(rows) < 100:
+                break
+    except vgh.GitHubError:
+        return None
+    return None
+
+
+def _emit_unified_noop(env, out, *, decision, note):
+    summary = {'mode': 'unified-gate', 'decision': decision, 'note': note}
+    outputs = {
+        'ok': 'true',
+        'mode': 'unified-gate',
+        'verdict': _sanitize_line(decision),
+        'decision': _sanitize_line(decision),
+        'slop-detected': 'false',
+        'slop-score': '0',
+        'gate-sha256': '',
+        'diff-sha256': '',
+        'summary-json': json.dumps(summary, sort_keys=True, ensure_ascii=True),
+    }
+    write_outputs(env.get('GITHUB_OUTPUT'), outputs)
+    print(f"valun unified-gate: {decision} ({note})", file=out)
+    return 0
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -461,7 +509,7 @@ def _post_remote_unified_gate(server, payload):
     req = urllib.request.Request(
         endpoint,
         data=body,
-        headers={'Content-Type': 'application/json', 'Accept': 'application/json', 'User-Agent': 'valun-gate-action/0.9.10'},
+        headers={'Content-Type': 'application/json', 'Accept': 'application/json', 'User-Agent': 'valun-gate-action/0.9.11'},
         method='POST',
     )
     opener = urllib.request.build_opener(_NoRedirect)
@@ -509,8 +557,33 @@ def run_unified_gate(env, out, *, gh_client=None, remote_evaluator=None):
         base = base.get('repo') if isinstance(base.get('repo'), dict) else {}
         repo = base.get('full_name') if isinstance(base.get('full_name'), str) else ''
     if not vpr.repo_ok(repo):
+        repo_obj = event.get('repository') if isinstance(event.get('repository'), dict) else {}
+        repo = repo_obj.get('full_name') if isinstance(repo_obj.get('full_name'), str) else ''
+    if not vpr.repo_ok(repo):
         raise ActionError('bad_input', 'GITHUB_REPOSITORY is not owner/repo')
-    if isinstance(event.get('pull_request'), dict):
+
+    # Native GitHub PR comment slash-command (`/valun vouch`) handling on issue_comment events.
+    comment_voucher = None
+    is_comment_event = isinstance(event.get('comment'), dict) and isinstance(event.get('issue'), dict)
+    if is_comment_event:
+        issue_obj = event['issue']
+        comment_obj = event['comment']
+        if not isinstance(issue_obj.get('pull_request'), dict):
+            return _emit_unified_noop(env, out, decision='ignored_non_pr', note='issue_comment is not on a pull request')
+        comment_body = comment_obj.get('body') if isinstance(comment_obj.get('body'), str) else ''
+        if not _VOUCH_CMD_RE.search(comment_body):
+            return _emit_unified_noop(env, out, decision='ignored_comment', note='comment does not contain standalone /valun vouch command')
+        c_user = comment_obj.get('user') if isinstance(comment_obj.get('user'), dict) else {}
+        c_login = c_user.get('login') if isinstance(c_user.get('login'), str) else ''
+        c_assoc = (comment_obj.get('author_association') or 'NONE').strip().upper() if isinstance(comment_obj.get('author_association'), str) else 'NONE'
+        if not c_login or c_user.get('type') == 'Bot' or c_assoc not in _VOUCH_ASSOC:
+            return _emit_unified_noop(env, out, decision='vouch_unauthorized', note='only non-bot OWNER/MEMBER/COLLABORATOR may /valun vouch')
+        number = vc.js_safe_int(issue_obj.get('number'))
+        if number is None or number < 1:
+            raise ActionError('no_pull_request', 'issue_comment event has no valid pull request number')
+        pr_event = None
+        comment_voucher = re.sub(r'[^A-Za-z0-9_-]', '', c_login)[:39]
+    elif isinstance(event.get('pull_request'), dict):
         number = vc.js_safe_int(event['pull_request'].get('number'))
         if number is None or number < 1:
             raise ActionError('no_pull_request', 'this event names no pull request (run on pull_request_target, or give pr-number)')
@@ -527,6 +600,13 @@ def run_unified_gate(env, out, *, gh_client=None, remote_evaluator=None):
             pr = pr_event
         else:
             raise ActionError(f'github_{e.code}', f'the pull request could not be read: {e}') from None
+    user_obj = pr.get('user') if isinstance(pr.get('user'), dict) else {}
+    pr_author = user_obj.get('login') if isinstance(user_obj.get('login'), str) else ''
+    if comment_voucher and pr_author and comment_voucher.lower() == pr_author.lower():
+        return _emit_unified_noop(env, out, decision='vouch_self_refused', note='PR author cannot self-vouch via /valun vouch')
+    head_obj = pr.get('head') if isinstance(pr.get('head'), dict) else {}
+    raw_head_sha = head_obj.get('sha') if isinstance(head_obj.get('sha'), str) else ''
+    head_sha = raw_head_sha.lower() if _HEX40_RE.fullmatch(raw_head_sha.lower()) else None
     try:
         raw_diff = gh.get_pull_request_diff(repo, number)
     except vgh.GitHubError as e:
@@ -536,8 +616,6 @@ def run_unified_gate(env, out, *, gh_client=None, remote_evaluator=None):
     if not diff_text.strip():
         raise ActionError('empty_diff', 'pull request diff is empty', status=1)
 
-    user_obj = pr.get('user') if isinstance(pr.get('user'), dict) else {}
-    pr_author = user_obj.get('login') if isinstance(user_obj.get('login'), str) else ''
     author_is_bot = user_obj.get('type') == 'Bot'
     author_assoc = pr.get('author_association') if isinstance(pr.get('author_association'), str) else 'NONE'
     pr_title = pr.get('title') if isinstance(pr.get('title'), str) else ''
@@ -607,6 +685,54 @@ def run_unified_gate(env, out, *, gh_client=None, remote_evaluator=None):
     slop_score = int(report.get('slop_score') or 0)
     gate_sha = str(report.get('gate_sha256') or '')
     diff_sha = str(report.get('diff_sha256') or '')
+    effective_commit_sha = head_sha or (diff_sha[:40] if len(diff_sha) >= 40 and _HEX40_RE.fullmatch(diff_sha[:40]) else None)
+
+    # Commit-pinned maintainer /valun vouch fast-track: strictly NEVER bypasses deterministic slop/secret checks.
+    active_voucher = None
+    if not slop_detected and decision == 'needs_endorsement_or_bond':
+        if comment_voucher:
+            active_voucher = comment_voucher
+        elif effective_commit_sha and head_sha:
+            prior = _find_trusted_bot_vouch(gh, repo, number, head_sha)
+            if prior and (not pr_author or prior.lower() != pr_author.lower()):
+                active_voucher = prior
+
+    if active_voucher and effective_commit_sha:
+        clean_origin = vgate.clean_gate_origin(server or DEFAULT_SERVER)
+        clean_repo_low = repo.strip().lower()
+        target_ref = f'{clean_repo_low}#{number}'
+        q_target = urllib.parse.quote(target_ref, safe='-_.!~*\'()')
+        q_repo = urllib.parse.quote(clean_repo_low, safe='-_.!~*\'()')
+        scorecard_url = f'{clean_origin}/gate?pr={q_target}'
+        badge_url = f'{clean_origin}/badge/gate.svg?decision=pass_endorsed_pr&score={slop_score}&repo={q_repo}&pr={number}'
+        vouch_cmd = str(report.get('vouch_command') or '')
+        vouch_lines = [
+            STICKY_UNIFIED_MARKER,
+            f'<!-- valun-vouch:v1 sha={effective_commit_sha} by={active_voucher} -->',
+            f'## Valun PR Gate: Fast-Tracked by Collaborator Vouch (`@{active_voucher}` · commit `{effective_commit_sha[:12]}`)',
+            '',
+            f'[![Valun PR Gate]({badge_url})]({scorecard_url})',
+            '',
+            f'- **Decision:** `pass_maintainer_vouch` · **Bond action:** `maintainer_comment_vouch`',
+            f'- **Commit binding:** `{effective_commit_sha}` (new commits automatically expire this vouch until re-vouched)',
+            f'- **Diff audit:** sha256 `{diff_sha[:16]}…` · anti-slop score `{slop_score}/100` (`clean`)',
+        ]
+        if vouch_cmd:
+            vouch_lines.append(f'- **Optional portable cross-repo Bill (`valun-endorse/1`):** `{vouch_cmd}`')
+        vouch_lines.extend(['', f'<sub>Fork-safe deterministic check (zero untrusted code execution) · [Live Scorecard]({scorecard_url}) · [Install in 30s]({clean_origin}/gate)</sub>'])
+        decision = 'pass_maintainer_vouch'
+        report = dict(
+            report,
+            decision=decision,
+            pass_field=True,
+            bond_action='maintainer_comment_vouch',
+            vouched_by=active_voucher,
+            vouched_head_sha=effective_commit_sha,
+            pr_comment='\n'.join(vouch_lines),
+        )
+        report['pass'] = True
+        report.pop('pass_field', None)
+
     raw_comment = str(report.get('pr_comment') or '')
     md_body = raw_comment[len(STICKY_UNIFIED_MARKER):].lstrip('\r\n') if raw_comment.startswith(STICKY_UNIFIED_MARKER) else raw_comment
 

@@ -1,7 +1,7 @@
 """Curated 5-tool Wave 57 Flagship MCP surface (100% Python/JS schema & result parity)."""
 import copy
 import json
-from . import bond, coop, gate, gitbills_mcp, tab
+from . import bond, coop, endorse, gate, gitbills_mcp, tab
 
 FLAGSHIP_TOOL_NAMES = (
     'valun_bond_check',
@@ -13,6 +13,7 @@ FLAGSHIP_TOOL_NAMES = (
 
 GATE_TOOL_NAMES = (
     'valun_pr_gate_evaluate',
+    'valun_endorse_verify',
     'valun_bond_check',
     'gitbills_audit_pr',
 )
@@ -21,7 +22,7 @@ _PR_GATE_SPEC = (
     'valun_pr_gate_evaluate',
     'Evaluate a pull request diff with deterministic valun-slop-gate/2 anti-slop scoring and valun-gate/1 endorsement/bond checks offline. Read-only; zero signing.',
     {
-        'diff': {'type': 'string', 'minLength': 1, 'maxLength': 65536},
+        'diff': {'type': 'string', 'minLength': 1, 'maxLength': 262144},
         'repo': {'type': 'string', 'pattern': r'^[A-Za-z0-9_.-]{1,39}/[A-Za-z0-9_.-]{1,100}$', 'maxLength': 140},
         'pr_number': {'type': 'integer', 'minimum': 1, 'maximum': 10000000},
         'pr_author': {'type': 'string', 'maxLength': 64},
@@ -38,6 +39,18 @@ _PR_GATE_SPEC = (
         'bond': {'type': 'object'},
     },
     ['diff'],
+)
+
+_ENDORSE_VERIFY_SPEC = (
+    'valun_endorse_verify',
+    'Verify one or more signed valun-endorse/1 endorsement hops offline (secp256k1 Basis Schnorr signatures, chain hash continuity, velocity_bps, loop closure, optional target_ref and public_key match). Read-only; zero signing.',
+    {
+        'hop': {'type': 'object'},
+        'hops': {'type': 'array', 'minItems': 1, 'maxItems': 32, 'items': {'type': 'object'}},
+        'public_key': {'type': 'string', 'pattern': r'^0[23][0-9a-f]{64}$', 'maxLength': 66},
+        'target_ref': {'type': 'string', 'maxLength': 160},
+    },
+    [],
 )
 
 _ENGINE_SPECS = [
@@ -121,11 +134,23 @@ def pr_gate_mcp_tool():
     }
 
 
+def endorse_verify_mcp_tool():
+    name, description, props, req = _ENDORSE_VERIFY_SPEC
+    return {
+        'name': name,
+        'description': description,
+        'inputSchema': copy.deepcopy({
+            'type': 'object', 'properties': props, 'required': req, 'additionalProperties': False,
+        }),
+        'annotations': {'readOnlyHint': True, 'destructiveHint': False, 'idempotentHint': True, 'openWorldHint': False},
+    }
+
+
 def gate_mcp_tools():
     all_gb = gitbills_mcp.gitbills_mcp_tools()
     audit_pr = next(t for t in all_gb if t['name'] == 'gitbills_audit_pr')
     bond_tool = next(t for t in flagship_engine_tools() if t['name'] == 'valun_bond_check')
-    return [pr_gate_mcp_tool(), bond_tool, audit_pr]
+    return [pr_gate_mcp_tool(), endorse_verify_mcp_tool(), bond_tool, audit_pr]
 
 
 def _mcp_result(payload, is_error=False):
@@ -172,6 +197,26 @@ def dispatch_flagship_mcp_tool(name, args=None, *, base_url='https://valun.tech'
             if now_ms is not None:
                 kwargs['now_ms'] = now_ms
             return _mcp_result(gate.evaluate_pr_gate(**kwargs))
+        if name == 'valun_endorse_verify':
+            has_hop = 'hop' in args and args['hop'] is not None
+            has_hops = 'hops' in args and args['hops'] is not None
+            if not has_hop and not has_hops:
+                return _mcp_result({'error': 'bad_arguments', 'message': 'Provide hop (object) or hops (non-empty array).'}, True)
+            if has_hops and not isinstance(args['hops'], list):
+                return _mcp_result({'error': 'bad_arguments', 'message': 'hops must be an array of endorsement hop objects.'}, True)
+            if has_hop and not isinstance(args['hop'], dict):
+                return _mcp_result({'error': 'bad_arguments', 'message': 'hop must be an endorsement hop object.'}, True)
+            hop_list = args['hops'] if has_hops else [args['hop']]
+            res = endorse.verify_endorsement_chain(hop_list, now_ms=now_ms)
+            pub = args.get('public_key')
+            if res.get('ok') and isinstance(pub, str) and pub.strip():
+                if str((hop_list[0] or {}).get('endorser_pubkey') or '').lower() != pub.strip().lower():
+                    return _mcp_result({'ok': False, 'protocol': 'valun-endorse/1', 'reason': 'public_key_mismatch', 'hop_count': len(hop_list)})
+            tref = args.get('target_ref')
+            if res.get('ok') and isinstance(tref, str) and tref.strip():
+                if str((hop_list[-1] or {}).get('target_ref') or '').lower() != tref.strip().lower():
+                    return _mcp_result({'ok': False, 'protocol': 'valun-endorse/1', 'reason': 'target_ref_mismatch', 'hop_count': len(hop_list)})
+            return _mcp_result(res)
         if name == 'valun_bond_check':
             mode = args.get('mode', 'gate')
             if mode == 'workflow':

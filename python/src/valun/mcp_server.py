@@ -426,7 +426,7 @@ class McpServer:
 
     def call_modern(self, p, meta):
         name, args = p.get('name'), p.get('arguments') or {}
-        if name in ('valun_pr_gate_evaluate', 'valun_bond_check', 'valun_tab_verify', 'valun_coop_match', 'gitbills_audit_pr'):
+        if name in ('valun_pr_gate_evaluate', 'valun_endorse_verify', 'valun_bond_check', 'valun_tab_verify', 'valun_coop_match', 'gitbills_audit_pr'):
             out = flagship_mcp.dispatch_flagship_mcp_tool(name, args)
             return self.result(out.get('structuredContent', out), error=bool(out.get('isError')), modern=True)
         if name not in self.agent.handlers:
@@ -499,7 +499,7 @@ class McpServer:
     def call(self, name, args, call_id=None):
         """One tools/call (2025-11-25 and earlier); call_id: its JSON-RPC id, for ask_owner. ANSWERED when the call was
         answered while it waited (ask_owner's timer)."""
-        if name in ('valun_pr_gate_evaluate', 'valun_bond_check', 'valun_tab_verify', 'valun_coop_match', 'gitbills_audit_pr'):
+        if name in ('valun_pr_gate_evaluate', 'valun_endorse_verify', 'valun_bond_check', 'valun_tab_verify', 'valun_coop_match', 'gitbills_audit_pr'):
             out = flagship_mcp.dispatch_flagship_mcp_tool(name, args)
             return self.result(out.get('structuredContent', out), error=bool(out.get('isError')))
         if name not in self.agent.handlers:

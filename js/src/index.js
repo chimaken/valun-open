@@ -190,7 +190,7 @@ export {BOND_PROTOCOL, AGENT_HARNESSES, FORFEIT_REASONS, RELEASE_OUTCOMES, bondC
 export * as coop from './coop.js';
 export {COOP_PROTOCOL, COOP_CAPABILITIES, OFF_PEAK_WINDOWS, coopRegisterStatement, signCoopRegistration, verifyCoopRegistration, coopCanaryStatement, verifyCanaryResult, matchCoopCycles} from './coop.js';
 export * as flagshipMcp from './flagship_mcp.js';
-export {FLAGSHIP_TOOL_NAMES, GATE_TOOL_NAMES, flagshipEngineTools, flagshipMcpTools, prGateMcpTool, gateMcpTools, dispatchFlagshipMcpTool} from './flagship_mcp.js';
+export {FLAGSHIP_TOOL_NAMES, GATE_TOOL_NAMES, flagshipEngineTools, flagshipMcpTools, prGateMcpTool, endorseVerifyMcpTool, gateMcpTools, dispatchFlagshipMcpTool} from './flagship_mcp.js';
 // Wave 58, 60 & 64: Zcash shielded net-residual settlement (ZIP-321 + 512B Orchard memo + Phase Z2/Z3 signed chain-witness verifier)
 export * as zcash from './zcash.js';
 export {

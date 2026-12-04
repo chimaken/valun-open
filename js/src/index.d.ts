@@ -4253,6 +4253,7 @@ export namespace flagshipMcp {
   function flagshipEngineTools(): Array<Record<string, any>>;
   function flagshipMcpTools(options?: {includeStatus?: boolean; statusTool?: Record<string, any> | null}): Array<Record<string, any>>;
   function prGateMcpTool(): Record<string, any>;
+  function endorseVerifyMcpTool(): Record<string, any>;
   function gateMcpTools(): Array<Record<string, any>>;
   function dispatchFlagshipMcpTool(name: string, args?: Record<string, any>, options?: Record<string, any>): Promise<Record<string, any>>;
 }
@@ -4261,6 +4262,7 @@ export const GATE_TOOL_NAMES: readonly string[];
 export function flagshipEngineTools(): Array<Record<string, any>>;
 export function flagshipMcpTools(options?: {includeStatus?: boolean; statusTool?: Record<string, any> | null}): Array<Record<string, any>>;
 export function prGateMcpTool(): Record<string, any>;
+export function endorseVerifyMcpTool(): Record<string, any>;
 export function gateMcpTools(): Array<Record<string, any>>;
 export function dispatchFlagshipMcpTool(name: string, args?: Record<string, any>, options?: Record<string, any>): Promise<Record<string, any>>;
 

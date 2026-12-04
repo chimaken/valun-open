@@ -8,22 +8,25 @@ name: Valun PR Endorsement & Anti-Slop Gate
 on:
   pull_request_target:
     types: [opened, edited, synchronize, reopened]
+  issue_comment:
+    types: [created]
 
 permissions:
   contents: read
   pull-requests: write
 
 concurrency:
-  group: valun-gate-${{ github.event.pull_request.number }}
+  group: valun-gate-${{ github.event.pull_request.number || github.event.issue.number }}
   cancel-in-progress: true
 
 jobs:
   valun-gate:
+    if: github.event_name != 'issue_comment' || (github.event.issue.pull_request && contains(github.event.comment.body, '/valun vouch'))
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
       - name: Evaluate PR with Valun Unified Gate
-        uses: fitzss/valun-open@v0.9.10
+        uses: fitzss/valun-open@v0.9.11
         with:
           mode: 'unified-gate'
           payee: 'valun-auditor'

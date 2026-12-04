@@ -3,6 +3,13 @@
 Release notes for the two packages in this repository: `valun` (Python, PyPI) and `@fitzdoud/valun` (JavaScript, npm).
 The Hermes plugin keeps its own changelog in [hermes-plugin-valun](https://github.com/fitzss/hermes-plugin-valun).
 
+## 0.9.11 (2026-12-04)
+
+### Added
+- **Commit-Pinned Native GitHub `/valun vouch` Slash-Command (`scripts/gh_action_runner.py`, `.github/workflows/valun-gate.yml`):** lets repository `OWNER`/`MEMBER`/`COLLABORATOR` humans fast-track clean first-time contributor PRs directly inside GitHub PR comments (`issue_comment: [created]`) without leaving GitHub or installing a CLI. Strictly refuses non-collaborators, bots, self-vouches, and any `slop_detected` diff (`reject_slop` can never be bypassed), binds the vouch to the exact 40-hex `pr.head.sha` inside the trusted-bot sticky `<!-- valun-gate -->` comment (automatically expiring on any subsequent commit push to defeat bait-and-switch commit swaps), and updates the sticky scorecard badge to `ENDORSED PR` (`pass_maintainer_vouch`).
+- **1-Click "Vouch This PR ($0)" & Embeddable README Gate Shield Loop (`/gate`, `/gate.js`, `/circulate?purpose=vouch_pr`, `server/` sync `e4d8551`, `skill_pin` `e6fdfe6fdfb4`):** every clean unvouched PR in the live PR scorecard and repo queue scanner on `valun.tech/gate` now provides a 1-click `Vouch This PR ($0)` link pre-filling `/circulate?purpose=vouch_pr&target=owner/repo#N&to=author` plus copyable `README.md` / `CONTRIBUTING.md` and per-PR Gate SVG shield Markdown snippets (strict CSP, zero `innerHTML`).
+- **Offline Cryptographic Endorsement Verifier in MCP (`valun_endorse_verify`, `valun mcp --toolset gate`):** adds read-only, zero-signing `valun_endorse_verify` (`endorseVerifyMcpTool` / `endorse_verify_mcp_tool`) to the `--toolset gate` MCP surface (`4` tools, byte-identical Python/JS schema & result parity verifying secp256k1 Basis Schnorr signatures, `prev_hop_sha256` continuity, `velocity_bps`, loop closure, and optional `public_key`/`target_ref`), and raises `valun_pr_gate_evaluate` schema `diff.maxLength` from `64 KiB` to `256 KiB` (`262,144` bytes).
+
 ## 0.9.10 (2026-12-04)
 
 ### Fixed
