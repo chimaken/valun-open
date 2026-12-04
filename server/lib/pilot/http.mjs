@@ -64,6 +64,7 @@ import {
 import {
   settleTabVoucher, buildTabStats, createTabResponse, executeMeteredTabAudit,
   buildDeepAuditStats, getDeepAuditJob, listDeepAuditQueue, fulfillDeepAuditJob, TAB_DEEP_JOB_RE,
+  buildClaimRedemptionStats,
 } from './tab-clearing.mjs';
 import {registerCoopMember, recordCanaryCheck, matchCoopLoops, buildCoopDirectory, createCoopResponse} from './coop.mjs';
 import {createZcashResponse, verifyZcashShieldedSettlement} from './zcash.mjs';
@@ -71,6 +72,7 @@ import {CURATED_VALUN_MICROTASKS, listMicrotasks, gradeMicrotaskSubmission, eval
 import {createMainnetProofsResponse} from './mainnet-proofs.mjs';
 import {
   ENDORSE_ID_RE, ENDORSE_BADGE_HEADERS, recordEndorsement, getEndorsementChain, buildEndorsementStats,
+  recordPrOutcome, buildUnderwriterScorecard,
   createCirculateResponse, renderEndorseBadgeSvg, renderEndorseOgSvg,
 } from './endorse.mjs';
 import {evaluateUnifiedPrGate, evaluatePublicGithubPrUrl, scanPublicGithubRepoQueue} from './gate-eval.mjs';
@@ -809,6 +811,10 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
       return send(res, 200, buildTabStats(pilot, {origin}), undefined, {'Cache-Control': 'public, max-age=30', 'Access-Control-Allow-Origin': '*'});
     }
+    if (R && p === '/tabs/claims') {
+      const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
+      return send(res, 200, buildClaimRedemptionStats(pilot, {origin}), undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
+    }
     if (P && p === '/tabs/settle') {
       const body = await readJson(req, 16_384);
       return send(res, 200, await pilot.serial(() => settleTabVoucher(pilot, body)), undefined, {'Access-Control-Allow-Origin': '*'});
@@ -817,14 +823,16 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       const body = await readJson(req, 80_000);
       const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
       const voucherHeader = req.headers['x-valun-tab'] ?? req.headers['x-valun-tab-voucher'] ?? '';
-      const r = await executeMeteredTabAudit(pilot, {voucherHeader, body, origin});
+      const claimHeader = req.headers['x-valun-claim'] ?? '';
+      const r = await executeMeteredTabAudit(pilot, {voucherHeader, claimHeader, body, origin});
       return send(res, r.status, r.body, undefined, r.headers);
     }
     if (P && p === '/tabs/tools/deep-audit') {
       const body = await readJson(req, 48_000);
       const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
       const voucherHeader = req.headers['x-valun-tab'] ?? req.headers['x-valun-tab-voucher'] ?? '';
-      const r = await executeMeteredTabAudit(pilot, {voucherHeader, body, origin, forceTier: 'deep'});
+      const claimHeader = req.headers['x-valun-claim'] ?? '';
+      const r = await executeMeteredTabAudit(pilot, {voucherHeader, claimHeader, body, origin, forceTier: 'deep'});
       return send(res, r.status, r.body, undefined, r.headers);
     }
     if (R && p === '/tabs/tools/deep-audit') {
@@ -864,6 +872,16 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
       return send(res, 200, await recordEndorsement(pilot, body, {origin}), undefined, {'Access-Control-Allow-Origin': '*'});
     }
+    if (R && p === '/endorse/scorecard') {
+      const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
+      const handle = url.searchParams.get('handle');
+      return send(res, 200, buildUnderwriterScorecard(pilot, {origin, handle}), undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
+    }
+    if (P && p === '/endorse/outcome') {
+      const body = await readJson(req, 320_000);
+      const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
+      return send(res, 200, await recordPrOutcome(pilot, body, {origin, fetchImpl: cfg.fetchImpl ?? globalThis.fetch}), undefined, {'Access-Control-Allow-Origin': '*'});
+    }
     let em;
     if (R && (em = /^\/endorse\/(vend_[0-9a-f]{16})$/.exec(p))) {
       const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
@@ -887,8 +905,8 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
         mainnet_proofs_url: `${origin}/pilot/v1/mainnet-proofs`,
         quickstart: {
           earn: openTasks[0]?.issue_url || `${origin}/tasks`,
-          endorse: `npx --yes @fitzdoud/valun@0.9.12 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
-          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.12 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
+          endorse: `npx --yes @fitzdoud/valun@0.9.13 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
+          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.13 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
         },
         tracker_mutated: false,
       }, undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
@@ -2046,12 +2064,14 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
   };
   handle.gitBillsGatePage = async (req, res, url, send, clientIp, {isGitBillsHost = false} = {}) => {
     readBudget(req, clientIp);
+    const origin = isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
     const r = createGateResponse(url.searchParams, {
       isGitBillsHost,
       valunShell: url.pathname === '/gate',
-      origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
+      origin,
       format: 'html',
       client: CLIENT,
+      underwriterScorecard: buildUnderwriterScorecard(pilot, {origin}),
     });
     return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
   };

@@ -240,9 +240,10 @@ const declaredOperator = p => {
   const s = typeof p?.operator === 'string' ? p.operator.trim().toLowerCase() : '';
   return s === SANDBOX_DEFAULT_OPERATOR ? '' : s;
 };
+const serverRunOf = (pilot, p) => typeof pilot?.serverRun === 'function' && pilot.serverRun(p);
 const oneOperator = (pilot, a, b) => !!a && !!b
-  && ((declaredOperator(a) !== '' && declaredOperator(a) === declaredOperator(b)) || (pilot.serverRun(a) && pilot.serverRun(b)));
-const serversOwn = (pilot, p) => pilot.serverRun(p) || !!pilot.sandboxIds?.has(p.id) || !!pilot.houseIds?.has(p.id);
+  && ((declaredOperator(a) !== '' && declaredOperator(a) === declaredOperator(b)) || (serverRunOf(pilot, a) && serverRunOf(pilot, b)));
+const serversOwn = (pilot, p) => serverRunOf(pilot, p) || !!pilot?.sandboxIds?.has(p.id) || !!pilot?.houseIds?.has(p.id);
 // When a completed deal was completed; NaN for any other deal.
 const completedAt = d => Date.parse(d.status === 'note_issued' ? d.credit_note?.recorded_at : d.status === 'paid_by_transfer' ? d.payment?.applied_at : '');
 
@@ -295,7 +296,7 @@ const TRANSFER_DISCOUNTS_READ_AS = 'What this agent\'s notes were valued at when
 // are over qualified transfers only (fix inbox #267) and null while there is none, never 0. Discounted or par is judged on
 // the whole numbers, never the rounded percentage (999999 of 1000000 rounds to 100). The values are the payer's and the
 // payee's: p signs none of them, and p owes the full face whatever they are.
-function transferDiscounts(pilot, p) {
+export function transferDiscounts(pilot, p) {
   const marks = noteTransferMarks(pilot, p);
   if (!marks.length) return null;
   const counted = marks.filter(m => m.qualified), rest = marks.filter(m => !m.qualified), n = counted.length;

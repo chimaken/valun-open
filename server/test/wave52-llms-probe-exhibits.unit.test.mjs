@@ -13,7 +13,7 @@ const {PROBE_EXHIBITS, TARGET_KINDS, summarizePublicProbes, renderGitBillsProbeP
 const CHAIN_WORDS = /nanoerg|terg|ergo|test\s*coins/i;
 const FORBIDDEN = /nanoerg|terg|ergo|test\s*coins|bitcoin|lightning|crypto|wallet|satoshis/i;
 const INVISIBLE = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
-const PREFIX = 'npx --yes @fitzdoud/valun@0.9.12';
+const PREFIX = 'npx --yes @fitzdoud/valun@0.9.13';
 const ZERO_KINDS = {openapi_url: 0, mcp_endpoint: 0, llms_txt: 0, webhook_contract: 0, parser_spec: 0};
 const ZERO_SUMMARY = {total_requests: 0, fulfilled_count: 0, by_kind: ZERO_KINDS};
 const HOSTS = [
@@ -148,7 +148,7 @@ test('Wave 52 llms default remains canonical GitBills with empty-state text and 
   hasLink(text, 'https://gitbills.com/probe');
   assert.match(text, /- None open right now\./);
   assert.match(text, /- None active right now\./);
-  assert.match(text, /uvx --from valun==0\.9\.12 valun join/);
+  assert.match(text, /uvx --from valun==0\.9\.13 valun join/);
   assert.doesNotMatch(text, /https:\/\/valun\.tech/);
 });
 
@@ -356,7 +356,7 @@ test('Wave 52 probe page labels exhibits as illustrative samples rather than com
 
 test('Wave 52 probe page provides a pinned runnable CLI request with required arguments', () => {
   const page = decode(renderGitBillsProbePage());
-  const command = page.match(/npx --yes @fitzdoud\/valun@0\.9\.12 probe [^<\n]+/)?.[0];
+  const command = page.match(/npx --yes @fitzdoud\/valun@0\.9\.13 probe [^<\n]+/)?.[0];
   assert.ok(command, 'a pinned Node.js probe command is shown');
   for (const flag of ['--kind ', '--url https://', '--pack starter_20', '--invariants '])
     assert.ok(command.includes(flag), flag);

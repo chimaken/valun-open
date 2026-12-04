@@ -194,7 +194,7 @@ test('Wave 65 RT63-01..08: hardened slop-gate blocks evasions, eliminates OSS FP
 });
 
 test('Wave 65 /gate?pr= permalink & OSS presets preserve strict CSP and zero chain jargon', () => {
-  const res = createGateResponse('pr=ZcashFoundation/zebra#12741', {format: 'html', client: 'valun==0.9.12'});
+  const res = createGateResponse('pr=ZcashFoundation/zebra#12741', {format: 'html', client: 'valun==0.9.13'});
   assert.equal(res.status, 200);
   assert.equal(res.json.initial_pr, 'ZcashFoundation/zebra#12741');
   assert.match(res.body, /value="ZcashFoundation\/zebra#12741"/);

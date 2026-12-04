@@ -489,10 +489,10 @@ export async function fetchPublicGithubPr(parsed, {
   maxDiffBytes = MAX_DIFF_BYTES,
   maxMetaBytes = MAX_PR_META_BYTES,
   timeoutMs = 8000,
-  client = 'valun==0.9.12',
+  client = 'valun==0.9.13',
 } = {}) {
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
-  const version = versionMatch ? versionMatch[1] : '0.9.12';
+  const version = versionMatch ? versionMatch[1] : '0.9.13';
   const apiUrl = `${GITHUB_API_ORIGIN}/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo_name)}/pulls/${parsed.pr_number}`;
   const baseHeaders = {
     'User-Agent': `valun-gate/${version}`,
@@ -559,7 +559,7 @@ export async function evaluatePublicGithubPrUrl(pilot, input = {}, {
   now,
   fetchImpl = globalThis.fetch,
   githubToken,
-  client = 'valun==0.9.12',
+  client = 'valun==0.9.13',
   cache = null,
   cacheTtlMs = 60_000,
   cacheMaxEntries = 256,
@@ -610,7 +610,7 @@ export async function evaluatePublicGithubPrUrl(pilot, input = {}, {
   }, {origin, now});
 
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
-  const version = versionMatch ? versionMatch[1] : '0.9.12';
+  const version = versionMatch ? versionMatch[1] : '0.9.13';
   const maint = typeof input.maintainer_handle === 'string' && HANDLE_RE.test(input.maintainer_handle.trim())
     ? input.maintainer_handle.trim()
     : 'valun-auditor';
@@ -670,7 +670,7 @@ export async function scanPublicGithubRepoQueue(pilot, input = {}, {
   now,
   fetchImpl = globalThis.fetch,
   githubToken,
-  client = 'valun==0.9.12',
+  client = 'valun==0.9.13',
   timeoutMs = 8000,
   cache = null,
   cacheTtlMs = 60_000,
@@ -712,7 +712,7 @@ export async function scanPublicGithubRepoQueue(pilot, input = {}, {
     }
   }
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
-  const version = versionMatch ? versionMatch[1] : '0.9.12';
+  const version = versionMatch ? versionMatch[1] : '0.9.13';
   const baseHeaders = {
     'User-Agent': `valun-gate/${version}`,
     'X-GitHub-Api-Version': '2022-11-28',

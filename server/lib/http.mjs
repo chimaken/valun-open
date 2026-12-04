@@ -738,16 +738,16 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
         || p.startsWith('/pilot/v1/gitbills/pioneer/')
         || p.startsWith('/pilot/v1/gitbills/probe-request/')
         || p === '/pilot/v1/bonds' || p.startsWith('/pilot/v1/bonds/')
-        || p === '/pilot/v1/tabs/stats' || p === '/pilot/v1/tabs/tools/deep-audit'
+        || p === '/pilot/v1/tabs/stats' || p === '/pilot/v1/tabs/claims' || p === '/pilot/v1/tabs/tools/deep-audit'
         || /^\/pilot\/v1\/tabs\/tools\/deep-audit\/vda_[0-9a-f]{16}$/.test(p)
-        || p === '/pilot/v1/endorse' || /^\/pilot\/v1\/endorse\/vend_[0-9a-f]{16}$/.test(p)
+        || p === '/pilot/v1/endorse' || p === '/pilot/v1/endorse/scorecard' || /^\/pilot\/v1\/endorse\/vend_[0-9a-f]{16}$/.test(p)
         || p === '/pilot/v1/loop' || p === '/pilot/v1/mainnet-proofs'
         || p === '/pilot/v1/zcash/quote' || p === '/pilot/v1/microtasks'
         || p === '/pilot/v1/coop' || p === '/pilot/v1/coop/match')
       || (req.method === 'POST' && (p === '/pilot/v1/gitbills/probe-preview' || p === '/pilot/v1/gitbills/xray'
         || p === '/pilot/v1/bonds' || /^\/pilot\/v1\/bonds\/vbond_[0-9a-f]{16}\/(?:release|forfeit)$/.test(p)
         || p === '/pilot/v1/tabs/settle' || p === '/pilot/v1/tabs/tools/audit' || p === '/pilot/v1/tabs/tools/deep-audit'
-        || p === '/pilot/v1/endorse' || p === '/pilot/v1/zcash/verify'
+        || p === '/pilot/v1/endorse' || p === '/pilot/v1/endorse/outcome' || p === '/pilot/v1/zcash/verify'
         || p === '/pilot/v1/microtasks/grade' || p === '/pilot/v1/microtasks/gate'
         || p === '/pilot/v1/gate/evaluate' || p === '/pilot/v1/gate/evaluate-url' || p === '/pilot/v1/gate/scan-repo'
         || p === '/pilot/v1/coop/register' || p === '/pilot/v1/coop/canary' || p === '/pilot/v1/coop/match')))

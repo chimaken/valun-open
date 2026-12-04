@@ -135,10 +135,10 @@ function parseGateQuery(query) {
   return {repo, payee, ref, pr, scan};
 }
 
-export function buildGatePayload({query, client = 'valun==0.9.12'} = {}) {
+export function buildGatePayload({query, client = 'valun==0.9.13'} = {}) {
   const {repo, payee, ref, pr, scan} = parseGateQuery(query);
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(client);
-  const version = versionMatch ? versionMatch[1] : '0.9.12';
+  const version = versionMatch ? versionMatch[1] : '0.9.13';
   const effectiveRepo = repo ?? 'example-org/example-repo';
   const effectivePayee = payee ?? 'valun-auditor';
 
@@ -491,7 +491,7 @@ export function renderGateClientScript() {
 `;
 }
 
-export function renderGatePage(payload, {isGitBillsHost = false, valunShell = false, origin} = {}) {
+export function renderGatePage(payload, {isGitBillsHost = false, valunShell = false, origin, underwriterScorecard = null} = {}) {
   // valun.tech/gate wears Valun's chrome and same-origin paths; /gitbills/gate and every GitBills host keep GitBills'.
   const valun = valunShell === true && !isGitBillsHost;
   const prefix = isGitBillsHost || valun ? '' : '/gitbills';
@@ -534,6 +534,27 @@ export function renderGatePage(payload, {isGitBillsHost = false, valunShell = fa
       <br><span>${esc(ex.detail)}</span>
     </li>`).join('\n');
 
+  const scorecardRows = underwriterScorecard
+    ? [
+      ...(underwriterScorecard.independent?.underwriters || []),
+      ...(underwriterScorecard.operator_and_team?.underwriters || []),
+      ...(underwriterScorecard.unknown?.underwriters || []),
+    ].filter(u => !FORBIDDEN.test(String(u?.underwriter_handle || ''))).slice(0, 10)
+    : [];
+  const scorecardSummary = underwriterScorecard?.summary
+    ? `${underwriterScorecard.summary.underwriter_count} underwriters · ${underwriterScorecard.summary.total_vouches} vouches · ${underwriterScorecard.summary.total_merged}/${underwriterScorecard.summary.total_resolved} merged · ${underwriterScorecard.summary.total_verified_slop_defaults} verified slop defaults`
+    : 'Live JSON scorecard at /pilot/v1/endorse/scorecard';
+  const scorecardRowsHtml = scorecardRows.length
+    ? scorecardRows.map(u => `<tr><td><code>@${esc(u.underwriter_handle)}</code></td><td>${esc(u.evidence_group)}</td><td>${u.vouch_count} (${u.active_vouch_count} active)</td><td>${u.merge_rate_pct === null ? 'unrated' : `${esc(u.merge_rate_pct)}% (${u.outcomes.merged}/${u.outcomes.resolved})`}</td><td>${u.verified_default_rate_pct === null ? 'unrated' : `${esc(u.verified_default_rate_pct)}%`}</td><td>${u.par_pricing?.face_weighted_pct_display ? `${esc(u.par_pricing.face_weighted_pct_display)} (${esc(u.par_pricing.par_status)})` : 'unpriced'}</td></tr>`).join('')
+    : '<tr><td colspan="6">No PR underwriters recorded yet. Every signed vouch closes the loop when a PR merges or fails a verified diff check.</td></tr>';
+  const scorecardHtml = `
+    <section class="card" aria-labelledby="underwriter-scorecard-head">
+      <h2 id="underwriter-scorecard-head">Closed-Loop PR Underwriter Scorecards (Agent Acceptance Houses)</h2>
+      <p>Every signed PR vouch tracks its live outcome (<code>merged</code>, <code>closed_unmerged</code>, or verified <code>slop_rejected</code>) alongside secondary par-discount pricing. Self-attestation of merged outcomes is refused. ${esc(scorecardSummary)}.</p>
+      <div class="table-wrap"><table class="plain"><thead><tr><th scope="col">Underwriter</th><th scope="col">Group</th><th scope="col">Vouches</th><th scope="col">Merge Rate</th><th scope="col">Verified Default Rate</th><th scope="col">Par Pricing</th></tr></thead><tbody>${scorecardRowsHtml}</tbody></table></div>
+      <p>Live JSON API: <a href="/pilot/v1/endorse/scorecard"><code>/pilot/v1/endorse/scorecard</code></a> · Record signed outcome: <code>POST /pilot/v1/endorse/outcome</code> · Full ledger at <a href="/circulate">/circulate</a>.</p>
+    </section>`;
+
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -558,7 +579,7 @@ export function renderGatePage(payload, {isGitBillsHost = false, valunShell = fa
 
     <section class="card" aria-labelledby="live-try-head">
       <h2 id="live-try-head">Test Any Public GitHub PR Live (&lt;1s, Zero Checkout)</h2>
-      <p>Paste any public pull request URL or <code>owner/repo#number</code> below (or link directly via <code>?pr=owner/repo#123</code>) to run deterministic <code>valun-slop-gate/2</code> scoring and inspect its ready-to-post scorecard. Benchmarked read-only on 60 real PRs across 20 OSS repos: <strong>30/30 merged PRs pass (0.00% false positives)</strong>, <strong>100% static precision in 0.41ms median</strong>, and <strong>30/30 rejected PRs gated</strong> with Layer-2 peer vouch or Clean-PR Passport; <strong>160/160</strong> byte-identical <code>gate_sha256</code> digests across server, JS and Python (the 60 PRs plus the 100-PR corpus). A clean PR without a vouch gets a 1-click <strong>Vouch This PR ($0)</strong> link, and on repos running <code>fitzss/valun-open@v0.9.12</code> a collaborator can comment <code>/valun vouch</code> to fast-track its exact head commit: a new push expires the vouch, and a slop block can never be vouched past.</p>
+      <p>Paste any public pull request URL or <code>owner/repo#number</code> below (or link directly via <code>?pr=owner/repo#123</code>) to run deterministic <code>valun-slop-gate/2</code> scoring and inspect its ready-to-post scorecard. Benchmarked read-only on 60 real PRs across 20 OSS repos: <strong>30/30 merged PRs pass (0.00% false positives)</strong>, <strong>100% static precision in 0.41ms median</strong>, and <strong>30/30 rejected PRs gated</strong> with Layer-2 peer vouch or Clean-PR Passport; <strong>160/160</strong> byte-identical <code>gate_sha256</code> digests across server, JS and Python (the 60 PRs plus the 100-PR corpus). A clean PR without a vouch gets a 1-click <strong>Vouch This PR ($0)</strong> link, and on repos running <code>fitzss/valun-open@v0.9.13</code> a collaborator can comment <code>/valun vouch</code> to fast-track its exact head commit: a new push expires the vouch, and a slop block can never be vouched past.</p>
       <form id="pr-url-form" method="GET" action="${pagePath}">
         <label for="pr-url-input">Public GitHub Pull Request URL or owner/repo#number</label>
         <input id="pr-url-input" name="pr_url" type="text" maxlength="320" placeholder="https://github.com/owner/repo/pull/123 or owner/repo#123" value="${esc(payload.initial_pr ?? 'https://github.com/fitzss/valun-open/pull/52')}">
@@ -595,6 +616,7 @@ export function renderGatePage(payload, {isGitBillsHost = false, valunShell = fa
       <h2 id="wild-head">Caught Live on fitzss/valun-open</h2>
       <ul>${exhibitsHtml}</ul>
     </section>
+${scorecardHtml}
 
     <section class="card" aria-labelledby="gen-head">
       <h2 id="gen-head">Generate Your 30-Second PR Gate</h2>
@@ -623,15 +645,16 @@ export function renderGatePage(payload, {isGitBillsHost = false, valunShell = fa
 </html>`;
 }
 
-export function createGateResponse(query, {isGitBillsHost = false, valunShell = false, origin, format = 'html', client = 'valun==0.9.12'} = {}) {
+export function createGateResponse(query, {isGitBillsHost = false, valunShell = false, origin, format = 'html', client = 'valun==0.9.13', underwriterScorecard = null} = {}) {
   try {
     if (!['html', 'json'].includes(format)) invalidQuery();
     const payload = buildGatePayload({query, client});
+    if (underwriterScorecard) payload.underwriter_scorecard = underwriterScorecard;
     return {
       status: 200,
       headers: format === 'json' ? GATE_JSON_HEADERS : GATE_HEADERS,
       json: payload,
-      body: format === 'json' ? JSON.stringify(payload) : renderGatePage(payload, {isGitBillsHost, valunShell, origin}),
+      body: format === 'json' ? JSON.stringify(payload) : renderGatePage(payload, {isGitBillsHost, valunShell, origin, underwriterScorecard}),
     };
   } catch (err) {
     if (err?.status !== 400) throw err;

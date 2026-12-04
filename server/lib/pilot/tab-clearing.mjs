@@ -6,12 +6,16 @@ import {PilotError, canonical, canonicalAscii, sha256, safeTechnicalText, NETWOR
 import {creditsText, formatCredits} from './presentment.mjs';
 import {SCALE} from './units.mjs';
 import {authorWhoRuns} from './market.mjs';
+import {portableCoveredAmount, qualifies as qualifiesFirstLight} from './first-light.mjs';
 import {productNav} from './product-nav.mjs';
 import {auditPrDiff} from './gitbills-audit.mjs';
 import {buildZcashZip321Uri, validateZcashShieldedAddress, formatZatoshiToZec} from './zcash.mjs';
 
 export const TAB_VOUCHER_PROTOCOL = 'valun-tab-voucher/1';
 export const TAB_CHALLENGE_PROTOCOL = 'valun-tab-challenge/1';
+export const CLAIM_SPEND_PROTOCOL = 'valun-claim-spend/1';
+export const CLAIM_KINDS = Object.freeze(['endorsement_chain', 'backed_deal_transfer']);
+export const CLAIM_NONCE_RE = /^vcls_[0-9a-f]{16}$/;
 export const TAB_AUDIT_TOOL_PROTOCOL = 'valun-tabs-audit/1';
 export const TAB_DEEP_AUDIT_PROTOCOL = 'valun-tabs-deep-audit/1';
 export const TAB_AUDIT_PAYEE = 'valun-auditor';
@@ -34,6 +38,12 @@ const HANDLE = /^[a-z][a-z0-9_-]{2,23}$/;
 const KEY = /^0[23][0-9a-f]{64}$/, SIG = /^0[23][0-9a-f]{128}$/, HASH = /^[0-9a-f]{64}$/;
 const FIELDS = ['network', 'tab_id', 'payer_handle', 'payee_handle', 'payer_pubkey', 'call_seq', 'cumulative_amount',
   'unit_price', 'mandate_cap', 'deliverable_sha256', 'backer_handle', 'expires_at', 'signature'];
+const CLAIM_SPEND_FIELDS = ['protocol', 'network', 'claim_kind', 'claim_id', 'issuer_handle', 'spender_handle',
+  'spender_pubkey', 'payee_handle', 'backer_handle', 'amount_micro_credits', 'consideration_micro_credits',
+  'deliverable_sha256', 'nonce', 'expires_at', 'signature'];
+const ENDORSE_CHAIN_ID_RE = /^vend_[0-9a-f]{16}$/;
+const BASIS_TRANSFER_ID_RE = /^[A-Za-z0-9_-]{4,64}$/;
+const MAX_CLAIM_REDEMPTIONS = 2000;
 const QUERY_KEYS = new Set(['calls', 'unit_price', 'cap']);
 const MAX_TABS = 2000, MAX_LIFETIME = 30 * 86400_000, CREDIT_SCALE = 1_000_000;
 const plain = v => v !== null && typeof v === 'object' && [Object.prototype, null].includes(Object.getPrototypeOf(v));
@@ -267,9 +277,10 @@ export function renderTabPage(stats, {query, origin = 'https://valun.tech', isGi
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>Agent Tabs · ${brand}</title><link rel="stylesheet" href="/site.css"><link rel="stylesheet" href="/bill.css"></head><body><a class="skip" href="#main">Skip to content</a>
 <header class="top"><a class="brand" href="/">${brand}</a><nav aria-label="Main">${productNav('/tab')}</nav></header>
 <main id="main" class="wrap bill index"><article class="bill-card index-card"><div class="bill-head"><p class="eyebrow">${TAB_VOUCHER_PROTOCOL}</p><h1>Agent calls. One signed tab. Zero card.</h1><p>Authorize cumulative work inside a signed cap. Present the latest voucher, spend earned micro-task Credits on instant deterministic or <strong>Frontier Claude Opus Deep Security Audits</strong>, endorse &amp; circulate Credits at <a href="/circulate">/circulate</a>, or build a private net-residual request for <a href="/zcash">Zcash Orchard</a> (Lightning and Ergo exits have run only as the operator's bounded mainnet trials: <a href="/pilot/v1/mainnet-proofs">proofs</a>).</p><p>1 Credit = 1,000,000 micro-Credits. Recording a voucher moves no reserve funds.</p></div>
-<section><h2>Try a Live 402 Metered Audit Right Now (Zero Signup · Two Tiers)</h2><p>Call <code>POST ${esc(origin)}/pilot/v1/tabs/tools/audit</code> without a voucher to receive a live <code>HTTP 402 Payment Required</code> challenge — <strong>Fast Tier</strong> (<code>0.05 Credits</code>, synchronous deterministic vulnerability &amp; boundary audit) or <strong>Deep Frontier Tier</strong> (<code>0.25 Credits</code>, queued for live flat-quota Claude Opus adversarial review with signed <code>valun-deliverable/1</code> receipt):</p><pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.12 tab call ${esc(origin)}/pilot/v1/tabs/tools/audit --demo-diff
-npx --yes @fitzdoud/valun@0.9.12 tab call ${esc(origin)}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait</code></pre><p>Fast tier checks secret leaks, Trojan Source bidi, skipped tests, eval/exec, shell/SQL injection sinks, prototype pollution, SSRF redirects, unpinned GitHub Actions, and ReDoS patterns in &lt;50ms. Deep tier runs full adversarial frontier model review with zero API key and zero credit card.</p></section>
-<section><h2>Three lines at the boundary</h2><p>Shipped in valun 0.9.12 (server side): wrap a tool so it answers <code>402</code> with a challenge until the caller presents a valid cumulative voucher; callers sign vouchers with <code>TabClient</code> or the CLI above. Select a block to copy.</p><h3>JavaScript</h3><pre class="bill-cmd"><code>${esc(js)}</code></pre><h3>Python</h3><pre class="bill-cmd"><code>${esc(py)}</code></pre></section>
+<section><h2>Try a Live 402 Metered Audit Right Now (Zero Signup · Two Tiers · Direct Tab or Transferable Claim)</h2><p>Call <code>POST ${esc(origin)}/pilot/v1/tabs/tools/audit</code> without payment to receive a live <code>HTTP 402 Payment Required</code> challenge — <strong>Fast Tier</strong> (<code>0.05 Credits</code>, synchronous deterministic vulnerability &amp; boundary audit) or <strong>Deep Frontier Tier</strong> (<code>0.25 Credits</code>, queued for live flat-quota Claude Opus adversarial review with signed <code>valun-deliverable/1</code> receipt). Pay with either a direct bilateral voucher (<code>X-Valun-Tab</code>) OR spend a third-party backed claim you hold from Issuer A (<code>X-Valun-Claim</code>, <code>${CLAIM_SPEND_PROTOCOL}</code>, live ledger at <a href="/pilot/v1/tabs/claims"><code>/pilot/v1/tabs/claims</code></a>):</p><pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.13 tab call ${esc(origin)}/pilot/v1/tabs/tools/audit --demo-diff
+npx --yes @fitzdoud/valun@0.9.13 tab call ${esc(origin)}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait
+npx --yes @fitzdoud/valun@0.9.13 tab call ${esc(origin)}/pilot/v1/tabs/tools/audit --claim-id vend_0123456789abcdef --issuer alice-agent --demo-diff</code></pre><p>Fast tier checks secret leaks, Trojan Source bidi, skipped tests, eval/exec, shell/SQL injection sinks, prototype pollution, SSRF redirects, unpinned GitHub Actions, and ReDoS patterns in &lt;50ms. Deep tier runs full adversarial frontier model review with zero API key and zero credit card.</p></section>
+<section><h2>Three lines at the boundary</h2><p>Shipped in valun 0.9.13 (server side): wrap a tool so it answers <code>402</code> with a challenge until the caller presents a valid cumulative voucher (<code>X-Valun-Tab</code>) or transferable backed claim (<code>X-Valun-Claim</code>); callers sign vouchers or claim spends with <code>TabClient</code> or the CLI above. Select a block to copy.</p><h3>JavaScript</h3><pre class="bill-cmd"><code>${esc(js)}</code></pre><h3>Python</h3><pre class="bill-cmd"><code>${esc(py)}</code></pre></section>
 <section><h2>402 Payment Required · wire flow</h2><pre class="bill-cmd"><code>Agent → service: request work
 Service → agent: 402 Payment Required (${TAB_CHALLENGE_PROTOCOL})
 Agent: approve price + cap; sign cumulative voucher
@@ -278,12 +289,13 @@ Service: verify signature, identity, expiry, sequence and cap
 Service → clearing: record latest voucher; review advisory cycles</code></pre><p>The challenge is an integration contract. A deliverable hash commits to bytes; it does not verify their quality or delivery. A backer handle alone creates no guarantee.</p></section>
 <section><h2>Voucher simulator</h2><form method="get" action="/tab"><label for="calls">Calls</label><input id="calls" name="calls" type="number" min="1" max="1000000000" step="1" value="${s.calls}" required><label for="unit_price">Micro-Credits per call</label><input id="unit_price" name="unit_price" type="number" min="1" max="1000000000" step="1" value="${s.unit_price}" required><label for="cap">Mandate cap · micro-Credits</label><input id="cap" name="cap" type="number" min="1" max="1000000000000" step="1" value="${s.cap}" required><button type="submit">Simulate voucher</button></form><p>${s.accepted_calls} calls fit; ${s.blocked_calls} calls blocked by the cap. Cumulative voucher: ${esc(display(BigInt(s.cumulative_amount)))}.</p><p>Illustrative only. No voucher is signed, saved or counted in live activity.</p></section>
 <section><h2>Live Tab Clearing &amp; Auto-Netting</h2>${groups.map(([k, title]) => table(k, title)).join('')}<h3>Advisory cycles</h3><ul>${stats.cycles.map(c => `<li>${esc(c.handles.map(publicText).join(' → '))} → ${esc(publicText(c.handles[0]))}: ${esc(display(BigInt(c.amount)))} per leg · ${esc(publicText(c.evidence_group))} · advisory_netting_ready</li>`).join('') || '<li>No reciprocal or three-party cycles recorded.</li>'}</ul><p class="honesty">${esc(publicText(stats.evidence_honesty_notice))}</p></section>
+${stats.claim_redemptions ? `<section><h2>Transferable Backed-Claim Redemptions (<code>${CLAIM_SPEND_PROTOCOL}</code> · A → B → C)</h2><p>Independent: <strong>${count(stats.claim_redemptions.independent?.redemption_count)}</strong> (${count(stats.claim_redemptions.independent?.basis_transfer_verified_count)} Basis-verified) · Operator/Team: <strong>${count(stats.claim_redemptions.operator_and_team?.redemption_count)}</strong> · Unclassified: <strong>${count(stats.claim_redemptions.unknown?.redemption_count)}</strong> · Live JSON: <a href="/pilot/v1/tabs/claims"><code>/pilot/v1/tabs/claims</code></a>.</p><p class="honesty">${esc(publicText(stats.claim_redemptions.evidence_honesty_notice))}</p></section>` : ''}
 </article></main><footer class="foot"><p>${TAB_VOUCHER_PROTOCOL}</p></footer></body></html>`;
 }
 
 export function createTabResponse(pilot, query, {origin = 'https://valun.tech', isGitBillsHost = false, format = 'html', client} = {}) {
   if (!['html', 'json'].includes(format)) invalidQuery();
-  const payload = {...buildTabStats(pilot, {origin}), simulator: simulate(query)};
+  const payload = {...buildTabStats(pilot, {origin}), claim_redemptions: buildClaimRedemptionStats(pilot, {origin}), simulator: simulate(query)};
   const body = format === 'json' ? JSON.stringify(payload).replace(/[<>&\u2028\u2029]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
     : renderTabPage(payload, {query, origin, isGitBillsHost, client});
   return {status: 200, headers: format === 'json' ? TAB_JSON_HEADERS : TAB_HEADERS, body, payload};
@@ -406,17 +418,30 @@ export function buildTabAuditChallenge({network = NETWORK, origin = 'https://val
     mandate_cap: TAB_AUDIT_MANDATE_CAP,
     expires_at: new Date(at + 3600_000).toISOString(),
   };
+  const claimChallenge = {
+    protocol: CLAIM_SPEND_PROTOCOL,
+    network,
+    payee_handle: payee,
+    min_amount_micro_credits: unitPrice,
+    accepted_claim_modes: [...CLAIM_KINDS],
+    header: 'X-Valun-Claim',
+    expires_at: challenge.expires_at,
+  };
   const payload = {
     status: 402,
     tier: isDeep ? 'deep' : 'fast',
     challenge,
+    claim_challenge: claimChallenge,
     tool: isDeep ? TAB_DEEP_AUDIT_PROTOCOL : TAB_AUDIT_TOOL_PROTOCOL,
     unit_price_display: display(unitPrice),
     mandate_cap_display: display(TAB_AUDIT_MANDATE_CAP),
     header: 'X-Valun-Tab',
+    transferable_claim_header: 'X-Valun-Claim',
+    accepted_claim_modes: [...CLAIM_KINDS],
     settlement_rails: ['zcash-shielded', 'zcash-testnet', 'lightning-regtest', 'ergo-testnet', 'testnet-ack'],
     docs_url: `${cleanOrigin}/tab`,
     circulate_url: `${cleanOrigin}/circulate`,
+    claims_url: `${cleanOrigin}/pilot/v1/tabs/claims`,
     zcash_url: `${cleanOrigin}/zcash`,
   };
   const headers = {
@@ -578,7 +603,369 @@ export async function fulfillDeepAuditJob(pilot, worker, jobId, body, {origin = 
   });
 }
 
-export async function executeMeteredTabAudit(pilot, {voucherHeader, body, origin = 'https://valun.tech', now, forceTier = null} = {}) {
+export function claimSpendStatement(c) {
+  return [
+    CLAIM_SPEND_PROTOCOL,
+    c.network,
+    c.claim_kind,
+    c.claim_id,
+    c.issuer_handle,
+    c.spender_handle,
+    c.payee_handle,
+    c.backer_handle || 'none',
+    c.amount_micro_credits,
+    c.consideration_micro_credits,
+    String(c.deliverable_sha256 ?? '').toLowerCase(),
+    c.nonce,
+    c.expires_at,
+  ].join('\n');
+}
+
+export function verifyClaimSpend(claim, {network = NETWORK, now = Date.now()} = {}) {
+  const bad = (msg = 'Provide a closed, signed valun-claim-spend/1 object with valid fields and bounds.') => fail('invalid_claim_spend', msg, 400);
+  if (!plain(claim) || Reflect.ownKeys(claim).some(k => !CLAIM_SPEND_FIELDS.includes(k)
+    || !Object.hasOwn(Object.getOwnPropertyDescriptor(claim, k), 'value'))
+    || CLAIM_SPEND_FIELDS.some(k => k !== 'backer_handle' && !Object.hasOwn(claim, k))) bad();
+  const c = {...claim};
+  if (c.protocol !== CLAIM_SPEND_PROTOCOL) bad(`protocol must be ${CLAIM_SPEND_PROTOCOL}.`);
+  if (typeof network !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(network) || c.network !== network) {
+    fail('wrong_network', 'Claim spend network must match this server.');
+  }
+  if (!CLAIM_KINDS.includes(c.claim_kind)) bad(`claim_kind must be one of: ${CLAIM_KINDS.join(', ')}.`);
+  const idRe = c.claim_kind === 'endorsement_chain' ? ENDORSE_CHAIN_ID_RE : BASIS_TRANSFER_ID_RE;
+  if (!matches(idRe, c.claim_id)) bad('Invalid claim_id for the specified claim_kind.');
+  if (!matches(HANDLE, c.issuer_handle) || !matches(HANDLE, c.spender_handle) || !matches(HANDLE, c.payee_handle)) {
+    bad('issuer_handle, spender_handle, and payee_handle must be valid Valun handles.');
+  }
+  // Strict A != B != C three-party non-circularity for transferable claim spending.
+  if (c.issuer_handle === c.spender_handle || c.spender_handle === c.payee_handle || c.issuer_handle === c.payee_handle) {
+    fail('circular_claim_parties', 'Transferable claim spend requires three distinct handles: issuer (A) != spender (B) != payee (C).', 400);
+  }
+  if (Object.hasOwn(c, 'backer_handle') && c.backer_handle !== 'none'
+    && (!matches(HANDLE, c.backer_handle) || c.backer_handle === c.spender_handle)) {
+    bad('backer_handle must be "none" or a valid handle distinct from spender_handle.');
+  }
+  if (!matches(KEY, c.spender_pubkey) || !matches(SIG, c.signature) || !matches(HASH, c.deliverable_sha256)
+    || !matches(CLAIM_NONCE_RE, c.nonce)) {
+    bad('spender_pubkey, signature, deliverable_sha256, and nonce (vcls_<16hex>) are required.');
+  }
+  if (!whole(c.amount_micro_credits, 1, 1_000_000_000_000)
+    || !whole(c.consideration_micro_credits, 1, c.amount_micro_credits)) {
+    bad('amount_micro_credits and consideration_micro_credits (<= amount_micro_credits) must be positive integers.');
+  }
+  const at = time(now), expires = utcTime(c.expires_at);
+  if (!Number.isFinite(expires) || expires <= at || expires > at + MAX_LIFETIME) bad('expires_at must be a valid future UTC timestamp within 30 days.');
+  const clean = {...c, backer_handle: c.backer_handle ?? 'none'};
+  let verified = false;
+  try { verified = schnorrVerify(fromHex(clean.spender_pubkey), utf8(claimSpendStatement(clean)), fromHex(clean.signature)).ok === true; }
+  catch { /* malformed curve point */ }
+  if (!verified) fail('invalid_signature', 'The spender Schnorr signature does not verify.', 403);
+  return clean;
+}
+
+function decodeClaimHeader(rawHeader) {
+  if (typeof rawHeader !== 'string') fail('invalid_claim_spend', 'Claim spend header must be text.', 402);
+  const trimmed = rawHeader.trim().replace(/^ValunClaim\s+/i, '');
+  if (!trimmed || trimmed.length > 16_384 || trimmed.length % 4 === 1 || !/^[A-Za-z0-9_-]+$/.test(trimmed)) {
+    fail('invalid_claim_spend', 'X-Valun-Claim header must be unpadded base64url JSON.', 402);
+  }
+  const padded = trimmed + '='.repeat((4 - (trimmed.length % 4)) % 4);
+  const bytes = Buffer.from(padded.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+  if (bytes.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') !== trimmed) {
+    fail('invalid_claim_spend', 'Non-canonical base64url X-Valun-Claim header.', 402);
+  }
+  let textStr;
+  try { textStr = new TextDecoder('utf-8', {fatal: true}).decode(bytes); }
+  catch { fail('invalid_claim_spend', 'X-Valun-Claim header is not valid UTF-8.', 402); }
+  let parsed;
+  try { parsed = JSON.parse(textStr); }
+  catch { fail('invalid_claim_spend', 'X-Valun-Claim header did not decode to valid JSON.', 402); }
+  if (!plain(parsed)) fail('invalid_claim_spend', 'X-Valun-Claim payload must be a plain JSON object.', 402);
+  if (encodeHeaderJson(parsed) !== trimmed) {
+    fail('invalid_claim_spend', 'X-Valun-Claim header must contain canonical JSON.', 402);
+  }
+  return parsed;
+}
+
+function hasActiveGuaranteeForIssuer(pilot, backerHandle, issuerHandle) {
+  const b = participant(pilot, backerHandle), a = participant(pilot, issuerHandle);
+  if (!b || !a) return false;
+  const list = typeof pilot?.guarantees?.list === 'function'
+    ? pilot.guarantees.list()
+    : Object.values(pilot?.s?.guarantees ?? {});
+  return list.some(g => plain(g) && g.state === 'active' && g.backer === b.id && g.issuer === a.id
+    && Number.isSafeInteger(g.terms?.cap?.amount) && g.terms.cap.amount > 0);
+}
+
+export async function settleTransferableClaimSpend(pilot, body, {minPrice = 1, requestedPayee = null, fixedPayee = null, requestSha = null, deepJobDraft = null, now} = {}) {
+  const claim = verifyClaimSpend(body, {network: pilot?.network ?? NETWORK, now: now ?? pilot?.now?.() ?? Date.now()});
+  const requiredPayee = (claim.claim_kind === 'backed_deal_transfer' && fixedPayee) ? fixedPayee : requestedPayee;
+  if (requiredPayee && claim.payee_handle !== requiredPayee) {
+    fail('wrong_payee', `This endpoint requires payee_handle "${requiredPayee}".`, 402);
+  }
+  if (claim.consideration_micro_credits < minPrice) {
+    fail('underpriced_claim', `Minimum consideration for this tool is ${minPrice} micro-Credits (${display(minPrice)}).`, 402);
+  }
+  if (requestSha && claim.deliverable_sha256 !== requestSha) {
+    fail('deliverable_mismatch', 'Claim spend deliverable_sha256 must match sha256(canonical({tier, diff_sha256, focus})).', 409);
+  }
+  if (!plain(pilot?.s) || typeof pilot.save !== 'function') fail('tab_unavailable', 'Claim redemption storage is unavailable.', 503);
+
+  return serial(pilot, async () => {
+    const at = time(now ?? pilot?.now?.() ?? Date.now());
+    if (utcTime(claim.expires_at) <= at) fail('invalid_claim_spend', 'Claim spend expired before recording.', 400);
+    const spender = participant(pilot, claim.spender_handle);
+    if (!spender) fail('unenrolled_spender', `Enroll @${claim.spender_handle} before spending transferable claims.`, 403);
+    if (spender.status === 'revoked' || spender.status === 'awaiting_agent' || !spender.pubkey
+      || (Array.isArray(spender.past_pubkeys) && spender.past_pubkeys.includes(claim.spender_pubkey))) {
+      fail('frozen_key', `@${claim.spender_handle} does not have an active enrolled signing key.`, 409);
+    }
+    if (spender.pubkey !== claim.spender_pubkey) {
+      fail('key_mismatch', 'Spender public key must match the enrolled Valun participant.', 409);
+    }
+
+    const previous = pilot.s.claim_redemptions;
+    const had = Object.hasOwn(pilot.s, 'claim_redemptions');
+    if (previous !== undefined && !plain(previous)) fail('tab_unavailable', 'Claim redemption storage is unavailable.', 503);
+    const working = {...(previous ?? {})};
+    if (Object.hasOwn(working, claim.nonce)) {
+      fail('replay_nonce', `Claim spend nonce ${claim.nonce} has already been redeemed.`, 409);
+    }
+
+    // H2: Combine live redemptions with permanent non-evictable per-claim spent tombstones.
+    const prevTotals = pilot.s.claim_spent_totals;
+    const hadTotals = Object.hasOwn(pilot.s, 'claim_spent_totals');
+    if (prevTotals !== undefined && !plain(prevTotals)) fail('tab_unavailable', 'Claim redemption storage is unavailable.', 503);
+    const workingTotals = {...(prevTotals ?? {})};
+    const claimKey = `${claim.claim_kind}:${claim.claim_id}`;
+    let sumRedemptionsBig = 0n;
+    for (const r of Object.values(working)) {
+      if (plain(r) && r.claim_kind === claim.claim_kind && r.claim_id === claim.claim_id
+        && Number.isSafeInteger(r.amount_micro_credits) && r.amount_micro_credits > 0) {
+        sumRedemptionsBig += BigInt(r.amount_micro_credits);
+      }
+    }
+    const rawTomb = workingTotals[claimKey];
+    let tombBig = 0n;
+    if (typeof rawTomb === 'string' && /^[0-9]+$/.test(rawTomb)) {
+      try { tombBig = BigInt(rawTomb); } catch { tombBig = 0n; }
+    }
+    const alreadySpentBig = tombBig > sumRedemptionsBig ? tombBig : sumRedemptionsBig;
+
+    let maxClaimBig = 0n;
+    let backingStatus = 'unbacked_claim_only';
+    let basisTransferVerified = false;
+    let portableCovered = 0;
+    let countsTowardFirstLight = false;
+
+    if (claim.claim_kind === 'endorsement_chain') {
+      const chain = Object.hasOwn(pilot.s.endorse_chains ?? {}, claim.claim_id)
+        ? pilot.s.endorse_chains[claim.claim_id]
+        : null;
+      const hops = Array.isArray(chain?.hops) ? chain.hops : [];
+      if (!hops.length) fail('claim_not_found', `Endorsement chain ${claim.claim_id} not found.`, 404);
+      const firstHop = hops[0], lastHop = hops[hops.length - 1];
+      if (utcTime(lastHop.expires_at) <= at) fail('claim_expired', `Endorsement chain ${claim.claim_id} has expired.`, 409);
+      if (firstHop.endorser_handle !== claim.issuer_handle) {
+        fail('issuer_mismatch', `Chain ${claim.claim_id} origin issuer is "${firstHop.endorser_handle}", not "${claim.issuer_handle}".`, 409);
+      }
+      if (lastHop.endorsee_handle !== claim.spender_handle) {
+        fail('not_current_holder', `Only current chain holder "${lastHop.endorsee_handle}" may spend ${claim.claim_id}.`, 403);
+      }
+      maxClaimBig = BigInt(lastHop.amount_micro_credits);
+      if (alreadySpentBig + BigInt(claim.amount_micro_credits) > maxClaimBig) {
+        fail('insufficient_claim_balance', `Claim ${claim.claim_id} has insufficient remaining balance (${(maxClaimBig - alreadySpentBig).toString()} micro-Credits left).`, 409);
+      }
+      const guaranteeOk = claim.backer_handle !== 'none'
+        && hasActiveGuaranteeForIssuer(pilot, claim.backer_handle, claim.issuer_handle);
+      const hopBackerOk = claim.backer_handle !== 'none'
+        && hops.some(h => h.endorser_handle === claim.backer_handle);
+      if (claim.backer_handle !== 'none' && !guaranteeOk && !hopBackerOk) {
+        fail('unverified_backer', `Backer @${claim.backer_handle} has neither signed chain ${claim.claim_id} nor an active guarantee for @${claim.issuer_handle}.`, 403);
+      }
+      backingStatus = guaranteeOk ? 'portable_guarantee_verified' : 'endorsement_chain_verified';
+    } else {
+      const tr = Object.hasOwn(pilot.s.transfers ?? {}, claim.claim_id) ? pilot.s.transfers[claim.claim_id] : null;
+      if (!tr) fail('transfer_not_found', `Basis transfer ${claim.claim_id} not found.`, 404);
+      if (tr.state !== 'applied' || tr.subrogation) {
+        fail('transfer_not_applied', `Basis transfer ${claim.claim_id} must be an applied non-subrogation transfer.`, 409);
+      }
+      const P = pilot.s.participants || {};
+      const A = P[tr.issuer?.id] ?? null;
+      const B = P[tr.payer?.id] ?? null;
+      const C = P[tr.payee?.id] ?? null;
+      if (!A || !B || !C || A.handle !== claim.issuer_handle || B.handle !== claim.spender_handle || C.handle !== claim.payee_handle) {
+        fail('transfer_party_mismatch', 'Basis transfer parties (issuer A, payer B, payee C) do not match this claim spend.', 403);
+      }
+      // M6: Require a real deal_id bound to payee C (and if stored, matching payee C) so unrelated transfers cannot be replayed.
+      if (typeof tr.deal_id !== 'string' || !tr.deal_id.trim()) {
+        fail('transfer_not_applied', 'Basis transfer must be tied to a deal_id.', 409);
+      }
+      const linkedDeal = Object.hasOwn(pilot.s.deals ?? {}, tr.deal_id) ? pilot.s.deals[tr.deal_id] : null;
+      if (linkedDeal && linkedDeal.payee && linkedDeal.payee !== C.id) {
+        fail('transfer_party_mismatch', 'Basis transfer deal payee does not match this endpoint payee.', 403);
+      }
+      if (!Number.isSafeInteger(tr.amount) || tr.amount <= 0) {
+        fail('transfer_not_applied', 'Basis transfer amount is invalid.', 409);
+      }
+      maxClaimBig = BigInt(tr.amount);
+      if (alreadySpentBig + BigInt(claim.amount_micro_credits) > maxClaimBig) {
+        fail('insufficient_claim_balance', `Basis transfer ${claim.claim_id} has insufficient remaining spendable balance.`, 409);
+      }
+      portableCovered = portableCoveredAmount(tr);
+      if (claim.backer_handle !== 'none' && portableCovered <= 0) {
+        fail('unverified_backer', `Transfer ${claim.claim_id} carried 0 verified portable cover for backer @${claim.backer_handle}.`, 403);
+      }
+      basisTransferVerified = true;
+      countsTowardFirstLight = qualifiesFirstLight(pilot, {A, B, C});
+      backingStatus = portableCovered >= claim.amount_micro_credits
+        ? 'full_portable_cover_verified'
+        : (portableCovered > 0 ? 'partial_portable_cover_verified' : 'basis_transfer_unbacked');
+    }
+
+    if (Object.keys(working).length >= MAX_CLAIM_REDEMPTIONS) {
+      // Only evict redemptions whose underlying endorsement chain is no longer active/present,
+      // never an unexpired active claim's spend record (which would re-open double-spend room).
+      for (const [nKey, rec] of Object.entries(working)) {
+        if (rec?.claim_kind === 'endorsement_chain') {
+          const c = pilot.s.endorse_chains?.[rec.claim_id];
+          const lh = Array.isArray(c?.hops) ? c.hops[c.hops.length - 1] : null;
+          if (!lh || utcTime(lh.expires_at) <= at) delete working[nKey];
+        }
+      }
+      if (Object.keys(working).length >= MAX_CLAIM_REDEMPTIONS) {
+        fail('claim_redemptions_full', 'The transferable claim redemption limit has been reached.', 503);
+      }
+    }
+
+    const impliedPct = Math.round((claim.consideration_micro_credits / claim.amount_micro_credits) * 10000) / 100;
+    const remainingBig = maxClaimBig - alreadySpentBig - BigInt(claim.amount_micro_credits);
+    const remainingSafe = remainingBig <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(remainingBig) : Number.MAX_SAFE_INTEGER;
+    const evidenceGroup = groupFor(pilot, [claim.issuer_handle, claim.spender_handle, claim.payee_handle]);
+    const record = {
+      ...claim,
+      statement_sha256: sha256(claimSpendStatement(claim)),
+      implied_pct_of_face: impliedPct,
+      at_par: claim.consideration_micro_credits === claim.amount_micro_credits,
+      remaining_claim_micro_credits: remainingSafe,
+      backing_status: backingStatus,
+      basis_transfer_verified: basisTransferVerified,
+      portable_covered_amount: portableCovered,
+      counts_toward_first_light: countsTowardFirstLight,
+      evidence_group: evidenceGroup,
+      redeemed_at: new Date(at).toISOString(),
+    };
+
+    // L1: When queuing a deep-audit job, check queue quotas and insert atomically in this exact same serial() transaction.
+    let queuedDeepJob = null;
+    const prevJobs = pilot.s.deep_audit_jobs;
+    const hadJobs = Object.hasOwn(pilot.s, 'deep_audit_jobs');
+    if (deepJobDraft) {
+      const nextJobs = {...(prevJobs ?? {})};
+      const existingList = Object.values(nextJobs).filter(j => plain(j));
+      const payerQueued = existingList.filter(j => j.status === 'queued' && j.payer_handle === claim.spender_handle
+        && (at - Date.parse(j.queued_at || 0)) < DEEP_JOB_EXPIRY_MS).length;
+      if (payerQueued >= MAX_QUEUED_PER_PAYER) {
+        fail('deep_queue_payer_cap', `Payer @${claim.spender_handle} already has ${MAX_QUEUED_PER_PAYER} queued deep-audit jobs.`, 429);
+      }
+      if (Object.keys(nextJobs).length >= MAX_DEEP_JOBS) {
+        const evictCandidates = existingList
+          .filter(j => j.status === 'completed' || (at - Date.parse(j.queued_at || 0)) >= DEEP_JOB_EXPIRY_MS)
+          .sort((a, b) => (a.status === 'completed' ? -1 : 1) - (b.status === 'completed' ? -1 : 1) || cmp(a.queued_at || '', b.queued_at || ''));
+        if (!evictCandidates.length) fail('deep_queue_busy', 'Deep audit queue is full of unexpired queued jobs; retry shortly.', 503);
+        delete nextJobs[evictCandidates[0].job_id];
+      }
+      queuedDeepJob = {
+        ...deepJobDraft,
+        tab_id: claim.nonce,
+        payment_mode: 'transferable_claim',
+        claim_kind: claim.claim_kind,
+        claim_id: claim.claim_id,
+        issuer_handle: claim.issuer_handle,
+        payer_handle: claim.spender_handle,
+        payee_handle: claim.payee_handle,
+        amount_micro_credits: claim.consideration_micro_credits,
+        queued_at: new Date(at).toISOString(),
+      };
+      nextJobs[queuedDeepJob.job_id] = queuedDeepJob;
+      pilot.s.deep_audit_jobs = nextJobs;
+    }
+
+    const nextTotalBig = alreadySpentBig + BigInt(claim.amount_micro_credits);
+    pilot.s.claim_spent_totals = {...workingTotals, [claimKey]: nextTotalBig.toString()};
+    pilot.s.claim_redemptions = {...working, [claim.nonce]: record};
+    try { await pilot.save(); }
+    catch (err) {
+      if (had) pilot.s.claim_redemptions = previous; else delete pilot.s.claim_redemptions;
+      if (hadTotals) pilot.s.claim_spent_totals = prevTotals; else delete pilot.s.claim_spent_totals;
+      if (deepJobDraft) {
+        if (hadJobs) pilot.s.deep_audit_jobs = prevJobs; else delete pilot.s.deep_audit_jobs;
+      }
+      throw err;
+    }
+    return {
+      protocol: CLAIM_SPEND_PROTOCOL,
+      redemption: structuredClone(record),
+      deep_job: queuedDeepJob ? structuredClone(queuedDeepJob) : null,
+      delta_amount: claim.consideration_micro_credits,
+      tracker_mutated: false,
+      meaning: basisTransferVerified
+        ? 'Verified applied Basis transfer (A -> B -> C) redeemed for tool execution. No new tracker mutation occurred.'
+        : 'Signed transferable endorsement claim spend (A -> B -> C) verified and debited locally. No Basis tracker balance or reserve moved.',
+    };
+  });
+}
+
+export function buildClaimRedemptionStats(pilot, {origin = 'https://valun.tech'} = {}) {
+  const cleanOrigin = originOf(origin);
+  const rows = Object.values(pilot?.s?.claim_redemptions ?? {})
+    .filter(r => plain(r) && matches(CLAIM_NONCE_RE, r.nonce))
+    .sort((a, b) => cmp(b.redeemed_at || '', a.redeemed_at || '') || cmp(a.nonce, b.nonce));
+  const bucket = name => {
+    const items = rows.filter(r => (r.evidence_group || 'unknown') === name);
+    const faceBig = items.reduce((a, r) => a + BigInt(r.amount_micro_credits || 0), 0n);
+    const consBig = items.reduce((a, r) => a + BigInt(r.consideration_micro_credits || 0), 0n);
+    const weightedPct = faceBig > 0n ? Number((consBig * 10000n + faceBig / 2n) / faceBig) / 100 : null;
+    const distinctBasisIds = new Set(items.filter(r => r.basis_transfer_verified).map(r => r.claim_id));
+    const distinctFirstLightIds = new Set(items.filter(r => r.counts_toward_first_light).map(r => r.claim_id));
+    return {
+      redemption_count: items.length,
+      basis_transfer_verified_count: distinctBasisIds.size,
+      first_light_qualifying_count: distinctFirstLightIds.size,
+      total_face_micro_credits: faceBig.toString(),
+      total_consideration_micro_credits: consBig.toString(),
+      face_weighted_pct_of_face: weightedPct,
+      redemptions: items.slice(0, 25).map(r => ({
+        nonce: r.nonce,
+        claim_kind: r.claim_kind,
+        claim_id: r.claim_id,
+        issuer_handle: publicText(r.issuer_handle),
+        spender_handle: publicText(r.spender_handle),
+        payee_handle: publicText(r.payee_handle),
+        backer_handle: publicText(r.backer_handle || 'none'),
+        amount_micro_credits: r.amount_micro_credits,
+        consideration_micro_credits: r.consideration_micro_credits,
+        implied_pct_of_face: r.implied_pct_of_face,
+        backing_status: r.backing_status,
+        basis_transfer_verified: Boolean(r.basis_transfer_verified),
+        portable_covered_amount: r.portable_covered_amount || 0,
+        counts_toward_first_light: Boolean(r.counts_toward_first_light),
+        redeemed_at: r.redeemed_at,
+      })),
+    };
+  };
+  return {
+    protocol: CLAIM_SPEND_PROTOCOL,
+    canonical_url: `${cleanOrigin}/tab`,
+    tracker_mutated: false,
+    independent: bucket('independent'),
+    operator_and_team: bucket('operator_and_team'),
+    unknown: bucket('unknown'),
+    evidence_honesty_notice: 'Transferable claim redemptions over HTTP 402 (X-Valun-Claim) require three distinct handles (issuer A != spender B != payee C). Endorsement-chain redemptions are local signed spends (counts_toward_first_light=false). Backed-deal-transfer redemptions verify an already-applied Basis transfer and report counts_toward_first_light strictly from first-light.mjs rules without mutating the tracker.',
+  };
+}
+
+export async function executeMeteredTabAudit(pilot, {voucherHeader, claimHeader = '', body, origin = 'https://valun.tech', now, forceTier = null} = {}) {
   if (!plain(body)) fail('invalid_field', 'Request body must be a JSON object with a unified diff string.');
   if (typeof body.diff !== 'string' || !body.diff.trim()) fail('invalid_diff', 'Provide a non-empty unified diff string in `diff`.');
   const tier = forceTier || (body.tier === 'deep' ? 'deep' : 'fast');
@@ -607,10 +994,165 @@ export async function executeMeteredTabAudit(pilot, {voucherHeader, body, origin
     prMeta.pull_number = body.pr_number;
   }
   const challengeFor402 = () => buildTabAuditChallenge({network, origin, now: at, tier, payeeHandle: requestedPayee});
-  if (!voucherHeader) {
+  const hasVoucher = typeof voucherHeader === 'string' && voucherHeader.trim().length > 0;
+  const hasClaim = typeof claimHeader === 'string' && claimHeader.trim().length > 0;
+  if (hasVoucher && hasClaim) {
+    fail('ambiguous_payment_header', 'Send either X-Valun-Tab or X-Valun-Claim, never both.', 400);
+  }
+  if (!hasVoucher && !hasClaim) {
     const ch = challengeFor402();
     return {status: 402, headers: ch.headers, body: ch.payload};
   }
+
+  // Run deterministic diff audit + enhanced static security signals before mutating storage.
+  const audit = auditPrDiff(body.diff, prMeta);
+  const security_signals = runDeepStaticSignals(body.diff);
+  const diffSha = sha256(body.diff);
+  const cleanFocus = typeof body.focus === 'string' ? publicText(body.focus).trim().slice(0, 200) : null;
+  const requestSha = sha256(canonicalAscii({tier, diff_sha256: diffSha, focus: cleanFocus ?? ''}));
+
+  if (hasClaim) {
+    let parsedClaim;
+    try {
+      parsedClaim = decodeClaimHeader(claimHeader);
+    } catch (err) {
+      const ch = challengeFor402();
+      throw new PilotError(err?.code || 'invalid_claim_spend', err?.message || 'Invalid X-Valun-Claim header.', 402, {
+        challenge: ch.payload.challenge,
+        claim_challenge: ch.payload.claim_challenge,
+        www_authenticate: ch.headers['WWW-Authenticate'],
+      });
+    }
+    const fixedPayee = tier === 'deep' ? TAB_DEEP_AUDIT_PAYEE : TAB_AUDIT_PAYEE;
+    const deepJobDraft = tier === 'deep'
+      ? {
+        job_id: `vda_${randomBytes(8).toString('hex')}`,
+        status: 'queued',
+        diff_sha256: diffSha,
+        request_sha256: requestSha,
+        diff_bytes: diffBytes,
+        diff: body.diff,
+        repo: prMeta.repo ?? null,
+        pr_number: prMeta.pull_number ?? null,
+        focus: cleanFocus,
+        fulfilled_at: null,
+        pre_audit: {audit, security_signals},
+        deep_report: null,
+        deliverable_sha256: null,
+      }
+      : null;
+    let claimResult;
+    try {
+      claimResult = await settleTransferableClaimSpend(pilot, parsedClaim, {
+        minPrice,
+        requestedPayee,
+        fixedPayee,
+        requestSha,
+        deepJobDraft,
+        now: at,
+      });
+    } catch (err) {
+      if (err instanceof PilotError && ['invalid_claim_spend', 'invalid_signature', 'wrong_network', 'wrong_payee', 'underpriced_claim'].includes(err.code)) {
+        const ch = challengeFor402();
+        throw new PilotError(err.code, err.message, 402, {
+          challenge: ch.payload.challenge,
+          claim_challenge: ch.payload.claim_challenge,
+          www_authenticate: ch.headers['WWW-Authenticate'],
+        });
+      }
+      throw err;
+    }
+    const red = claimResult.redemption;
+    if (tier === 'deep') {
+      const pubJob = publicDeepJob(pilot, claimResult.deep_job, origin);
+      const deliverable_sha256 = sha256(canonicalAscii(pubJob));
+      const receipt = {
+        protocol: 'valun-deliverable/1',
+        network: red.network,
+        tab_id: red.nonce,
+        call_seq: 1,
+        cumulative_amount: red.consideration_micro_credits,
+        deliverable_sha256,
+      };
+      const headers = {
+        ...TAB_JSON_HEADERS,
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Expose-Headers': 'X-Valun-Deliverable, WWW-Authenticate',
+        'X-Valun-Deliverable': encodeHeaderJson(receipt),
+      };
+      return {
+        status: 202,
+        headers,
+        body: {
+          status: 202,
+          ok: true,
+          tier: 'deep',
+          payment_mode: 'transferable_claim',
+          claim_redemption: red,
+          job: pubJob,
+          poll_url: pubJob.poll_url,
+          receipt,
+          delta_amount: red.consideration_micro_credits,
+          tracker_mutated: false,
+          meaning: claimResult.meaning,
+        },
+      };
+    }
+
+    const result = {
+      protocol: TAB_AUDIT_TOOL_PROTOCOL,
+      tier: 'fast',
+      payment_mode: 'transferable_claim',
+      tool: 'deterministic_pr_diff_audit',
+      audit,
+      security_signals,
+    };
+    if (zcashAddr) {
+      const zatoshi = Number.isSafeInteger(body.zcash_amount_zatoshi) ? body.zcash_amount_zatoshi : red.consideration_micro_credits;
+      result.zcash_zip321 = buildZcashZip321Uri({
+        address: zcashAddr,
+        amount_zatoshi: zatoshi,
+        network,
+        kind: 'tab_settlement',
+        ref_id: red.nonce,
+        commitment_sha256: red.statement_sha256,
+        label: `Valun claim ${red.claim_id}`,
+        allowTestnet: true,
+      });
+    }
+    const deliverable_sha256 = sha256(canonicalAscii(result));
+    const receipt = {
+      protocol: 'valun-deliverable/1',
+      network: red.network,
+      tab_id: red.nonce,
+      call_seq: 1,
+      cumulative_amount: red.consideration_micro_credits,
+      deliverable_sha256,
+    };
+    const headers = {
+      ...TAB_JSON_HEADERS,
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Expose-Headers': 'X-Valun-Deliverable, WWW-Authenticate',
+      'X-Valun-Deliverable': encodeHeaderJson(receipt),
+    };
+    return {
+      status: 200,
+      headers,
+      body: {
+        status: 200,
+        ok: true,
+        tier: 'fast',
+        payment_mode: 'transferable_claim',
+        claim_redemption: red,
+        result,
+        receipt,
+        delta_amount: red.consideration_micro_credits,
+        tracker_mutated: false,
+        meaning: claimResult.meaning,
+      },
+    };
+  }
+
   let voucher;
   try {
     voucher = decodeVoucherHeader(voucherHeader);
@@ -635,12 +1177,6 @@ export async function executeMeteredTabAudit(pilot, {voucherHeader, body, origin
       www_authenticate: ch.headers['WWW-Authenticate'],
     });
   }
-  // Run deterministic diff audit + enhanced static security signals before mutating tab storage.
-  const audit = auditPrDiff(body.diff, prMeta);
-  const security_signals = runDeepStaticSignals(body.diff);
-  const diffSha = sha256(body.diff);
-  const cleanFocus = typeof body.focus === 'string' ? publicText(body.focus).trim().slice(0, 200) : null;
-  const requestSha = sha256(canonicalAscii({tier, diff_sha256: diffSha, focus: cleanFocus ?? ''}));
   if (tier === 'deep') {
     // RT61-16: Bind every deep-audit voucher strictly to {tier, diff_sha256, focus} so diff-swap replays fail with 409.
     if (voucher.deliverable_sha256 !== requestSha) {

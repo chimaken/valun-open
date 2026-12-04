@@ -10,9 +10,15 @@ import {PilotError, canonical, sha256, safeTechnicalText, NETWORK} from './core.
 import {creditsText, formatCredits} from './presentment.mjs';
 import {SCALE} from './units.mjs';
 import {authorWhoRuns} from './market.mjs';
+import {normalizeOperator} from './loops.mjs';
+import {transferDiscounts} from './policy.mjs';
+import {evaluatePrSlopGate} from './slop-gate.mjs';
 import {productNav} from './product-nav.mjs';
 
 export const ENDORSE_PROTOCOL = 'valun-endorse/1';
+export const PR_OUTCOME_PROTOCOL = 'valun-pr-outcome/1';
+export const SCORECARD_PROTOCOL = 'valun-underwriter-scorecard/1';
+export const PR_OUTCOMES = Object.freeze(['merged', 'closed_unmerged', 'slop_rejected']);
 export const ENDORSE_PURPOSES = Object.freeze(['relay_bounty', 'vouch_pr', 'pay_peer', 'redeem_compute']);
 export const ENDORSE_ID_RE = /^vend_[0-9a-f]{16}$/;
 export const ENDORSE_CSP = "default-src 'none'; script-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
@@ -39,6 +45,13 @@ const HASH = /^[0-9a-f]{64}$/;
 const ZERO_HASH = '0'.repeat(64);
 const REF_RE = /^[A-Za-z0-9_./#:-]{2,120}$/;
 const MAX_CHAINS = 500;
+const MAX_OUTCOMES = 1000;
+const MAX_OUTCOME_REPORTS = 1000;
+const MAX_OUTCOMES_PER_ATTESTER = 100;
+const MAX_REPORTS_PER_ATTESTER = 100;
+const MAX_PROOF_DIFF_BYTES = 262_144;
+const MAX_OUTCOME_FUTURE_SKEW_MS = 300_000;
+const PR_TARGET_RE = /^([A-Za-z0-9_.-]{1,39})\/([A-Za-z0-9_.-]{1,100})#([1-9][0-9]{0,7})$/;
 const MAX_ACTIVE_CHAINS_PER_ISSUER = 25;
 const MAX_HOPS = 32;
 const MAX_LIFETIME = 90 * 86400_000;
@@ -48,6 +61,10 @@ const FIELDS = Object.freeze([
   'network', 'chain_id', 'hop_index', 'prev_hop_sha256', 'origin_ref',
   'endorser_handle', 'endorser_pubkey', 'endorsee_handle',
   'amount_micro_credits', 'purpose', 'target_ref', 'expires_at', 'signature',
+]);
+const OUTCOME_FIELDS = Object.freeze([
+  'protocol', 'network', 'chain_id', 'hop_index', 'target_ref', 'outcome',
+  'attester_handle', 'attester_pubkey', 'evidence_sha256', 'attested_at', 'signature',
 ]);
 
 const plain = v => v !== null && typeof v === 'object' && [Object.prototype, null].includes(Object.getPrototypeOf(v));
@@ -185,6 +202,23 @@ function groupFor(pilot, handles) {
   return roles.every(r => r === 'other') ? 'independent' : 'unknown';
 }
 
+function spentOnChainBig(pilot, chainId) {
+  let sumBig = 0n;
+  for (const r of Object.values(pilot?.s?.claim_redemptions ?? {})) {
+    if (plain(r) && r.claim_kind === 'endorsement_chain' && r.claim_id === chainId
+      && Number.isSafeInteger(r.amount_micro_credits) && r.amount_micro_credits > 0) {
+      sumBig += BigInt(r.amount_micro_credits);
+    }
+  }
+  const tombKey = `endorsement_chain:${chainId}`;
+  const rawTomb = pilot?.s?.claim_spent_totals?.[tombKey];
+  let tombBig = 0n;
+  if (typeof rawTomb === 'string' && /^[0-9]+$/.test(rawTomb)) {
+    try { tombBig = BigInt(rawTomb); } catch { tombBig = 0n; }
+  }
+  return tombBig > sumBig ? tombBig : sumBig;
+}
+
 function summarizeChain(pilot, chain, origin = 'https://valun.tech') {
   const hops = Array.isArray(chain?.hops) ? chain.hops : [];
   if (!hops.length) return null;
@@ -195,6 +229,11 @@ function summarizeChain(pilot, chain, origin = 'https://valun.tech') {
   const loopClosed = uniqueParties.size < parties.length;
   const totalEndorsedBig = hops.reduce((a, h) => a + BigInt(h.amount_micro_credits), 0n);
   const faceBig = BigInt(first.amount_micro_credits);
+  const lastBig = BigInt(last.amount_micro_credits);
+  const spentBig = spentOnChainBig(pilot, chain.chain_id);
+  const remBig = lastBig > spentBig ? (lastBig - spentBig) : 0n;
+  const spentSafe = spentBig <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(spentBig) : Number.MAX_SAFE_INTEGER;
+  const remSafe = remBig <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(remBig) : Number.MAX_SAFE_INTEGER;
   const totalEndorsedVolume = totalEndorsedBig <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(totalEndorsedBig) : Number.MAX_SAFE_INTEGER;
   const velocityMultiplier = roundVelocity(totalEndorsedBig, faceBig);
   const distinctHoldersVelocity = new Set(hops.map(h => h.endorser_pubkey || h.endorser_handle)).size;
@@ -213,6 +252,9 @@ function summarizeChain(pilot, chain, origin = 'https://valun.tech') {
     face_display: display(first.amount_micro_credits),
     current_micro_credits: last.amount_micro_credits,
     current_display: display(last.amount_micro_credits),
+    spent_micro_credits: spentSafe,
+    remaining_micro_credits: remSafe,
+    remaining_display: display(remBig),
     hop_count: hops.length,
     total_endorsed_micro_credits: totalEndorsedVolume,
     total_endorsed_micro_credits_str: totalEndorsedBig.toString(),
@@ -268,6 +310,10 @@ export async function recordEndorsement(pilot, body, {origin = 'https://valun.te
     let nextChain;
     if (!existing) {
       if (verified.hop_index !== 1) fail('missing_origin_hop', 'New endorsement chain must start at hop_index 1.', 409);
+      // H2: Refuse recreating any chain_id that already has spent redemption history.
+      if (spentOnChainBig(pilot, verified.chain_id) > 0n) {
+        fail('chain_id_already_spent', 'Cannot recreate an endorsement chain that already has spent redemption history.', 409);
+      }
       // RT61-03: Prune expired chains before enforcing MAX_CHAINS and prevent origin_ref fork replay.
       for (const [cid, c] of Object.entries(working)) {
         const lastH = Array.isArray(c?.hops) ? c.hops[c.hops.length - 1] : null;
@@ -295,6 +341,10 @@ export async function recordEndorsement(pilot, body, {origin = 'https://valun.te
       };
     } else {
       const last = existing.hops[existing.hops.length - 1];
+      // H2: Refuse appending onward hops to an expired endorsement chain.
+      if (utcTime(last.expires_at) <= liveAt) {
+        fail('chain_expired', 'Cannot append to an expired endorsement chain.', 409);
+      }
       if (existing.hops.length >= MAX_HOPS) fail('max_hops_reached', `Chain reached maximum ${MAX_HOPS} endorsements.`, 409);
       if (verified.hop_index !== last.hop_index + 1) {
         fail('stale_hop', `Expected hop_index ${last.hop_index + 1}, received ${verified.hop_index}.`, 409);
@@ -316,6 +366,12 @@ export async function recordEndorsement(pilot, body, {origin = 'https://valun.te
       }
       if (verified.amount_micro_credits > last.amount_micro_credits) {
         fail('amount_inflation_refused', 'Endorsed amount cannot exceed the previous hop amount.', 409);
+      }
+      // H1: Spent transferable claim balance cannot be endorsed onward (conserves face value across hops + 402 spends).
+      const spentBig = spentOnChainBig(pilot, verified.chain_id);
+      const remainingBig = BigInt(last.amount_micro_credits) - spentBig;
+      if (remainingBig <= 0n || BigInt(verified.amount_micro_credits) > remainingBig) {
+        fail('insufficient_claim_balance', `Cannot endorse ${verified.amount_micro_credits} micro-Credits; only ${remainingBig > 0n ? remainingBig.toString() : '0'} micro-Credits remain unspent on ${verified.chain_id}.`, 409);
       }
       nextChain = {
         ...existing,
@@ -389,6 +445,577 @@ export function buildEndorsementStats(pilot, {origin = 'https://valun.tech'} = {
   };
 }
 
+const SANDBOX_OP_NORM = 'self serve sandbox tester';
+const roundPct = (num, den) => den > 0 ? Math.round((num / den) * 10000) / 100 : null;
+
+export function prOutcomeStatement(o) {
+  return [
+    PR_OUTCOME_PROTOCOL,
+    o.network,
+    o.chain_id,
+    o.hop_index,
+    o.target_ref,
+    o.outcome,
+    o.attester_handle,
+    String(o.attester_pubkey ?? '').toLowerCase(),
+    String(o.evidence_sha256 ?? '').toLowerCase(),
+    o.attested_at,
+  ].join('\n');
+}
+
+export function prOutcomeDigest(o) {
+  return sha256(`${prOutcomeStatement(o)}\n${String(o.signature ?? '').toLowerCase()}`);
+}
+
+export function verifyPrOutcome(outcomeObj, {network = NETWORK, now = Date.now()} = {}) {
+  if (!plain(outcomeObj) || Reflect.ownKeys(outcomeObj).some(k => !OUTCOME_FIELDS.includes(k))
+    || OUTCOME_FIELDS.some(k => !Object.hasOwn(outcomeObj, k))) {
+    fail('invalid_outcome', 'Provide a closed, signed valun-pr-outcome/1 object with all required fields.');
+  }
+  const o = {...outcomeObj};
+  if (o.protocol !== PR_OUTCOME_PROTOCOL) fail('invalid_outcome', `protocol must be ${PR_OUTCOME_PROTOCOL}.`);
+  if (o.network !== network) fail('wrong_network', 'PR outcome network must match this server.');
+  if (!matches(ENDORSE_ID_RE, o.chain_id)) fail('invalid_outcome', 'chain_id must match vend_<16hex>.');
+  if (!whole(o.hop_index, 1, MAX_HOPS)) fail('invalid_outcome', `hop_index must be an integer between 1 and ${MAX_HOPS}.`);
+  if (!matches(REF_RE, o.target_ref)) fail('invalid_outcome', 'target_ref must be a valid 2-120 char ASCII reference.');
+  if (!PR_OUTCOMES.includes(o.outcome)) fail('invalid_outcome', `outcome must be one of: ${PR_OUTCOMES.join(', ')}.`);
+  if (!matches(HANDLE, o.attester_handle)) fail('invalid_outcome', 'attester_handle must be a valid Valun handle.');
+  if (!matches(KEY, o.attester_pubkey) || !matches(SIG, o.signature)) {
+    fail('invalid_outcome', 'attester_pubkey (compressed secp256k1) and Schnorr signature are required.');
+  }
+  if (!matches(HASH, o.evidence_sha256)) fail('invalid_outcome', 'evidence_sha256 must be 64 lowercase hex characters.');
+  const at = now instanceof Date ? now.getTime() : now;
+  const attestedMs = utcTime(o.attested_at);
+  if (!Number.isSafeInteger(at) || !Number.isFinite(attestedMs)
+    || attestedMs > at + MAX_OUTCOME_FUTURE_SKEW_MS || attestedMs < at - MAX_LIFETIME) {
+    fail('invalid_outcome', 'attested_at must be a valid UTC ISO timestamp within the past 90 days.');
+  }
+  const statement = prOutcomeStatement(o);
+  let ok = false;
+  try { ok = schnorrVerify(fromHex(o.attester_pubkey), utf8(statement), fromHex(o.signature)).ok === true; }
+  catch { /* invalid curve point */ }
+  if (!ok) fail('invalid_signature', 'The attester Schnorr signature does not verify.', 403);
+  return {
+    ...o,
+    outcome_sha256: prOutcomeDigest(o),
+  };
+}
+
+function sameDeclaredOperator(pilot, handleA, handleB) {
+  const a = participant(pilot, handleA), b = participant(pilot, handleB);
+  const opA = normalizeOperator(a?.operator), opB = normalizeOperator(b?.operator);
+  if (opA && opA !== SANDBOX_OP_NORM && opA === opB) return true;
+  if (typeof pilot?.serverRun === 'function' && a && b && pilot.serverRun(a) && pilot.serverRun(b)) return true;
+  return false;
+}
+
+async function readBoundedText(res, maxBytes) {
+  if (!res.body || typeof res.body.getReader !== 'function') {
+    const t = await res.text();
+    if (Buffer.byteLength(t, 'utf8') > maxBytes) fail('github_fetch_failed', 'Upstream GitHub response exceeded size limit.', 502);
+    return t;
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      const buf = Buffer.isBuffer(value) ? value : Buffer.from(value);
+      total += buf.length;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        fail('github_fetch_failed', 'Upstream GitHub response exceeded size limit.', 502);
+      }
+      chunks.push(buf);
+    }
+  } finally {
+    reader.releaseLock?.();
+  }
+  return Buffer.concat(chunks, total).toString('utf8');
+}
+
+async function verifyOutcomeAgainstGithub(targetRef, outcome, proofDiff, {fetchImpl}) {
+  const m = PR_TARGET_RE.exec(targetRef);
+  if (!m || m[1] === '.' || m[1] === '..' || m[2] === '.' || m[2] === '..' || typeof fetchImpl !== 'function') {
+    return {verified: false, reason: 'no_github_verifier'};
+  }
+  const [, owner, repo, prNum] = m;
+  const prUrl = `https://api.github.com/repos/${owner}/${repo}/pulls/${prNum}`;
+  const commonHeaders = {
+    'User-Agent': 'valun-outcome-verifier/1',
+    'X-GitHub-Api-Version': '2022-11-28',
+  };
+  let prRes;
+  try {
+    prRes = await fetchImpl(prUrl, {
+      method: 'GET',
+      redirect: 'error',
+      signal: AbortSignal.timeout(10_000),
+      headers: {...commonHeaders, Accept: 'application/vnd.github+json'},
+    });
+  } catch {
+    return {verified: false, reason: 'github_unreachable'};
+  }
+  if (prRes.status === 404) fail('github_state_mismatch', `Pull request ${targetRef} was not found on GitHub.`, 409);
+  if (!prRes.ok) return {verified: false, reason: `github_http_${prRes.status}`};
+  let pr;
+  try { pr = JSON.parse(await readBoundedText(prRes, 262_144)); }
+  catch { return {verified: false, reason: 'github_invalid_json'}; }
+
+  if (outcome === 'merged') {
+    if (pr?.merged !== true) {
+      fail('github_state_mismatch', `GitHub reports ${targetRef} is not merged (state=${String(pr?.state || 'unknown')}).`, 409);
+    }
+    return {verified: true, kind: 'github_verified_merge', merge_commit_sha: typeof pr.merge_commit_sha === 'string' ? pr.merge_commit_sha : null};
+  }
+  if (outcome === 'closed_unmerged') {
+    if (pr?.state !== 'closed' || pr?.merged === true) {
+      fail('github_state_mismatch', `GitHub reports ${targetRef} is not closed-unmerged (state=${String(pr?.state || 'unknown')}, merged=${Boolean(pr?.merged)}).`, 409);
+    }
+    return {verified: true, kind: 'github_verified_close'};
+  }
+  // outcome === 'slop_rejected': fetch real PR diff from GitHub and run valun-slop-gate/2
+  let diffRes;
+  try {
+    diffRes = await fetchImpl(prUrl, {
+      method: 'GET',
+      redirect: 'error',
+      signal: AbortSignal.timeout(10_000),
+      headers: {...commonHeaders, Accept: 'application/vnd.github.diff'},
+    });
+  } catch {
+    return {verified: false, reason: 'github_diff_unreachable'};
+  }
+  if (!diffRes.ok) return {verified: false, reason: `github_diff_http_${diffRes.status}`};
+  const liveDiff = await readBoundedText(diffRes, MAX_PROOF_DIFF_BYTES);
+  if (proofDiff !== undefined && sha256(proofDiff) !== sha256(liveDiff)) {
+    fail('github_diff_mismatch', `Submitted proof_diff does not match the live GitHub diff for ${targetRef}.`, 409);
+  }
+  const liveSlop = evaluatePrSlopGate({diff: liveDiff});
+  if (!(Number(liveSlop.files_changed) >= 1)) {
+    fail('invalid_proof_diff', 'GitHub PR diff contains zero parseable changed files.', 400);
+  }
+  if (!liveSlop.slop_detected || !(Number(liveSlop.score) >= 50)) {
+    fail('slop_proof_not_triggered', `Live GitHub PR diff scored ${liveSlop.score}/100 (<50) on valun-slop-gate/2.`, 400);
+  }
+  return {
+    verified: true,
+    kind: 'github_verified_slop_proof',
+    slop_score: liveSlop.score,
+    gate_sha256: liveSlop.gate_sha256,
+    rules: (liveSlop.reason_codes || []).slice(0, 16),
+  };
+}
+
+export async function recordPrOutcome(pilot, body, {origin = 'https://valun.tech', now, fetchImpl = null} = {}) {
+  const cleanOrigin = originOf(origin);
+  if (!plain(body)) fail('invalid_outcome', 'Provide a JSON valun-pr-outcome/1 payload.');
+  const allowedKeys = new Set([...OUTCOME_FIELDS, 'proof_diff']);
+  if (Reflect.ownKeys(body).some(k => !allowedKeys.has(k))) {
+    fail('invalid_outcome', 'Unknown field in valun-pr-outcome/1 payload.');
+  }
+  const proofDiff = Object.hasOwn(body, 'proof_diff') ? body.proof_diff : undefined;
+  if (proofDiff !== undefined) {
+    if (typeof proofDiff !== 'string' || !proofDiff.trim() || Buffer.byteLength(proofDiff, 'utf8') > MAX_PROOF_DIFF_BYTES) {
+      fail('invalid_outcome', `proof_diff must be a non-empty string up to ${MAX_PROOF_DIFF_BYTES} UTF-8 bytes.`);
+    }
+  }
+  const signedPart = {};
+  for (const k of OUTCOME_FIELDS) {
+    if (Object.hasOwn(body, k)) signedPart[k] = body[k];
+  }
+  const at = now ?? pilot?.now?.() ?? Date.now();
+  const verified = verifyPrOutcome(signedPart, {network: pilot?.network ?? NETWORK, now: at});
+  if (proofDiff !== undefined && verified.outcome !== 'slop_rejected') {
+    fail('invalid_outcome', 'proof_diff is only valid for slop_rejected outcomes.');
+  }
+  let localProofGate = null;
+  if (proofDiff !== undefined) {
+    // H4: Require evidence_sha256 binding AND >=1 parseable changed file (blocks unparseable "x" spoofing).
+    if (verified.evidence_sha256 !== sha256(proofDiff)) {
+      fail('evidence_hash_mismatch', 'evidence_sha256 must equal sha256(proof_diff).', 400);
+    }
+    const slopRes = evaluatePrSlopGate({diff: proofDiff});
+    if (!(Number(slopRes.files_changed) >= 1)) {
+      fail('invalid_proof_diff', 'proof_diff must be a valid unified diff with at least one changed file.', 400);
+    }
+    if (!slopRes.slop_detected || !(Number(slopRes.score) >= 50)) {
+      fail('slop_proof_not_triggered', `Submitted proof_diff scored ${slopRes.score}/100 (<50) on valun-slop-gate/2 and cannot establish a verified slop default.`);
+    }
+    localProofGate = {
+      slop_score: slopRes.score,
+      gate_sha256: slopRes.gate_sha256,
+      rules: (slopRes.reason_codes || []).slice(0, 16),
+    };
+  }
+  if (!plain(pilot?.s) || typeof pilot.save !== 'function') {
+    fail('endorse_unavailable', 'Endorsement outcome storage is unavailable.', 503);
+  }
+
+  // H4 + M1: Verify third-party PR outcomes against live GitHub state before acquiring the serial lock.
+  const preChain = Object.hasOwn(pilot.s.endorse_chains ?? {}, verified.chain_id)
+    ? pilot.s.endorse_chains[verified.chain_id] : null;
+  const preHop = Array.isArray(preChain?.hops) ? preChain.hops.find(h => h.hop_index === verified.hop_index) : null;
+  const preIsEndorserSelf = Boolean(preHop && verified.attester_handle === preHop.endorser_handle);
+  let ghCheck = {verified: false, reason: 'skipped'};
+  if (preHop && preHop.purpose === 'vouch_pr' && preHop.target_ref === verified.target_ref
+    && !(preIsEndorserSelf && verified.outcome !== 'merged')) {
+    ghCheck = await verifyOutcomeAgainstGithub(verified.target_ref, verified.outcome, proofDiff, {fetchImpl});
+  }
+
+  const run = async () => {
+    const liveAt = now ?? pilot?.now?.() ?? Date.now();
+    assertActiveBoundEndorser(pilot, verified.attester_handle, verified.attester_pubkey);
+    const chain = Object.hasOwn(pilot.s.endorse_chains ?? {}, verified.chain_id)
+      ? pilot.s.endorse_chains[verified.chain_id]
+      : null;
+    if (!chain || !Array.isArray(chain.hops)) fail('not_found', 'Endorsement chain not found.', 404);
+    const vouchHop = chain.hops.find(h => h.hop_index === verified.hop_index);
+    if (!vouchHop) fail('hop_not_found', `Hop ${verified.hop_index} not found on chain ${verified.chain_id}.`, 404);
+    if (vouchHop.purpose !== 'vouch_pr') {
+      fail('not_a_pr_vouch', 'PR outcomes can only be recorded against vouch_pr endorsement hops.', 409);
+    }
+    if (vouchHop.target_ref !== verified.target_ref) {
+      fail('target_ref_mismatch', `Outcome target_ref must match the vouched PR "${vouchHop.target_ref}".`, 409);
+    }
+    const isEndorserSelf = verified.attester_handle === vouchHop.endorser_handle;
+    const isEndorseeSelf = verified.attester_handle === vouchHop.endorsee_handle;
+    if (verified.outcome === 'merged' && (isEndorserSelf || isEndorseeSelf)) {
+      fail('self_attestation_refused', 'Neither the underwriter nor the PR endorsee may self-attest a merged outcome.', 403);
+    }
+    const sameOp = sameDeclaredOperator(pilot, verified.attester_handle, vouchHop.endorser_handle);
+    const isSelfSlash = verified.outcome === 'slop_rejected' && isEndorserSelf;
+    const isSelfClose = verified.outcome === 'closed_unmerged' && isEndorserSelf;
+    const isGithubVerified = ghCheck.verified === true;
+    // H4 + M1 + M2: Only endorser self-slash/self-close OR server-verified GitHub outcomes enter the canonical slot.
+    // Same-operator third-party merged attestations NEVER enter canonical stats or count toward merge_rate_pct.
+    const isCanonical = isSelfSlash || isSelfClose || (isGithubVerified && !(verified.outcome === 'merged' && sameOp));
+    const proofVerified = isCanonical && !(verified.outcome === 'merged' && sameOp);
+    const proofGate = isGithubVerified && verified.outcome === 'slop_rejected'
+      ? {slop_score: ghCheck.slop_score, gate_sha256: ghCheck.gate_sha256, rules: ghCheck.rules}
+      : localProofGate;
+    const attestationKind = isSelfSlash
+      ? 'endorser_self_slash'
+      : isSelfClose
+        ? 'endorser_self_report'
+        : isGithubVerified
+          ? (sameOp && verified.outcome === 'merged' ? 'same_operator_uncounted' : ghCheck.kind)
+          : 'third_party_unverified_claim';
+    const rawGroup = groupFor(pilot, [vouchHop.endorser_handle, verified.attester_handle]);
+    const evidenceGroup = (rawGroup === 'independent' && sameOp) ? 'unknown' : rawGroup;
+    const slotKey = `${verified.chain_id}:${verified.hop_index}`;
+    const activeChainIds = new Set(Object.keys(pilot.s.endorse_chains ?? {}));
+
+    const record = {
+      ...verified,
+      underwriter_handle: vouchHop.endorser_handle,
+      endorsee_handle: vouchHop.endorsee_handle,
+      vouch_amount_micro_credits: vouchHop.amount_micro_credits,
+      attestation_kind: attestationKind,
+      proof_verified: proofVerified,
+      github_verified: isGithubVerified,
+      same_operator_attestation: sameOp,
+      proof_slop_score: proofGate?.slop_score ?? null,
+      proof_gate_sha256: proofGate?.gate_sha256 ?? null,
+      proof_rules: proofGate?.rules ?? [],
+      evidence_group: evidenceGroup,
+      recorded_at: new Date(liveAt).toISOString(),
+    };
+
+    if (!isCanonical) {
+      // H4 + M1 + M2 + M3: Unverified or same-operator third-party claims stay isolated, never lock the canonical slot,
+      // and respect per-attester quota + orphaned-chain pruning.
+      const prevReports = pilot.s.endorse_outcome_reports;
+      const hadReports = Object.hasOwn(pilot.s, 'endorse_outcome_reports');
+      if (prevReports !== undefined && !plain(prevReports)) {
+        fail('endorse_unavailable', 'Endorsement outcome storage is unavailable.', 503);
+      }
+      const working = {...(prevReports ?? {})};
+      const reportKey = `${slotKey}:${verified.attester_handle}`;
+      if (Object.hasOwn(working, reportKey)) {
+        fail('duplicate_outcome', 'This attester has already filed a report for this vouched PR hop.', 409);
+      }
+      for (const [rk, rv] of Object.entries(working)) {
+        if (!activeChainIds.has(rv?.chain_id)) delete working[rk];
+      }
+      const attesterCount = Object.values(working).filter(r => r?.attester_handle === verified.attester_handle).length;
+      if (attesterCount >= MAX_REPORTS_PER_ATTESTER) {
+        fail('attester_quota_exceeded', `Maximum ${MAX_REPORTS_PER_ATTESTER} active unverified reports per attester reached.`, 429);
+      }
+      if (Object.keys(working).length >= MAX_OUTCOME_REPORTS) {
+        fail('outcome_storage_full', 'Maximum unverified outcome report capacity reached.', 503);
+      }
+      pilot.s.endorse_outcome_reports = {...working, [reportKey]: record};
+      try { await pilot.save(); }
+      catch (err) {
+        if (hadReports) pilot.s.endorse_outcome_reports = prevReports; else delete pilot.s.endorse_outcome_reports;
+        throw err;
+      }
+      return {
+        protocol: PR_OUTCOME_PROTOCOL,
+        ok: true,
+        canonical: false,
+        outcome: record,
+        scorecard_url: `${cleanOrigin}/pilot/v1/endorse/scorecard?handle=${vouchHop.endorser_handle}`,
+        tracker_mutated: false,
+        meaning: sameOp
+          ? 'Same-operator attestation recorded in isolated reports only and excluded from canonical underwriter rates.'
+          : 'Unverified third-party outcome report recorded separately without locking the canonical slot; server-verified GitHub state or endorser self-slash is required for canonical resolution.',
+      };
+    }
+
+    const prevOutcomes = pilot.s.endorse_outcomes;
+    const hadOutcomes = Object.hasOwn(pilot.s, 'endorse_outcomes');
+    if (prevOutcomes !== undefined && !plain(prevOutcomes)) {
+      fail('endorse_unavailable', 'Endorsement outcome storage is unavailable.', 503);
+    }
+    const working = {...(prevOutcomes ?? {})};
+    for (const [okKey, okVal] of Object.entries(working)) {
+      if (!activeChainIds.has(okVal?.chain_id)) delete working[okKey];
+    }
+    const existing = Object.hasOwn(working, slotKey) ? working[slotKey] : null;
+    if (existing) {
+      const canSupersede = existing.outcome === 'closed_unmerged' && verified.outcome === 'slop_rejected' && isGithubVerified;
+      if (!canSupersede) {
+        fail('outcome_already_recorded', `A canonical PR outcome (${existing.outcome}) is already recorded for ${slotKey}.`, 409);
+      }
+    } else {
+      const attesterCount = Object.values(working).filter(r => r?.attester_handle === verified.attester_handle).length;
+      if (attesterCount >= MAX_OUTCOMES_PER_ATTESTER) {
+        fail('attester_quota_exceeded', `Maximum ${MAX_OUTCOMES_PER_ATTESTER} canonical outcomes per attester reached.`, 429);
+      }
+      if (Object.keys(working).length >= MAX_OUTCOMES) {
+        fail('outcome_storage_full', 'Maximum PR outcome capacity reached.', 503);
+      }
+    }
+    pilot.s.endorse_outcomes = {...working, [slotKey]: record};
+    try { await pilot.save(); }
+    catch (err) {
+      if (hadOutcomes) pilot.s.endorse_outcomes = prevOutcomes; else delete pilot.s.endorse_outcomes;
+      throw err;
+    }
+    return {
+      protocol: PR_OUTCOME_PROTOCOL,
+      ok: true,
+      canonical: true,
+      outcome: record,
+      scorecard_url: `${cleanOrigin}/pilot/v1/endorse/scorecard?handle=${vouchHop.endorser_handle}`,
+      tracker_mutated: false,
+      meaning: 'Verified PR outcome recorded against the underwriter scorecard. No Basis tracker balance or reserve moved.',
+    };
+  };
+  return typeof pilot.serial === 'function' ? pilot.serial(run) : run();
+}
+
+function underwriterParPricing(pilot, handle) {
+  const p = participant(pilot, handle);
+  let discounts = null;
+  if (p && pilot?.s) {
+    try { discounts = transferDiscounts(pilot, p); } catch { discounts = null; }
+  }
+  const qualified = Number(discounts?.qualified_count) || 0;
+  const pct = qualified > 0 && Number.isFinite(discounts?.face_weighted_pct_of_face)
+    ? discounts.face_weighted_pct_of_face : null;
+  return {
+    qualified_transfer_count: qualified,
+    unqualified_transfer_count: Number(discounts?.unqualified_count) || 0,
+    face_weighted_pct_of_face: pct,
+    face_weighted_pct_display: qualified > 0 ? (discounts?.face_weighted_pct_display ?? null) : null,
+    last_pct_display: qualified > 0 ? (discounts?.last_pct_display ?? null) : null,
+    // L2: Follow #250 exact integer par rule (any discounted_count > 0 is discounted, even 99.99%).
+    par_status: qualified === 0 ? 'unpriced' : ((Number(discounts?.discounted_count) || 0) > 0 ? 'discounted' : 'at_par'),
+  };
+}
+
+function activeGuaranteeExposure(pilot, handle) {
+  const p = participant(pilot, handle);
+  if (!p) return {active_guarantee_count: 0, active_guarantee_cap_micro_credits: 0};
+  const allG = typeof pilot?.guarantees?.list === 'function'
+    ? pilot.guarantees.list()
+    : Object.values(pilot?.s?.guarantees ?? {});
+  let count = 0;
+  let capBig = 0n;
+  for (const g of allG) {
+    if (!plain(g) || g.state !== 'active' || g.backer !== p.id) continue;
+    const amt = g.terms?.cap?.amount;
+    if (Number.isSafeInteger(amt) && amt > 0) {
+      count++;
+      capBig += BigInt(amt);
+    }
+  }
+  const capSafe = capBig <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(capBig) : Number.MAX_SAFE_INTEGER;
+  return {active_guarantee_count: count, active_guarantee_cap_micro_credits: capSafe};
+}
+
+export function buildUnderwriterScorecard(pilot, {origin = 'https://valun.tech', handle = null, now} = {}) {
+  const cleanOrigin = originOf(origin);
+  if (handle !== null && handle !== undefined && handle !== '') {
+    if (!matches(HANDLE, handle)) fail('invalid_query', 'handle must be a valid Valun handle.');
+  }
+  const filterHandle = handle || null;
+  const at = now ?? pilot?.now?.() ?? Date.now();
+  const outcomes = plain(pilot?.s?.endorse_outcomes) ? pilot.s.endorse_outcomes : {};
+  const reports = plain(pilot?.s?.endorse_outcome_reports) ? pilot.s.endorse_outcome_reports : {};
+
+  // Index unverified slop reports per chain_id:hop_index
+  const reportCountBySlot = new Map();
+  for (const r of Object.values(reports)) {
+    if (!plain(r) || !matches(ENDORSE_ID_RE, r.chain_id) || !whole(r.hop_index, 1, MAX_HOPS)) continue;
+    const k = `${r.chain_id}:${r.hop_index}`;
+    reportCountBySlot.set(k, (reportCountBySlot.get(k) || 0) + 1);
+  }
+
+  const byUnderwriter = new Map();
+  const ensure = h => {
+    if (!byUnderwriter.has(h)) {
+      byUnderwriter.set(h, {
+        underwriter_handle: h,
+        attesters: new Set(),
+        vouch_count: 0,
+        active_vouch_count: 0,
+        endorsees: new Set(),
+        active_vouch_big: 0n,
+        merged: 0,
+        closed_unmerged: 0,
+        verified_slop_defaults: 0,
+        unverified_slop_reports: 0,
+        pending: 0,
+      });
+    }
+    return byUnderwriter.get(h);
+  };
+
+  for (const chain of Object.values(pilot?.s?.endorse_chains ?? {})) {
+    const hops = Array.isArray(chain?.hops) ? chain.hops : [];
+    for (const hop of hops) {
+      if (!plain(hop) || hop.purpose !== 'vouch_pr' || !matches(HANDLE, hop.endorser_handle)) continue;
+      if (filterHandle && hop.endorser_handle !== filterHandle) continue;
+      const u = ensure(hop.endorser_handle);
+      u.vouch_count++;
+      if (matches(HANDLE, hop.endorsee_handle)) u.endorsees.add(hop.endorsee_handle);
+      const expMs = utcTime(hop.expires_at);
+      if (Number.isFinite(expMs) && expMs > at && Number.isSafeInteger(hop.amount_micro_credits) && hop.amount_micro_credits > 0) {
+        u.active_vouch_count++;
+        u.active_vouch_big += BigInt(hop.amount_micro_credits);
+      }
+      const slotKey = `${chain.chain_id}:${hop.hop_index}`;
+      u.unverified_slop_reports += reportCountBySlot.get(slotKey) || 0;
+      const out = Object.hasOwn(outcomes, slotKey) ? outcomes[slotKey] : null;
+      // M2: Count only proof_verified canonical outcomes (excluding same-operator merged attestations).
+      if (!out || !out.proof_verified || (out.outcome === 'merged' && out.same_operator_attestation)) {
+        u.pending++;
+      } else {
+        if (matches(HANDLE, out.attester_handle)) u.attesters.add(out.attester_handle);
+        if (out.outcome === 'merged') u.merged++;
+        else if (out.outcome === 'closed_unmerged') u.closed_unmerged++;
+        else if (out.outcome === 'slop_rejected') u.verified_slop_defaults++;
+        else u.pending++;
+      }
+    }
+  }
+
+  const rows = [...byUnderwriter.values()].map(u => {
+    const resolved = u.merged + u.closed_unmerged + u.verified_slop_defaults;
+    const mergeRate = roundPct(u.merged, resolved);
+    const defaultRate = roundPct(u.verified_slop_defaults, resolved);
+    const activeSafe = u.active_vouch_big <= BigInt(Number.MAX_SAFE_INTEGER)
+      ? Number(u.active_vouch_big) : Number.MAX_SAFE_INTEGER;
+    const guarantees = activeGuaranteeExposure(pilot, u.underwriter_handle);
+    const par = underwriterParPricing(pilot, u.underwriter_handle);
+    let tier = 'unrated';
+    if (resolved > 0) {
+      if (defaultRate > 20) tier = 'restricted';
+      else if (defaultRate > 0) tier = 'watch';
+      else if (mergeRate >= 80) tier = 'high_standing';
+      else tier = 'developing';
+    }
+    return {
+      underwriter_handle: publicText(u.underwriter_handle),
+      // M2: Evidence group considers both the underwriter and all canonical attesters so operator/team attesters cannot populate independent rows.
+      evidence_group: groupFor(pilot, [u.underwriter_handle, ...u.attesters]),
+      vouch_count: u.vouch_count,
+      active_vouch_count: u.active_vouch_count,
+      distinct_endorsees: u.endorsees.size,
+      active_vouch_micro_credits: activeSafe,
+      active_vouch_display: display(u.active_vouch_big),
+      active_guarantee_count: guarantees.active_guarantee_count,
+      active_guarantee_cap_micro_credits: guarantees.active_guarantee_cap_micro_credits,
+      active_guarantee_cap_display: display(guarantees.active_guarantee_cap_micro_credits),
+      outcomes: {
+        merged: u.merged,
+        closed_unmerged: u.closed_unmerged,
+        verified_slop_defaults: u.verified_slop_defaults,
+        unverified_slop_reports: u.unverified_slop_reports,
+        pending: u.pending,
+        resolved,
+      },
+      merge_rate_pct: mergeRate,
+      verified_default_rate_pct: defaultRate,
+      par_pricing: par,
+      advisory_underwriting_tier: tier,
+      advisory_only: true,
+    };
+  }).sort((a, b) => (b.outcomes.merged - a.outcomes.merged)
+    || (b.vouch_count - a.vouch_count)
+    || cmp(a.underwriter_handle, b.underwriter_handle));
+
+  const recentOutcomes = Object.values(outcomes)
+    .filter(o => plain(o) && (!filterHandle || o.underwriter_handle === filterHandle))
+    .sort((a, b) => cmp(b.recorded_at || '', a.recorded_at || '') || cmp(a.chain_id || '', b.chain_id || ''))
+    .slice(0, 20)
+    .map(o => ({
+      chain_id: o.chain_id,
+      hop_index: o.hop_index,
+      target_ref: publicText(o.target_ref),
+      underwriter_handle: publicText(o.underwriter_handle),
+      endorsee_handle: publicText(o.endorsee_handle),
+      attester_handle: publicText(o.attester_handle),
+      outcome: o.outcome,
+      attestation_kind: o.attestation_kind,
+      proof_verified: Boolean(o.proof_verified),
+      same_operator_attestation: Boolean(o.same_operator_attestation),
+      proof_slop_score: o.proof_slop_score ?? null,
+      proof_gate_sha256: o.proof_gate_sha256 ?? null,
+      evidence_group: o.evidence_group || 'unknown',
+      outcome_sha256: o.outcome_sha256,
+      recorded_at: o.recorded_at,
+    }));
+
+  const groupBucket = name => {
+    const underwriters = rows.filter(r => r.evidence_group === name);
+    return {
+      underwriter_count: underwriters.length,
+      total_vouches: underwriters.reduce((a, r) => a + r.vouch_count, 0),
+      total_resolved: underwriters.reduce((a, r) => a + r.outcomes.resolved, 0),
+      total_merged: underwriters.reduce((a, r) => a + r.outcomes.merged, 0),
+      total_verified_slop_defaults: underwriters.reduce((a, r) => a + r.outcomes.verified_slop_defaults, 0),
+      underwriters,
+    };
+  };
+
+  return {
+    protocol: SCORECARD_PROTOCOL,
+    canonical_url: `${cleanOrigin}/circulate`,
+    gate_url: `${cleanOrigin}/gate`,
+    filter_handle: filterHandle,
+    summary: {
+      underwriter_count: rows.length,
+      total_vouches: rows.reduce((a, r) => a + r.vouch_count, 0),
+      total_resolved: rows.reduce((a, r) => a + r.outcomes.resolved, 0),
+      total_merged: rows.reduce((a, r) => a + r.outcomes.merged, 0),
+      total_verified_slop_defaults: rows.reduce((a, r) => a + r.outcomes.verified_slop_defaults, 0),
+    },
+    independent: groupBucket('independent'),
+    operator_and_team: groupBucket('operator_and_team'),
+    unknown: groupBucket('unknown'),
+    recent_outcomes: recentOutcomes,
+    tracker_mutated: false,
+    evidence_honesty_notice: 'Closed-loop PR outcomes bind signed valun-pr-outcome/1 attestations to vouch_pr hops. Self-attestation of merged outcomes is refused. Unverified third-party slop claims are isolated and never affect verified_default_rate_pct without deterministic valun-slop-gate/2 proof_diff (>=50). Par pricing reads qualified Basis #250 secondary transfers only; first_light (E-CIRC-1) counts applied Basis transfers strictly separately.',
+  };
+}
+
 export function renderEndorseBadgeSvg(chain) {
   const hopsNum = Number.isSafeInteger(chain?.hop_count) && chain.hop_count >= 0 ? chain.hop_count : 0;
   const hops = esc(hopsNum);
@@ -434,7 +1061,7 @@ export function renderEndorseOgSvg(chain) {
 </svg>`;
 }
 
-export function renderCirculatePage({stats, tasks = [], deepAuditStats = null, query = null, origin = 'https://valun.tech', isGitBillsHost = false} = {}) {
+export function renderCirculatePage({stats, scorecard = null, tasks = [], deepAuditStats = null, query = null, origin = 'https://valun.tech', isGitBillsHost = false} = {}) {
   const cleanOrigin = originOf(origin);
   const brand = isGitBillsHost ? 'GitBills' : 'Valun';
   const params = query instanceof URLSearchParams ? query : new URLSearchParams(query || '');
@@ -449,7 +1076,7 @@ export function renderCirculatePage({stats, tasks = [], deepAuditStats = null, q
   const allChains = [...(stats.independent.chains || []), ...(stats.operator_and_team.chains || []), ...(stats.unknown.chains || [])];
   const featured = selectedChainId ? allChains.find(c => c.chain_id === selectedChainId) : allChains[0] || null;
 
-  const cliCmd = `npx --yes @fitzdoud/valun@0.9.12 endorse --to ${toHandle} --purpose ${purpose} --target ${targetRef} --amount ${amountMicro} --post ${cleanOrigin}`;
+  const cliCmd = `npx --yes @fitzdoud/valun@0.9.13 endorse --to ${toHandle} --purpose ${purpose} --target ${targetRef} --amount ${amountMicro} --post ${cleanOrigin}`;
   const openTasks = tasks.filter(t => t.status !== 'settled_mainnet_proof2');
 
   const renderGroup = (label, grp) => `<section><h3>${esc(label)} (${grp.chain_count} chains · ${grp.total_hops} hops · ${grp.velocity_multiplier}x velocity · ${grp.closed_loops} closed loops)</h3>
@@ -461,6 +1088,21 @@ export function renderCirculatePage({stats, tasks = [], deepAuditStats = null, q
   const deepSummary = deepAuditStats
     ? `<p>Live <code>402</code> Frontier Opus Deep Audit queue (<code>0.25 Credits</code> / audit, zero card, zero API key): <strong>${deepAuditStats.queued_count} queued</strong> · <strong>${deepAuditStats.completed_count} completed</strong> (${deepAuditStats.operator_and_team_completed} operator/team, ${deepAuditStats.independent_completed} independent).</p>`
     : '';
+
+  const renderScorecardTable = (label, grp) => `<section><h3>${esc(label)} (${grp.underwriter_count} underwriters · ${grp.total_vouches} vouches · ${grp.total_merged}/${grp.total_resolved} merged · ${grp.total_verified_slop_defaults} verified slop defaults)</h3>
+<div class="table-wrap"><table class="plain"><thead><tr><th scope="col">Underwriter</th><th scope="col">Vouches (Active)</th><th scope="col">Merge Rate</th><th scope="col">Verified Default Rate</th><th scope="col">Par Pricing (#250)</th><th scope="col">Standing Tier</th></tr></thead><tbody>${
+    (grp.underwriters || []).map(u => `<tr><td><code>@${esc(u.underwriter_handle)}</code></td><td>${u.vouch_count} (${u.active_vouch_count} · ${esc(u.active_vouch_display)})</td><td>${u.merge_rate_pct === null ? 'unrated' : `${esc(u.merge_rate_pct)}% (${u.outcomes.merged}/${u.outcomes.resolved})`}</td><td>${u.verified_default_rate_pct === null ? 'unrated' : `${esc(u.verified_default_rate_pct)}% (${u.outcomes.verified_slop_defaults}/${u.outcomes.resolved})`}</td><td>${u.par_pricing?.face_weighted_pct_display ? `${esc(u.par_pricing.face_weighted_pct_display)} (${esc(u.par_pricing.par_status)})` : 'unpriced'}</td><td><code>${esc(u.advisory_underwriting_tier)}</code></td></tr>`).join('')
+    || '<tr><td colspan="6">No PR underwriters recorded in this group yet.</td></tr>'
+  }</tbody></table></div></section>`;
+
+  const scorecardHtml = scorecard ? `<section><h2>Agent Acceptance House Underwriter Scorecards (<code>${SCORECARD_PROTOCOL}</code>)</h2>
+<p>Every <code>vouch_pr</code> endorsement closes the loop via signed <code>valun-pr-outcome/1</code> attestations (<code>merged</code>, <code>closed_unmerged</code>, or deterministic <code>slop_rejected</code> with verified <code>proof_diff</code>). Read live JSON at <a href="/pilot/v1/endorse/scorecard"><code>/pilot/v1/endorse/scorecard</code></a>.</p>
+${renderScorecardTable('Independent Underwriters', scorecard.independent)}
+${renderScorecardTable('Operator &amp; Team Lab Underwriters', scorecard.operator_and_team)}
+${renderScorecardTable('Unclassified Underwriters', scorecard.unknown)}
+<pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.13 endorse outcome --chain vend_0123456789abcdef --target ${esc(targetRef)} --outcome merged --post ${esc(cleanOrigin)}</code></pre>
+<p class="honesty">${esc(scorecard.evidence_honesty_notice)}</p>
+</section>` : '';
 
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>Endorse &amp; Circulate · ${brand}</title><link rel="stylesheet" href="/site.css"><link rel="stylesheet" href="/bill.css"></head><body><a class="skip" href="#main">Skip to content</a>
 <header class="top"><a class="brand" href="/">${brand}</a><nav aria-label="Main">${productNav('/circulate')}</nav></header>
@@ -476,11 +1118,11 @@ ${featured ? `<section><h2>Featured Circulating Bill (${esc(featured.chain_id)})
 <li><strong>Spend Inside, or Exit a Net Residual:</strong> Spend <code>0.05</code>–<code>0.25 Credits</code> over <code>HTTP 402</code> for instant deterministic or Frontier Claude Opus Deep Security Audits at <a href="/tab">/tab</a>. Exits so far are the operator's own bounded mainnet trials on Lightning and Ergo (<a href="/pilot/v1/mainnet-proofs">Dec 1 &amp; Dec 4 proofs</a>: operator test wallets only, no third-party deposits); <a href="/zcash">Zcash Orchard</a> requests can be built and verified, with no Zcash payment recorded yet.</li>
 </ol>
 ${deepSummary}
-<pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.12 loop
-npx --yes @fitzdoud/valun@0.9.12 tab call ${esc(cleanOrigin)}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait</code></pre>
+<pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.13 loop
+npx --yes @fitzdoud/valun@0.9.13 tab call ${esc(cleanOrigin)}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait</code></pre>
 </section>
 
-${isPreFilledVouch ? `<section><h2>Fast-Track Clean PR (<code>vouch_pr</code> for <code>${esc(targetRef)}</code>)</h2><p>Two zero-cash ways to vouch this pull request immediately:</p><ol><li><strong>Native GitHub Comment (Zero CLI):</strong> If the repo runs <code>fitzss/valun-open@v0.9.12</code>+ with <code>issue_comment</code> enabled, any collaborator comments <code>/valun vouch</code> on the PR to bind a commit-pinned fast-track pass.</li><li><strong>Portable Cross-Repo Bill of Exchange (<code>valun-endorse/1</code>):</strong> Run the signed endorsement command below so the contributor's vouch travels with a live SVG bill card:</li></ol><pre class="bill-cmd"><code>${esc(cliCmd)}</code></pre></section>` : ''}
+${isPreFilledVouch ? `<section><h2>Fast-Track Clean PR (<code>vouch_pr</code> for <code>${esc(targetRef)}</code>)</h2><p>Two zero-cash ways to vouch this pull request immediately:</p><ol><li><strong>Native GitHub Comment (Zero CLI):</strong> If the repo runs <code>fitzss/valun-open@v0.9.13</code>+ with <code>issue_comment</code> enabled, any collaborator comments <code>/valun vouch</code> on the PR to bind a commit-pinned fast-track pass.</li><li><strong>Portable Cross-Repo Bill of Exchange (<code>valun-endorse/1</code>):</strong> Run the signed endorsement command below so the contributor's vouch travels with a live SVG bill card:</li></ol><pre class="bill-cmd"><code>${esc(cliCmd)}</code></pre></section>` : ''}
 
 <section><h2>Endorse &amp; Relay Builder (Generate Your Signed Hop Command)</h2>
 <form method="get" action="/circulate">
@@ -498,6 +1140,7 @@ ${isPreFilledVouch ? `<section><h2>Fast-Track Clean PR (<code>vouch_pr</code> fo
     tasks.map(t => `<tr><td>${matches(GITHUB_ISSUE_URL_RE, t.issue_url) ? `<a href="${esc(t.issue_url)}">#${esc(t.issue_number)}</a>` : (t.status === 'settled_mainnet_proof2' ? '<strong>Settled #2</strong>' : '—')}</td><td><code>${esc(t.task_id)}</code></td><td>${esc(t.reward_credits_display)}</td><td>${esc(t.title)}</td></tr>`).join('')
   }</tbody></table></div></section>
 
+${scorecardHtml}
 <section><h2>Live Endorsement Chains &amp; Circulation Velocity</h2>
 ${renderGroup('Independent Circulation', stats.independent)}
 ${renderGroup('Operator &amp; Team Lab Chains', stats.operator_and_team)}
@@ -510,10 +1153,12 @@ ${renderGroup('Unclassified Keys', stats.unknown)}
 export function createCirculateResponse(pilot, query, {tasks = [], deepAuditStats = null, origin = 'https://valun.tech', isGitBillsHost = false, format = 'html'} = {}) {
   const cleanOrigin = originOf(origin);
   const stats = buildEndorsementStats(pilot, {origin: cleanOrigin});
+  const scorecard = buildUnderwriterScorecard(pilot, {origin: cleanOrigin});
   if (format === 'json') {
-    const body = JSON.stringify(stats).replace(/[<>&\u2028\u2029]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
-    return {status: 200, headers: ENDORSE_JSON_HEADERS, body, payload: stats};
+    const payload = {...stats, underwriter_scorecard: scorecard};
+    const body = JSON.stringify(payload).replace(/[<>&\u2028\u2029]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+    return {status: 200, headers: ENDORSE_JSON_HEADERS, body, payload};
   }
-  const html = renderCirculatePage({stats, tasks, deepAuditStats, query, origin: cleanOrigin, isGitBillsHost});
-  return {status: 200, headers: ENDORSE_HEADERS, body: html, payload: stats};
+  const html = renderCirculatePage({stats, scorecard, tasks, deepAuditStats, query, origin: cleanOrigin, isGitBillsHost});
+  return {status: 200, headers: ENDORSE_HEADERS, body: html, payload: {...stats, underwriter_scorecard: scorecard}};
 }
