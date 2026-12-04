@@ -432,7 +432,7 @@ _UNIFIED_PASS_DECISIONS = frozenset({
     'pass_refundable_bond',
     'pass_microtask_clean',
 })
-_UNIFIED_DIFF_MAX_BYTES = 65_536
+_UNIFIED_DIFF_MAX_BYTES = 262_144
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

@@ -197,8 +197,16 @@ export function evaluateUnifiedPrGate({
   const targetRef = prNumber ? `${cleanRepo}#${prNumber}` : cleanRepo;
   const endorseeHint = valunHandle || (cleanAuthor && HANDLE_RE.test(cleanAuthor.toLowerCase()) ? cleanAuthor.toLowerCase() : 'contributor-handle');
   const vouchCmd = `npx --yes @fitzdoud/valun endorse --to ${endorseeHint} --purpose vouch_pr --target ${targetRef} --post ${cleanOrigin}`;
+  const scorecardUrl = prNumber ? `${cleanOrigin}/gate?pr=${encodeURIComponent(targetRef)}` : `${cleanOrigin}/gate?repo=${encodeURIComponent(cleanRepo)}`;
+  const gateBadgeUrl = `${cleanOrigin}/badge/gate.svg?decision=${encodeURIComponent(decision)}&score=${slopGate.score}&repo=${encodeURIComponent(cleanRepo)}${prNumber ? `&pr=${prNumber}` : ''}`;
 
-  const lines = ['<!-- valun-gate -->', `## Valun PR Gate: ${headline}`, ''];
+  const lines = [
+    '<!-- valun-gate -->',
+    `## Valun PR Gate: ${headline}`,
+    '',
+    `[![Valun PR Gate](${gateBadgeUrl})](${scorecardUrl})`,
+    '',
+  ];
   if (svgBadgeMarkdown) lines.push(svgBadgeMarkdown, '');
   lines.push(
     `- **Decision:** \`${decision}\` · **Bond action:** \`${bondAction}\``,
@@ -215,6 +223,7 @@ export function evaluateUnifiedPrGate({
       `3. **Refundable PR Bond:** ${cleanOrigin}/bond`,
     );
   }
+  lines.push('', `<sub>Fork-safe deterministic check (zero untrusted code execution) · [Live Scorecard](${scorecardUrl}) · [Install in 30s](${cleanOrigin}/gate)</sub>`);
   const core = {
     protocol: GATE_PROTOCOL,
     repo: cleanRepo,

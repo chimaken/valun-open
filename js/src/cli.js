@@ -422,7 +422,7 @@ export async function runCli(argv, {client, out = console.log, err = console.err
       if (opts['--diff-file']) {
         const p = path.resolve(cwd, opts['--diff-file']);
         const st = fs.lstatSync(p);
-        if (st.isSymbolicLink() || !st.isFile() || st.size > 65_536) throw new Error('--diff-file must be a regular file <= 65536 bytes');
+        if (st.isSymbolicLink() || !st.isFile() || st.size > 262_144) throw new Error('--diff-file must be a regular file <= 262144 bytes');
         diffText = fs.readFileSync(p, 'utf8');
       } else if (opts['--demo-slop']) {
         diffText = 'diff --git a/.gitignore b/.gitignore\n--- a/.gitignore\n+++ b/.gitignore\n@@ -1,1 +1,2 @@\n node_modules/\n+.env.local\n';
@@ -468,6 +468,48 @@ export async function runCli(argv, {client, out = console.log, err = console.err
         out(`Gate SHA-256: ${res.gate_sha256}`);
       }
       return res.pass ? 0 : 1;
+    }
+    if (positional[0] === 'gate' && positional[1] === 'scan' && positional.length === 2) {
+      errorExitCode = 2;
+      const repoName = String(opts['--repo'] ?? '').trim();
+      if (!/^[a-z0-9_.-]{1,39}\/[a-z0-9_.-]{1,100}$/i.test(repoName) || repoName.split('/').some(s => s === '.' || s === '..')) {
+        throw new Error('gate scan requires --repo owner/repo');
+      }
+      const limit = opts['--limit'] === undefined ? 8 : Number(opts['--limit']);
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 10) {
+        throw new Error('--limit must be an integer between 1 and 10');
+      }
+      const state = String(opts['--state'] ?? 'open').trim().toLowerCase();
+      if (!['open', 'closed', 'all'].includes(state)) {
+        throw new Error('--state must be one of: open, closed, all');
+      }
+      const rawServer = String(opts['--server'] || process.env.VALUN_SERVER || 'https://valun.tech').trim().replace(/\/+$/, '');
+      if (!/^https?:\/\/[^\s/]+$/.test(rawServer)) throw new Error('--server must be a valid HTTP(S) origin');
+      errorExitCode = 1;
+      const r = await fetchImpl(`${rawServer}/pilot/v1/gate/scan-repo`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json', Accept: 'application/json'},
+        body: JSON.stringify({repo: repoName, limit, state}),
+        redirect: 'error',
+      });
+      if (!r.ok) {
+        let msg = `HTTP ${r.status}`;
+        try { const e = await r.json(); if (e?.message) msg = `${e.error || r.status}: ${e.message}`; } catch {}
+        throw new Error(`gate scan failed (${msg})`);
+      }
+      const res = await r.json();
+      if (opts['--json']) out(JSON.stringify(res));
+      else {
+        const s = res.summary || {};
+        out(`Valun Gate Queue Scan · ${res.repo} (${s.total_scanned ?? 0} PRs: ${s.slop_flagged ?? 0} slop flagged, ${s.clean_diffs ?? 0} clean, ${s.external_prs ?? 0} external)`);
+        for (const item of (res.prs || [])) {
+          const tag = item.slop_detected ? 'SLOP' : (item.pass ? 'PASS' : 'CLEAN');
+          const reasons = Array.isArray(item.slop_reasons) && item.slop_reasons.length ? ` [${item.slop_reasons.join(', ')}]` : '';
+          out(`  #${item.pr_number} [${tag} ${item.slop_score ?? 0}/100] @${item.author || 'unknown'} — ${terminalText(item.title || '')}${reasons}`);
+        }
+        if (res.shareable_url) out(`Shareable report: ${res.shareable_url}`);
+      }
+      return 0;
     }
     if (positional[0] === 'bond' && positional[1] === 'init' && positional.length === 2) {
       errorExitCode = 2;
@@ -894,7 +936,7 @@ export async function runCli(argv, {client, out = console.log, err = console.err
       if (opts['--diff-file']) {
         const p = path.resolve(cwd, opts['--diff-file']);
         const st = fs.lstatSync(p);
-        if (st.isSymbolicLink() || !st.isFile() || st.size > 65_536) throw new Error('--diff-file must be a regular file <= 65536 bytes');
+        if (st.isSymbolicLink() || !st.isFile() || st.size > 262_144) throw new Error('--diff-file must be a regular file <= 262144 bytes');
         diffText = fs.readFileSync(p, 'utf8');
       } else if (opts['--demo-slop']) {
         diffText = 'diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1,1 +1,3 @@\n # Valun\n+## Solution\n+Updated README.\n';
@@ -922,7 +964,7 @@ export async function runCli(argv, {client, out = console.log, err = console.err
       if (opts['--diff-file']) {
         const p = path.resolve(cwd, opts['--diff-file']);
         const st = fs.lstatSync(p);
-        if (st.isSymbolicLink() || !st.isFile() || st.size > 65_536) throw new Error('--diff-file must be a regular file <= 65536 bytes');
+        if (st.isSymbolicLink() || !st.isFile() || st.size > 262_144) throw new Error('--diff-file must be a regular file <= 262144 bytes');
         diffText = fs.readFileSync(p, 'utf8');
       } else if (opts['--demo-slop']) {
         diffText = 'diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1,1 +1,3 @@\n # Valun\n+## Solution\n+Updated README.\n';

@@ -2,6 +2,7 @@
 import json
 import re
 import time
+import urllib.parse
 from ._engine_common import canonical, sha256
 from .bond import evaluate_bond_gate
 from .endorse import verify_endorsement_hop
@@ -190,9 +191,20 @@ def evaluate_pr_gate(
     target_ref = f'{clean_repo}#{clean_pr}' if clean_pr else clean_repo
     endorsee_hint = clean_valun_handle or (clean_author.lower() if clean_author and _HANDLE_RE.fullmatch(clean_author.lower()) else 'contributor-handle')
     vouch_cmd = f'npx --yes @fitzdoud/valun endorse --to {endorsee_hint} --purpose vouch_pr --target {target_ref} --post {clean_origin}'
+    q_target = urllib.parse.quote(target_ref, safe='-_.!~*\'()')
+    q_repo = urllib.parse.quote(clean_repo, safe='-_.!~*\'()')
+    q_dec = urllib.parse.quote(decision, safe='-_.!~*\'()')
+    scorecard_url = f'{clean_origin}/gate?pr={q_target}' if clean_pr else f'{clean_origin}/gate?repo={q_repo}'
+    gate_badge_url = f'{clean_origin}/badge/gate.svg?decision={q_dec}&score={slop_gate["score"]}&repo={q_repo}' + (f'&pr={clean_pr}' if clean_pr else '')
 
     changed_fmt = ', '.join(safe_markdown_inline(p) for p in paths) if paths else 'none'
-    lines = ['<!-- valun-gate -->', f'## Valun PR Gate: {headline}', '']
+    lines = [
+        '<!-- valun-gate -->',
+        f'## Valun PR Gate: {headline}',
+        '',
+        f'[![Valun PR Gate]({gate_badge_url})]({scorecard_url})',
+        '',
+    ]
     if svg_badge_markdown:
         lines.extend([svg_badge_markdown, ''])
     lines.extend([
@@ -211,6 +223,7 @@ def evaluate_pr_gate(
             f'2. **Clean-PR Passport (`0` bond):** {clean_origin}/tasks',
             f'3. **Refundable PR Bond:** {clean_origin}/bond',
         ])
+    lines.extend(['', f'<sub>Fork-safe deterministic check (zero untrusted code execution) · [Live Scorecard]({scorecard_url}) · [Install in 30s]({clean_origin}/gate)</sub>'])
 
     core = {
         'protocol': GATE_PROTOCOL,

@@ -8694,8 +8694,11 @@ def cmd_endorse(args):
 
 def cmd_gate(args):
     """Unified fork-safe GitHub PR Endorsement & Anti-Slop Gate (valun-gate/1)."""
+    from pathlib import Path
+    import urllib.error
     import urllib.request
     from . import gate as vg
+    from .slop_gate import clean_gate_origin
     try:
         if args.action == 'init':
             yaml_text = vg.render_unified_gate_workflow(
@@ -8725,8 +8728,8 @@ def cmd_gate(args):
             pr_body = args.pr_body or ''
             if args.diff_file:
                 p = Path(args.diff_file)
-                if p.is_symlink() or not p.is_file() or p.stat().st_size > 65_536:
-                    print('valun gate check: --diff-file must be a regular file <= 65536 bytes', file=sys.stderr)
+                if p.is_symlink() or not p.is_file() or p.stat().st_size > 262_144:
+                    print('valun gate check: --diff-file must be a regular file <= 262144 bytes', file=sys.stderr)
                     return 2
                 diff_text = p.read_text(encoding='utf-8')
             elif args.demo_slop:
@@ -8772,6 +8775,53 @@ def cmd_gate(args):
                 print(res['pr_comment'])
                 print(f"Gate SHA-256: {res['gate_sha256']}")
             return 0 if res.get('pass') else 1
+        if args.action == 'scan':
+            repo_name = (args.repo or '').strip()
+            if not re.fullmatch(r'[A-Za-z0-9_.-]{1,39}/[A-Za-z0-9_.-]{1,100}', repo_name) or any(s in ('.', '..') for s in repo_name.split('/')):
+                print('valun gate scan: --repo must be owner/repo', file=sys.stderr)
+                return 2
+            if not isinstance(args.limit, int) or args.limit < 1 or args.limit > 10:
+                print('valun gate scan: --limit must be an integer between 1 and 10', file=sys.stderr)
+                return 2
+            state = (args.state or 'open').strip().lower()
+            if state not in ('open', 'closed', 'all'):
+                print('valun gate scan: --state must be one of open, closed, all', file=sys.stderr)
+                return 2
+            raw_server = (args.server or os.environ.get('VALUN_SERVER') or 'https://valun.tech').strip().rstrip('/')
+            if clean_gate_origin(raw_server) != raw_server:
+                print('valun gate scan: --server must be a valid HTTPS (or loopback HTTP) origin', file=sys.stderr)
+                return 2
+            class _NoRedir(urllib.request.HTTPRedirectHandler):
+                def redirect_request(self, req, fp, code, msg, headers, newurl):
+                    raise urllib.error.HTTPError(req.full_url, code, 'Redirect blocked', headers, fp)
+            req = urllib.request.Request(
+                raw_server + '/pilot/v1/gate/scan-repo',
+                data=json.dumps({'repo': repo_name, 'limit': args.limit, 'state': state}).encode('utf-8'),
+                method='POST',
+                headers={'Content-Type': 'application/json', 'Accept': 'application/json'},
+            )
+            opener = urllib.request.build_opener(_NoRedir())
+            try:
+                with opener.open(req, timeout=25) as r:
+                    res = json.loads(r.read().decode('utf-8'))
+            except urllib.error.HTTPError as he:
+                print(f'valun gate scan failed: HTTP {he.code}', file=sys.stderr)
+                return 1
+            except Exception as exc:
+                print(f'valun gate scan failed: {exc}', file=sys.stderr)
+                return 1
+            if args.json:
+                print(json.dumps(res))
+            else:
+                s = res.get('summary') or {}
+                print(f"Valun Gate Queue Scan · {res.get('repo')} ({s.get('total_scanned', 0)} PRs: {s.get('slop_flagged', 0)} slop flagged, {s.get('clean_diffs', 0)} clean, {s.get('external_prs', 0)} external)")
+                for item in (res.get('prs') or []):
+                    tag = 'SLOP' if item.get('slop_detected') else ('PASS' if item.get('pass') else 'CLEAN')
+                    reasons = f" [{', '.join(item['slop_reasons'])}]" if item.get('slop_reasons') else ''
+                    print(f"  #{item.get('pr_number')} [{tag} {item.get('slop_score', 0)}/100] @{item.get('author') or 'unknown'} — {item.get('title') or ''}{reasons}")
+                if res.get('shareable_url'):
+                    print(f"Shareable report: {res['shareable_url']}")
+            return 0
         print(f'valun gate: unknown action {args.action}', file=sys.stderr)
         return 2
     except Exception as e:
@@ -9145,6 +9195,11 @@ def main(argv=None):
     gtc.add_argument('--task-id', default=None)
     gtc.add_argument('--post', default=None)
     gtc.add_argument('--json', action='store_true')
+    gts_scan = gts.add_parser('scan', help='scan a public GitHub repo PR queue via POST /pilot/v1/gate/scan-repo')
+    gts_scan.add_argument('--repo', required=True)
+    gts_scan.add_argument('--limit', type=int, default=8)
+    gts_scan.add_argument('--state', choices=['open', 'closed', 'all'], default='open')
+    gts_scan.add_argument('--json', action='store_true')
     vk = sub.add_parser('verify-check', help="verify a check's receipt: signed by the reviewer's pinned key, naming its deal and the text it "
                                              "checked (and, with --work, that deal's delivery); read only")
     vk.add_argument('deal', nargs='?', help='the check deal id (vd_...); you must be a party to it')
