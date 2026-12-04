@@ -6,7 +6,7 @@ import {runCli} from '../src/cli.js';
 import {canonical, sha256} from '../src/engine_common.js';
 import {verifyTabVoucher, decodeTabHeader} from '../src/tab.js';
 
-const VALID_MAINNET_UA = zcash.encodeBech32Address('u', new Array(80).fill(7), 'bech32m');
+const VALID_MAINNET_UA = zcash.encodeZip316UnifiedAddress('u', [{typecode: 0x03, bytes: new Uint8Array(43).fill(7)}]);
 const VALID_SAPLING_MAINNET = zcash.encodeBech32Address('zs', new Array(69).fill(3), 'bech32');
 
 test('JS Zcash shielded address validation, Bech32m checksums, and transparent refusal', () => {
@@ -124,9 +124,9 @@ test('JS CLI: valun zcash uri/decode and live 402 -> 200 valun tab call round-tr
 
 test('vmt_zcash_bech32_fuzz: 20 Bech32m/Bech32 Zcash shielded address edge vectors', () => {
   const validVectors = [
-    zcash.encodeBech32Address('u', new Array(77).fill(1), 'bech32m'),
-    zcash.encodeBech32Address('u', new Array(420).fill(2), 'bech32m'),
-    zcash.encodeBech32Address('utest', new Array(77).fill(3), 'bech32m'),
+    zcash.encodeZip316UnifiedAddress('u', [{typecode: 0x03, bytes: new Uint8Array(43).fill(1)}]),
+    zcash.encodeZip316UnifiedAddress('u', [{typecode: 0x02, bytes: new Uint8Array(43).fill(2)}, {typecode: 0x03, bytes: new Uint8Array(43).fill(3)}]),
+    zcash.encodeZip316UnifiedAddress('utest', [{typecode: 0x03, bytes: new Uint8Array(43).fill(3)}]),
     zcash.encodeBech32Address('zs', new Array(69).fill(4), 'bech32'),
     zcash.encodeBech32Address('ztestsapling', new Array(69).fill(5), 'bech32'),
     VALID_MAINNET_UA.toUpperCase(),

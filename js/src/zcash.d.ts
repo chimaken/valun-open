@@ -93,6 +93,7 @@ export interface ZcashSettlementEvaluation {
 }
 
 export function encodeBech32Address(hrp: string, data5: number[], encoding?: 'bech32' | 'bech32m'): string;
+export function encodeZip316UnifiedAddress(hrp: string, receivers?: Array<{typecode: number; bytes: Uint8Array | number[]}>): string;
 export function decodeBech32Address(addr: string): {hrp: string; encoding: 'bech32' | 'bech32m'; data5: number[]} | null;
 export function validateZcashShieldedAddress(address: string, options?: {allowTestnet?: boolean}): ZcashAddressInfo;
 export function formatZatoshiToZec(zatoshi: number): string;

@@ -42,7 +42,7 @@ test('Wave 67 JS RT65-04: renderUnifiedGateWorkflow enforces 262144 cap, cleanGa
     version: '0.9.10',
   });
   assert.match(yaml, /const ORIGIN = "https:\/\/valun\.tech";/);
-  assert.match(yaml, /slice\(0, 262144\)/);
+  assert.match(yaml, /Math\.min\(rawBuf\.length, 262144\)/);
   assert.doesNotMatch(yaml, /slice\(0, 65536\)/);
   assert.match(yaml, /'User-Agent': 'valun-gate\/0\.9\.10'/);
 

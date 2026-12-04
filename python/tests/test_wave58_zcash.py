@@ -10,7 +10,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 
 class Wave58ZcashParityTests(unittest.TestCase):
     def test_shielded_address_validation_and_transparent_refusal(self):
-        ua = vz.encode_bech32_address('u', [7] * 80, 'bech32m')
+        ua = vz.encode_zip316_unified_address('u', [(0x03, bytes([7]) * 43)])
         sap = vz.encode_bech32_address('zs', [3] * 69, 'bech32')
         self.assertEqual(vz.validate_zcash_shielded_address(ua)['pool'], 'unified')
         self.assertEqual(vz.validate_zcash_shielded_address(sap)['pool'], 'sapling')
@@ -24,7 +24,7 @@ class Wave58ZcashParityTests(unittest.TestCase):
         self.assertEqual(ctx2.exception.code, 'invalid_zcash_address')
 
     def test_zip321_and_evidence_honest_receipt(self):
-        ua = vz.encode_bech32_address('u', [7] * 80, 'bech32m')
+        ua = vz.encode_zip316_unified_address('u', [(0x03, bytes([7]) * 43)])
         commit = ec.sha256('wave58-py-commit')
         req = vz.build_zcash_zip321_uri(
             address=ua,
@@ -70,7 +70,7 @@ class Wave58ZcashParityTests(unittest.TestCase):
         self.assertTrue(verified['settlement_verified'])
 
     def test_cross_runtime_python_and_js_byte_identical_zip321(self):
-        ua = vz.encode_bech32_address('u', [7] * 80, 'bech32m')
+        ua = vz.encode_zip316_unified_address('u', [(0x03, bytes([7]) * 43)])
         commit = ec.sha256('cross-runtime-zcash-vector')
         py_req = vz.build_zcash_zip321_uri(
             address=ua,
@@ -100,12 +100,12 @@ class Wave58ZcashParityTests(unittest.TestCase):
 
 
     def test_vmt_zcash_bech32_fuzz_20_vectors(self):
-        ua = vz.encode_bech32_address('u', [7] * 80, 'bech32m')
+        ua = vz.encode_zip316_unified_address('u', [(0x03, bytes([7]) * 43)])
         sap = vz.encode_bech32_address('zs', [3] * 69, 'bech32')
         valid_vectors = [
-            vz.encode_bech32_address('u', [1] * 77, 'bech32m'),
-            vz.encode_bech32_address('u', [2] * 420, 'bech32m'),
-            vz.encode_bech32_address('utest', [3] * 77, 'bech32m'),
+            vz.encode_zip316_unified_address('u', [(0x03, bytes([1]) * 43)]),
+            vz.encode_zip316_unified_address('u', [(0x02, bytes([2]) * 43), (0x03, bytes([3]) * 43)]),
+            vz.encode_zip316_unified_address('utest', [(0x03, bytes([3]) * 43)]),
             vz.encode_bech32_address('zs', [4] * 69, 'bech32'),
             vz.encode_bech32_address('ztestsapling', [5] * 69, 'bech32'),
             ua.upper(),

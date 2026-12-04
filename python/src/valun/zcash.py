@@ -91,7 +91,6 @@ def decode_bech32_address(addr: str):
     return {'hrp': hrp, 'encoding': encoding, 'data5': data[:-6]}
 
 
-ILLUSTRATIVE_TESTNET_UA = encode_bech32_address('utest', [0] * 80, 'bech32m')
 ILLUSTRATIVE_TESTNET_UIVK = encode_bech32_address('uivktest', [0] * 80, 'bech32m')
 
 _VIEWING_KEY_SPECS = {
@@ -224,6 +223,50 @@ def _f4_g(round_idx: int, left: bytes, right_len: int) -> bytes:
     return bytes(out[:right_len])
 
 
+def _f4jumble_fwd(plain_bytes: bytes):
+    if not (48 <= len(plain_bytes) <= 4_194_368):
+        return None
+    left_len = min(64, len(plain_bytes) // 2)
+    right_len = len(plain_bytes) - left_len
+    left, right = plain_bytes[:left_len], plain_bytes[left_len:]
+    right = _xor_bytes(right, _f4_g(0, left, right_len))
+    left = _xor_bytes(left, _f4_h(0, right, left_len))
+    right = _xor_bytes(right, _f4_g(1, left, right_len))
+    left = _xor_bytes(left, _f4_h(1, right, left_len))
+    return left + right
+
+
+def _write_compact_size(n: int) -> bytes:
+    if n < 253:
+        return bytes([n])
+    if n <= 0xFFFF:
+        return b'\xfd' + n.to_bytes(2, 'little')
+    return b'\xfe' + n.to_bytes(4, 'little')
+
+
+def encode_zip316_unified_address(hrp: str, receivers=None) -> str:
+    if receivers is None:
+        receivers = [(0x03, b'\x00' * 43)]
+    hrp_bytes = hrp.encode('ascii')
+    if not (1 <= len(hrp_bytes) <= 16):
+        raise ZcashError('invalid_zcash_address', 'Invalid ZIP-316 HRP length.')
+    parts = bytearray()
+    for tc, raw in receivers:
+        raw_b = bytes(raw)
+        parts.extend(_write_compact_size(tc))
+        parts.extend(_write_compact_size(len(raw_b)))
+        parts.extend(raw_b)
+    trailer = hrp_bytes + b'\x00' * (16 - len(hrp_bytes))
+    jumbled = _f4jumble_fwd(bytes(parts) + trailer)
+    if jumbled is None:
+        raise ZcashError('invalid_zcash_address', 'ZIP-316 Unified Address payload out of bounds.')
+    data5 = _convertbits(jumbled, 8, 5, pad=True)
+    return encode_bech32_address(hrp, list(data5), 'bech32m')
+
+
+ILLUSTRATIVE_TESTNET_UA = encode_zip316_unified_address('utest', [(0x03, b'\x00' * 43)])
+
+
 def _f4jumble_inv(jumbled: bytes):
     if not (48 <= len(jumbled) <= 4_194_368):
         return None
@@ -308,17 +351,18 @@ def validate_zcash_shielded_address(address: str, *, allow_testnet: bool = True)
         if len(data5) < 77 or len(data5) > 420:
             raise ZcashError('invalid_zcash_address', 'Unified Address payload length out of ZIP-316 bounds.')
         receivers = _try_parse_zip316_receivers(hrp, data5)
-        if receivers is not None:
-            for tc, raw_rcvr in receivers:
-                if tc in (0x00, 0x01):
-                    raise ZcashError(
-                        'ua_contains_transparent_receiver',
-                        'Unified Addresses containing transparent P2PKH/P2SH receivers (TLV 0x00/0x01) are refused per ADR-032.',
-                    )
-                if tc in (0x02, 0x03) and len(raw_rcvr) != 43:
-                    raise ZcashError('invalid_zcash_address', 'Shielded receiver inside Unified Address must be 43 bytes.')
-            if not any(tc in (0x02, 0x03) for tc, _ in receivers):
-                raise ZcashError('invalid_zcash_address', 'Unified Address contains no Orchard or Sapling shielded receiver.')
+        if receivers is None:
+            raise ZcashError('invalid_zcash_address', 'Malformed ZIP-316 Unified Address F4Jumble or TLV structure.')
+        for tc, raw_rcvr in receivers:
+            if tc in (0x00, 0x01):
+                raise ZcashError(
+                    'ua_contains_transparent_receiver',
+                    'Unified Addresses containing transparent P2PKH/P2SH receivers (TLV 0x00/0x01) are refused per ADR-032.',
+                )
+            if tc in (0x02, 0x03) and len(raw_rcvr) != 43:
+                raise ZcashError('invalid_zcash_address', 'Shielded receiver inside Unified Address must be 43 bytes.')
+        if not any(tc in (0x02, 0x03) for tc, _ in receivers):
+            raise ZcashError('invalid_zcash_address', 'Unified Address contains no Orchard or Sapling shielded receiver.')
         return {
             'address': trimmed.lower(),
             'pool': 'unified',

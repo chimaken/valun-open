@@ -197,7 +197,7 @@ export {
   ZCASH_PROTOCOL, ZCASH_VERIFY_PROTOCOL, ZCASH_VERIFY_PROTOCOL_V3, CHAIN_WITNESS_PROTOCOL, ZCASH_MEMO_PROTOCOL, ZCASH_RAIL_MAINNET, ZCASH_RAIL_TESTNET, ZCASH_MEMO_MAX_BYTES,
   ZATOSHI_PER_ZEC, MAX_ZATOSHI, ZCASH_KINDS, ILLUSTRATIVE_TESTNET_UA, ILLUSTRATIVE_TESTNET_UIVK,
   CHAIN_WITNESS_UNSIGNED_FIELDS, CHAIN_WITNESS_ALL_FIELDS,
-  encodeBech32Address, decodeBech32Address, validateZcashShieldedAddress, validateZcashViewingKey, formatZatoshiToZec, parseZecToZatoshi,
+  encodeBech32Address, encodeZip316UnifiedAddress, decodeBech32Address, validateZcashShieldedAddress, validateZcashViewingKey, formatZatoshiToZec, parseZecToZatoshi,
   encodeValunZcashMemo, decodeValunZcashMemo, buildZcashZip321Uri, parseZcashZip321Uri, evaluateZcashSettlementReceipt,
   chainWitnessSigningStatement, signZcashChainWitnessEnvelope, verifyZcashChainWitnessEnvelope, verifyZcashShieldedSettlement,
   evaluateRpcViewTransactionFixture,

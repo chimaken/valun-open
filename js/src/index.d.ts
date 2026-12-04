@@ -4283,6 +4283,7 @@ export namespace zcash {
   const CHAIN_WITNESS_UNSIGNED_FIELDS: readonly string[];
   const CHAIN_WITNESS_ALL_FIELDS: readonly string[];
   function encodeBech32Address(hrp: string, data5: number[], encoding?: 'bech32' | 'bech32m'): string;
+  function encodeZip316UnifiedAddress(hrp: string, receivers?: Array<{typecode: number; bytes: Uint8Array | number[]}>): string;
   function decodeBech32Address(addr: string): {hrp: string; encoding: 'bech32' | 'bech32m'; data5: number[]} | null;
   function validateZcashShieldedAddress(address: string, options?: {allowTestnet?: boolean}): Record<string, any>;
   function validateZcashViewingKey(key: string, options?: {allowTestnet?: boolean; allowUfvk?: boolean}): Record<string, any>;
@@ -4315,6 +4316,7 @@ export const ZCASH_KINDS: readonly string[];
 export const ILLUSTRATIVE_TESTNET_UA: string;
 export const ILLUSTRATIVE_TESTNET_UIVK: string;
 export function encodeBech32Address(hrp: string, data5: number[], encoding?: 'bech32' | 'bech32m'): string;
+export function encodeZip316UnifiedAddress(hrp: string, receivers?: Array<{typecode: number; bytes: Uint8Array | number[]}>): string;
 export function decodeBech32Address(addr: string): {hrp: string; encoding: 'bech32' | 'bech32m'; data5: number[]} | null;
 export function validateZcashShieldedAddress(address: string, options?: {allowTestnet?: boolean}): Record<string, any>;
 export function validateZcashViewingKey(key: string, options?: {allowTestnet?: boolean; allowUfvk?: boolean}): Record<string, any>;

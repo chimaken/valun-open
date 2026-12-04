@@ -8807,7 +8807,11 @@ def cmd_gate(args):
             opener = urllib.request.build_opener(_NoRedir())
             try:
                 with opener.open(req, timeout=25) as r:
-                    res = json.loads(r.read().decode('utf-8'))
+                    raw_body = r.read(1_048_577)
+                    if len(raw_body) > 1_048_576:
+                        print('valun gate scan failed: response exceeded 1 MiB limit', file=sys.stderr)
+                        return 1
+                    res = json.loads(raw_body.decode('utf-8'))
             except urllib.error.HTTPError as he:
                 print(f'valun gate scan failed: HTTP {he.code}', file=sys.stderr)
                 return 1
@@ -8817,14 +8821,23 @@ def cmd_gate(args):
             if args.json:
                 print(json.dumps(res))
             else:
+                def _safe_term(val):
+                    return re.sub(
+                        r'\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|[\x00-\x1f\x7f-\x9f]',
+                        ' ',
+                        str(val or ''),
+                    )
                 s = res.get('summary') or {}
-                print(f"Valun Gate Queue Scan · {res.get('repo')} ({s.get('total_scanned', 0)} PRs: {s.get('slop_flagged', 0)} slop flagged, {s.get('clean_diffs', 0)} clean, {s.get('external_prs', 0)} external)")
+                print(f"Valun Gate Queue Scan · {_safe_term(res.get('repo'))} ({s.get('total_scanned', 0)} PRs: {s.get('slop_flagged', 0)} slop flagged, {s.get('clean_diffs', 0)} clean, {s.get('external_prs', 0)} external)")
                 for item in (res.get('prs') or []):
                     tag = 'SLOP' if item.get('slop_detected') else ('PASS' if item.get('pass') else 'CLEAN')
-                    reasons = f" [{', '.join(item['slop_reasons'])}]" if item.get('slop_reasons') else ''
-                    print(f"  #{item.get('pr_number')} [{tag} {item.get('slop_score', 0)}/100] @{item.get('author') or 'unknown'} — {item.get('title') or ''}{reasons}")
+                    safe_reasons = [_safe_term(x) for x in (item.get('slop_reasons') or [])]
+                    reasons = f" [{', '.join(safe_reasons)}]" if safe_reasons else ''
+                    print(f"  #{item.get('pr_number')} [{tag} {item.get('slop_score', 0)}/100] @{_safe_term(item.get('author') or 'unknown')} — {_safe_term(item.get('title'))}{reasons}")
                 if res.get('shareable_url'):
-                    print(f"Shareable report: {res['shareable_url']}")
+                    print(f"Shareable report: {_safe_term(res['shareable_url'])}")
+            if getattr(args, 'fail_on_slop', False) and int((res.get('summary') or {}).get('slop_flagged') or 0) > 0:
+                return 1
             return 0
         print(f'valun gate: unknown action {args.action}', file=sys.stderr)
         return 2
@@ -9203,6 +9216,7 @@ def main(argv=None):
     gts_scan.add_argument('--repo', required=True)
     gts_scan.add_argument('--limit', type=int, default=8)
     gts_scan.add_argument('--state', choices=['open', 'closed', 'all'], default='open')
+    gts_scan.add_argument('--fail-on-slop', action='store_true', dest='fail_on_slop')
     gts_scan.add_argument('--json', action='store_true')
     vk = sub.add_parser('verify-check', help="verify a check's receipt: signed by the reviewer's pinned key, naming its deal and the text it "
                                              "checked (and, with --work, that deal's delivery); read only")

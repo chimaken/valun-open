@@ -342,7 +342,21 @@ jobs:
             signal: AbortSignal.timeout(15000),
           });
           if (!diffRes.ok) throw new Error(\`PR diff fetch failed: HTTP \${diffRes.status}\`);
-          const diff = (await diffRes.text()).slice(0, 262144);
+          const rawBuf = Buffer.from(await diffRes.arrayBuffer());
+          let dEnd = Math.min(rawBuf.length, 262144);
+          while (dEnd > 0 && (rawBuf[dEnd - 1] & 0xc0) === 0x80) dEnd--;
+          if (dEnd > 0) {
+            const lead = rawBuf[dEnd - 1];
+            const need = lead < 0x80 ? 1 : (lead & 0xe0) === 0xc0 ? 2 : (lead & 0xf0) === 0xe0 ? 3 : 4;
+            if (dEnd - 1 + need > Math.min(rawBuf.length, 262144)) dEnd--;
+          }
+          let diff = rawBuf.subarray(0, dEnd).toString('utf8');
+          if (Buffer.byteLength(diff, 'utf8') > 262144) {
+            const reBuf = Buffer.from(diff, 'utf8');
+            let rEnd = 262144;
+            while (rEnd > 0 && (reBuf[rEnd - 1] & 0xc0) === 0x80) rEnd--;
+            diff = reBuf.subarray(0, rEnd).toString('utf8');
+          }
 
           const gateRes = await fetch(\`\${ORIGIN}/pilot/v1/gate/evaluate\`, {
             method: 'POST',
@@ -370,7 +384,7 @@ jobs:
             const ghHeaders = {
               Accept: 'application/vnd.github+json',
               Authorization: \`Bearer \${process.env.GH_TOKEN}\`,
-              'User-Agent': 'valun-gate/${version}',
+              'User-Agent': 'valun-gate/${cleanVersion}',
             };
             const listRes = await fetch(\`https://api.github.com/repos/\${REPO}/issues/\${prNumber}/comments?per_page=100\`, {
               headers: ghHeaders, redirect: 'error', signal: AbortSignal.timeout(12000),

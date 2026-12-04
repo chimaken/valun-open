@@ -8,7 +8,7 @@ cleared in a loop of notes (a set-off: the netting is committed, not final), or 
 tERG reserve locked under the key that signed it, if one was posted. The earlier pilot network
 (valun-pilot-1, synthetic units) was retired on 2026-11-13.
 """
-__version__ = '0.9.11'
+__version__ = '0.9.12'
 
 # A note receipt is checked offline by anyone, with no profile and no network (#231; valun.records).
 from .records import verify_note_receipt  # noqa: E402,F401
@@ -39,7 +39,7 @@ from . import zcash  # noqa: E402,F401
 from .zcash import (  # noqa: E402,F401
     ZCASH_PROTOCOL, ZCASH_VERIFY_PROTOCOL, ZCASH_VERIFY_PROTOCOL_V3, CHAIN_WITNESS_PROTOCOL, ZCASH_MEMO_PROTOCOL, ZCASH_RAIL_MAINNET, ZCASH_RAIL_TESTNET, ZCASH_MEMO_MAX_BYTES,
     CHAIN_WITNESS_UNSIGNED_FIELDS, CHAIN_WITNESS_ALL_FIELDS,
-    ILLUSTRATIVE_TESTNET_UA, ILLUSTRATIVE_TESTNET_UIVK, validate_zcash_shielded_address, validate_zcash_viewing_key,
+    ILLUSTRATIVE_TESTNET_UA, ILLUSTRATIVE_TESTNET_UIVK, encode_zip316_unified_address, validate_zcash_shielded_address, validate_zcash_viewing_key,
     format_zatoshi_to_zec, parse_zec_to_zatoshi, encode_valun_zcash_memo, decode_valun_zcash_memo,
     build_zcash_zip321_uri, parse_zcash_zip321_uri, evaluate_zcash_settlement_receipt,
     chain_witness_signing_statement, sign_zcash_chain_witness_envelope, verify_zcash_chain_witness_envelope, verify_zcash_shielded_settlement,

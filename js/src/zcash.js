@@ -120,7 +120,6 @@ export function decodeBech32Address(addr) {
   return {hrp, encoding, data5: data.slice(0, -6)};
 }
 
-export const ILLUSTRATIVE_TESTNET_UA = encodeBech32Address('utest', new Array(80).fill(0), 'bech32m');
 export const ILLUSTRATIVE_TESTNET_UIVK = encodeBech32Address('uivktest', new Array(80).fill(0), 'bech32m');
 
 const VIEWING_KEY_SPECS = Object.freeze({
@@ -325,6 +324,49 @@ function f4G(round, left, rightLen) {
   return out.subarray(0, rightLen);
 }
 
+function f4JumbleFwd(plainBytes) {
+  if (plainBytes.length < 48 || plainBytes.length > 4_194_368) return null;
+  const leftLen = Math.min(64, Math.floor(plainBytes.length / 2));
+  const rightLen = plainBytes.length - leftLen;
+  let left = plainBytes.subarray(0, leftLen);
+  let right = plainBytes.subarray(leftLen);
+  right = xorInto(right, f4G(0, left, rightLen));
+  left = xorInto(left, f4H(0, right, leftLen));
+  right = xorInto(right, f4G(1, left, rightLen));
+  left = xorInto(left, f4H(1, right, leftLen));
+  const res = new Uint8Array(plainBytes.length);
+  res.set(left, 0);
+  res.set(right, leftLen);
+  return res;
+}
+
+function writeCompactSize(n) {
+  if (n < 253) return [n];
+  if (n <= 0xffff) return [253, n & 0xff, (n >> 8) & 0xff];
+  return [254, n & 0xff, (n >> 8) & 0xff, (n >> 16) & 0xff, (n >>> 24) & 0xff];
+}
+
+export function encodeZip316UnifiedAddress(hrp, receivers = [{typecode: 0x03, bytes: new Uint8Array(43)}]) {
+  const hrpBytes = utf8(hrp);
+  if (hrpBytes.length < 1 || hrpBytes.length > 16) fail('invalid_zcash_address', 'Invalid ZIP-316 HRP length.');
+  const parts = [];
+  for (const r of receivers) {
+    const raw = r.bytes instanceof Uint8Array ? r.bytes : Uint8Array.from(r.bytes || []);
+    parts.push(...writeCompactSize(r.typecode), ...writeCompactSize(raw.length), ...raw);
+  }
+  const trailer = new Uint8Array(16);
+  trailer.set(hrpBytes, 0);
+  const plainBytes = new Uint8Array(parts.length + 16);
+  plainBytes.set(parts, 0);
+  plainBytes.set(trailer, parts.length);
+  const jumbled = f4JumbleFwd(plainBytes);
+  if (!jumbled) fail('invalid_zcash_address', 'ZIP-316 Unified Address payload out of bounds.');
+  const data5 = convertBits(jumbled, 8, 5, true);
+  return encodeBech32Address(hrp, [...data5], 'bech32m');
+}
+
+export const ILLUSTRATIVE_TESTNET_UA = encodeZip316UnifiedAddress('utest', [{typecode: 0x03, bytes: new Uint8Array(43)}]);
+
 function f4JumbleInv(jumbled) {
   if (jumbled.length < 48 || jumbled.length > 4_194_368) return null;
   const leftLen = Math.min(64, Math.floor(jumbled.length / 2));
@@ -405,18 +447,19 @@ export function validateZcashShieldedAddress(address, {allowTestnet = true} = {}
     if (hrp === 'utest' && !allowTestnet) fail('testnet_address_refused', 'Testnet Zcash address refused in mainnet-only mode.');
     if (data5.length < 77 || data5.length > 420) fail('invalid_zcash_address', 'Unified Address payload length out of ZIP-316 bounds.');
     const receivers = tryParseZip316Receivers(hrp, data5);
-    if (receivers !== null) {
-      for (const r of receivers) {
-        if (r.typecode === 0x00 || r.typecode === 0x01) {
-          fail('ua_contains_transparent_receiver', 'Unified Addresses containing transparent P2PKH/P2SH receivers (TLV 0x00/0x01) are refused per ADR-032.');
-        }
-        if ((r.typecode === 0x02 || r.typecode === 0x03) && r.bytes.length !== 43) {
-          fail('invalid_zcash_address', 'Shielded receiver inside Unified Address must be 43 bytes.');
-        }
+    if (receivers === null) {
+      fail('invalid_zcash_address', 'Malformed ZIP-316 Unified Address F4Jumble or TLV structure.');
+    }
+    for (const r of receivers) {
+      if (r.typecode === 0x00 || r.typecode === 0x01) {
+        fail('ua_contains_transparent_receiver', 'Unified Addresses containing transparent P2PKH/P2SH receivers (TLV 0x00/0x01) are refused per ADR-032.');
       }
-      if (!receivers.some(r => r.typecode === 0x02 || r.typecode === 0x03)) {
-        fail('invalid_zcash_address', 'Unified Address contains no Orchard or Sapling shielded receiver.');
+      if ((r.typecode === 0x02 || r.typecode === 0x03) && r.bytes.length !== 43) {
+        fail('invalid_zcash_address', 'Shielded receiver inside Unified Address must be 43 bytes.');
       }
+    }
+    if (!receivers.some(r => r.typecode === 0x02 || r.typecode === 0x03)) {
+      fail('invalid_zcash_address', 'Unified Address contains no Orchard or Sapling shielded receiver.');
     }
     return {address: trimmed.toLowerCase(), pool: 'unified', network_kind: hrp === 'u' ? 'mainnet' : 'testnet', hrp, encoding};
   }

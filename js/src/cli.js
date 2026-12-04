@@ -24,6 +24,7 @@ import {buildZcashZip321Uri, parseZcashZip321Uri, verifyZcashShieldedSettlement}
 import {CURATED_VALUN_MICROTASKS, evaluateReputationTier, simulateMicrotaskEconomy, gradeMicrotaskSubmission, evaluateMicrotaskPrGate, renderMicrotaskGateWorkflow, buildRepoMicrotaskStarter} from './microtask.js';
 import {signEndorsementHop, endorseHopDigest} from './endorse.js';
 import {evaluateUnifiedPrGate, renderUnifiedGateWorkflow} from './gate.js';
+import {cleanGateOrigin} from './slop_gate.js';
 import {canonical, sha256} from './engine_common.js';
 
 const PACKAGE_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -292,7 +293,7 @@ export async function runCli(argv, {client, out = console.log, err = console.err
   let errorExitCode;
   try {
     const args = [...argv], positional = [], opts = {};
-    const flags = new Set(['--wait', '--deep', '--ephemeral', '--json', '--markdown', '--allow-late', '--force', '--include-operator', '--exclude-operator', '--preview', '--write', '--demo-diff', '--demo-slop', '--demo-clean', '--passport', '--version', '-V', '--help', '-h']);
+    const flags = new Set(['--wait', '--deep', '--ephemeral', '--json', '--markdown', '--allow-late', '--force', '--include-operator', '--exclude-operator', '--preview', '--write', '--demo-diff', '--demo-slop', '--demo-clean', '--passport', '--fail-on-slop', '--version', '-V', '--help', '-h']);
     const values = new Set(['--timeout', '--output', '-o', '--service', '--description', '--description-file', '--origin-deal', '--issuer', '--credits', '--repo', '--payee', '--counter-handle', '--min-bond', '--min-credits', '--limit', '--dir', '--state', '--issue', '--server', '--claimant', '--github-author', '--now-ms', '--diff-file', '--format', '--ref', '--base-url', '--kind', '--url', '--pack', '--invariants', '--handle', '--id', '--spec-file', '--manifest-file', '--maintainer', '--input', '--price', '--cap', '--offer', '--want', '--members-file', '--address', '--zatoshi', '--ref-id', '--commitment', '--label', '--zcash-address', '--task-id', '--class', '--pr-title', '--pr-body', '--pr-author', '--pr-number', '--reserve-usd', '--verified', '--forfeits', '--rail', '--txid', '--viewing-key', '--memo', '--disclosure', '--network', '--min-confirmations', '--rpc-url', '--rpc-user', '--rpc-pass', '--to', '--from', '--purpose', '--target', '--origin-ref', '--amount', '--chain-id', '--hop', '--prev-hash', '--post', '--poll-seconds', '--focus', '--valun-handle', '--author-assoc', '--secret-key', '--profile-dir']);
     while (args.length) {
       const a = args.shift();
@@ -484,32 +485,69 @@ export async function runCli(argv, {client, out = console.log, err = console.err
         throw new Error('--state must be one of: open, closed, all');
       }
       const rawServer = String(opts['--server'] || process.env.VALUN_SERVER || 'https://valun.tech').trim().replace(/\/+$/, '');
-      if (!/^https?:\/\/[^\s/]+$/.test(rawServer)) throw new Error('--server must be a valid HTTP(S) origin');
+      if (!rawServer || cleanGateOrigin(rawServer) !== rawServer) {
+        throw new Error('--server must be a valid HTTPS (or loopback HTTP) origin');
+      }
       errorExitCode = 1;
       const r = await fetchImpl(`${rawServer}/pilot/v1/gate/scan-repo`, {
         method: 'POST',
         headers: {'Content-Type': 'application/json', Accept: 'application/json'},
         body: JSON.stringify({repo: repoName, limit, state}),
         redirect: 'error',
+        signal: AbortSignal.timeout(25000),
       });
+      const maxRespBytes = 1_048_576;
+      const readCappedJson = async (resp) => {
+        if (resp.body && typeof resp.body.getReader === 'function') {
+          const reader = resp.body.getReader();
+          const chunks = [];
+          let total = 0;
+          try {
+            while (true) {
+              const {done, value} = await reader.read();
+              if (done) break;
+              const buf = Buffer.isBuffer(value) ? value : Buffer.from(value);
+              total += buf.length;
+              if (total > maxRespBytes) {
+                await reader.cancel().catch(() => {});
+                throw new Error('gate scan response exceeded 1 MiB limit');
+              }
+              chunks.push(buf);
+            }
+          } finally {
+            reader.releaseLock();
+          }
+          return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        }
+        const cl = Number(resp.headers?.get?.('content-length'));
+        if (Number.isFinite(cl) && cl > maxRespBytes) throw new Error('gate scan response exceeded 1 MiB limit');
+        if (typeof resp.text === 'function') {
+          const txt = await resp.text();
+          if (Buffer.byteLength(txt, 'utf8') > maxRespBytes) throw new Error('gate scan response exceeded 1 MiB limit');
+          return JSON.parse(txt);
+        }
+        return resp.json();
+      };
       if (!r.ok) {
         let msg = `HTTP ${r.status}`;
-        try { const e = await r.json(); if (e?.message) msg = `${e.error || r.status}: ${e.message}`; } catch {}
+        try { const e = await readCappedJson(r); if (e?.message) msg = `${e.error || r.status}: ${e.message}`; } catch {}
         throw new Error(`gate scan failed (${msg})`);
       }
-      const res = await r.json();
+      const res = await readCappedJson(r);
       if (opts['--json']) out(JSON.stringify(res));
       else {
         const s = res.summary || {};
-        out(`Valun Gate Queue Scan · ${res.repo} (${s.total_scanned ?? 0} PRs: ${s.slop_flagged ?? 0} slop flagged, ${s.clean_diffs ?? 0} clean, ${s.external_prs ?? 0} external)`);
+        out(`Valun Gate Queue Scan · ${terminalText(res.repo || '')} (${s.total_scanned ?? 0} PRs: ${s.slop_flagged ?? 0} slop flagged, ${s.clean_diffs ?? 0} clean, ${s.external_prs ?? 0} external)`);
         for (const item of (res.prs || [])) {
           const tag = item.slop_detected ? 'SLOP' : (item.pass ? 'PASS' : 'CLEAN');
-          const reasons = Array.isArray(item.slop_reasons) && item.slop_reasons.length ? ` [${item.slop_reasons.join(', ')}]` : '';
-          out(`  #${item.pr_number} [${tag} ${item.slop_score ?? 0}/100] @${item.author || 'unknown'} — ${terminalText(item.title || '')}${reasons}`);
+          const reasons = Array.isArray(item.slop_reasons) && item.slop_reasons.length
+            ? ` [${item.slop_reasons.map(x => terminalText(String(x))).join(', ')}]`
+            : '';
+          out(`  #${item.pr_number} [${tag} ${item.slop_score ?? 0}/100] @${terminalText(item.author || 'unknown')} — ${terminalText(item.title || '')}${reasons}`);
         }
-        if (res.shareable_url) out(`Shareable report: ${res.shareable_url}`);
+        if (res.shareable_url) out(`Shareable report: ${terminalText(res.shareable_url)}`);
       }
-      return 0;
+      return (opts['--fail-on-slop'] && Number(res.summary?.slop_flagged ?? 0) > 0) ? 1 : 0;
     }
     if (positional[0] === 'bond' && positional[1] === 'init' && positional.length === 2) {
       errorExitCode = 2;

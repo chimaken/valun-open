@@ -336,7 +336,21 @@ def render_unified_gate_workflow(
         '            signal: AbortSignal.timeout(15000),\n'
         '          });\n'
         '          if (!diffRes.ok) throw new Error(`PR diff fetch failed: HTTP ${diffRes.status}`);\n'
-        '          const diff = (await diffRes.text()).slice(0, 262144);\n\n'
+        '          const rawBuf = Buffer.from(await diffRes.arrayBuffer());\n'
+        '          let dEnd = Math.min(rawBuf.length, 262144);\n'
+        '          while (dEnd > 0 && (rawBuf[dEnd - 1] & 0xc0) === 0x80) dEnd--;\n'
+        '          if (dEnd > 0) {\n'
+        '            const lead = rawBuf[dEnd - 1];\n'
+        '            const need = lead < 0x80 ? 1 : (lead & 0xe0) === 0xc0 ? 2 : (lead & 0xf0) === 0xe0 ? 3 : 4;\n'
+        '            if (dEnd - 1 + need > Math.min(rawBuf.length, 262144)) dEnd--;\n'
+        '          }\n'
+        "          let diff = rawBuf.subarray(0, dEnd).toString('utf8');\n"
+        "          if (Buffer.byteLength(diff, 'utf8') > 262144) {\n"
+        "            const reBuf = Buffer.from(diff, 'utf8');\n"
+        '            let rEnd = 262144;\n'
+        '            while (rEnd > 0 && (reBuf[rEnd - 1] & 0xc0) === 0x80) rEnd--;\n'
+        "            diff = reBuf.subarray(0, rEnd).toString('utf8');\n"
+        '          }\n\n'
         '          const gateRes = await fetch(`${ORIGIN}/pilot/v1/gate/evaluate`, {\n'
         "            method: 'POST',\n"
         "            headers: {'Content-Type': 'application/json'},\n"
@@ -362,7 +376,7 @@ def render_unified_gate_workflow(
         '            const ghHeaders = {\n'
         "              Accept: 'application/vnd.github+json',\n"
         '              Authorization: `Bearer ${process.env.GH_TOKEN}`,\n'
-        f"              'User-Agent': 'valun-gate/{version}',\n"
+        f"              'User-Agent': 'valun-gate/{clean_version}',\n"
         '            };\n'
         '            const listRes = await fetch(`https://api.github.com/repos/${REPO}/issues/${prNumber}/comments?per_page=100`, {\n'
         "              headers: ghHeaders, redirect: 'error', signal: AbortSignal.timeout(12000),\n"

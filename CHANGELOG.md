@@ -3,6 +3,17 @@
 Release notes for the two packages in this repository: `valun` (Python, PyPI) and `@fitzdoud/valun` (JavaScript, npm).
 The Hermes plugin keeps its own changelog in [hermes-plugin-valun](https://github.com/fitzss/hermes-plugin-valun).
 
+## 0.9.12 (2026-12-04)
+
+### Fixed & Changed
+- **Wave 69 Hardening (`RT66-01`–`RT66-08`) across Server, JS, & Python (`server/` sync `7923b00`, `skill_pin` `5aac28def474`):**
+  - `RT66-01` (HIGH): sanitizes untrusted GitHub PR titles on `/pilot/v1/gate/scan-repo` and `/evaluate-url` AND strips ANSI CSI / OSC-52 / C0–C1 control sequences before terminal printing in Python `valun gate scan` and JS `valun gate scan`.
+  - `RT66-02`: enforces `cleanGateOrigin(rawServer) === rawServer` (`https://` or loopback `http://` only, zero query smuggling), `25s` fetch timeout, `1 MiB` response cap, and adds `--fail-on-slop` (exit `1` when `slop_flagged > 0`) to `valun gate scan` in both JS and Python.
+  - `RT66-03`: exports `encodeZip316UnifiedAddress` / `encode_zip316_unified_address` with ZIP-316 forward F4Jumble across all 3 runtimes, builds `ILLUSTRATIVE_TESTNET_UA` from a valid 43-byte zero Orchard TLV, and fails closed (`invalid_zcash_address`) whenever `tryParseZip316Receivers` returns `null` (closing the out-of-order `0x03`-before-`0x00` TLV fail-open bypass).
+  - `RT66-04` & `RT66-05`: re-trims decoded `U+FFFD`-expanded UTF-8 buffers to `<= 262,144` bytes in `trimUtf8Buffer`, adds a `60s` LRU `gateScanCache` + dedicated `4/min` per-IP scan bucket on `/pilot/v1/gate/scan-repo`, isolates per-PR diff read errors, surfaces `summary.failed_prs`, and returns `502` when all per-PR diff fetches fail.
+  - `RT66-06`, `RT66-07`, & `RT66-08`: enforces `(decision, score)` consistency + `PREVIEW` watermarking on `/badge/gate.svg` & `/og/gate.svg`, emits absolute `${origin}/og/gate.svg` Open Graph URLs supporting `?pr=` & `?scan=`, removes residual copy-lint overreach on `payee`/`ref` handles + mutually clears `scan`/`pr` in `replaceState`, and fixes trimmed `cleanVersion` + UTF-8 byte slicing in `renderUnifiedGateWorkflow`.
+- **Full `valun.tech` Website Refresh & Unified Product Navigation (`lib/pilot/product-nav.mjs`):** adds `/gate` (`PR Gate`) to the homepage navigation and 4-card hero launcher, serves `valun.tech/gate` with unified 10-link Valun chrome (preserving GitBills chrome on `/gitbills/gate` and `gitbills.com`), updates the homepage calibration ledger to Dec 4, 2026 (`60` real PRs / `20` OSS repos, `16/16` Zcash Phase Z3 vectors, Dec 1 & Dec 4 ADR-005 bounded operator-wallet trials, `E-CIRC-1 = 0`), and refreshes stale API/quickstart/honesty copy across `/circulate`, `/tasks`, `/bond`, `/tab`, `/coop`, and `/zcash`.
+
 ## 0.9.11 (2026-12-04)
 
 ### Added

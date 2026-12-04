@@ -120,7 +120,7 @@ class Wave67Rt65HardeningTests(unittest.TestCase):
             version='0.9.10',
         )
         self.assertIn('const ORIGIN = "https://valun.tech";', yaml)
-        self.assertIn('slice(0, 262144)', yaml)
+        self.assertIn('Math.min(rawBuf.length, 262144)', yaml)
         self.assertNotIn('slice(0, 65536)', yaml)
         self.assertIn("'User-Agent': 'valun-gate/0.9.10'", yaml)
         with self.assertRaises(vgate.GateError) as vctx:

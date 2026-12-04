@@ -11,7 +11,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 
 class Wave60GateAndZcashZ2Tests(unittest.TestCase):
     def test_cross_runtime_zcash_z2_verification_parity(self):
-        ua = vz.encode_bech32_address('u', [5] * 80, 'bech32m')
+        ua = vz.encode_zip316_unified_address('u', [(0x03, bytes([5]) * 43)])
         uivk = vz.encode_bech32_address('uivk', [5] * 80, 'bech32m')
         txid = ec.sha256('wave60-parity-tx')
         commit = ec.sha256('wave60-parity-commit')

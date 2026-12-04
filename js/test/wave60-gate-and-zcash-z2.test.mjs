@@ -6,7 +6,7 @@ import * as mt from '../src/microtask.js';
 import {runCli} from '../src/cli.js';
 import {sha256} from '../src/engine_common.js';
 
-const MAINNET_UA = zcash.encodeBech32Address('u', new Array(80).fill(5), 'bech32m');
+const MAINNET_UA = zcash.encodeZip316UnifiedAddress('u', [{typecode: 0x03, bytes: new Uint8Array(43).fill(5)}]);
 const MAINNET_UIVK = zcash.encodeBech32Address('uivk', new Array(80).fill(5), 'bech32m');
 
 test('JS Phase Z2 Zcash viewing key & shielded settlement verifier enforces evidence honesty + live zcashd RPC witness', async () => {
