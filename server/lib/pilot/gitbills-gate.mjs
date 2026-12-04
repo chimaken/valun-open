@@ -2,7 +2,7 @@
 import {PilotError} from './core.mjs';
 
 export const GATE_PROTOCOL = 'gitbills-gate/1';
-export const GATE_CSP = "default-src 'none'; script-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+export const GATE_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 export const GATE_HEADERS = Object.freeze({
   'Content-Type': 'text/html; charset=utf-8',
   'Content-Security-Policy': GATE_CSP,
@@ -13,6 +13,12 @@ export const GATE_HEADERS = Object.freeze({
 export const GATE_JSON_HEADERS = Object.freeze({
   ...GATE_HEADERS,
   'Content-Type': 'application/json; charset=utf-8',
+});
+export const GATE_SCRIPT_HEADERS = Object.freeze({
+  'Content-Type': 'text/javascript; charset=utf-8',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'Cache-Control': 'public, max-age=300',
 });
 
 const REPO_RE = /^[A-Za-z0-9_.-]{1,39}\/[A-Za-z0-9_.-]{1,100}$/;
@@ -92,10 +98,10 @@ function parseGateQuery(query) {
   return {repo, payee, ref};
 }
 
-export function buildGatePayload({query, client = 'valun==0.9.6'} = {}) {
+export function buildGatePayload({query, client = 'valun==0.9.7'} = {}) {
   const {repo, payee, ref} = parseGateQuery(query);
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(client);
-  const version = versionMatch ? versionMatch[1] : '0.9.6';
+  const version = versionMatch ? versionMatch[1] : '0.9.7';
   const effectiveRepo = repo ?? 'example-org/example-repo';
   const effectivePayee = payee ?? 'valun-auditor';
 
@@ -117,8 +123,10 @@ export function buildGatePayload({query, client = 'valun==0.9.6'} = {}) {
     `      - name: GitBills Deterministic Pre-Flight (${effectiveRepo})`,
     `        uses: fitzss/valun-open@v${version}`,
     '        with:',
-    "          mode: 'gate-pr'",
+    "          mode: 'unified-gate'",
     `          payee: '${effectivePayee}'`,
+    "          policy-mode: 'advisory'",
+    "          fail-on-slop: 'true'",
     "          post-comment: 'true'",
   ].join('\n');
 
@@ -138,15 +146,129 @@ export function buildGatePayload({query, client = 'valun==0.9.6'} = {}) {
     init_command: initCommand,
     vouch_command: vouchCommand,
     evaluate_endpoint: 'POST /pilot/v1/gate/evaluate',
+    evaluate_url_endpoint: 'POST /pilot/v1/gate/evaluate-url',
     workflow_path: '.github/workflows/valun-pr-gate.yml',
     workflow_yaml: workflowYaml,
     caught_in_the_wild: WILD_EXHIBITS,
   };
 }
 
+export function renderGateClientScript() {
+  return `'use strict';
+(function () {
+  var form = document.getElementById('pr-url-form');
+  var input = document.getElementById('pr-url-input');
+  var btn = document.getElementById('pr-url-btn');
+  var out = document.getElementById('gate-live-result');
+  if (!form || !input || !out) return;
+
+  function el(tag, text, cls) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined && text !== null) n.textContent = String(text);
+    return n;
+  }
+
+  function addCopyBlock(parent, heading, content) {
+    parent.appendChild(el('h3', heading));
+    var pre = document.createElement('pre');
+    pre.appendChild(el('code', content));
+    parent.appendChild(pre);
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      var cbtn = el('button', 'Copy', 'btn');
+      cbtn.type = 'button';
+      cbtn.addEventListener('click', function () {
+        navigator.clipboard.writeText(content).then(function () {
+          cbtn.textContent = 'Copied';
+          setTimeout(function () { cbtn.textContent = 'Copy'; }, 1500);
+        }).catch(function () {});
+      });
+      parent.appendChild(cbtn);
+    }
+  }
+
+  function renderError(msg) {
+    out.textContent = '';
+    out.appendChild(el('p', msg, 'err'));
+  }
+
+  function renderResult(data) {
+    out.textContent = '';
+    var src = data.source || {};
+    var verdict = data.slop_detected
+      ? 'BLOCKED (AI Slop Detected)'
+      : (data.pass ? 'FAST-TRACKED (' + data.decision + ')' : 'CLEAN DIFF (Needs Vouch or Bond)');
+    out.appendChild(el('h3', verdict + ' — Score: ' + String(data.slop_score ?? 0) + '/100'));
+    var ul = document.createElement('ul');
+    if (src.repo && src.pr_number) {
+      ul.appendChild(el('li', 'Pull request: ' + src.repo + '#' + src.pr_number + (src.author ? ' by @' + src.author : '') + (src.state ? ' (' + src.state + ')' : '')));
+    }
+    if (src.title) ul.appendChild(el('li', 'Title: ' + src.title));
+    ul.appendChild(el('li', 'Decision: ' + String(data.decision) + ' · Action: ' + String(data.bond_action)));
+    var paths = Array.isArray(data.changed_paths) && data.changed_paths.length ? data.changed_paths.join(', ') : 'none';
+    ul.appendChild(el('li', 'Files: ' + paths + ' (+' + String(data.lines_added ?? 0) + '/-' + String(data.lines_removed ?? 0) + ', ' + String(data.added_test_assertions ?? 0) + ' test assertion(s))'));
+    if (Array.isArray(data.slop_reasons) && data.slop_reasons.length) {
+      ul.appendChild(el('li', 'Matched anti-slop rules: ' + data.slop_reasons.join(', ')));
+    }
+    if (Array.isArray(data.scope_reasons) && data.scope_reasons.length) {
+      ul.appendChild(el('li', 'Scope notes: ' + data.scope_reasons.join(', ')));
+    }
+    if (data.endorsement && data.endorsement.chain_id) {
+      ul.appendChild(el('li', 'Peer endorsement: ' + data.endorsement.chain_id + ' (@' + data.endorsement.endorser_handle + ' -> @' + data.endorsement.endorsee_handle + ')'));
+    }
+    ul.appendChild(el('li', 'Digests: diff ' + String(data.diff_sha256 || '').slice(0, 16) + '... · gate ' + String(data.gate_sha256 || '').slice(0, 16) + '... (' + String(data.slop_gate_protocol || 'valun-slop-gate/2') + ')'));
+    out.appendChild(ul);
+    if (data.pr_comment) addCopyBlock(out, 'Ready-to-Post PR Scorecard Comment', data.pr_comment);
+    if (data.workflow_yaml) addCopyBlock(out, 'Tailored .github/workflows/valun-gate.yml (Zero Checkout)', data.workflow_yaml);
+  }
+
+  function runCheck(prRef) {
+    var val = String(prRef || '').trim();
+    if (!val) {
+      renderError('Enter a public GitHub PR URL (https://github.com/owner/repo/pull/123) or owner/repo#123.');
+      return;
+    }
+    input.value = val;
+    if (btn) btn.disabled = true;
+    out.textContent = 'Reading public pull request diff (zero checkout)...';
+    fetch('/pilot/v1/gate/evaluate-url', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({pr_url: val}),
+    }).then(function (r) {
+      return r.json().then(function (j) { return {ok: r.ok, status: r.status, body: j}; });
+    }).then(function (res) {
+      if (!res.ok) {
+        renderError((res.body && res.body.message) ? res.body.message : ('Evaluation failed (HTTP ' + res.status + ').'));
+      } else {
+        renderResult(res.body);
+      }
+    }).catch(function () {
+      renderError('Could not reach /pilot/v1/gate/evaluate-url.');
+    }).finally(function () {
+      if (btn) btn.disabled = false;
+    });
+  }
+
+  form.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    runCheck(input.value);
+  });
+
+  var presets = document.querySelectorAll('[data-pr-preset]');
+  for (var i = 0; i < presets.length; i++) {
+    presets[i].addEventListener('click', function (ev) {
+      runCheck(ev.currentTarget.getAttribute('data-pr-preset'));
+    });
+  }
+})();
+`;
+}
+
 export function renderGatePage(payload, {isGitBillsHost = false} = {}) {
   const prefix = isGitBillsHost ? '' : '/gitbills';
   const pagePath = `${prefix}/gate`;
+  const scriptPath = `${prefix}/gate.js`;
   const home = isGitBillsHost ? '/' : '/gitbills';
 
   const exhibitsHtml = payload.caught_in_the_wild.map(ex => `
@@ -183,6 +305,22 @@ export function renderGatePage(payload, {isGitBillsHost = false} = {}) {
     <h1>Block AI PR Slop in &lt;50ms. Fast-Track Endorsed &amp; Passported Pioneers.</h1>
     <p class="lede">Catch <code>.gitignore +1</code> bot PRs, <code>.aider*</code> history dumps, and <code>SALADIN_SOLUTION_*</code> stubs automatically — while letting trusted peers vouch good newcomer PRs at <code>$0</code> cash with live Bill-of-Exchange SVG cards.</p>
 
+    <section class="card" aria-labelledby="live-try-head">
+      <h2 id="live-try-head">Test Any Public GitHub PR Live (&lt;1s, Zero Checkout)</h2>
+      <p>Paste any public pull request URL or <code>owner/repo#number</code> below to run deterministic <code>valun-slop-gate/2</code> scoring and inspect its ready-to-post scorecard.</p>
+      <form id="pr-url-form" method="GET" action="${pagePath}">
+        <label for="pr-url-input">Public GitHub Pull Request URL or owner/repo#number</label>
+        <input id="pr-url-input" name="pr_url" type="text" maxlength="320" placeholder="https://github.com/owner/repo/pull/123 or owner/repo#123" value="https://github.com/fitzss/valun-open/pull/52">
+        <button id="pr-url-btn" class="btn" type="submit">Run Live Anti-Slop Check</button>
+      </form>
+      <p>Instant live examples:
+        <button class="btn" type="button" data-pr-preset="fitzss/valun-open#52">Try PR #52 (Wild Bot Slop)</button>
+        <button class="btn" type="button" data-pr-preset="fitzss/valun-open#14">Try PR #14 (Pioneer Parity Fix)</button>
+        <button class="btn" type="button" data-pr-preset="fitzss/valun-open#53">Try PR #53 (External Contributor)</button>
+      </p>
+      <div id="gate-live-result" aria-live="polite"></div>
+    </section>
+
     <section class="card" aria-labelledby="wild-head">
       <h2 id="wild-head">Caught Live on fitzss/valun-open</h2>
       <ul>${exhibitsHtml}</ul>
@@ -204,15 +342,16 @@ export function renderGatePage(payload, {isGitBillsHost = false} = {}) {
       <pre><code>${esc(payload.vouch_command)}</code></pre>
       <h3>Generated <code>${esc(payload.workflow_path)}</code></h3>
       <pre><code>${esc(payload.workflow_yaml)}</code></pre>
-      <p>Live evaluation API: <code>${esc(payload.evaluate_endpoint)}</code> · <a href="/circulate">Endorse &amp; Circulate</a> · <a href="/bond">Bonded PRs</a> · <a href="/tasks">Micro-Tasks</a></p>
+      <p>Live evaluation API: <code>${esc(payload.evaluate_endpoint)}</code> · <code>${esc(payload.evaluate_url_endpoint)}</code> · <a href="/circulate">Endorse &amp; Circulate</a> · <a href="/bond">Bonded PRs</a> · <a href="/tasks">Micro-Tasks</a></p>
     </section>
     <p class="provenance">${GATE_PROTOCOL}</p>
   </main>
+  <script src="${scriptPath}" defer></script>
 </body>
 </html>`;
 }
 
-export function createGateResponse(query, {isGitBillsHost = false, format = 'html', client = 'valun==0.9.6'} = {}) {
+export function createGateResponse(query, {isGitBillsHost = false, format = 'html', client = 'valun==0.9.7'} = {}) {
   try {
     if (!['html', 'json'].includes(format)) invalidQuery();
     const payload = buildGatePayload({query, client});

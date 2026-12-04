@@ -11,7 +11,7 @@ branding:
 
 inputs:
   mode:
-    description: "gate-pr (default), audit-pr, verify-bundles, payout-watch, or claim-status"
+    description: "gate-pr (default), unified-gate, audit-pr, verify-bundles, payout-watch, or claim-status"
     required: false
     default: 'gate-pr'
   payee:
@@ -61,7 +61,7 @@ inputs:
   valun-version:
     description: "the valun release installed when this action's checkout has no python/src"
     required: false
-    default: '0.9.6'
+    default: '0.9.7'
   sarif-file:
     description: "audit-pr: write SARIF 2.1.0 to this path (relative to GITHUB_WORKSPACE, no .., no absolute, no symlinks)"
     required: false
@@ -84,6 +84,18 @@ inputs:
     default: ''
   github-author:
     description: "claim-status: GitHub login to filter comments by"
+    required: false
+    default: ''
+  policy-mode:
+    description: "unified-gate: 'advisory' (default, welcomes clean unbonded newcomers) or 'enforce' (requires vouch/passport/bond)"
+    required: false
+    default: 'advisory'
+  fail-on-slop:
+    description: "unified-gate: 'true' (default) exits 1 on deterministic AI slop; 'false' posts scorecard only"
+    required: false
+    default: 'true'
+  valun-identities:
+    description: "unified-gate: optional JSON object mapping lowercase GitHub login to Valun handle (e.g. vars.VALUN_BOND_IDENTITIES)"
     required: false
     default: ''
 
@@ -124,6 +136,21 @@ outputs:
   next-command:
     description: "claim-status: suggested next command if present"
     value: ${{ steps.valun.outputs.next-command }}
+  decision:
+    description: "unified-gate: reject_slop, pass_maintainer, pass_endorsed_pr, pass_clean_pr_passport, pass_refundable_bond, pass_microtask_clean, revision_required_microtask, or needs_endorsement_or_bond"
+    value: ${{ steps.valun.outputs.decision }}
+  slop-detected:
+    description: "unified-gate: 'true' or 'false'"
+    value: ${{ steps.valun.outputs.slop-detected }}
+  slop-score:
+    description: "unified-gate: deterministic valun-slop-gate/2 score (0..100)"
+    value: ${{ steps.valun.outputs.slop-score }}
+  gate-sha256:
+    description: "unified-gate: deterministic ASCII-canonical gate_sha256 digest"
+    value: ${{ steps.valun.outputs.gate-sha256 }}
+  diff-sha256:
+    description: "unified-gate: SHA-256 digest of evaluated unified diff bytes"
+    value: ${{ steps.valun.outputs.diff-sha256 }}
 
 runs:
   using: 'composite'
@@ -166,6 +193,9 @@ runs:
         INPUT_ISSUE: ${{ inputs.issue }}
         INPUT_REPO: ${{ inputs.repo }}
         INPUT_GITHUB_AUTHOR: ${{ inputs.github-author }}
+        INPUT_POLICY_MODE: ${{ inputs.policy-mode }}
+        INPUT_FAIL_ON_SLOP: ${{ inputs.fail-on-slop }}
+        INPUT_VALUN_IDENTITIES: ${{ inputs.valun-identities }}
       run: |
         set -euo pipefail
         if [ -d "${GITHUB_ACTION_PATH}/python/src/valun" ]; then

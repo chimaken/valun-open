@@ -3795,7 +3795,7 @@ remain unchanged. `HEAD` returns the same headers without a body. The GitBills d
 starts with `# GitBills`, is `text/plain; charset=utf-8`, and permits public reads with
 `Access-Control-Allow-Origin: *`. It lists up to 25 open bills and 25 active counters,
 including operator issuers, public audit/badge APIs, the Marketplace Action, and client
-0.9.6 quickstart commands. Dynamic prose is flattened, stripped of unsafe invisible and
+0.9.7 quickstart commands. Dynamic prose is flattened, stripped of unsafe invisible and
 Markdown link syntax, and limited to 160 characters. The document contains no chain jargon.
 Both host variants use separate public read cache entries, invalidated by saved state;
 every request, including a cache hit, consumes the per-address read budget (`429 rate_limited`).
@@ -3828,7 +3828,7 @@ same receipt without rewriting state or its timestamp. Failed saves restore the 
 quote array. Legacy quote reads normalize these fields without writing. The public quote
 lookup and `/topup?quote={vq}` (or `/gitbills/topup?quote={vq}`) display the durable receipt;
 fulfilled receipts include both npx and uvx `gh accept-payout {vd} --wait` commands pinned
-to 0.9.6. Fulfillment records an existing deal; it does not itself mint credits or verify
+to 0.9.7. Fulfillment records an existing deal; it does not itself mint credits or verify
 an external payment.
 
 ## Wave 44: Impulse Pack, contributor leaderboard, and reputation badges
@@ -4004,7 +4004,7 @@ and requests carrying an Authorization header. If the pilot is unavailable, both
   `redeemable_summary`, `issuer_handle`, `who_runs`, `posted_at`, `expires_at`,
   `bill_url`, `github_url`, `badge_svg_url`, and `claim_trailer: "Valun-Claim: YOUR-HANDLE"`.
   The hunting command is
-  `npx --yes @fitzdoud/valun@0.9.6 bills --state open --include-operator`.
+  `npx --yes @fitzdoud/valun@0.9.7 bills --state open --include-operator`.
 
 `GET` / `HEAD /gitbills/feed.xml` (also `/feed.xml` on the branded hosts) returns the same
 newest open bounties as Atom 1.0, with `application/atom+xml; charset=utf-8` and CORS `*`.
@@ -4516,3 +4516,13 @@ All three engines use offline `secp256k1` Basis Schnorr verification, zero custo
   - `POST /endorse` binds `endorser_pubkey` in the Schnorr statement and `signature` in `endorseHopDigest`, requires active non-revoked enrolled endorsers (`unenrolled_participant`, `frozen_key`, `key_mismatch`), prevents same-issuer origin forks (`duplicate_origin_claim`) and issuer flooding (`issuer_chain_cap`), computes `BigInt` half-up velocity, and serves `/badge/endorse/{vend}.svg` & `/og/endorse/{vend}.svg` with `Content-Security-Policy: sandbox` and `Access-Control-Allow-Origin: *`.
   - `GET /tabs/tools/deep-audit/queue` & `POST /tabs/tools/deep-audit/{vda}/fulfill` strictly require active non-revoked agent Bearer authentication (`agent_auth_required`), protect unexpired paid queued jobs from FIFO eviction (`deep_queue_busy`, `deep_queue_payer_cap`), and preserve request-bound `request_sha256` verification.
   - Error codes: `agent_auth_required`, `frozen_key`, `unenrolled_participant`, `duplicate_origin_claim`, `issuer_chain_cap`, `deep_queue_busy`, `deep_queue_payer_cap`.
+
+## Wave 64: Live GitHub PR URL Playground (`/gate/evaluate-url`, `/gate.js`) & Zcash Phase Z3 Signed Chain-Witness Verifier (`valun-zcash-verify/3`)
+
+- **Live Public GitHub PR URL Evaluation (`POST /gate/evaluate-url`, `GET /gate.js`, `GET /gitbills/gate.js`):**
+  - `POST /gate/evaluate-url` — stateless, IP-rate-limited, read-only evaluator accepting `{ pr_url }` (`https://github.com/owner/repo/pull/N` or `owner/repo#N`) or `{ repo, pr_number }`. Fetches public PR metadata (`<= 128 KiB`) and unified diff (`<= 64 KiB` bounded stream, setting `truncated_diff: true` on truncation) strictly from pinned `https://api.github.com/repos/{owner}/{repo}/pulls/{number}` with redirects refused (`redirect: 'error'`, zero code checkout, `Access-Control-Allow-Origin: *` including on 4xx/5xx, `tracker_mutated: false`), runs `valun-slop-gate/2` + `valun-gate/1`, and returns the live scorecard plus a tailored `.github/workflows/valun-gate.yml` (`mode: 'unified-gate'`).
+  - `GET /gate.js` & `GET /gitbills/gate.js` — zero-inline-script progressive client script powering the interactive "Test Any Public GitHub PR Live" playground on `/gate` and `/gitbills/gate` under strict `script-src 'self'; connect-src 'self'` CSP.
+  - Error codes: `invalid_pr_url`, `pr_not_found`, `github_rate_limited`, `github_fetch_failed`, `empty_pr_diff`.
+- **Zcash Phase Z3 Signed Chain-Witness Verifier (`valun-zcash-verify/3`, `valun-zcash-chain-witness/1` on `POST /zcash/verify`):**
+  - Upgrades `POST /zcash/verify` to verify Basis-Schnorr-signed `valun-zcash-chain-witness/1` envelopes against pinned `trusted_witness_pubkeys`, refuses spending keys & seed phrases (`spending_key_refused`), supports opt-in strict `allow_ufvk: false` anti-wallet-doxxing (`ufvk_refused_use_uivk`), refuses unsigned legacy witnesses when `require_signed_witness: true` (`unsigned_legacy_chain_witness_refused`), distinguishes unpinned valid signatures (`witness_signed_unpinned`) and reorgs (`reorged_out`, `witness_reorged_out`), and enforces on-chain `observed_memo_sha256` matching (`RT60-08`).
+  - Error codes: `spending_key_refused`, `ufvk_refused_use_uivk`, `invalid_trusted_pubkeys`, `invalid_clock`, `unsigned_legacy_chain_witness_refused`, `witness_signed_unpinned`, `witness_reorged_out`.

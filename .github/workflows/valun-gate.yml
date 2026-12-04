@@ -52,7 +52,7 @@ jobs:
             headers: {
               Accept: 'application/vnd.github.diff',
               Authorization: `Bearer ${process.env.GH_TOKEN}`,
-              'User-Agent': 'valun-gate/0.9.4',
+              'User-Agent': 'valun-gate/0.9.7',
             },
             redirect: 'error',
             signal: AbortSignal.timeout(15000),
@@ -86,7 +86,7 @@ jobs:
             const ghHeaders = {
               Accept: 'application/vnd.github+json',
               Authorization: `Bearer ${process.env.GH_TOKEN}`,
-              'User-Agent': 'valun-gate/0.9.4',
+              'User-Agent': 'valun-gate/0.9.7',
             };
             const listRes = await fetch(`https://api.github.com/repos/${REPO}/issues/${prNumber}/comments?per_page=100`, {
               headers: ghHeaders, redirect: 'error', signal: AbortSignal.timeout(12000),

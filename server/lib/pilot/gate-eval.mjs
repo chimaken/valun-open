@@ -332,3 +332,281 @@ export function evaluateUnifiedPrGate(pilot, input = {}, {origin = 'https://valu
     pr_comment: prComment,
   };
 }
+
+const OWNER_SEG_RE = /^[A-Za-z0-9_.-]{1,39}$/;
+const REPO_SEG_RE = /^[A-Za-z0-9_.-]{1,100}$/;
+const MAX_PR_META_BYTES = 131_072;
+const GITHUB_API_ORIGIN = 'https://api.github.com';
+
+export function parseGithubPrUrl(input) {
+  let owner = null;
+  let repoName = null;
+  let prNumber = null;
+
+  if (plain(input) && typeof input.repo === 'string' && input.pr_number !== undefined && !input.pr_url) {
+    const parts = input.repo.trim().split('/');
+    if (parts.length !== 2) fail('invalid_pr_url', 'Provide repo as owner/repo and pr_number as a positive integer.');
+    [owner, repoName] = parts;
+    prNumber = Number(input.pr_number);
+  } else {
+    const raw = typeof input === 'string'
+      ? input.trim()
+      : (plain(input) && typeof input.pr_url === 'string' ? input.pr_url.trim() : '');
+    if (!raw || raw.length > 320 || /[\x00-\x1f\x7f\s]/.test(raw)) {
+      fail('invalid_pr_url', 'Provide a public GitHub PR URL (https://github.com/owner/repo/pull/123) or owner/repo#123.');
+    }
+    const shortHash = /^([A-Za-z0-9_.-]{1,39})\/([A-Za-z0-9_.-]{1,100})#([1-9][0-9]{0,7})$/.exec(raw);
+    const shortPull = /^([A-Za-z0-9_.-]{1,39})\/([A-Za-z0-9_.-]{1,100})\/pull\/([1-9][0-9]{0,7})(?:\/(?:files|commits|checks))?$/.exec(raw);
+    if (shortHash) {
+      owner = shortHash[1];
+      repoName = shortHash[2];
+      prNumber = Number(shortHash[3]);
+    } else if (shortPull) {
+      owner = shortPull[1];
+      repoName = shortPull[2];
+      prNumber = Number(shortPull[3]);
+    } else {
+      let parsedUrl;
+      try {
+        parsedUrl = new URL(raw);
+      } catch {
+        fail('invalid_pr_url', 'Provide a valid https://github.com/owner/repo/pull/123 URL or owner/repo#123.');
+      }
+      if (parsedUrl.protocol !== 'https:'
+        || parsedUrl.hostname.toLowerCase() !== 'github.com'
+        || parsedUrl.port
+        || parsedUrl.username
+        || parsedUrl.password) {
+        fail('invalid_pr_url', 'Only public https://github.com/owner/repo/pull/N URLs are accepted.');
+      }
+      const m = /^\/([A-Za-z0-9_.-]{1,39})\/([A-Za-z0-9_.-]{1,100})\/pull\/([1-9][0-9]{0,7})(?:\/(?:files|commits|checks))?\/?$/.exec(parsedUrl.pathname);
+      if (!m) {
+        fail('invalid_pr_url', 'URL path must match /owner/repo/pull/<number>.');
+      }
+      owner = m[1];
+      repoName = m[2];
+      prNumber = Number(m[3]);
+    }
+  }
+
+  if (!OWNER_SEG_RE.test(owner) || owner === '.' || owner === '..'
+    || !REPO_SEG_RE.test(repoName) || repoName === '.' || repoName === '..'
+    || !Number.isSafeInteger(prNumber) || prNumber < 1 || prNumber > 10_000_000) {
+    fail('invalid_pr_url', 'Invalid GitHub owner/repo or pull request number.');
+  }
+  const repo = `${owner}/${repoName}`.toLowerCase();
+  return {
+    owner,
+    repo_name: repoName,
+    repo,
+    pr_number: prNumber,
+    pr_url: `https://github.com/${owner}/${repoName}/pull/${prNumber}`,
+  };
+}
+
+async function readBoundedResponseText(res, maxBytes, {truncateOnLimit = false} = {}) {
+  if (!res.body || typeof res.body.getReader !== 'function') {
+    const raw = await res.text();
+    const buf = Buffer.from(raw, 'utf8');
+    if (buf.length <= maxBytes) return {text: raw, bytes: buf.length, truncated: false};
+    if (!truncateOnLimit) fail('github_fetch_failed', 'Upstream GitHub payload exceeded byte cap.', 502);
+    return {text: trimUtf8Buffer(buf, maxBytes), bytes: maxBytes, truncated: true};
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  let truncated = false;
+  try {
+    while (true) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      const chunk = Buffer.isBuffer(value) ? value : Buffer.from(value);
+      if (total + chunk.length > maxBytes) {
+        if (!truncateOnLimit) {
+          await reader.cancel().catch(() => {});
+          fail('github_fetch_failed', 'Upstream GitHub payload exceeded byte cap.', 502);
+        }
+        const remain = maxBytes - total;
+        if (remain > 0) chunks.push(chunk.subarray(0, remain));
+        total = maxBytes;
+        truncated = true;
+        await reader.cancel().catch(() => {});
+        break;
+      }
+      chunks.push(chunk);
+      total += chunk.length;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const joined = Buffer.concat(chunks);
+  return {
+    text: truncated ? trimUtf8Buffer(joined, maxBytes) : joined.toString('utf8'),
+    bytes: joined.length,
+    truncated,
+  };
+}
+
+function trimUtf8Buffer(buf, maxBytes) {
+  let end = Math.min(buf.length, maxBytes);
+  while (end > 0 && (buf[end - 1] & 0xc0) === 0x80) end--;
+  if (end > 0) {
+    const lead = buf[end - 1];
+    const needed = lead < 0x80 ? 1 : (lead & 0xe0) === 0xc0 ? 2 : (lead & 0xf0) === 0xe0 ? 3 : 4;
+    if (end - 1 + needed > Math.min(buf.length, maxBytes)) end--;
+  }
+  return buf.subarray(0, end).toString('utf8');
+}
+
+export async function fetchPublicGithubPr(parsed, {
+  fetchImpl = globalThis.fetch,
+  githubToken,
+  maxDiffBytes = MAX_DIFF_BYTES,
+  maxMetaBytes = MAX_PR_META_BYTES,
+  timeoutMs = 8000,
+  client = 'valun==0.9.7',
+} = {}) {
+  const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
+  const version = versionMatch ? versionMatch[1] : '0.9.7';
+  const apiUrl = `${GITHUB_API_ORIGIN}/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo_name)}/pulls/${parsed.pr_number}`;
+  const baseHeaders = {
+    'User-Agent': `valun-gate/${version}`,
+    'X-GitHub-Api-Version': '2022-11-28',
+    ...(typeof githubToken === 'string' && githubToken.trim() ? {Authorization: `Bearer ${githubToken.trim()}`} : {}),
+  };
+
+  let metaRes;
+  let diffRes;
+  try {
+    [metaRes, diffRes] = await Promise.all([
+      fetchImpl(apiUrl, {
+        headers: {...baseHeaders, Accept: 'application/vnd.github+json'},
+        redirect: 'error',
+        signal: AbortSignal.timeout(timeoutMs),
+      }),
+      fetchImpl(apiUrl, {
+        headers: {...baseHeaders, Accept: 'application/vnd.github.diff'},
+        redirect: 'error',
+        signal: AbortSignal.timeout(timeoutMs),
+      }),
+    ]);
+  } catch (err) {
+    if (err instanceof PilotError) throw err;
+    fail('github_fetch_failed', 'Could not reach GitHub API to read this public pull request.', 502);
+  }
+
+  for (const r of [metaRes, diffRes]) {
+    if (r.status === 404) fail('pr_not_found', `Public pull request ${parsed.repo}#${parsed.pr_number} was not found.`, 404);
+    if (r.status === 403 || r.status === 429) fail('github_rate_limited', 'GitHub API rate limit reached; retry shortly or evaluate offline via CLI.', 429);
+    if (!r.ok) fail('github_fetch_failed', `GitHub API returned HTTP ${r.status}.`, 502);
+  }
+
+  const [metaRead, diffRead] = await Promise.all([
+    readBoundedResponseText(metaRes, maxMetaBytes, {truncateOnLimit: false}),
+    readBoundedResponseText(diffRes, maxDiffBytes, {truncateOnLimit: true}),
+  ]);
+  let meta;
+  try {
+    meta = JSON.parse(metaRead.text);
+  } catch {
+    fail('github_fetch_failed', 'GitHub API returned malformed JSON metadata.', 502);
+  }
+  if (!plain(meta)) fail('github_fetch_failed', 'GitHub API returned invalid pull request metadata.', 502);
+  return {
+    repo: parsed.repo,
+    pr_number: parsed.pr_number,
+    pr_url: parsed.pr_url,
+    state: typeof meta.state === 'string' ? meta.state : 'unknown',
+    merged: meta.merged === true || Boolean(meta.merged_at),
+    pr_author: typeof meta.user?.login === 'string' ? meta.user.login : '',
+    author_is_bot: meta.user?.type === 'Bot',
+    author_association: typeof meta.author_association === 'string' ? meta.author_association : 'NONE',
+    pr_title: typeof meta.title === 'string' ? meta.title : '',
+    pr_body: typeof meta.body === 'string' ? meta.body : '',
+    diff: diffRead.text,
+    diff_bytes: diffRead.bytes,
+    truncated_diff: diffRead.truncated,
+  };
+}
+
+export async function evaluatePublicGithubPrUrl(pilot, input = {}, {
+  origin = 'https://valun.tech',
+  now,
+  fetchImpl = globalThis.fetch,
+  githubToken,
+  client = 'valun==0.9.7',
+} = {}) {
+  if (!plain(input)) fail('invalid_gate_request', 'URL gate evaluation input must be a JSON object.');
+  const parsed = parseGithubPrUrl(input);
+  const fetched = await fetchPublicGithubPr(parsed, {fetchImpl, githubToken, client});
+  if (!fetched.diff || !fetched.diff.trim()) {
+    fail('empty_pr_diff', `Pull request ${parsed.repo}#${parsed.pr_number} has an empty diff.`, 422);
+  }
+  const evaluated = evaluateUnifiedPrGate(pilot, {
+    repo: fetched.repo,
+    pr_number: fetched.pr_number,
+    pr_author: fetched.pr_author,
+    author_association: fetched.author_association,
+    author_is_bot: fetched.author_is_bot,
+    valun_handle: input.valun_handle,
+    maintainer_handle: input.maintainer_handle,
+    min_bond_units: input.min_bond_units,
+    pr_title: fetched.pr_title,
+    pr_body: fetched.pr_body,
+    diff: fetched.diff,
+    task_id: input.task_id,
+    tests_passed: input.tests_passed,
+  }, {origin, now});
+
+  const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
+  const version = versionMatch ? versionMatch[1] : '0.9.7';
+  const maint = typeof input.maintainer_handle === 'string' && HANDLE_RE.test(input.maintainer_handle.trim())
+    ? input.maintainer_handle.trim()
+    : 'valun-auditor';
+  const workflowYaml = [
+    'name: Valun Anti-Slop & Endorsement Gate',
+    'on:',
+    '  pull_request_target:',
+    '    types: [opened, edited, synchronize, reopened]',
+    'permissions:',
+    '  contents: read',
+    '  pull-requests: write',
+    'jobs:',
+    '  valun-gate:',
+    '    runs-on: ubuntu-24.04',
+    '    timeout-minutes: 2',
+    '    steps:',
+    `      - name: Evaluate PR (${fetched.repo})`,
+    `        uses: fitzss/valun-open@v${version}`,
+    '        with:',
+    "          mode: 'unified-gate'",
+    `          payee: '${maint}'`,
+    "          policy-mode: 'advisory'",
+    "          fail-on-slop: 'true'",
+    "          post-comment: 'true'",
+  ].join('\n');
+
+  const scopeReasons = [...evaluated.scope_reasons];
+  if (fetched.truncated_diff && !scopeReasons.includes('truncated_diff_manual_review')) {
+    scopeReasons.push('truncated_diff_manual_review');
+  }
+
+  return {
+    ...evaluated,
+    scope_reasons: scopeReasons,
+    truncated_diff: fetched.truncated_diff,
+    source: {
+      pr_url: fetched.pr_url,
+      repo: fetched.repo,
+      pr_number: fetched.pr_number,
+      state: fetched.state,
+      merged: fetched.merged,
+      author: fetched.pr_author || null,
+      author_association: fetched.author_association,
+      title: fetched.pr_title.slice(0, 200),
+      diff_bytes: fetched.diff_bytes,
+      truncated_diff: fetched.truncated_diff,
+    },
+    workflow_yaml: workflowYaml,
+  };
+}

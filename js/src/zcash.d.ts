@@ -1,5 +1,9 @@
 export const ZCASH_PROTOCOL: 'valun-zcash-settlement/1';
 export const ZCASH_VERIFY_PROTOCOL: 'valun-zcash-verify/2';
+export const ZCASH_VERIFY_PROTOCOL_V3: 'valun-zcash-verify/3';
+export const CHAIN_WITNESS_PROTOCOL: 'valun-zcash-chain-witness/1';
+export const CHAIN_WITNESS_UNSIGNED_FIELDS: readonly string[];
+export const CHAIN_WITNESS_ALL_FIELDS: readonly string[];
 export const ZCASH_MEMO_PROTOCOL: 'valun-zcash-memo/1';
 export const ZCASH_RAIL_MAINNET: 'zcash-shielded';
 export const ZCASH_RAIL_TESTNET: 'zcash-testnet';
@@ -129,7 +133,10 @@ export interface ZcashViewingKeyInfo {
   key_sha256: string;
 }
 
-export function validateZcashViewingKey(key: string, options?: {allowTestnet?: boolean}): ZcashViewingKeyInfo;
+export function validateZcashViewingKey(key: string, options?: {allowTestnet?: boolean; allowUfvk?: boolean}): ZcashViewingKeyInfo;
+export function chainWitnessSigningStatement(unsignedBody: Record<string, any>): string;
+export function signZcashChainWitnessEnvelope(fields: Record<string, any>, witnessSecret: Uint8Array | string): Record<string, any>;
+export function verifyZcashChainWitnessEnvelope(envelope: Record<string, any>, options?: {trustedWitnessPubkeys?: string[]; now?: number | null}): Record<string, any>;
 export function verifyZcashShieldedSettlement(input: {
   address: string;
   txid: string;
@@ -139,6 +146,10 @@ export function verifyZcashShieldedSettlement(input: {
   expected_network?: string;
   expected_kind?: ZcashKind;
   min_confirmations?: number;
+  allow_ufvk?: boolean;
+  require_signed_witness?: boolean;
+  trusted_witness_pubkeys?: string[] | null;
+  now?: number | null;
   viewing_key?: string | null;
   payment_disclosure?: string | null;
   decrypted_memo?: string | null;

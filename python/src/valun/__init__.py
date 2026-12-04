@@ -8,7 +8,7 @@ cleared in a loop of notes (a set-off: the netting is committed, not final), or 
 tERG reserve locked under the key that signed it, if one was posted. The earlier pilot network
 (valun-pilot-1, synthetic units) was retired on 2026-11-13.
 """
-__version__ = '0.9.6'
+__version__ = '0.9.7'
 
 # A note receipt is checked offline by anyone, with no profile and no network (#231; valun.records).
 from .records import verify_note_receipt  # noqa: E402,F401
@@ -34,13 +34,15 @@ from . import tab, bond, coop, flagship_mcp  # noqa: E402,F401
 from .tab import create_tab_challenge, sign_tab_voucher, verify_tab_voucher, with_valun_tab, TabClient  # noqa: E402,F401
 from .bond import sign_pr_bond, verify_pr_bond, evaluate_bond_gate, render_bond_workflow_yaml  # noqa: E402,F401
 from .coop import COOP_CAPABILITIES, OFF_PEAK_WINDOWS, sign_coop_registration, verify_coop_registration, match_coop_cycles  # noqa: E402,F401
-from .flagship_mcp import FLAGSHIP_TOOL_NAMES, flagship_mcp_tools, dispatch_flagship_mcp_tool  # noqa: E402,F401
+from .flagship_mcp import FLAGSHIP_TOOL_NAMES, GATE_TOOL_NAMES, flagship_mcp_tools, gate_mcp_tools, pr_gate_mcp_tool, dispatch_flagship_mcp_tool  # noqa: E402,F401
 from . import zcash  # noqa: E402,F401
 from .zcash import (  # noqa: E402,F401
-    ZCASH_PROTOCOL, ZCASH_VERIFY_PROTOCOL, ZCASH_MEMO_PROTOCOL, ZCASH_RAIL_MAINNET, ZCASH_RAIL_TESTNET, ZCASH_MEMO_MAX_BYTES,
+    ZCASH_PROTOCOL, ZCASH_VERIFY_PROTOCOL, ZCASH_VERIFY_PROTOCOL_V3, CHAIN_WITNESS_PROTOCOL, ZCASH_MEMO_PROTOCOL, ZCASH_RAIL_MAINNET, ZCASH_RAIL_TESTNET, ZCASH_MEMO_MAX_BYTES,
+    CHAIN_WITNESS_UNSIGNED_FIELDS, CHAIN_WITNESS_ALL_FIELDS,
     ILLUSTRATIVE_TESTNET_UA, ILLUSTRATIVE_TESTNET_UIVK, validate_zcash_shielded_address, validate_zcash_viewing_key,
     format_zatoshi_to_zec, parse_zec_to_zatoshi, encode_valun_zcash_memo, decode_valun_zcash_memo,
-    build_zcash_zip321_uri, parse_zcash_zip321_uri, evaluate_zcash_settlement_receipt, verify_zcash_shielded_settlement,
+    build_zcash_zip321_uri, parse_zcash_zip321_uri, evaluate_zcash_settlement_receipt,
+    chain_witness_signing_statement, sign_zcash_chain_witness_envelope, verify_zcash_chain_witness_envelope, verify_zcash_shielded_settlement,
 )
 from . import microtask  # noqa: E402,F401
 from .microtask import (  # noqa: E402,F401

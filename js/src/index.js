@@ -190,14 +190,16 @@ export {BOND_PROTOCOL, AGENT_HARNESSES, FORFEIT_REASONS, RELEASE_OUTCOMES, bondC
 export * as coop from './coop.js';
 export {COOP_PROTOCOL, COOP_CAPABILITIES, OFF_PEAK_WINDOWS, coopRegisterStatement, signCoopRegistration, verifyCoopRegistration, coopCanaryStatement, verifyCanaryResult, matchCoopCycles} from './coop.js';
 export * as flagshipMcp from './flagship_mcp.js';
-export {FLAGSHIP_TOOL_NAMES, flagshipEngineTools, flagshipMcpTools, dispatchFlagshipMcpTool} from './flagship_mcp.js';
-// Wave 58 & 60: Zcash shielded net-residual settlement (ZIP-321 + 512B Orchard memo + Phase Z2 viewing-key verifier)
+export {FLAGSHIP_TOOL_NAMES, GATE_TOOL_NAMES, flagshipEngineTools, flagshipMcpTools, prGateMcpTool, gateMcpTools, dispatchFlagshipMcpTool} from './flagship_mcp.js';
+// Wave 58, 60 & 64: Zcash shielded net-residual settlement (ZIP-321 + 512B Orchard memo + Phase Z2/Z3 signed chain-witness verifier)
 export * as zcash from './zcash.js';
 export {
-  ZCASH_PROTOCOL, ZCASH_VERIFY_PROTOCOL, ZCASH_MEMO_PROTOCOL, ZCASH_RAIL_MAINNET, ZCASH_RAIL_TESTNET, ZCASH_MEMO_MAX_BYTES,
+  ZCASH_PROTOCOL, ZCASH_VERIFY_PROTOCOL, ZCASH_VERIFY_PROTOCOL_V3, CHAIN_WITNESS_PROTOCOL, ZCASH_MEMO_PROTOCOL, ZCASH_RAIL_MAINNET, ZCASH_RAIL_TESTNET, ZCASH_MEMO_MAX_BYTES,
   ZATOSHI_PER_ZEC, MAX_ZATOSHI, ZCASH_KINDS, ILLUSTRATIVE_TESTNET_UA, ILLUSTRATIVE_TESTNET_UIVK,
+  CHAIN_WITNESS_UNSIGNED_FIELDS, CHAIN_WITNESS_ALL_FIELDS,
   encodeBech32Address, decodeBech32Address, validateZcashShieldedAddress, validateZcashViewingKey, formatZatoshiToZec, parseZecToZatoshi,
-  encodeValunZcashMemo, decodeValunZcashMemo, buildZcashZip321Uri, parseZcashZip321Uri, evaluateZcashSettlementReceipt, verifyZcashShieldedSettlement,
+  encodeValunZcashMemo, decodeValunZcashMemo, buildZcashZip321Uri, parseZcashZip321Uri, evaluateZcashSettlementReceipt,
+  chainWitnessSigningStatement, signZcashChainWitnessEnvelope, verifyZcashChainWitnessEnvelope, verifyZcashShieldedSettlement,
 } from './zcash.js';
 // Wave 59 & 60: Autonomous Micro-Task Clearinghouse, Anti-Slop Auto-Grader, & PR Gate Bridge
 export * as microtask from './microtask.js';

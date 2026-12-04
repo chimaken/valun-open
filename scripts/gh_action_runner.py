@@ -50,7 +50,9 @@ import socket
 import sys
 import tempfile
 import types
+import urllib.error
 import urllib.parse
+import urllib.request
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _SRC = os.path.join(os.path.dirname(_HERE), 'python', 'src')
@@ -58,13 +60,15 @@ if os.path.isdir(os.path.join(_SRC, 'valun')) and _SRC not in sys.path:
     sys.path.insert(0, _SRC)
 
 from valun import client as vc            # noqa: E402
+from valun import gate as vgate           # noqa: E402
 from valun import gh as vgh               # noqa: E402
 from valun import harness as vharness     # noqa: E402
 from valun import payout_watch as vpw     # noqa: E402
 from valun import presentment as vpr      # noqa: E402
 
-MODES = ('gate-pr', 'audit-pr', 'verify-bundles', 'payout-watch', 'claim-status')
+MODES = ('gate-pr', 'unified-gate', 'audit-pr', 'verify-bundles', 'payout-watch', 'claim-status')
 STICKY_MARKER = '<!-- valun-pr-gate -->'
+STICKY_UNIFIED_MARKER = '<!-- valun-gate -->'
 STICKY_AUDIT_MARKER = '<!-- valun-pr-audit -->'
 STICKY_AUTHORS = ('github-actions[bot]',)
 STICKY_PAGES_MAX = 10                       # 1,000 comments read at most looking for the sticky one
@@ -418,6 +422,224 @@ def run_gate_pr(env, out, *, gh_client=None, valun_client=None):
         print(f"::warning::{command_text('valun gate-pr: comment ' + redact(comment['comment_error'], secret_values))}",
               file=out)
     return 1 if enforce and report['verdict'] not in ('exempt', 'bonded') else 0
+
+
+# ---------- unified-gate (ADR-033 + valun-slop-gate/2) ----------
+_UNIFIED_PASS_DECISIONS = frozenset({
+    'pass_maintainer',
+    'pass_endorsed_pr',
+    'pass_clean_pr_passport',
+    'pass_refundable_bond',
+    'pass_microtask_clean',
+})
+_UNIFIED_DIFF_MAX_BYTES = 65_536
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, 'Redirects refused by Valun Action', headers, fp)
+
+
+def _trim_utf8_bytes(raw_text, max_bytes=_UNIFIED_DIFF_MAX_BYTES):
+    data = raw_text.encode('utf-8')
+    if len(data) <= max_bytes:
+        return raw_text, False
+    end = max_bytes
+    while end > 0 and (data[end - 1] & 0xC0) == 0x80:
+        end -= 1
+    if end > 0:
+        lead = data[end - 1]
+        needed = 1 if lead < 0x80 else (2 if (lead & 0xE0) == 0xC0 else (3 if (lead & 0xF0) == 0xE0 else 4))
+        if end - 1 + needed > max_bytes:
+            end -= 1
+    return data[:end].decode('utf-8', errors='ignore'), True
+
+
+def _post_remote_unified_gate(server, payload):
+    endpoint = f"{server.rstrip('/')}/pilot/v1/gate/evaluate"
+    body = json.dumps(payload, separators=(',', ':'), ensure_ascii=True).encode('utf-8')
+    req = urllib.request.Request(
+        endpoint,
+        data=body,
+        headers={'Content-Type': 'application/json', 'Accept': 'application/json', 'User-Agent': 'valun-gate-action/0.9.7'},
+        method='POST',
+    )
+    opener = urllib.request.build_opener(_NoRedirect)
+    with opener.open(req, timeout=10) as resp:
+        raw = resp.read(262_144)
+        parsed = json.loads(raw.decode('utf-8'))
+        if not isinstance(parsed, dict) or parsed.get('protocol') != vgate.GATE_PROTOCOL:
+            raise ValueError('unexpected remote gate response')
+        return parsed
+
+
+def run_unified_gate(env, out, *, gh_client=None, remote_evaluator=None):
+    payee = (env.get('INPUT_PAYEE') or 'valun-auditor').strip()
+    if not (vpr.HANDLE_RE.fullmatch(payee) or vpr.PARTICIPANT_ID_RE.fullmatch(payee)):
+        raise ActionError('bad_input', 'payee is the maintainer Valun handle or participant id (vp_...)')
+    mb = (env.get('INPUT_MIN_BOND') or '1').strip()
+    if not _MIN_BOND_RE.fullmatch(mb) or int(mb) > MIN_BOND_MAX:
+        raise ActionError('bad_input', f'min-bond is a whole number of Credits from 0 to {MIN_BOND_MAX}')
+    min_bond_units = max(1, int(mb) * vpr.CREDIT_SCALE) if int(mb) > 0 else 1_000_000
+    policy_mode = (env.get('INPUT_POLICY_MODE') or 'advisory').strip().lower()
+    if policy_mode not in ('advisory', 'enforce'):
+        raise ActionError('bad_input', 'policy-mode must be advisory or enforce')
+    fail_on_slop = _bool_input(env, 'INPUT_FAIL_ON_SLOP', 'true')
+    post = _bool_input(env, 'INPUT_POST_COMMENT', 'false')
+    raw_identities = (env.get('INPUT_VALUN_IDENTITIES') or '').strip()
+    identities = {}
+    if raw_identities:
+        try:
+            parsed_ids = json.loads(raw_identities)
+        except ValueError:
+            raise ActionError('bad_input', 'valun-identities must be a JSON object') from None
+        if not isinstance(parsed_ids, dict):
+            raise ActionError('bad_input', 'valun-identities must be a JSON object')
+        for k, v in parsed_ids.items():
+            if isinstance(k, str) and isinstance(v, str) and vpr.HANDLE_RE.fullmatch(v.strip()):
+                identities[k.strip().lower()] = v.strip()
+
+    raw_server = (env.get('INPUT_SERVER') or '').strip()
+    server = None if raw_server.lower() == 'offline' else _server(env)
+    event = read_event(env)
+    repo = env.get('GITHUB_REPOSITORY') or ''
+    if not vpr.repo_ok(repo):
+        base = event.get('pull_request') if isinstance(event.get('pull_request'), dict) else {}
+        base = base.get('base') if isinstance(base.get('base'), dict) else {}
+        base = base.get('repo') if isinstance(base.get('repo'), dict) else {}
+        repo = base.get('full_name') if isinstance(base.get('full_name'), str) else ''
+    if not vpr.repo_ok(repo):
+        raise ActionError('bad_input', 'GITHUB_REPOSITORY is not owner/repo')
+    if isinstance(event.get('pull_request'), dict):
+        number = vc.js_safe_int(event['pull_request'].get('number'))
+        if number is None or number < 1:
+            raise ActionError('no_pull_request', 'this event names no pull request (run on pull_request_target, or give pr-number)')
+        pr_event = event['pull_request']
+    else:
+        number = _pr_number(env, event)
+        pr_event = None
+
+    gh = _gh_client(env, gh_client)
+    try:
+        pr = gh.get_pull_request(repo, number)
+    except vgh.GitHubError as e:
+        if pr_event is not None:
+            pr = pr_event
+        else:
+            raise ActionError(f'github_{e.code}', f'the pull request could not be read: {e}') from None
+    try:
+        raw_diff = gh.get_pull_request_diff(repo, number)
+    except vgh.GitHubError as e:
+        raise ActionError(f'github_{e.code}', f'the pull request diff could not be read: {e}') from None
+
+    diff_text, truncated_diff = _trim_utf8_bytes(raw_diff or '', _UNIFIED_DIFF_MAX_BYTES)
+    if not diff_text.strip():
+        raise ActionError('empty_diff', 'pull request diff is empty', status=1)
+
+    user_obj = pr.get('user') if isinstance(pr.get('user'), dict) else {}
+    pr_author = user_obj.get('login') if isinstance(user_obj.get('login'), str) else ''
+    author_is_bot = user_obj.get('type') == 'Bot'
+    author_assoc = pr.get('author_association') if isinstance(pr.get('author_association'), str) else 'NONE'
+    pr_title = pr.get('title') if isinstance(pr.get('title'), str) else ''
+    pr_body = pr.get('body') if isinstance(pr.get('body'), str) else ''
+    valun_handle = identities.get(pr_author.lower()) if pr_author else None
+    maintainer_handle = payee if vpr.HANDLE_RE.fullmatch(payee) else 'valun-auditor'
+
+    req_payload = {
+        'repo': repo,
+        'pr_number': number,
+        'pr_author': pr_author,
+        'author_association': author_assoc,
+        'author_is_bot': author_is_bot,
+        'maintainer_handle': maintainer_handle,
+        'min_bond_units': min_bond_units,
+        'pr_title': pr_title,
+        'pr_body': pr_body,
+        'diff': diff_text,
+    }
+    if valun_handle:
+        req_payload['valun_handle'] = valun_handle
+
+    evaluation_mode = 'offline'
+    report = None
+    if remote_evaluator is not None:
+        try:
+            report = remote_evaluator(server or DEFAULT_SERVER, req_payload)
+            evaluation_mode = 'remote'
+        except Exception:
+            report = None
+            evaluation_mode = 'offline_fallback'
+    elif server is not None:
+        try:
+            report = _post_remote_unified_gate(server, req_payload)
+            evaluation_mode = 'remote'
+        except Exception:
+            report = None
+            evaluation_mode = 'offline_fallback'
+
+    if not isinstance(report, dict):
+        try:
+            report = vgate.evaluate_pr_gate(
+                diff=diff_text,
+                repo=repo,
+                pr_number=number,
+                pr_author=pr_author,
+                author_association=author_assoc,
+                author_is_bot=author_is_bot,
+                valun_handle=valun_handle,
+                maintainer_handle=maintainer_handle,
+                min_bond_units=min_bond_units,
+                pr_title=pr_title,
+                pr_body=pr_body,
+                origin=server or DEFAULT_SERVER,
+            )
+        except vgate.GateError as e:
+            raise ActionError(e.code, str(e)) from None
+
+    decision = str(report.get('decision') or 'needs_endorsement_or_bond')
+    slop_detected = bool(report.get('slop_detected'))
+    slop_score = int(report.get('slop_score') or 0)
+    gate_sha = str(report.get('gate_sha256') or '')
+    diff_sha = str(report.get('diff_sha256') or '')
+    raw_comment = str(report.get('pr_comment') or '')
+    md_body = raw_comment[len(STICKY_UNIFIED_MARKER):].lstrip('\r\n') if raw_comment.startswith(STICKY_UNIFIED_MARKER) else raw_comment
+
+    comment = {'comment_status': 'disabled', 'comment_url': None, 'comment_error': None}
+    if post:
+        comment = upsert_sticky_comment(gh, repo, number, md_body, create=True, marker=STICKY_UNIFIED_MARKER)
+
+    if slop_detected:
+        should_fail = fail_on_slop
+    elif decision in _UNIFIED_PASS_DECISIONS:
+        should_fail = False
+    else:
+        should_fail = policy_mode == 'enforce'
+
+    summary = dict(report, policy_mode=policy_mode, fail_on_slop=fail_on_slop,
+                   evaluation_mode=evaluation_mode, truncated_diff=truncated_diff, **comment)
+    secret_values = [env.get('INPUT_GITHUB_TOKEN'), env.get('GITHUB_TOKEN')]
+    summary_text = redact(json.dumps(summary, sort_keys=True, ensure_ascii=True), secret_values)
+    outputs = {
+        'ok': 'false' if should_fail else 'true',
+        'mode': 'unified-gate',
+        'verdict': _sanitize_line(decision),
+        'decision': _sanitize_line(decision),
+        'slop-detected': 'true' if slop_detected else 'false',
+        'slop-score': str(slop_score),
+        'gate-sha256': _sanitize_line(gate_sha),
+        'diff-sha256': _sanitize_line(diff_sha),
+        'summary-json': summary_text,
+    }
+    write_outputs(env.get('GITHUB_OUTPUT'), outputs)
+    append_summary(
+        env.get('GITHUB_STEP_SUMMARY'),
+        f"{md_body}\n\n_Valun Action unified-gate ({policy_mode}, {evaluation_mode}): decision `{decision}`, slop_score `{slop_score}/100`, comment `{comment['comment_status']}`._\n",
+        secret_values,
+    )
+    print(f"valun unified-gate: decision {decision} (slop={slop_detected}, score={slop_score}, policy={policy_mode}, mode={evaluation_mode}); comment {comment['comment_status']}", file=out)
+    if comment['comment_error']:
+        print(f"::warning::{command_text('valun unified-gate: comment ' + redact(comment['comment_error'], secret_values))}", file=out)
+    return 1 if should_fail else 0
 
 
 # ---------- audit-pr ----------
@@ -1033,6 +1255,8 @@ def main(env=None, out=None, **deps):
             raise ActionError('bad_input', f"mode is one of {', '.join(MODES)}")
         if mode == 'gate-pr':
             return run_gate_pr(env, out, **{k: v for k, v in deps.items() if k in ('gh_client', 'valun_client')})
+        if mode == 'unified-gate':
+            return run_unified_gate(env, out, **{k: v for k, v in deps.items() if k in ('gh_client', 'remote_evaluator')})
         if mode == 'audit-pr':
             return run_audit_pr(env, out, **{k: v for k, v in deps.items() if k in ('gh_client',)})
         if mode == 'claim-status':

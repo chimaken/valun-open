@@ -299,7 +299,7 @@ class McpServer:
                  toolset='all'):
         self.agent, self.approvals, self.command = agent, approvals, command
         self.compact_schemas = compact_schemas
-        self.toolset = toolset if toolset in ('all', 'flagship') else 'all'
+        self.toolset = toolset if toolset in ('all', 'flagship', 'gate') else 'all'
         self.approval_unavailable = approval_unavailable(command)     # its command names this profile (fix inbox #88)
         self.inp = inp or sys.stdin.buffer
         self.out = out or sys.stdout.buffer
@@ -372,6 +372,8 @@ class McpServer:
                 if self.toolset == 'flagship':
                     status_tool = next((t for t in full_tools if t['name'] == 'valun_status'), None)
                     listed = flagship_mcp.flagship_mcp_tools(include_status=True, status_tool=status_tool)
+                elif self.toolset == 'gate':
+                    listed = flagship_mcp.gate_mcp_tools()
                 else:
                     listed = full_tools
                 r = {'tools': listed}
@@ -424,7 +426,7 @@ class McpServer:
 
     def call_modern(self, p, meta):
         name, args = p.get('name'), p.get('arguments') or {}
-        if name in ('valun_bond_check', 'valun_tab_verify', 'valun_coop_match', 'gitbills_audit_pr'):
+        if name in ('valun_pr_gate_evaluate', 'valun_bond_check', 'valun_tab_verify', 'valun_coop_match', 'gitbills_audit_pr'):
             out = flagship_mcp.dispatch_flagship_mcp_tool(name, args)
             return self.result(out.get('structuredContent', out), error=bool(out.get('isError')), modern=True)
         if name not in self.agent.handlers:
@@ -497,7 +499,7 @@ class McpServer:
     def call(self, name, args, call_id=None):
         """One tools/call (2025-11-25 and earlier); call_id: its JSON-RPC id, for ask_owner. ANSWERED when the call was
         answered while it waited (ask_owner's timer)."""
-        if name in ('valun_bond_check', 'valun_tab_verify', 'valun_coop_match', 'gitbills_audit_pr'):
+        if name in ('valun_pr_gate_evaluate', 'valun_bond_check', 'valun_tab_verify', 'valun_coop_match', 'gitbills_audit_pr'):
             out = flagship_mcp.dispatch_flagship_mcp_tool(name, args)
             return self.result(out.get('structuredContent', out), error=bool(out.get('isError')))
         if name not in self.agent.handlers:

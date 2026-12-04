@@ -1,9 +1,12 @@
-/** Zcash shielded net-residual settlement (ZIP-321 + 512B Orchard memo). Browser-safe; zero Node built-ins. */
-import {utf8} from './bytes.js';
+/** Zcash shielded net-residual settlement (ZIP-321 + 512B Orchard memo + Phase Z3 signed chain-witness verifier). Browser-safe; zero Node built-ins. */
+import {hexToBytes as fromHex, bytesToHex as toHex, utf8} from './bytes.js';
+import {publicKey, sign, verify} from './basis.js';
 import {canonical, sha256} from './engine_common.js';
 
 export const ZCASH_PROTOCOL = 'valun-zcash-settlement/1';
 export const ZCASH_VERIFY_PROTOCOL = 'valun-zcash-verify/2';
+export const ZCASH_VERIFY_PROTOCOL_V3 = 'valun-zcash-verify/3';
+export const CHAIN_WITNESS_PROTOCOL = 'valun-zcash-chain-witness/1';
 export const ZCASH_MEMO_PROTOCOL = 'valun-zcash-memo/1';
 export const ZCASH_RAIL_MAINNET = 'zcash-shielded';
 export const ZCASH_RAIL_TESTNET = 'zcash-testnet';
@@ -131,20 +134,49 @@ const VIEWING_KEY_SPECS = Object.freeze({
   zivktestsapling: {pool: 'sapling', key_kind: 'sapling_ivk', network_kind: 'testnet', encoding: 'bech32', minLen: 50, maxLen: 200},
 });
 
-export function validateZcashViewingKey(key, {allowTestnet = true} = {}) {
+const SPENDING_KEY_RE = /^(?:secret-extended-key-(?:main|test|regtest)1[qpzry9x8gf2tvdw0s3jn54khce6mua7l0-9]*|usk(?:test|regtest)?1[qpzry9x8gf2tvdw0s3jn54khce6mua7l0-9]*|zxpriv[a-z0-9]*|zpriv[a-z0-9]*|(?:xprv|tprv|yprv|zprv)[1-9A-HJ-NP-Za-km-z]{20,130}|[5KLc][1-9A-HJ-NP-Za-km-z]{50,51})$/i;
+const MNEMONIC_WORD_RE = /^[a-z]{3,12}$/;
+const PUBKEY_RE = /^0[23][0-9a-f]{64}$/;
+const SIG_RE = /^[0-9a-f]{130}$/;
+const SOURCE_RE = /^[a-z0-9][a-z0-9_.:/-]{1,79}$/i;
+const FINALITY_STATES = new Set(['unconfirmed', 'provisional', 'finalized', 'reorged_out']);
+const MAX_WITNESS_TTL_SECONDS = 7 * 86_400;
+
+export const CHAIN_WITNESS_UNSIGNED_FIELDS = Object.freeze([
+  'protocol', 'rail', 'valun_network', 'txid', 'address', 'receiver_fp_sha256',
+  'pool', 'action_idx', 'note_cmx', 'observed_zatoshi', 'observed_memo_sha256',
+  'decrypted_memo_base64url', 'ref_id', 'kind', 'commitment_sha256',
+  'confirmations', 'min_confirmations', 'block_height', 'block_hash',
+  'observed_at', 'expires_at', 'witness_source', 'source', 'verified_by_node',
+  'finality_state', 'witness_pubkey',
+]);
+export const CHAIN_WITNESS_ALL_FIELDS = Object.freeze([...CHAIN_WITNESS_UNSIGNED_FIELDS, 'witness_sig', 'envelope_sha256']);
+
+function looksLikeMnemonic(text) {
+  const words = text.trim().split(/\s+/);
+  return [12, 15, 18, 21, 24].includes(words.length) && words.every(w => MNEMONIC_WORD_RE.test(w));
+}
+
+export function validateZcashViewingKey(key, {allowTestnet = true, allowUfvk = true} = {}) {
   if (typeof key !== 'string') fail('invalid_viewing_key', 'Zcash viewing key must be a string.');
   const trimmed = key.trim();
+  if (looksLikeMnemonic(trimmed) || SPENDING_KEY_RE.test(trimmed)) {
+    fail('spending_key_refused', 'Spending keys and seed phrases are refused by ADR-005; supply an Incoming Viewing Key (uivk1.../zivks1...).');
+  }
   if (!trimmed || trimmed !== key || /[\s\x00-\x1f\x7f]/.test(trimmed)) {
     fail('invalid_viewing_key', 'Zcash viewing key cannot contain whitespace or control characters.');
   }
-  if (/^(?:t1|t3|tm|t2|xpub|ypub|zpub|tpub|xprv|tprv)[1-9A-HJ-NP-Za-km-z]{20,120}$/.test(trimmed)) {
-    fail('transparent_key_refused', 'Transparent or extended spending/public keys are refused; supply a shielded Unified (uview1.../uivk1...) or Sapling viewing key.');
+  if (/^(?:t1|t3|tm|t2|xpub|ypub|zpub|tpub)[1-9A-HJ-NP-Za-km-z]{20,130}$/.test(trimmed)) {
+    fail('transparent_key_refused', 'Transparent or extended public keys are refused; supply a shielded Unified (uivk1.../uview1...) or Sapling viewing key.');
   }
   const decoded = decodeBech32Address(trimmed);
   if (!decoded) fail('invalid_viewing_key', 'Invalid Bech32/Bech32m checksum on Zcash viewing key.');
   const spec = VIEWING_KEY_SPECS[decoded.hrp];
   if (!spec || decoded.encoding !== spec.encoding) {
     fail('invalid_viewing_key', 'Unsupported Zcash viewing key prefix or Bech32 variant.');
+  }
+  if ((spec.key_kind === 'ufvk' || spec.key_kind === 'sapling_fvk') && !allowUfvk) {
+    fail('ufvk_refused_use_uivk', 'Full Viewing Keys expose outgoing payments and spend timing; supply an Incoming Viewing Key (uivk1.../zivks1...) or set allow_ufvk explicitly.');
   }
   if (spec.network_kind === 'testnet' && !allowTestnet) {
     fail('testnet_key_refused', 'Testnet viewing key refused in mainnet-only mode.');
@@ -398,6 +430,206 @@ export function evaluateZcashSettlementReceipt(receipt) {
   };
 }
 
+export function chainWitnessSigningStatement(unsignedBody) {
+  const bodyDigest = sha256(canonical(unsignedBody));
+  return [
+    CHAIN_WITNESS_PROTOCOL,
+    String(unsignedBody.rail),
+    String(unsignedBody.valun_network),
+    String(unsignedBody.witness_source),
+    String(unsignedBody.txid),
+    String(unsignedBody.address),
+    String(unsignedBody.receiver_fp_sha256),
+    String(unsignedBody.pool),
+    String(unsignedBody.action_idx),
+    String(unsignedBody.note_cmx),
+    String(unsignedBody.observed_zatoshi),
+    String(unsignedBody.observed_memo_sha256),
+    String(unsignedBody.decrypted_memo_base64url),
+    String(unsignedBody.ref_id),
+    String(unsignedBody.kind),
+    String(unsignedBody.commitment_sha256),
+    String(unsignedBody.confirmations),
+    String(unsignedBody.min_confirmations),
+    String(unsignedBody.block_height),
+    String(unsignedBody.block_hash || ''),
+    String(unsignedBody.observed_at),
+    String(unsignedBody.expires_at),
+    unsignedBody.verified_by_node ? 'true' : 'false',
+    String(unsignedBody.finality_state),
+    String(unsignedBody.witness_pubkey),
+    bodyDigest,
+  ].join('\n');
+}
+
+function normalizeTrustedPubkeys(list) {
+  if (list === undefined || list === null) return new Set();
+  if (!Array.isArray(list)) fail('invalid_trusted_pubkeys', 'trusted_witness_pubkeys must be an array of compressed secp256k1 hex pubkeys.');
+  const set = new Set();
+  for (const pk of list) {
+    if (typeof pk !== 'string' || !PUBKEY_RE.test(pk)) {
+      fail('invalid_trusted_pubkeys', `Invalid trusted witness pubkey: ${String(pk)}.`);
+    }
+    set.add(pk);
+  }
+  return set;
+}
+
+export function signZcashChainWitnessEnvelope(fields, witnessSecret) {
+  const secretBytes = typeof witnessSecret === 'string' ? fromHex(witnessSecret) : witnessSecret;
+  if (!(secretBytes instanceof Uint8Array) || secretBytes.length !== 32) {
+    fail('invalid_secret', 'witnessSecret must be 32 bytes or 64 lowercase hex characters.');
+  }
+  const pubkeyHex = toHex(publicKey(secretBytes));
+  const addrInfo = validateZcashShieldedAddress(fields.address, {allowTestnet: true});
+  const decodedMemo = decodeValunZcashMemo(fields.decrypted_memo_base64url);
+  const rail = fields.rail ?? (addrInfo.network_kind === 'mainnet' ? ZCASH_RAIL_MAINNET : ZCASH_RAIL_TESTNET);
+  const minConf = fields.min_confirmations ?? (rail === ZCASH_RAIL_MAINNET ? 10 : 3);
+  const conf = fields.confirmations;
+  const blockHeight = fields.block_height ?? 0;
+  const blockHash = fields.block_hash ?? null;
+  const finalityState = fields.finality_state ?? (conf < 0 ? 'reorged_out' : conf === 0 ? 'unconfirmed' : conf < minConf ? 'provisional' : 'finalized');
+  const verifiedByNode = fields.verified_by_node ?? (finalityState === 'finalized' && conf >= minConf && blockHeight >= 1 && blockHash !== null);
+  const observedAt = fields.observed_at ?? Math.floor(Date.now() / 1000);
+  const ttlSeconds = fields.ttl_seconds ?? 86_400;
+  const witnessSource = fields.witness_source ?? 'rpc_viewtransaction';
+  const unsignedBody = {
+    protocol: CHAIN_WITNESS_PROTOCOL,
+    rail,
+    valun_network: decodedMemo.network,
+    txid: fields.txid,
+    address: addrInfo.address,
+    receiver_fp_sha256: fields.receiver_fp_sha256 ?? sha256(addrInfo.address),
+    pool: fields.pool ?? (addrInfo.pool === 'sapling' ? 'sapling' : 'orchard'),
+    action_idx: fields.action_idx ?? 0,
+    note_cmx: fields.note_cmx,
+    observed_zatoshi: fields.observed_zatoshi,
+    observed_memo_sha256: decodedMemo.memo_sha256,
+    decrypted_memo_base64url: decodedMemo.memo_base64url,
+    ref_id: decodedMemo.ref_id,
+    kind: decodedMemo.kind,
+    commitment_sha256: decodedMemo.commitment_sha256,
+    confirmations: conf,
+    min_confirmations: minConf,
+    block_height: blockHeight,
+    block_hash: blockHash,
+    observed_at: observedAt,
+    expires_at: fields.expires_at ?? (observedAt + ttlSeconds),
+    witness_source: witnessSource,
+    source: witnessSource,
+    verified_by_node: Boolean(verifiedByNode),
+    finality_state: finalityState,
+    witness_pubkey: pubkeyHex,
+  };
+  const sigHex = toHex(sign(utf8(chainWitnessSigningStatement(unsignedBody)), secretBytes));
+  const signedWithoutHash = {...unsignedBody, witness_sig: sigHex};
+  return {...signedWithoutHash, envelope_sha256: sha256(canonical(signedWithoutHash))};
+}
+
+export function verifyZcashChainWitnessEnvelope(envelope, {trustedWitnessPubkeys = [], now = null} = {}) {
+  const pinnedSet = normalizeTrustedPubkeys(trustedWitnessPubkeys);
+  if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) {
+    return {ok: false, status: 'verification_failed', settlement_verified: false, valid_signature: false, pinned: false, witness_pubkey: null, finality_state: null, decoded_memo: null, failures: ['invalid_chain_witness']};
+  }
+  if (envelope.protocol !== CHAIN_WITNESS_PROTOCOL || !Object.hasOwn(envelope, 'witness_sig')) {
+    return {ok: false, status: 'verification_failed', settlement_verified: false, valid_signature: false, pinned: false, witness_pubkey: null, finality_state: null, decoded_memo: null, failures: ['unsigned_legacy_chain_witness_refused']};
+  }
+  const keys = Object.keys(envelope);
+  if (keys.length !== CHAIN_WITNESS_ALL_FIELDS.length || CHAIN_WITNESS_ALL_FIELDS.some(k => !Object.hasOwn(envelope, k))) {
+    return {ok: false, status: 'verification_failed', settlement_verified: false, valid_signature: false, pinned: false, witness_pubkey: null, finality_state: null, decoded_memo: null, failures: ['invalid_chain_witness_shape']};
+  }
+  const failures = [];
+  if (typeof envelope.envelope_sha256 !== 'string' || !HASH_RE.test(envelope.envelope_sha256)) failures.push('invalid_envelope_sha256');
+  if (typeof envelope.witness_sig !== 'string' || !SIG_RE.test(envelope.witness_sig)) failures.push('invalid_witness_signature');
+  if (typeof envelope.witness_pubkey !== 'string' || !PUBKEY_RE.test(envelope.witness_pubkey)) failures.push('invalid_witness_pubkey');
+
+  const withoutHash = {};
+  for (const k of CHAIN_WITNESS_UNSIGNED_FIELDS) withoutHash[k] = envelope[k];
+  withoutHash.witness_sig = envelope.witness_sig;
+  try {
+    if (sha256(canonical(withoutHash)) !== envelope.envelope_sha256) failures.push('envelope_sha256_mismatch');
+  } catch {
+    failures.push('envelope_sha256_mismatch');
+  }
+
+  let decodedMemo = null;
+  let addrInfo = null;
+  try {
+    addrInfo = validateZcashShieldedAddress(envelope.address, {allowTestnet: true});
+    const expectedRail = addrInfo.network_kind === 'mainnet' ? ZCASH_RAIL_MAINNET : ZCASH_RAIL_TESTNET;
+    if (addrInfo.address !== envelope.address) failures.push('witness_address_mismatch');
+    if (envelope.rail !== expectedRail) failures.push('witness_rail_mismatch');
+  } catch (err) {
+    failures.push(err?.code || 'invalid_zcash_address');
+  }
+  if (typeof envelope.valun_network !== 'string' || !NETWORK_RE.test(envelope.valun_network)) failures.push('witness_valun_network_mismatch');
+  for (const f of ['txid', 'receiver_fp_sha256', 'note_cmx', 'observed_memo_sha256', 'commitment_sha256']) {
+    if (typeof envelope[f] !== 'string' || !HASH_RE.test(envelope[f])) failures.push('invalid_witness_hex');
+  }
+  if (envelope.pool !== 'orchard' && envelope.pool !== 'sapling') failures.push('invalid_witness_pool');
+  else if (addrInfo && addrInfo.pool === 'sapling' && envelope.pool !== 'sapling') failures.push('invalid_witness_pool');
+  if (!Number.isSafeInteger(envelope.action_idx) || envelope.action_idx < 0 || envelope.action_idx > 4095) failures.push('invalid_witness_action_idx');
+  if (!Number.isSafeInteger(envelope.observed_zatoshi) || envelope.observed_zatoshi < 1 || envelope.observed_zatoshi > MAX_ZATOSHI) failures.push('invalid_amount');
+  try {
+    decodedMemo = decodeValunZcashMemo(envelope.decrypted_memo_base64url);
+    if (decodedMemo.memo_sha256 !== envelope.observed_memo_sha256) failures.push('witness_memo_sha256_mismatch');
+    if (decodedMemo.ref_id !== envelope.ref_id || decodedMemo.kind !== envelope.kind) failures.push('witness_ref_or_kind_mismatch');
+    if (decodedMemo.commitment_sha256 !== envelope.commitment_sha256) failures.push('memo_commitment_mismatch');
+    if (decodedMemo.network !== envelope.valun_network) failures.push('witness_valun_network_mismatch');
+    if (Number.isSafeInteger(envelope.observed_zatoshi) && envelope.observed_zatoshi < decodedMemo.amount_zatoshi) failures.push('witness_amount_insufficient');
+  } catch (err) {
+    failures.push(err?.code || 'invalid_memo');
+  }
+  if (!Number.isSafeInteger(envelope.confirmations) || envelope.confirmations < -1 || envelope.confirmations > 100_000_000) failures.push('invalid_confirmations');
+  if (!Number.isSafeInteger(envelope.min_confirmations) || envelope.min_confirmations < 1 || envelope.min_confirmations > 1000) failures.push('invalid_field');
+  if (!Number.isSafeInteger(envelope.block_height) || envelope.block_height < 0 || envelope.block_height > 100_000_000) failures.push('invalid_block_height');
+  if (envelope.block_hash !== null && (typeof envelope.block_hash !== 'string' || !HASH_RE.test(envelope.block_hash))) failures.push('invalid_witness_hex');
+  if (!FINALITY_STATES.has(envelope.finality_state)) failures.push('invalid_finality_state');
+  if (typeof envelope.verified_by_node !== 'boolean') failures.push('invalid_chain_witness');
+  if ((envelope.finality_state === 'provisional' || envelope.finality_state === 'finalized')
+    && (envelope.confirmations < 1 || envelope.block_height < 1 || envelope.block_hash === null)) {
+    failures.push('invalid_finality_state');
+  }
+  if (envelope.finality_state === 'finalized' && envelope.confirmations < envelope.min_confirmations) failures.push('witness_confirmations_below_min');
+  if (envelope.verified_by_node && envelope.finality_state !== 'finalized') failures.push('invalid_finality_state');
+  if (!Number.isSafeInteger(envelope.observed_at) || envelope.observed_at < 1) failures.push('invalid_timestamp');
+  if (!Number.isSafeInteger(envelope.expires_at) || envelope.expires_at <= envelope.observed_at || envelope.expires_at > envelope.observed_at + MAX_WITNESS_TTL_SECONDS) failures.push('invalid_timestamp');
+  if (typeof envelope.witness_source !== 'string' || !SOURCE_RE.test(envelope.witness_source) || envelope.source !== envelope.witness_source) failures.push('invalid_witness_source');
+
+  const unsignedBody = {};
+  for (const k of CHAIN_WITNESS_UNSIGNED_FIELDS) unsignedBody[k] = envelope[k];
+  let validSig = false;
+  if (failures.length === 0) {
+    try {
+      const stmtBytes = utf8(chainWitnessSigningStatement(unsignedBody));
+      validSig = Boolean(verify(fromHex(envelope.witness_sig), stmtBytes, fromHex(envelope.witness_pubkey)));
+    } catch {
+      validSig = false;
+    }
+    if (!validSig) failures.push('invalid_witness_signature');
+  }
+  if (now !== null && now !== undefined) {
+    if (!Number.isSafeInteger(now) || now < 1) fail('invalid_clock', 'now must be a positive Unix epoch integer.');
+    if (Number.isSafeInteger(envelope.expires_at) && now >= envelope.expires_at) failures.push('witness_envelope_expired');
+  }
+
+  const pubkey = typeof envelope.witness_pubkey === 'string' && PUBKEY_RE.test(envelope.witness_pubkey) ? envelope.witness_pubkey : null;
+  const pinned = Boolean(pubkey && pinnedSet.has(pubkey));
+  if (failures.length > 0) {
+    return {ok: false, status: 'verification_failed', settlement_verified: false, valid_signature: validSig, pinned, witness_pubkey: pubkey, finality_state: envelope.finality_state ?? null, decoded_memo: decodedMemo, failures};
+  }
+  if (!pinned) {
+    return {ok: false, status: 'witness_signed_unpinned', settlement_verified: false, valid_signature: true, pinned: false, witness_pubkey: pubkey, finality_state: envelope.finality_state, decoded_memo: decodedMemo, failures: ['witness_signed_unpinned']};
+  }
+  if (envelope.finality_state === 'reorged_out') {
+    return {ok: false, status: 'reorged_out', settlement_verified: false, valid_signature: true, pinned: true, witness_pubkey: pubkey, finality_state: 'reorged_out', decoded_memo: decodedMemo, failures: ['witness_reorged_out']};
+  }
+  if (envelope.finality_state !== 'finalized' || envelope.verified_by_node !== true || envelope.confirmations < envelope.min_confirmations) {
+    return {ok: false, status: 'confirming_below_finality', settlement_verified: false, valid_signature: true, pinned: true, witness_pubkey: pubkey, finality_state: envelope.finality_state, decoded_memo: decodedMemo, failures: [`witness_confirmations_below_min:${envelope.confirmations}<${envelope.min_confirmations}`]};
+  }
+  return {ok: true, status: 'verified_by_viewing_key', settlement_verified: true, valid_signature: true, pinned: true, witness_pubkey: pubkey, finality_state: 'finalized', decoded_memo: decodedMemo, failures: []};
+}
+
 export function verifyZcashShieldedSettlement(input = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     fail('invalid_verification_request', 'Verification input must be a JSON object.');
@@ -429,6 +661,10 @@ export function verifyZcashShieldedSettlement(input = {}) {
   if (!Number.isSafeInteger(min_confirmations) || min_confirmations < 1 || min_confirmations > 1000) {
     fail('invalid_field', 'min_confirmations must be an integer between 1 and 1000.');
   }
+  const allowUfvk = input.allow_ufvk !== false;
+  const requireSignedWitness = input.require_signed_witness === true;
+  const trustedPubkeys = input.trusted_witness_pubkeys !== undefined ? [...normalizeTrustedPubkeys(input.trusted_witness_pubkeys)] : [];
+  const nowSec = input.now ?? null;
 
   const expectedMemo = encodeValunZcashMemo({
     network: expected_network,
@@ -441,7 +677,7 @@ export function verifyZcashShieldedSettlement(input = {}) {
   const failures = [];
   let viewing_key_info = null;
   if (input.viewing_key !== undefined && input.viewing_key !== null && input.viewing_key !== '') {
-    viewing_key_info = validateZcashViewingKey(input.viewing_key, {allowTestnet: true});
+    viewing_key_info = validateZcashViewingKey(input.viewing_key, {allowTestnet: true, allowUfvk});
     if (viewing_key_info.network_kind !== addrInfo.network_kind) {
       failures.push(`viewing_key_network_mismatch:${viewing_key_info.network_kind}!=${addrInfo.network_kind}`);
     }
@@ -478,13 +714,33 @@ export function verifyZcashShieldedSettlement(input = {}) {
   }
 
   const w = input.chain_witness;
+  const isZ3 = requireSignedWitness || trustedPubkeys.length > 0 || (w && typeof w === 'object' && !Array.isArray(w) && w.protocol === CHAIN_WITNESS_PROTOCOL);
   let witness_confirmed = false;
   let witness_source = null;
   let observed_confirmations = 0;
   let observed_zatoshi = null;
+  let z3Check = null;
   if (w !== undefined && w !== null) {
     if (typeof w !== 'object' || Array.isArray(w)) {
       failures.push('invalid_chain_witness');
+    } else if (isZ3) {
+      z3Check = verifyZcashChainWitnessEnvelope(w, {trustedWitnessPubkeys: trustedPubkeys, now: nowSec});
+      const ws = w.witness_source ?? w.source;
+      witness_source = typeof ws === 'string' && ws.trim() ? clipCodePoints(ws.trim(), 80) : 'unspecified';
+      observed_confirmations = Number.isSafeInteger(w.confirmations) && w.confirmations >= 0 ? w.confirmations : 0;
+      observed_zatoshi = Number.isSafeInteger(w.observed_zatoshi) ? w.observed_zatoshi : null;
+      for (const f of z3Check.failures) {
+        if (!failures.includes(f)) failures.push(f);
+      }
+      if (w.protocol === CHAIN_WITNESS_PROTOCOL) {
+        if (w.txid !== txid && !failures.includes('witness_txid_mismatch')) failures.push('witness_txid_mismatch');
+        if ((typeof w.address !== 'string' || w.address.toLowerCase() !== addrInfo.address) && !failures.includes('witness_address_mismatch')) failures.push('witness_address_mismatch');
+        if ((!Number.isSafeInteger(w.observed_zatoshi) || w.observed_zatoshi < expected_zatoshi) && !failures.includes('witness_amount_insufficient')) failures.push('witness_amount_insufficient');
+        if ((!Number.isSafeInteger(w.confirmations) || w.confirmations < min_confirmations) && !failures.some(f => f.startsWith('witness_confirmations_below_min'))) failures.push(`witness_confirmations_below_min:${observed_confirmations}<${min_confirmations}`);
+        if (w.observed_memo_sha256 !== expectedMemo.memo_sha256 && !failures.includes('witness_memo_sha256_mismatch')) failures.push('witness_memo_sha256_mismatch');
+        if (w.valun_network !== expected_network && !failures.includes('memo_network_mismatch')) failures.push('memo_network_mismatch');
+      }
+      witness_confirmed = z3Check.ok === true && failures.length === 0;
     } else {
       witness_source = typeof w.source === 'string' && w.source.trim() ? clipCodePoints(w.source.trim(), 80) : 'unspecified';
       const wTxidOk = w.txid === txid;
@@ -517,12 +773,19 @@ export function verifyZcashShieldedSettlement(input = {}) {
   const memo_matches = Boolean(decodedMemo && decodedMemo.memo_sha256 === expectedMemo.memo_sha256);
   const disclosure_valid = failures.length === 0 && (!decodedMemo || memo_matches) && Boolean(viewing_key_info || disclosure_present || memo_matches);
   const settlement_verified = failures.length === 0 && witness_confirmed;
-  const status = failures.length > 0
-    ? 'verification_failed'
-    : (settlement_verified ? 'verified_by_viewing_key' : 'awaiting_chain_witness');
+  let status;
+  if (isZ3 && z3Check && z3Check.status === 'reorged_out' && z3Check.valid_signature && z3Check.pinned) {
+    status = 'reorged_out';
+  } else if (isZ3 && z3Check && z3Check.status === 'witness_signed_unpinned' && failures.length === 1 && failures[0] === 'witness_signed_unpinned') {
+    status = 'witness_signed_unpinned';
+  } else if (failures.length > 0) {
+    status = 'verification_failed';
+  } else {
+    status = settlement_verified ? 'verified_by_viewing_key' : 'awaiting_chain_witness';
+  }
 
   const core = {
-    protocol: ZCASH_VERIFY_PROTOCOL,
+    protocol: isZ3 ? ZCASH_VERIFY_PROTOCOL_V3 : ZCASH_VERIFY_PROTOCOL,
     rail: addrInfo.network_kind === 'mainnet' ? ZCASH_RAIL_MAINNET : ZCASH_RAIL_TESTNET,
     status,
     settlement_verified,
@@ -542,12 +805,20 @@ export function verifyZcashShieldedSettlement(input = {}) {
     min_confirmations,
     failures,
     tracker_mutated: false,
+    ...(isZ3 ? {
+      witness_signed: Boolean(z3Check?.valid_signature),
+      witness_pinned: Boolean(z3Check?.pinned),
+      witness_pubkey: z3Check?.witness_pubkey ?? null,
+      finality_state: z3Check?.finality_state ?? null,
+    } : {}),
   };
   return {
     ...core,
     verification_sha256: sha256(canonical(core)),
     evidence_notice: settlement_verified
-      ? 'Independent node viewing-key witness verified shielded recipient, zatoshi amount, encrypted 512-byte Valun memo commitment, and minimum confirmations.'
-      : 'Offline viewing-key/memo checks prove cryptographic structure only. Supply a live zcashd z_viewtransaction or lightwalletd witness (--rpc-url) to verify chain settlement.',
+      ? (isZ3
+        ? 'Pinned Basis-Schnorr Zcash chain witness verified shielded recipient, zatoshi amount, encrypted 512-byte Valun memo commitment, and finalized confirmations.'
+        : 'Independent node viewing-key witness verified shielded recipient, zatoshi amount, encrypted 512-byte Valun memo commitment, and minimum confirmations.')
+      : 'Offline viewing-key/memo checks prove cryptographic structure only. Supply a live zcashd z_viewtransaction or pinned signed valun-zcash-chain-witness/1 sidecar envelope to verify chain settlement.',
   };
 }

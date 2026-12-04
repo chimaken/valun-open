@@ -4249,13 +4249,19 @@ export function matchCoopCycles(members: Array<Record<string, any>>, options?: R
 
 export namespace flagshipMcp {
   const FLAGSHIP_TOOL_NAMES: readonly string[];
+  const GATE_TOOL_NAMES: readonly string[];
   function flagshipEngineTools(): Array<Record<string, any>>;
   function flagshipMcpTools(options?: {includeStatus?: boolean; statusTool?: Record<string, any> | null}): Array<Record<string, any>>;
+  function prGateMcpTool(): Record<string, any>;
+  function gateMcpTools(): Array<Record<string, any>>;
   function dispatchFlagshipMcpTool(name: string, args?: Record<string, any>, options?: Record<string, any>): Promise<Record<string, any>>;
 }
 export const FLAGSHIP_TOOL_NAMES: readonly string[];
+export const GATE_TOOL_NAMES: readonly string[];
 export function flagshipEngineTools(): Array<Record<string, any>>;
 export function flagshipMcpTools(options?: {includeStatus?: boolean; statusTool?: Record<string, any> | null}): Array<Record<string, any>>;
+export function prGateMcpTool(): Record<string, any>;
+export function gateMcpTools(): Array<Record<string, any>>;
 export function dispatchFlagshipMcpTool(name: string, args?: Record<string, any>, options?: Record<string, any>): Promise<Record<string, any>>;
 
 export namespace zcash {
@@ -4270,10 +4276,14 @@ export namespace zcash {
   const ILLUSTRATIVE_TESTNET_UA: string;
   const ILLUSTRATIVE_TESTNET_UIVK: string;
   const ZCASH_VERIFY_PROTOCOL: 'valun-zcash-verify/2';
+  const ZCASH_VERIFY_PROTOCOL_V3: 'valun-zcash-verify/3';
+  const CHAIN_WITNESS_PROTOCOL: 'valun-zcash-chain-witness/1';
+  const CHAIN_WITNESS_UNSIGNED_FIELDS: readonly string[];
+  const CHAIN_WITNESS_ALL_FIELDS: readonly string[];
   function encodeBech32Address(hrp: string, data5: number[], encoding?: 'bech32' | 'bech32m'): string;
   function decodeBech32Address(addr: string): {hrp: string; encoding: 'bech32' | 'bech32m'; data5: number[]} | null;
   function validateZcashShieldedAddress(address: string, options?: {allowTestnet?: boolean}): Record<string, any>;
-  function validateZcashViewingKey(key: string, options?: {allowTestnet?: boolean}): Record<string, any>;
+  function validateZcashViewingKey(key: string, options?: {allowTestnet?: boolean; allowUfvk?: boolean}): Record<string, any>;
   function formatZatoshiToZec(zatoshi: number): string;
   function parseZecToZatoshi(zecStr: string): number;
   function encodeValunZcashMemo(input: Record<string, any>): Record<string, any>;
@@ -4281,10 +4291,17 @@ export namespace zcash {
   function buildZcashZip321Uri(input: Record<string, any>): Record<string, any>;
   function parseZcashZip321Uri(uri: string, options?: {allowTestnet?: boolean}): Record<string, any>;
   function evaluateZcashSettlementReceipt(receipt: Record<string, any>): Record<string, any>;
+  function chainWitnessSigningStatement(unsignedBody: Record<string, any>): string;
+  function signZcashChainWitnessEnvelope(fields: Record<string, any>, witnessSecret: Uint8Array | string): Record<string, any>;
+  function verifyZcashChainWitnessEnvelope(envelope: Record<string, any>, options?: {trustedWitnessPubkeys?: string[]; now?: number | null}): Record<string, any>;
   function verifyZcashShieldedSettlement(input: Record<string, any>): Record<string, any>;
 }
 export const ZCASH_PROTOCOL: 'valun-zcash-settlement/1';
 export const ZCASH_VERIFY_PROTOCOL: 'valun-zcash-verify/2';
+export const ZCASH_VERIFY_PROTOCOL_V3: 'valun-zcash-verify/3';
+export const CHAIN_WITNESS_PROTOCOL: 'valun-zcash-chain-witness/1';
+export const CHAIN_WITNESS_UNSIGNED_FIELDS: readonly string[];
+export const CHAIN_WITNESS_ALL_FIELDS: readonly string[];
 export const ZCASH_MEMO_PROTOCOL: 'valun-zcash-memo/1';
 export const ZCASH_RAIL_MAINNET: 'zcash-shielded';
 export const ZCASH_RAIL_TESTNET: 'zcash-testnet';
@@ -4297,7 +4314,7 @@ export const ILLUSTRATIVE_TESTNET_UIVK: string;
 export function encodeBech32Address(hrp: string, data5: number[], encoding?: 'bech32' | 'bech32m'): string;
 export function decodeBech32Address(addr: string): {hrp: string; encoding: 'bech32' | 'bech32m'; data5: number[]} | null;
 export function validateZcashShieldedAddress(address: string, options?: {allowTestnet?: boolean}): Record<string, any>;
-export function validateZcashViewingKey(key: string, options?: {allowTestnet?: boolean}): Record<string, any>;
+export function validateZcashViewingKey(key: string, options?: {allowTestnet?: boolean; allowUfvk?: boolean}): Record<string, any>;
 export function formatZatoshiToZec(zatoshi: number): string;
 export function parseZecToZatoshi(zecStr: string): number;
 export function encodeValunZcashMemo(input: Record<string, any>): Record<string, any>;
@@ -4305,6 +4322,9 @@ export function decodeValunZcashMemo(memoBase64Url: string): Record<string, any>
 export function buildZcashZip321Uri(input: Record<string, any>): Record<string, any>;
 export function parseZcashZip321Uri(uri: string, options?: {allowTestnet?: boolean}): Record<string, any>;
 export function evaluateZcashSettlementReceipt(receipt: Record<string, any>): Record<string, any>;
+export function chainWitnessSigningStatement(unsignedBody: Record<string, any>): string;
+export function signZcashChainWitnessEnvelope(fields: Record<string, any>, witnessSecret: Uint8Array | string): Record<string, any>;
+export function verifyZcashChainWitnessEnvelope(envelope: Record<string, any>, options?: {trustedWitnessPubkeys?: string[]; now?: number | null}): Record<string, any>;
 export function verifyZcashShieldedSettlement(input: Record<string, any>): Record<string, any>;
 
 export namespace microtask {

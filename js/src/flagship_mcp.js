@@ -2,6 +2,7 @@
 import {evaluateBondGate, renderBondWorkflowYaml} from './bond.js';
 import {createTabChallenge, verifyTabVoucher} from './tab.js';
 import {matchCoopCycles, COOP_CAPABILITIES} from './coop.js';
+import {evaluateUnifiedPrGate} from './gate.js';
 import {gitbillsMcpTools, dispatchGitbillsMcpTool} from './gitbills_mcp.js';
 
 export const FLAGSHIP_TOOL_NAMES = Object.freeze([
@@ -11,6 +12,35 @@ export const FLAGSHIP_TOOL_NAMES = Object.freeze([
   'gitbills_audit_pr',
   'valun_status',
 ]);
+
+export const GATE_TOOL_NAMES = Object.freeze([
+  'valun_pr_gate_evaluate',
+  'valun_bond_check',
+  'gitbills_audit_pr',
+]);
+
+const PR_GATE_SPEC = [
+  'valun_pr_gate_evaluate',
+  'Evaluate a pull request diff with deterministic valun-slop-gate/2 anti-slop scoring and valun-gate/1 endorsement/bond checks offline. Read-only; zero signing.',
+  {
+    diff: {type: 'string', minLength: 1, maxLength: 65536},
+    repo: {type: 'string', pattern: '^[A-Za-z0-9_.-]{1,39}/[A-Za-z0-9_.-]{1,100}$', maxLength: 140},
+    pr_number: {type: 'integer', minimum: 1, maximum: 10000000},
+    pr_author: {type: 'string', maxLength: 64},
+    author_association: {type: 'string', maxLength: 24},
+    author_is_bot: {type: 'boolean'},
+    pr_title: {type: 'string', maxLength: 1000},
+    pr_body: {type: 'string', maxLength: 16384},
+    maintainer_handle: {type: 'string', pattern: '^[a-z][a-z0-9_-]{2,23}$', maxLength: 24},
+    valun_handle: {type: 'string', pattern: '^[a-z][a-z0-9_-]{2,23}$', maxLength: 24},
+    min_bond_units: {type: 'integer', minimum: 1, maximum: 1000000000, default: 1000000},
+    task_id: {type: 'string', maxLength: 64},
+    passport: {type: 'object'},
+    endorsement_hop: {type: 'object'},
+    bond: {type: 'object'},
+  },
+  ['diff'],
+];
 
 const ENGINE_SPECS = [
   [
@@ -76,6 +106,22 @@ export function flagshipMcpTools({includeStatus = false, statusTool = null} = {}
   return [...flagshipEngineTools(), auditPr, fifth];
 }
 
+export function prGateMcpTool() {
+  const [name, description, properties, required] = PR_GATE_SPEC;
+  return {
+    name,
+    description,
+    inputSchema: structuredClone({type: 'object', properties, required, additionalProperties: false}),
+    annotations: {readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false},
+  };
+}
+
+export function gateMcpTools() {
+  const auditPr = gitbillsMcpTools().find(t => t.name === 'gitbills_audit_pr');
+  const bondTool = flagshipEngineTools().find(t => t.name === 'valun_bond_check');
+  return [prGateMcpTool(), bondTool, auditPr];
+}
+
 function mcpResult(payload, isError = false) {
   return {
     content: [{type: 'text', text: JSON.stringify(payload)}],
@@ -91,6 +137,31 @@ export async function dispatchFlagshipMcpTool(name, args = {}, options = {}) {
   const a = args && typeof args === 'object' && !Array.isArray(args) ? args : null;
   if (!a) return mcpResult({error: 'bad_arguments', message: 'Arguments must be a JSON object.'}, true);
   try {
+    if (name === 'valun_pr_gate_evaluate') {
+      if (typeof a.diff !== 'string' || !a.diff.trim()) {
+        return mcpResult({error: 'invalid_diff', message: 'diff must be a non-empty unified diff string.'}, true);
+      }
+      const res = evaluateUnifiedPrGate({
+        diff: a.diff,
+        repo: Object.hasOwn(a, 'repo') ? a.repo : 'fitzss/valun-open',
+        pr_number: Object.hasOwn(a, 'pr_number') ? a.pr_number : null,
+        pr_author: Object.hasOwn(a, 'pr_author') ? a.pr_author : '',
+        author_association: Object.hasOwn(a, 'author_association') ? a.author_association : 'NONE',
+        author_is_bot: a.author_is_bot === true,
+        valun_handle: Object.hasOwn(a, 'valun_handle') ? a.valun_handle : null,
+        maintainer_handle: Object.hasOwn(a, 'maintainer_handle') ? a.maintainer_handle : 'valun-auditor',
+        min_bond_units: Object.hasOwn(a, 'min_bond_units') ? a.min_bond_units : 1_000_000,
+        pr_title: Object.hasOwn(a, 'pr_title') ? a.pr_title : '',
+        pr_body: Object.hasOwn(a, 'pr_body') ? a.pr_body : '',
+        task_id: Object.hasOwn(a, 'task_id') ? a.task_id : null,
+        passport: a.passport ?? null,
+        endorsement_hop: a.endorsement_hop ?? null,
+        bond: a.bond ?? null,
+        origin: options.baseUrl ?? 'https://valun.tech',
+        now_ms: options.nowMs ?? Date.now(),
+      });
+      return mcpResult(res);
+    }
     if (name === 'valun_bond_check') {
       const mode = Object.hasOwn(a, 'mode') ? a.mode : 'gate';
       if (mode === 'workflow') {

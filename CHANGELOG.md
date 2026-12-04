@@ -3,6 +3,14 @@
 Release notes for the two packages in this repository: `valun` (Python, PyPI) and `@fitzdoud/valun` (JavaScript, npm).
 The Hermes plugin keeps its own changelog in [hermes-plugin-valun](https://github.com/fitzss/hermes-plugin-valun).
 
+## 0.9.7 (2026-12-04)
+
+### Added
+- **First-Class Fork-Safe GitHub Action `mode: unified-gate` (`action.yml`, `scripts/gh_action_runner.py`):** drop-in `uses: fitzss/valun-open@v0.9.7` workflow evaluating `valun-slop-gate/2` + `valun-gate/1` (`policy-mode: advisory|enforce`, `fail-on-slop`, optional `valun-identities` JSON mapping, `<= 64 KiB` UTF-8-safe bounded diff truncation, remote-with-offline-fallback evaluation, trusted-bot-only sticky `<!-- valun-gate -->` comment preventing PR-author marker spoofing, and outputs `decision`, `slop-detected`, `slop-score`, `gate-sha256`, `diff-sha256`) with zero untrusted fork code checkout and zero Valun secrets.
+- **Read-Only MCP Gate Toolset (`valun mcp --toolset gate`, `valun_pr_gate_evaluate`, `gateMcpTools` / `gate_mcp_tools`):** exposes `valun_pr_gate_evaluate` alongside `valun_bond_check` and `gitbills_audit_pr` with byte-identical Python/JS JSON schema and deterministic `gate_sha256` output parity while keeping `--toolset all` (`36` tools) and `--toolset flagship` (`5` tools) unchanged.
+- **Zcash Phase Z3 Signed Chain-Witness Verifier (`valun-zcash-verify/3`, `valun-zcash-chain-witness/1`, `signZcashChainWitnessEnvelope`, `verifyZcashChainWitnessEnvelope` / `sign_zcash_chain_witness_envelope`, `verify_zcash_chain_witness_envelope`):** verifies Basis-Schnorr-signed chain witness envelopes against pinned `trusted_witness_pubkeys` with 4-way byte-identical interoperability across server, browser-safe JS, stdlib Python, and the `zcash_witness` sidecar; enforces `spending_key_refused` (ADR-005), opt-in anti-wallet-doxxing `allow_ufvk=false` (`ufvk_refused_use_uivk`), `unsigned_legacy_chain_witness_refused`, `witness_signed_unpinned`, and `reorged_out` settlement revocation.
+- **Live Public GitHub PR URL Playground (`POST /pilot/v1/gate/evaluate-url`, `/gate.js`, Wave 64 `server/` sync `d749986`, `skill_pin` `5b4787b800ab`):** SSRF-pinned read-only GitHub PR URL evaluator (`https://github.com/owner/repo/pull/N` or `owner/repo#N`) powering the interactive `/gate` scorecard playground on `valun.tech` and `gitbills.org`.
+
 ## 0.9.6 (2026-12-04)
 
 ### Added

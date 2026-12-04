@@ -8948,8 +8948,8 @@ def main(argv=None):
                      help='use shorter tool descriptions (also VALUN_COMPACT_SCHEMAS=1)')
     mcp.add_argument('--brief-reads', action='store_true', default=None,
                      help='default status, evaluate_offer and match_payment to brief answers (also VALUN_BRIEF_READS=1)')
-    mcp.add_argument('--toolset', choices=['all', 'flagship'], default='all',
-                     help='all (default, full ledger tools) or flagship (5 curated tools: bond, tab, coop, audit_pr, status)')
+    mcp.add_argument('--toolset', choices=['all', 'flagship', 'gate'], default='all',
+                     help='all (default, full ledger tools), flagship (5 curated tools), or gate (read-only PR anti-slop & bond gate)')
     bd = sub.add_parser('bond', help='Bonded PRs: generate fork-safe review-bond gate or evaluate offline')
     bds = bd.add_subparsers(dest='bond_action', required=True)
     bdi = bds.add_parser('init', help='print or write .github/workflows/valun-bond-gate.yml')

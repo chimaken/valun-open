@@ -1,7 +1,7 @@
 """Curated 5-tool Wave 57 Flagship MCP surface (100% Python/JS schema & result parity)."""
 import copy
 import json
-from . import bond, coop, gitbills_mcp, tab
+from . import bond, coop, gate, gitbills_mcp, tab
 
 FLAGSHIP_TOOL_NAMES = (
     'valun_bond_check',
@@ -9,6 +9,35 @@ FLAGSHIP_TOOL_NAMES = (
     'valun_coop_match',
     'gitbills_audit_pr',
     'valun_status',
+)
+
+GATE_TOOL_NAMES = (
+    'valun_pr_gate_evaluate',
+    'valun_bond_check',
+    'gitbills_audit_pr',
+)
+
+_PR_GATE_SPEC = (
+    'valun_pr_gate_evaluate',
+    'Evaluate a pull request diff with deterministic valun-slop-gate/2 anti-slop scoring and valun-gate/1 endorsement/bond checks offline. Read-only; zero signing.',
+    {
+        'diff': {'type': 'string', 'minLength': 1, 'maxLength': 65536},
+        'repo': {'type': 'string', 'pattern': r'^[A-Za-z0-9_.-]{1,39}/[A-Za-z0-9_.-]{1,100}$', 'maxLength': 140},
+        'pr_number': {'type': 'integer', 'minimum': 1, 'maximum': 10000000},
+        'pr_author': {'type': 'string', 'maxLength': 64},
+        'author_association': {'type': 'string', 'maxLength': 24},
+        'author_is_bot': {'type': 'boolean'},
+        'pr_title': {'type': 'string', 'maxLength': 1000},
+        'pr_body': {'type': 'string', 'maxLength': 16384},
+        'maintainer_handle': {'type': 'string', 'pattern': r'^[a-z][a-z0-9_-]{2,23}$', 'maxLength': 24},
+        'valun_handle': {'type': 'string', 'pattern': r'^[a-z][a-z0-9_-]{2,23}$', 'maxLength': 24},
+        'min_bond_units': {'type': 'integer', 'minimum': 1, 'maximum': 1000000000, 'default': 1000000},
+        'task_id': {'type': 'string', 'maxLength': 64},
+        'passport': {'type': 'object'},
+        'endorsement_hop': {'type': 'object'},
+        'bond': {'type': 'object'},
+    },
+    ['diff'],
 )
 
 _ENGINE_SPECS = [
@@ -80,6 +109,25 @@ def flagship_mcp_tools(*, include_status=False, status_tool=None):
     return flagship_engine_tools() + [audit_pr, fifth]
 
 
+def pr_gate_mcp_tool():
+    name, description, props, req = _PR_GATE_SPEC
+    return {
+        'name': name,
+        'description': description,
+        'inputSchema': copy.deepcopy({
+            'type': 'object', 'properties': props, 'required': req, 'additionalProperties': False,
+        }),
+        'annotations': {'readOnlyHint': True, 'destructiveHint': False, 'idempotentHint': True, 'openWorldHint': False},
+    }
+
+
+def gate_mcp_tools():
+    all_gb = gitbills_mcp.gitbills_mcp_tools()
+    audit_pr = next(t for t in all_gb if t['name'] == 'gitbills_audit_pr')
+    bond_tool = next(t for t in flagship_engine_tools() if t['name'] == 'valun_bond_check')
+    return [pr_gate_mcp_tool(), bond_tool, audit_pr]
+
+
 def _mcp_result(payload, is_error=False):
     return {
         'content': [{'type': 'text', 'text': json.dumps(payload, separators=(',', ':'))}],
@@ -99,6 +147,31 @@ def dispatch_flagship_mcp_tool(name, args=None, *, base_url='https://valun.tech'
     if not isinstance(args, dict):
         return _mcp_result({'error': 'bad_arguments', 'message': 'Arguments must be a JSON object.'}, True)
     try:
+        if name == 'valun_pr_gate_evaluate':
+            diff = args.get('diff')
+            if not isinstance(diff, str) or not diff.strip():
+                return _mcp_result({'error': 'invalid_diff', 'message': 'diff must be a non-empty unified diff string.'}, True)
+            kwargs = {
+                'diff': diff,
+                'repo': args.get('repo', 'fitzss/valun-open'),
+                'pr_number': args.get('pr_number'),
+                'pr_author': args.get('pr_author', ''),
+                'author_association': args.get('author_association', 'NONE'),
+                'author_is_bot': bool(args.get('author_is_bot', False)),
+                'valun_handle': args.get('valun_handle'),
+                'maintainer_handle': args.get('maintainer_handle', 'valun-auditor'),
+                'min_bond_units': args.get('min_bond_units', 1_000_000),
+                'pr_title': args.get('pr_title', ''),
+                'pr_body': args.get('pr_body', ''),
+                'task_id': args.get('task_id'),
+                'passport': args.get('passport'),
+                'endorsement_hop': args.get('endorsement_hop'),
+                'bond': args.get('bond'),
+                'origin': base_url,
+            }
+            if now_ms is not None:
+                kwargs['now_ms'] = now_ms
+            return _mcp_result(gate.evaluate_pr_gate(**kwargs))
         if name == 'valun_bond_check':
             mode = args.get('mode', 'gate')
             if mode == 'workflow':
