@@ -28,7 +28,8 @@ import {createBondResponse, buildContributorPassport, renderBondRepoBadgeSvg, re
 import {createTabResponse} from './pilot/tab-clearing.mjs';
 import {createCoopResponse} from './pilot/coop.mjs';
 import {createZcashResponse} from './pilot/zcash.mjs';
-import {createMicrotasksResponse} from './pilot/microtasks.mjs';
+import {CURATED_VALUN_MICROTASKS, createMicrotasksResponse} from './pilot/microtasks.mjs';
+import {createCirculateResponse} from './pilot/endorse.mjs';
 import {buildGitHubAppManifest} from './pilot/gitbills-github-app.mjs';
 import {OG_HEADERS, OG_TYPE} from './pilot/gitbills-og.mjs';
 import {A2A_PATHS, LOCAL_MCP, CLIENT} from './a2a.mjs';
@@ -406,6 +407,12 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
       const r = createMicrotasksResponse(url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost});
       return send(res, r.status, r.body, r.headers['Content-Type'], {...r.headers, ...(r.headers['Content-Type'].includes('json') ? {'Access-Control-Allow-Origin': '*'} : {})});
     }
+    if (GH && (p === '/circulate' || p === '/endorse' || p === '/gitbills/circulate')) {
+      if (pilotRoutes?.circulatePage) return pilotRoutes.circulatePage(req, res, url, send, clientIp, {isGitBillsHost});
+      const format = url.searchParams.get('format') === 'json' ? 'json' : 'html';
+      const r = createCirculateResponse(null, url.searchParams, {tasks: [...CURATED_VALUN_MICROTASKS], origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, format});
+      return send(res, r.status, r.body, r.headers['Content-Type'], {...r.headers, ...(format === 'json' ? {'Access-Control-Allow-Origin': '*'} : {})});
+    }
     if (GH && (p === '/gitbills/network' || (p === '/network' && isGitBillsHost))) {
       if (pilotRoutes?.gitBillsNetworkPage) return pilotRoutes.gitBillsNetworkPage(req, res, url, send, clientIp, {isGitBillsHost});
       const r = createNetworkResponse(url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, format: 'html'});
@@ -556,7 +563,17 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
       if (pilotRoutes?.xrayOg) return pilotRoutes.xrayOg(req, res, repoInput, send, clientIp);
       return send(res, 503, repoErrorBadge(), OG_TYPE, {...OG_HEADERS, 'Cache-Control': 'no-store'});
     }
+    if (GH && (lm = /^\/og\/endorse\/([^/]{1,64})\.svg$/.exec(p))) {
+      const chainId = decodeSegment(lm[1]);
+      if (pilotRoutes?.endorseOg) return pilotRoutes.endorseOg(req, res, chainId, send, clientIp);
+      return send(res, 404, notFoundBadge('endorse'), OG_TYPE, {...OG_HEADERS, 'Cache-Control': 'no-store'});
+    }
     // The SVG badges of a bill and of a counter (lib/pilot/badges.mjs, Wave 34), for a README: their own CSP (BADGE_HEADERS).
+    if (GH && (lm = /^\/badge\/endorse\/([^/]{1,64})\.svg$/.exec(p))) {
+      const chainId = decodeSegment(lm[1]);
+      if (pilotRoutes?.endorseBadge) return pilotRoutes.endorseBadge(req, res, chainId, send, clientIp);
+      return send(res, 404, notFoundBadge('endorse'), BADGE_TYPE, {...BADGE_HEADERS, 'Cache-Control': 'no-store'});
+    }
     if (GH && (lm = /^\/badge\/bond\/([^/]+\/[^/]+)\.svg$/.exec(p))) {
       const repoInput = decodeSegment(lm[1]);
       if (pilotRoutes?.bondRepoBadge) return pilotRoutes.bondRepoBadge(req, res, repoInput, send, clientIp);

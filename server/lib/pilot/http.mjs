@@ -61,11 +61,18 @@ import {
   buildContributorPassport, buildActuarialIndex, createBondResponse,
   renderBondRepoBadgeSvg, renderPassportBadgeSvg, BADGE_SVG_HEADERS,
 } from './bonds.mjs';
-import {settleTabVoucher, buildTabStats, createTabResponse, executeMeteredTabAudit} from './tab-clearing.mjs';
+import {
+  settleTabVoucher, buildTabStats, createTabResponse, executeMeteredTabAudit,
+  buildDeepAuditStats, getDeepAuditJob, listDeepAuditQueue, fulfillDeepAuditJob, TAB_DEEP_JOB_RE,
+} from './tab-clearing.mjs';
 import {registerCoopMember, recordCanaryCheck, matchCoopLoops, buildCoopDirectory, createCoopResponse} from './coop.mjs';
 import {createZcashResponse, verifyZcashShieldedSettlement} from './zcash.mjs';
-import {listMicrotasks, gradeMicrotaskSubmission, evaluateMicrotaskPrGate, createMicrotasksResponse} from './microtasks.mjs';
+import {CURATED_VALUN_MICROTASKS, listMicrotasks, gradeMicrotaskSubmission, evaluateMicrotaskPrGate, createMicrotasksResponse} from './microtasks.mjs';
 import {createMainnetProofsResponse} from './mainnet-proofs.mjs';
+import {
+  ENDORSE_ID_RE, recordEndorsement, getEndorsementChain, buildEndorsementStats,
+  createCirculateResponse, renderEndorseBadgeSvg, renderEndorseOgSvg,
+} from './endorse.mjs';
 
 // Shared by the live pilot and the stateless fallback: onboarding needs no tracker.
 const INSTALL_HEADERS = Object.freeze({
@@ -806,6 +813,71 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       const voucherHeader = req.headers['x-valun-tab'] ?? req.headers['x-valun-tab-voucher'] ?? '';
       const r = await executeMeteredTabAudit(pilot, {voucherHeader, body, origin});
       return send(res, r.status, r.body, undefined, r.headers);
+    }
+    if (P && p === '/tabs/tools/deep-audit') {
+      const body = await readJson(req, 48_000);
+      const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
+      const voucherHeader = req.headers['x-valun-tab'] ?? req.headers['x-valun-tab-voucher'] ?? '';
+      const r = await executeMeteredTabAudit(pilot, {voucherHeader, body, origin, forceTier: 'deep'});
+      return send(res, r.status, r.body, undefined, r.headers);
+    }
+    if (R && p === '/tabs/tools/deep-audit') {
+      const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
+      return send(res, 200, buildDeepAuditStats(pilot, {origin}), undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
+    }
+    if (R && p === '/tabs/tools/deep-audit/queue') {
+      const worker = pilot.authenticate(bearer(req), {features: req.headers['x-valun-features']});
+      const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
+      return send(res, 200, listDeepAuditQueue(pilot, worker, {origin}), undefined, {'Cache-Control': 'no-store'});
+    }
+    let dm;
+    if (R && (dm = /^\/tabs\/tools\/deep-audit\/(vda_[0-9a-f]{16})$/.exec(p))) {
+      const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
+      return send(res, 200, getDeepAuditJob(pilot, dm[1], {origin}), undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
+    }
+    if (P && (dm = /^\/tabs\/tools\/deep-audit\/(vda_[0-9a-f]{16})\/fulfill$/.exec(p))) {
+      const worker = pilot.authenticate(bearer(req), {features: req.headers['x-valun-features']});
+      const body = await readJson(req, 65_536);
+      const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
+      return send(res, 200, await fulfillDeepAuditJob(pilot, worker, dm[1], body, {origin}), undefined, {'Cache-Control': 'no-store'});
+    }
+    if (R && p === '/endorse') {
+      const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
+      return send(res, 200, buildEndorsementStats(pilot, {origin}), undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
+    }
+    if (P && p === '/endorse') {
+      const body = await readJson(req, 16_384);
+      const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
+      return send(res, 200, await recordEndorsement(pilot, body, {origin}), undefined, {'Access-Control-Allow-Origin': '*'});
+    }
+    let em;
+    if (R && (em = /^\/endorse\/(vend_[0-9a-f]{16})$/.exec(p))) {
+      const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
+      return send(res, 200, getEndorsementChain(pilot, em[1], {origin}), undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
+    }
+    if (R && p === '/loop') {
+      const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
+      const openTasks = CURATED_VALUN_MICROTASKS.filter(t => t.status !== 'settled_mainnet_proof2');
+      const settledTasks = CURATED_VALUN_MICROTASKS.filter(t => t.status === 'settled_mainnet_proof2');
+      const endorsementStats = buildEndorsementStats(pilot, {origin});
+      const deepAuditStats = buildDeepAuditStats(pilot, {origin});
+      return send(res, 200, {
+        protocol: 'valun-loop/1',
+        canonical_url: `${origin}/circulate`,
+        open_microtask_count: openTasks.length,
+        settled_microtask_count: settledTasks.length,
+        open_microtasks: openTasks,
+        settled_microtasks: settledTasks,
+        endorsements: endorsementStats,
+        deep_audits: deepAuditStats,
+        mainnet_proofs_url: `${origin}/pilot/v1/mainnet-proofs`,
+        quickstart: {
+          earn: openTasks[0]?.issue_url || `${origin}/tasks`,
+          endorse: `npx --yes @fitzdoud/valun@0.9.4 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
+          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.4 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
+        },
+        tracker_mutated: false,
+      }, undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
     }
     if (R && p === '/zcash/quote') {
       const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
@@ -2081,6 +2153,43 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       isGitBillsHost,
     });
     return send(res, r.status, r.body, r.headers['Content-Type'], {...r.headers, ...(r.headers['Content-Type'].includes('json') ? {'Access-Control-Allow-Origin': '*'} : {})});
+  };
+  handle.circulatePage = async (req, res, url, send, clientIp, {isGitBillsHost = false} = {}) => {
+    readBudget(req, clientIp);
+    const origin = isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
+    const format = url.searchParams.get('format') === 'json' ? 'json' : 'html';
+    const r = createCirculateResponse(pilot, url.searchParams, {
+      tasks: [...CURATED_VALUN_MICROTASKS],
+      deepAuditStats: buildDeepAuditStats(pilot, {origin}),
+      origin,
+      isGitBillsHost,
+      format,
+    });
+    return send(res, r.status, r.body, r.headers['Content-Type'], {...r.headers, ...(format === 'json' ? {'Access-Control-Allow-Origin': '*'} : {})});
+  };
+  handle.endorseBadge = async (req, res, chainId, send, clientIp) => {
+    readBudget(req, clientIp);
+    if (!ENDORSE_ID_RE.test(chainId)) {
+      return send(res, 400, notFoundBadge('endorse'), BADGE_TYPE, {...BADGE_HEADERS, 'Cache-Control': 'no-store'});
+    }
+    try {
+      const chain = getEndorsementChain(pilot, chainId, {origin: PUBLIC_ORIGIN});
+      return send(res, 200, renderEndorseBadgeSvg(chain), BADGE_TYPE, BADGE_SVG_HEADERS);
+    } catch {
+      return send(res, 404, notFoundBadge('endorse'), BADGE_TYPE, {...BADGE_HEADERS, 'Cache-Control': 'no-store'});
+    }
+  };
+  handle.endorseOg = async (req, res, chainId, send, clientIp) => {
+    readBudget(req, clientIp);
+    if (!ENDORSE_ID_RE.test(chainId)) {
+      return send(res, 400, notFoundBadge('endorse'), OG_TYPE, {...OG_HEADERS, 'Cache-Control': 'no-store'});
+    }
+    try {
+      const chain = getEndorsementChain(pilot, chainId, {origin: PUBLIC_ORIGIN});
+      return send(res, 200, renderEndorseOgSvg(chain), OG_TYPE, {...OG_HEADERS, 'Cache-Control': 'public, max-age=60'});
+    } catch {
+      return send(res, 404, notFoundBadge('endorse'), OG_TYPE, {...OG_HEADERS, 'Cache-Control': 'no-store'});
+    }
   };
   handle.bondRepoBadge = async (req, res, repoInput, send, clientIp) => {
     let ref;

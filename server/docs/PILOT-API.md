@@ -3795,7 +3795,7 @@ remain unchanged. `HEAD` returns the same headers without a body. The GitBills d
 starts with `# GitBills`, is `text/plain; charset=utf-8`, and permits public reads with
 `Access-Control-Allow-Origin: *`. It lists up to 25 open bills and 25 active counters,
 including operator issuers, public audit/badge APIs, the Marketplace Action, and client
-0.9.3 quickstart commands. Dynamic prose is flattened, stripped of unsafe invisible and
+0.9.4 quickstart commands. Dynamic prose is flattened, stripped of unsafe invisible and
 Markdown link syntax, and limited to 160 characters. The document contains no chain jargon.
 Both host variants use separate public read cache entries, invalidated by saved state;
 every request, including a cache hit, consumes the per-address read budget (`429 rate_limited`).
@@ -3828,7 +3828,7 @@ same receipt without rewriting state or its timestamp. Failed saves restore the 
 quote array. Legacy quote reads normalize these fields without writing. The public quote
 lookup and `/topup?quote={vq}` (or `/gitbills/topup?quote={vq}`) display the durable receipt;
 fulfilled receipts include both npx and uvx `gh accept-payout {vd} --wait` commands pinned
-to 0.9.3. Fulfillment records an existing deal; it does not itself mint credits or verify
+to 0.9.4. Fulfillment records an existing deal; it does not itself mint credits or verify
 an external payment.
 
 ## Wave 44: Impulse Pack, contributor leaderboard, and reputation badges
@@ -4004,7 +4004,7 @@ and requests carrying an Authorization header. If the pilot is unavailable, both
   `redeemable_summary`, `issuer_handle`, `who_runs`, `posted_at`, `expires_at`,
   `bill_url`, `github_url`, `badge_svg_url`, and `claim_trailer: "Valun-Claim: YOUR-HANDLE"`.
   The hunting command is
-  `npx --yes @fitzdoud/valun@0.9.3 bills --state open --include-operator`.
+  `npx --yes @fitzdoud/valun@0.9.4 bills --state open --include-operator`.
 
 `GET` / `HEAD /gitbills/feed.xml` (also `/feed.xml` on the branded hosts) returns the same
 newest open bounties as Atom 1.0, with `application/atom+xml; charset=utf-8` and CORS `*`.
@@ -4489,3 +4489,15 @@ All three engines use offline `secp256k1` Basis Schnorr verification, zero custo
 
 
 
+## Wave 61: Constitutional Endorsement & Circulation Engine (`valun-endorse/1`) & Two-Tier `402` Frontier Deep Audit Queue (`valun-tabs-deep-audit/1`)
+
+- **Constitutional Endorsement & Circulation (`valun-endorse/1`, `/circulate`, `/endorse`, `/badge/endorse/{vend}.svg`, `/og/endorse/{vend}.svg`):**
+  - `POST /endorse` — verifies offline `secp256k1` Basis Schnorr endorsement hops (`hop_index`, `prev_hop_sha256`, holder continuity `endorser_handle === prev.endorsee_handle`, non-inflating `amount_micro_credits`, and `purpose` in `relay_bounty|vouch_pr|pay_peer|redeem_compute`), detects closed circulation loops (`loop_closed: true`), computes circulation velocity multipliers, and returns embeddable GitHub Bill-of-Exchange SVG badge URLs (`tracker_mutated: false`).
+  - `GET /endorse` & `GET /endorse/{vend}` — public endorsement telemetry strictly separating `independent`, `operator_and_team`, and `unknown` chains.
+  - `GET /loop` (`valun-loop/1`) — unified closed-loop summary combining live open GitHub micro-task issues (`#43`–`#51`), endorsement chains, `402` Deep Audit queue metrics, and Mainnet Proofs.
+  - Error codes: `invalid_endorsement`, `invalid_chain_id`, `missing_origin_hop`, `endorse_chains_full`, `max_hops_reached`, `stale_hop`, `broken_chain_hash`, `wrong_holder`, `origin_mismatch`, `amount_inflation_refused`, `endorse_unavailable`.
+- **Two-Tier `402` Metered Audit & Permissionless Frontier Deep Audit Queue (`valun-tabs-deep-audit/1`):**
+  - `POST /tabs/tools/audit` (`tier: "fast" | "deep"`) & `POST /tabs/tools/deep-audit` — `fast` (`0.05 Credits`, `200`) now includes 8 deterministic static security/agent-boundary vulnerability checks (`security_signals`, `risk_score`); `deep` (`0.25 Credits`, default payee `house-opus-auditor`) returns `402` unpaid and `202 Accepted` with a durable `vda_<16hex>` job ID once signed.
+  - `GET /tabs/tools/deep-audit`, `GET /tabs/tools/deep-audit/{vda}` — public queue stats and sanitized job polling (raw diff withheld publicly).
+  - `GET /tabs/tools/deep-audit/queue` & `POST /tabs/tools/deep-audit/{vda}/fulfill` — enrolled participant Bearer-authenticated pull-worker queue and fulfillment strictly scoped to `who.handle === job.payee_handle`.
+  - Error codes: `invalid_job_id`, `already_fulfilled`.

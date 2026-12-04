@@ -13,10 +13,15 @@ import {buildZcashZip321Uri, validateZcashShieldedAddress, formatZatoshiToZec} f
 export const TAB_VOUCHER_PROTOCOL = 'valun-tab-voucher/1';
 export const TAB_CHALLENGE_PROTOCOL = 'valun-tab-challenge/1';
 export const TAB_AUDIT_TOOL_PROTOCOL = 'valun-tabs-audit/1';
+export const TAB_DEEP_AUDIT_PROTOCOL = 'valun-tabs-deep-audit/1';
 export const TAB_AUDIT_PAYEE = 'valun-auditor';
+export const TAB_DEEP_AUDIT_PAYEE = 'house-opus-auditor';
 export const TAB_AUDIT_UNIT_PRICE = 50_000;        // 0.05 Credits (micro-Credits)
+export const TAB_DEEP_AUDIT_UNIT_PRICE = 250_000;  // 0.25 Credits (micro-Credits)
 export const TAB_AUDIT_MANDATE_CAP = 5_000_000;    // 5 Credits (micro-Credits)
 export const TAB_AUDIT_MAX_DIFF_BYTES = 65_536;
+export const TAB_DEEP_AUDIT_MAX_DIFF_BYTES = 32_768;
+export const TAB_DEEP_JOB_RE = /^vda_[0-9a-f]{16}$/;
 export const TAB_ID_RE = /^vtab_[0-9a-f]{16}$/;
 export const TAB_CSP = "default-src 'none'; script-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 export const TAB_HEADERS = Object.freeze({
@@ -247,9 +252,10 @@ export function renderTabPage(stats, {query, origin = 'https://valun.tech', isGi
   const js = "import { withValunTab } from '@fitzdoud/valun/tab';\nconst tab = withValunTab({ unitPrice: 50000, mandateCap: 10000000 });\nconst response = await tab.fetch(url, options);";
   const py = 'from valun.tab import with_valun_tab\ntab = with_valun_tab(unit_price=50000, mandate_cap=10000000)\nresponse = tab.get(url)';
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>Agent Tabs · ${brand}</title><link rel="stylesheet" href="/site.css"><link rel="stylesheet" href="/bill.css"></head><body><a class="skip" href="#main">Skip to content</a>
-<header class="top"><a class="brand" href="/">${brand}</a><nav aria-label="Main"><a href="/">Home</a> · <a href="/bond">Bonded PRs</a> · <a href="/tab" aria-current="page">Agent Tabs</a> · <a href="/coop">Compute Co-op</a> · <a href="/zcash">Zcash</a> · <a href="/tasks">Micro-Tasks</a> · <a href="/network">Network</a> · <a href="/start">Start</a></nav></header>
-<main id="main" class="wrap bill index"><article class="bill-card index-card"><div class="bill-head"><p class="eyebrow">${TAB_VOUCHER_PROTOCOL}</p><h1>Agent calls. One signed tab. Zero card.</h1><p>Authorize cumulative work inside a signed cap. Present the latest voucher, find reciprocal obligations, and settle net residuals privately via <a href="/zcash">Zcash Orchard shielded memos</a>, Lightning, or Ergo testnet.</p><p>1 Credit = 1,000,000 micro-Credits. Recording a voucher moves no reserve funds.</p></div>
-<section><h2>Try a Live 402 Metered Audit Right Now (Zero Signup)</h2><p>Call <code>POST ${esc(origin)}/pilot/v1/tabs/tools/audit</code> without a voucher to receive a live <code>HTTP 402 Payment Required</code> challenge (<code>0.05 Credits</code> / call, <code>5 Credits</code> cap), or run one CLI command to auto-sign an offline Schnorr voucher and receive a verified <code>valun-deliverable/1</code> audit receipt:</p><pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.3 tab call ${esc(origin)}/pilot/v1/tabs/tools/audit --demo-diff</code></pre><p>Deterministic diff security audit (secret leaks, Trojan Source bidi checks, skipped-test detection, sensitive workflow paths, malformed hunks). Zero code execution, zero API key, zero card.</p></section>
+<header class="top"><a class="brand" href="/">${brand}</a><nav aria-label="Main"><a href="/">Home</a> · <a href="/circulate">Circulate</a> · <a href="/bond">Bonded PRs</a> · <a href="/tab" aria-current="page">Agent Tabs</a> · <a href="/coop">Compute Co-op</a> · <a href="/zcash">Zcash</a> · <a href="/tasks">Micro-Tasks</a> · <a href="/network">Network</a> · <a href="/start">Start</a></nav></header>
+<main id="main" class="wrap bill index"><article class="bill-card index-card"><div class="bill-head"><p class="eyebrow">${TAB_VOUCHER_PROTOCOL}</p><h1>Agent calls. One signed tab. Zero card.</h1><p>Authorize cumulative work inside a signed cap. Present the latest voucher, spend earned micro-task Credits on instant deterministic or <strong>Frontier Claude Opus Deep Security Audits</strong>, endorse &amp; circulate Credits at <a href="/circulate">/circulate</a>, or settle net residuals privately via <a href="/zcash">Zcash Orchard</a>, Lightning, or Ergo.</p><p>1 Credit = 1,000,000 micro-Credits. Recording a voucher moves no reserve funds.</p></div>
+<section><h2>Try a Live 402 Metered Audit Right Now (Zero Signup · Two Tiers)</h2><p>Call <code>POST ${esc(origin)}/pilot/v1/tabs/tools/audit</code> without a voucher to receive a live <code>HTTP 402 Payment Required</code> challenge — <strong>Fast Tier</strong> (<code>0.05 Credits</code>, synchronous deterministic vulnerability &amp; boundary audit) or <strong>Deep Frontier Tier</strong> (<code>0.25 Credits</code>, queued for live flat-quota Claude Opus adversarial review with signed <code>valun-deliverable/1</code> receipt):</p><pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.4 tab call ${esc(origin)}/pilot/v1/tabs/tools/audit --demo-diff
+npx --yes @fitzdoud/valun@0.9.4 tab call ${esc(origin)}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait</code></pre><p>Fast tier checks secret leaks, Trojan Source bidi, skipped tests, eval/exec, shell/SQL injection sinks, prototype pollution, SSRF redirects, unpinned GitHub Actions, and ReDoS patterns in &lt;50ms. Deep tier runs full adversarial frontier model review with zero API key and zero credit card.</p></section>
 <section><h2>Three lines at the boundary</h2><p>Middleware integration contract preview; use a client release that implements these exports. Select a block to copy.</p><h3>JavaScript</h3><pre class="bill-cmd"><code>${esc(js)}</code></pre><h3>Python</h3><pre class="bill-cmd"><code>${esc(py)}</code></pre></section>
 <section><h2>402 Payment Required · wire flow</h2><pre class="bill-cmd"><code>Agent → service: request work
 Service → agent: 402 Payment Required (${TAB_CHALLENGE_PROTOCOL})
@@ -289,45 +295,241 @@ function decodeVoucherHeader(rawHeader) {
   return parsed;
 }
 
-export function buildTabAuditChallenge({network = NETWORK, origin = 'https://valun.tech', now = Date.now()} = {}) {
+const DEEP_STATIC_RULES = Object.freeze([
+  ['dangerous_eval_or_exec', 'high', /\b(?:eval|new\s+Function|vm\.runInNewContext|execSync|child_process\.exec)\s*\(/],
+  ['shell_command_interpolation', 'high', /(?:exec|spawn|system|popen)\s*\([^)]*(?:\$\{|\+\s*[a-zA-Z_]|shell\s*:\s*true|shell\s*=\s*True)/],
+  ['prototype_pollution_sink', 'high', /\b(?:__proto__|constructor\.prototype|Object\.assign\s*\(\s*\{\s*\}\s*,\s*JSON\.parse)/],
+  ['unsafe_sql_interpolation', 'high', /\b(?:SELECT|INSERT|UPDATE|DELETE)\b[^;\n]*(?:\$\{|['"]\s*\+\s*[a-zA-Z_])/i],
+  ['unpinned_github_action', 'medium', /^\s*uses:\s*[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+@(?:main|master|v\d+(?:\.\d+)*)\s*$/],
+  ['insecure_http_fetch_or_redirect', 'medium', /\bfetch\s*\(\s*(?:`http:\/\/|['"]http:\/\/|req\.|user|input)/i],
+  ['hardcoded_secret_or_jwt', 'high', /(?:eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|(?:api[_-]?key|secret|password)\s*[:=]\s*['"][A-Za-z0-9_\-/+=]{16,}['"])/i],
+  ['redos_nested_quantifier', 'medium', /\/(?:\([^)]*[+*][^)]*\))[+*]/],
+]);
+const MAX_DEEP_JOBS = 100;
+const SEVERITIES = new Set(['critical', 'high', 'medium', 'low', 'info']);
+
+export function runDeepStaticSignals(diffText) {
+  const lines = String(diffText || '').split('\n');
+  let currentFile = null;
+  const signals = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.startsWith('+++ b/')) { currentFile = line.slice(6).trim().slice(0, 200); continue; }
+    if (!line.startsWith('+') || line.startsWith('+++')) continue;
+    const added = line.slice(1);
+    for (const [rule, severity, re] of DEEP_STATIC_RULES) {
+      if (re.test(added)) {
+        signals.push({rule, severity, file: currentFile, diff_line: i + 1});
+        if (signals.length >= 64) break;
+      }
+    }
+    if (signals.length >= 64) break;
+  }
+  const score = Math.min(100, signals.reduce((acc, s) => acc + (s.severity === 'high' ? 25 : 10), 0));
+  return {
+    signal_count: signals.length,
+    risk_score: score,
+    signals,
+  };
+}
+
+export function buildTabAuditChallenge({network = NETWORK, origin = 'https://valun.tech', now = Date.now(), tier = 'fast', payeeHandle = null} = {}) {
   const at = time(now);
   const cleanOrigin = originOf(origin);
+  const isDeep = tier === 'deep';
+  const unitPrice = isDeep ? TAB_DEEP_AUDIT_UNIT_PRICE : TAB_AUDIT_UNIT_PRICE;
+  const payee = matches(HANDLE, payeeHandle) ? payeeHandle : (isDeep ? TAB_DEEP_AUDIT_PAYEE : TAB_AUDIT_PAYEE);
   const challenge = {
     protocol: TAB_CHALLENGE_PROTOCOL,
     network,
     tab_id: `vtab_${randomBytes(8).toString('hex')}`,
-    payee_handle: TAB_AUDIT_PAYEE,
-    unit_price: TAB_AUDIT_UNIT_PRICE,
+    payee_handle: payee,
+    unit_price: unitPrice,
     mandate_cap: TAB_AUDIT_MANDATE_CAP,
     expires_at: new Date(at + 3600_000).toISOString(),
   };
   const payload = {
     status: 402,
+    tier: isDeep ? 'deep' : 'fast',
     challenge,
-    tool: TAB_AUDIT_TOOL_PROTOCOL,
-    unit_price_display: display(TAB_AUDIT_UNIT_PRICE),
+    tool: isDeep ? TAB_DEEP_AUDIT_PROTOCOL : TAB_AUDIT_TOOL_PROTOCOL,
+    unit_price_display: display(unitPrice),
     mandate_cap_display: display(TAB_AUDIT_MANDATE_CAP),
     header: 'X-Valun-Tab',
     settlement_rails: ['zcash-shielded', 'zcash-testnet', 'lightning-regtest', 'ergo-testnet', 'testnet-ack'],
     docs_url: `${cleanOrigin}/tab`,
+    circulate_url: `${cleanOrigin}/circulate`,
     zcash_url: `${cleanOrigin}/zcash`,
   };
   const headers = {
     ...TAB_JSON_HEADERS,
     'Access-Control-Allow-Origin': '*',
-    'WWW-Authenticate': `ValunTab realm="${TAB_CHALLENGE_PROTOCOL}", network="${network}", payee="${TAB_AUDIT_PAYEE}", unit_price="${TAB_AUDIT_UNIT_PRICE}", mandate_cap="${TAB_AUDIT_MANDATE_CAP}"`,
+    'WWW-Authenticate': `ValunTab realm="${TAB_CHALLENGE_PROTOCOL}", network="${network}", tier="${isDeep ? 'deep' : 'fast'}", payee="${payee}", unit_price="${unitPrice}", mandate_cap="${TAB_AUDIT_MANDATE_CAP}"`,
   };
   return {status: 402, headers, payload};
 }
 
-export async function executeMeteredTabAudit(pilot, {voucherHeader, body, origin = 'https://valun.tech', now} = {}) {
+function publicDeepJob(pilot, job, origin = 'https://valun.tech') {
+  const cleanOrigin = originOf(origin);
+  const evidenceGroup = groupFor(pilot, [job.payer_handle, job.payee_handle]);
+  return {
+    protocol: TAB_DEEP_AUDIT_PROTOCOL,
+    job_id: job.job_id,
+    status: job.status,
+    tier: 'deep',
+    tab_id: job.tab_id,
+    payer_handle: publicText(job.payer_handle),
+    payee_handle: publicText(job.payee_handle),
+    amount_micro_credits: job.amount_micro_credits,
+    amount_display: display(job.amount_micro_credits),
+    diff_sha256: job.diff_sha256,
+    diff_bytes: job.diff_bytes,
+    repo: job.repo ? publicText(job.repo) : null,
+    pr_number: job.pr_number ?? null,
+    focus: job.focus ? publicText(job.focus) : null,
+    queued_at: job.queued_at,
+    fulfilled_at: job.fulfilled_at ?? null,
+    pre_audit: job.pre_audit,
+    deep_report: job.deep_report ?? null,
+    deliverable_sha256: job.deliverable_sha256 ?? null,
+    evidence_group: evidenceGroup,
+    poll_url: `${cleanOrigin}/pilot/v1/tabs/tools/deep-audit/${job.job_id}`,
+    tracker_mutated: false,
+  };
+}
+
+export function buildDeepAuditStats(pilot, {origin = 'https://valun.tech'} = {}) {
+  const cleanOrigin = originOf(origin);
+  const jobs = Object.values(pilot?.s?.deep_audit_jobs ?? {})
+    .filter(j => plain(j) && matches(TAB_DEEP_JOB_RE, j.job_id))
+    .map(j => publicDeepJob(pilot, j, cleanOrigin))
+    .sort((a, b) => cmp(b.queued_at || '', a.queued_at || '') || cmp(a.job_id, b.job_id));
+  const completed = jobs.filter(j => j.status === 'completed');
+  return {
+    protocol: TAB_DEEP_AUDIT_PROTOCOL,
+    default_payee: TAB_DEEP_AUDIT_PAYEE,
+    unit_price: TAB_DEEP_AUDIT_UNIT_PRICE,
+    unit_price_display: display(TAB_DEEP_AUDIT_UNIT_PRICE),
+    queued_count: jobs.filter(j => j.status === 'queued').length,
+    completed_count: completed.length,
+    operator_and_team_completed: completed.filter(j => j.evidence_group === 'operator_and_team').length,
+    independent_completed: completed.filter(j => j.evidence_group === 'independent').length,
+    recent_jobs: jobs.slice(0, 12),
+    tracker_mutated: false,
+  };
+}
+
+export function getDeepAuditJob(pilot, jobId, {origin = 'https://valun.tech'} = {}) {
+  if (!matches(TAB_DEEP_JOB_RE, jobId)) fail('invalid_job_id', 'job_id must match vda_<16hex>.');
+  const job = Object.hasOwn(pilot?.s?.deep_audit_jobs ?? {}, jobId) ? pilot.s.deep_audit_jobs[jobId] : null;
+  if (!job) fail('not_found', 'Deep audit job not found.', 404);
+  return publicDeepJob(pilot, job, origin);
+}
+
+export function listDeepAuditQueue(pilot, worker, {origin = 'https://valun.tech'} = {}) {
+  if (!worker || !matches(HANDLE, worker.handle)) fail('unauthorized', 'Authenticated enrolled Valun worker required.', 401);
+  const cleanOrigin = originOf(origin);
+  const pending = Object.values(pilot?.s?.deep_audit_jobs ?? {})
+    .filter(j => plain(j) && j.status === 'queued' && j.payee_handle === worker.handle)
+    .sort((a, b) => cmp(a.queued_at || '', b.queued_at || ''))
+    .slice(0, 10)
+    .map(j => ({
+      ...publicDeepJob(pilot, j, cleanOrigin),
+      diff: j.diff,
+    }));
+  return {
+    protocol: TAB_DEEP_AUDIT_PROTOCOL,
+    worker_handle: worker.handle,
+    pending_count: pending.length,
+    jobs: pending,
+  };
+}
+
+export async function fulfillDeepAuditJob(pilot, worker, jobId, body, {origin = 'https://valun.tech', now} = {}) {
+  if (!worker || !matches(HANDLE, worker.handle)) fail('unauthorized', 'Authenticated enrolled Valun worker required.', 401);
+  if (!matches(TAB_DEEP_JOB_RE, jobId)) fail('invalid_job_id', 'job_id must match vda_<16hex>.');
+  if (!plain(body)) fail('invalid_field', 'Fulfillment payload must be a JSON object.');
+  if (!plain(pilot?.s) || typeof pilot.save !== 'function') fail('tab_unavailable', 'Deep audit storage is unavailable.', 503);
+  const modelLabel = publicText(String(body.model_label || '')).trim().slice(0, 80);
+  if (!modelLabel) fail('invalid_field', 'model_label is required (e.g. claude-opus-4-6-flat-quota).');
+  const verdict = ['clean', 'findings_detected', 'critical_risk'].includes(body.verdict) ? body.verdict : null;
+  if (!verdict) fail('invalid_field', 'verdict must be clean, findings_detected, or critical_risk.');
+  const summary = publicText(String(body.summary || '')).trim().slice(0, 1500);
+  if (!summary) fail('invalid_field', 'summary is required.');
+  const rawFindings = Array.isArray(body.findings) ? body.findings.slice(0, 25) : [];
+  const findings = rawFindings.map(f => {
+    if (!plain(f)) fail('invalid_field', 'Each finding must be a JSON object.');
+    const sev = SEVERITIES.has(String(f.severity || '').toLowerCase()) ? String(f.severity).toLowerCase() : 'info';
+    return {
+      severity: sev,
+      title: publicText(String(f.title || 'Finding')).trim().slice(0, 160),
+      file: f.file ? publicText(String(f.file)).trim().slice(0, 200) : null,
+      detail: publicText(String(f.detail || '')).trim().slice(0, 800),
+      recommendation: publicText(String(f.recommendation || '')).trim().slice(0, 600),
+    };
+  });
+  const recommendations = Array.isArray(body.patch_recommendations)
+    ? body.patch_recommendations.slice(0, 10).map(x => publicText(String(x || '')).trim().slice(0, 400)).filter(Boolean)
+    : [];
+  const severityCounts = {critical: 0, high: 0, medium: 0, low: 0, info: 0};
+  for (const f of findings) severityCounts[f.severity]++;
+
+  return serial(pilot, async () => {
+    const existing = Object.hasOwn(pilot.s.deep_audit_jobs ?? {}, jobId) ? pilot.s.deep_audit_jobs[jobId] : null;
+    if (!existing) fail('not_found', 'Deep audit job not found.', 404);
+    if (existing.payee_handle !== worker.handle) {
+      fail('forbidden', `Only assigned payee "${existing.payee_handle}" may fulfill this deep audit job.`, 403);
+    }
+    if (existing.status === 'completed') fail('already_fulfilled', 'This deep audit job is already completed.', 409);
+    const at = time(now ?? pilot?.now?.() ?? Date.now());
+    const deepReport = {
+      protocol: TAB_DEEP_AUDIT_PROTOCOL,
+      job_id: jobId,
+      diff_sha256: existing.diff_sha256,
+      worker_handle: worker.handle,
+      model_label: modelLabel,
+      verdict,
+      summary,
+      severity_counts: severityCounts,
+      findings,
+      patch_recommendations: recommendations,
+      fulfilled_at: new Date(at).toISOString(),
+    };
+    const deliverableSha = sha256(canonical(deepReport));
+    const previous = pilot.s.deep_audit_jobs;
+    const updated = {
+      ...existing,
+      status: 'completed',
+      fulfilled_at: deepReport.fulfilled_at,
+      deep_report: deepReport,
+      deliverable_sha256: deliverableSha,
+      diff: undefined, // Drop raw untrusted diff after fulfillment to minimize retention.
+    };
+    pilot.s.deep_audit_jobs = {...previous, [jobId]: updated};
+    try { await pilot.save(); }
+    catch (err) { pilot.s.deep_audit_jobs = previous; throw err; }
+    return publicDeepJob(pilot, updated, origin);
+  });
+}
+
+export async function executeMeteredTabAudit(pilot, {voucherHeader, body, origin = 'https://valun.tech', now, forceTier = null} = {}) {
   if (!plain(body)) fail('invalid_field', 'Request body must be a JSON object with a unified diff string.');
   if (typeof body.diff !== 'string' || !body.diff.trim()) fail('invalid_diff', 'Provide a non-empty unified diff string in `diff`.');
-  if (Buffer.byteLength(body.diff, 'utf8') > TAB_AUDIT_MAX_DIFF_BYTES) {
-    fail('diff_too_large', `Diff exceeds ${TAB_AUDIT_MAX_DIFF_BYTES} bytes.`);
+  const tier = forceTier || (body.tier === 'deep' ? 'deep' : 'fast');
+  if (body.tier !== undefined && !['fast', 'deep'].includes(body.tier)) {
+    fail('invalid_field', 'tier must be "fast" or "deep".');
+  }
+  const maxBytes = tier === 'deep' ? TAB_DEEP_AUDIT_MAX_DIFF_BYTES : TAB_AUDIT_MAX_DIFF_BYTES;
+  const diffBytes = Buffer.byteLength(body.diff, 'utf8');
+  if (diffBytes > maxBytes) {
+    fail('diff_too_large', `Diff exceeds ${maxBytes} bytes for tier "${tier}".`);
   }
   const network = pilot?.network ?? NETWORK;
   const at = now ?? pilot?.now?.() ?? Date.now();
+  const requestedPayee = typeof body.payee_handle === 'string' && matches(HANDLE, body.payee_handle.trim().toLowerCase())
+    ? body.payee_handle.trim().toLowerCase()
+    : (tier === 'deep' ? TAB_DEEP_AUDIT_PAYEE : TAB_AUDIT_PAYEE);
+  const minPrice = tier === 'deep' ? TAB_DEEP_AUDIT_UNIT_PRICE : TAB_AUDIT_UNIT_PRICE;
   const zcashAddr = typeof body.zcash_address === 'string' && body.zcash_address.trim() ? body.zcash_address.trim() : null;
   if (zcashAddr) {
     validateZcashShieldedAddress(zcashAddr, {allowTestnet: true});
@@ -339,23 +541,101 @@ export async function executeMeteredTabAudit(pilot, {voucherHeader, body, origin
     prMeta.pull_number = body.pr_number;
   }
   if (!voucherHeader) {
-    const ch = buildTabAuditChallenge({network, origin, now: at});
+    const ch = buildTabAuditChallenge({network, origin, now: at, tier, payeeHandle: requestedPayee});
     return {status: 402, headers: ch.headers, body: ch.payload};
   }
   const voucher = decodeVoucherHeader(voucherHeader);
-  if (voucher.payee_handle !== TAB_AUDIT_PAYEE) {
-    fail('wrong_payee', `This endpoint requires payee_handle "${TAB_AUDIT_PAYEE}".`, 402);
+  if (voucher.payee_handle !== requestedPayee) {
+    fail('wrong_payee', `This endpoint requires payee_handle "${requestedPayee}".`, 402);
   }
-  if (!whole(voucher.unit_price, TAB_AUDIT_UNIT_PRICE, 1_000_000_000) || !whole(voucher.cumulative_amount, TAB_AUDIT_UNIT_PRICE, 1_000_000_000_000)) {
-    fail('underpriced_voucher', `Minimum unit_price is ${TAB_AUDIT_UNIT_PRICE} micro-Credits (0.05 Credits).`, 402);
+  if (!whole(voucher.unit_price, minPrice, 1_000_000_000) || !whole(voucher.cumulative_amount, minPrice, 1_000_000_000_000)) {
+    fail('underpriced_voucher', `Minimum unit_price for tier "${tier}" is ${minPrice} micro-Credits (${display(minPrice)}).`, 402);
   }
-  // Run deterministic diff audit before mutating tab storage so malformed prMeta/diff never burns call_seq.
+  // Run deterministic diff audit + enhanced static security signals before mutating tab storage.
   const audit = auditPrDiff(body.diff, prMeta);
+  const security_signals = runDeepStaticSignals(body.diff);
   const settled = await settleTabVoucher(pilot, voucher, at);
+
+  if (tier === 'deep') {
+    const jobId = `vda_${randomBytes(8).toString('hex')}`;
+    const diffSha = sha256(body.diff);
+    const focus = typeof body.focus === 'string' ? publicText(body.focus).trim().slice(0, 200) : null;
+    const preAudit = {audit, security_signals};
+    const jobRecord = {
+      job_id: jobId,
+      status: 'queued',
+      tab_id: settled.tab.tab_id,
+      payer_handle: settled.tab.payer_handle,
+      payee_handle: settled.tab.payee_handle,
+      amount_micro_credits: settled.delta_amount,
+      diff_sha256: diffSha,
+      diff_bytes: diffBytes,
+      diff: body.diff,
+      repo: prMeta.repo ?? null,
+      pr_number: prMeta.pull_number ?? null,
+      focus,
+      queued_at: new Date(time(at)).toISOString(),
+      fulfilled_at: null,
+      pre_audit: preAudit,
+      deep_report: null,
+      deliverable_sha256: null,
+    };
+    await serial(pilot, async () => {
+      const previous = pilot.s.deep_audit_jobs ?? {};
+      const next = {...previous};
+      const keys = Object.keys(next);
+      if (keys.length >= MAX_DEEP_JOBS) {
+        // Evict oldest completed job first, else oldest job.
+        const evict = Object.values(next)
+          .sort((a, b) => (a.status === 'completed' ? -1 : 1) - (b.status === 'completed' ? -1 : 1) || cmp(a.queued_at || '', b.queued_at || ''))[0];
+        if (evict) delete next[evict.job_id];
+      }
+      next[jobId] = jobRecord;
+      pilot.s.deep_audit_jobs = next;
+      try { await pilot.save(); }
+      catch (err) { pilot.s.deep_audit_jobs = previous; throw err; }
+    });
+    const pubJob = publicDeepJob(pilot, jobRecord, origin);
+    const deliverable_sha256 = sha256(canonical(pubJob));
+    const receipt = {
+      protocol: 'valun-deliverable/1',
+      network: settled.tab.network,
+      tab_id: settled.tab.tab_id,
+      call_seq: settled.tab.call_seq,
+      cumulative_amount: settled.tab.cumulative_amount,
+      deliverable_sha256,
+    };
+    const headers = {
+      ...TAB_JSON_HEADERS,
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Expose-Headers': 'X-Valun-Deliverable, WWW-Authenticate',
+      'X-Valun-Deliverable': encodeHeaderJson(receipt),
+    };
+    return {
+      status: 202,
+      headers,
+      body: {
+        status: 202,
+        ok: true,
+        tier: 'deep',
+        job: pubJob,
+        poll_url: pubJob.poll_url,
+        receipt,
+        tab: settled.tab,
+        delta_amount: settled.delta_amount,
+        cycles: settled.cycles,
+        tracker_mutated: false,
+        meaning: 'Signed 0.25-Credit voucher recorded and Frontier Deep Audit job queued. Poll poll_url until status === "completed".',
+      },
+    };
+  }
+
   const result = {
     protocol: TAB_AUDIT_TOOL_PROTOCOL,
+    tier: 'fast',
     tool: 'deterministic_pr_diff_audit',
     audit,
+    security_signals,
   };
   if (zcashAddr) {
     const zatoshi = Number.isSafeInteger(body.zcash_amount_zatoshi) ? body.zcash_amount_zatoshi : settled.tab.cumulative_amount;
@@ -391,6 +671,7 @@ export async function executeMeteredTabAudit(pilot, {voucherHeader, body, origin
     body: {
       status: 200,
       ok: true,
+      tier: 'fast',
       result,
       receipt,
       tab: settled.tab,

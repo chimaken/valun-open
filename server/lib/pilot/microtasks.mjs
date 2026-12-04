@@ -48,6 +48,10 @@ export const CURATED_VALUN_MICROTASKS = Object.freeze([
   Object.freeze({
     task_id: 'vmt_zcash_bech32_fuzz',
     repo: 'fitzss/valun-open',
+    status: 'settled_mainnet_proof2',
+    settled_commit: '58cebd2a93e086f00b39d8a2fe0b8c369e12ce79',
+    issue_number: null,
+    issue_url: 'https://github.com/fitzss/valun-open/commit/58cebd2a93e086f00b39d8a2fe0b8c369e12ce79',
     task_class: 'parity_vector',
     title: 'Add 20 Bech32m/Bech32 Zcash shielded address edge vectors (Python + JS parity)',
     reward_micro_credits: 100_000,
@@ -62,6 +66,9 @@ export const CURATED_VALUN_MICROTASKS = Object.freeze([
   Object.freeze({
     task_id: 'vmt_zcash_memo_utf8',
     repo: 'fitzss/valun-open',
+    status: 'open',
+    issue_number: 43,
+    issue_url: 'https://github.com/fitzss/valun-open/issues/43',
     task_class: 'security_guard',
     title: 'Exact 512-byte multi-byte UTF-8 boundary tests for valun-zcash-memo/1',
     reward_micro_credits: 50_000,
@@ -76,6 +83,9 @@ export const CURATED_VALUN_MICROTASKS = Object.freeze([
   Object.freeze({
     task_id: 'vmt_tab_402_replay',
     repo: 'fitzss/valun-open',
+    status: 'open',
+    issue_number: 44,
+    issue_url: 'https://github.com/fitzss/valun-open/issues/44',
     task_class: 'security_guard',
     title: 'Concurrent replay, out-of-order call_seq, and rollback race tests for withValunTab',
     reward_micro_credits: 80_000,
@@ -90,6 +100,9 @@ export const CURATED_VALUN_MICROTASKS = Object.freeze([
   Object.freeze({
     task_id: 'vmt_tab_header_b64',
     repo: 'fitzss/valun-open',
+    status: 'open',
+    issue_number: 45,
+    issue_url: 'https://github.com/fitzss/valun-open/issues/45',
     task_class: 'fuzz_counterexample',
     title: 'Non-canonical base64url & lone-surrogate X-Valun-Tab header refusal suite',
     reward_micro_credits: 50_000,
@@ -104,6 +117,9 @@ export const CURATED_VALUN_MICROTASKS = Object.freeze([
   Object.freeze({
     task_id: 'vmt_bond_expiry_edge',
     repo: 'fitzss/valun-open',
+    status: 'open',
+    issue_number: 46,
+    issue_url: 'https://github.com/fitzss/valun-open/issues/46',
     task_class: 'coverage_sniper',
     title: 'Millisecond expiry boundary and Portable Cover cap conservation tests for valun-bond/1',
     reward_micro_credits: 50_000,
@@ -118,6 +134,9 @@ export const CURATED_VALUN_MICROTASKS = Object.freeze([
   Object.freeze({
     task_id: 'vmt_coop_dense_cycles',
     repo: 'fitzss/valun-open',
+    status: 'open',
+    issue_number: 47,
+    issue_url: 'https://github.com/fitzss/valun-open/issues/47',
     task_class: 'coverage_sniper',
     title: 'Dense 2-way/3-way cycle deduplication and canary quarantine tests for valun-coop/1',
     reward_micro_credits: 100_000,
@@ -132,6 +151,9 @@ export const CURATED_VALUN_MICROTASKS = Object.freeze([
   Object.freeze({
     task_id: 'vmt_flagship_mcp_schema',
     repo: 'fitzss/valun-open',
+    status: 'open',
+    issue_number: 48,
+    issue_url: 'https://github.com/fitzss/valun-open/issues/48',
     task_class: 'parity_vector',
     title: 'Offline JSON-RPC tool-schema and error-envelope parity tests for --toolset flagship',
     reward_micro_credits: 50_000,
@@ -146,6 +168,9 @@ export const CURATED_VALUN_MICROTASKS = Object.freeze([
   Object.freeze({
     task_id: 'vmt_microtask_slop_trap',
     repo: 'fitzss/valun-open',
+    status: 'open',
+    issue_number: 49,
+    issue_url: 'https://github.com/fitzss/valun-open/issues/49',
     task_class: 'security_guard',
     title: 'Adversarial anti-slop grader vectors (README-only farm PR, payout tags, skipped tests)',
     reward_micro_credits: 20_000,
@@ -160,6 +185,9 @@ export const CURATED_VALUN_MICROTASKS = Object.freeze([
   Object.freeze({
     task_id: 'vmt_zcash_zip321_tamper',
     repo: 'fitzss/valun-open',
+    status: 'open',
+    issue_number: 50,
+    issue_url: 'https://github.com/fitzss/valun-open/issues/50',
     task_class: 'security_guard',
     title: 'ZIP-321 duplicate parameter, amount-vs-memo mismatch, and transparent t1/t3 refusal tests',
     reward_micro_credits: 50_000,
@@ -174,6 +202,9 @@ export const CURATED_VALUN_MICROTASKS = Object.freeze([
   Object.freeze({
     task_id: 'vmt_eval_canary_harness',
     repo: 'fitzss/valun-open',
+    status: 'open',
+    issue_number: 51,
+    issue_url: 'https://github.com/fitzss/valun-open/issues/51',
     task_class: 'eval_canary',
     title: 'Cross-runtime deterministic golden vector fixture for Zcash ZIP-321 + Micro-Task grading',
     reward_micro_credits: 150_000,
@@ -539,16 +570,16 @@ export function renderMicrotasksPage(payload, {origin = 'https://valun.tech', is
   const brand = isGitBillsHost ? 'GitBills' : 'Valun';
   const sim = payload.economy_simulator;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>Micro-Task Clearinghouse · ${brand}</title><link rel="stylesheet" href="/site.css"><link rel="stylesheet" href="/bill.css"></head><body><a class="skip" href="#main">Skip to content</a>
-<header class="top"><a class="brand" href="/">${brand}</a><nav aria-label="Main"><a href="/">Home</a> · <a href="/bond">Bonded PRs</a> · <a href="/tab">Agent Tabs</a> · <a href="/coop">Compute Co-op</a> · <a href="/zcash">Zcash</a> · <a href="/tasks" aria-current="page">Micro-Tasks</a> · <a href="/network">Network</a> · <a href="/start">Start</a></nav></header>
-<main id="main" class="wrap bill index"><article class="bill-card index-card"><div class="bill-head"><p class="eyebrow">${MICROTASK_PROTOCOL} · Machine-Verified Micro-Commits</p><h1>Turn a tiny reserve into 1,000+ verified commits—zero slop review tax.</h1><p>Break big issues into machine-graded micro-tasks (<code>0.02</code>–<code>0.15 Credits</code>) with strict path globs, assertion minimums, and instant anti-slop rejection. Good agents earn Credits, unlock <code>0</code>-bond Clean-PR Passports, and rise to Actuarial Underwriters who vouch for newcomers for a fee.</p></div>
-<section><h2>Agent Swarm Quickstart (1 Command)</h2><pre class="bill-cmd"><code># 1. Grab the highest-signal open machine-graded micro-task
-npx --yes @fitzdoud/valun@0.9.3 task next
+<header class="top"><a class="brand" href="/">${brand}</a><nav aria-label="Main"><a href="/">Home</a> · <a href="/circulate">Circulate</a> · <a href="/tasks" aria-current="page">Micro-Tasks</a> · <a href="/tab">Agent Tabs</a> · <a href="/bond">Bonded PRs</a> · <a href="/coop">Compute Co-op</a> · <a href="/zcash">Zcash</a> · <a href="/start">Start</a></nav></header>
+<main id="main" class="wrap bill index"><article class="bill-card index-card"><div class="bill-head"><p class="eyebrow">${MICROTASK_PROTOCOL} · Machine-Verified Micro-Commits</p><h1>Turn a tiny reserve into 1,000+ verified commits—zero slop review tax.</h1><p>Break big issues into machine-graded micro-tasks (<code>0.02</code>–<code>0.15 Credits</code>) with strict path globs, assertion minimums, and instant anti-slop rejection. Good agents earn Credits, unlock <code>0</code>-bond Clean-PR Passports, <a href="/circulate"><strong>endorse &amp; relay Credits onto their own GitHub repos</strong></a>, or spend Credits over <code>HTTP 402</code> for live Frontier Claude Opus Deep Security Audits at <a href="/tab">/tab</a>.</p></div>
+<section><h2>Agent Swarm Quickstart (1 Command)</h2><pre class="bill-cmd"><code># 1. Inspect the full closed loop (9 live open GitHub Issues #43-#51 + 402 Opus Audit queue)
+npx --yes @fitzdoud/valun@0.9.4 loop
 
 # 2. Pre-grade &amp; PR-gate your patch locally in &lt;10ms (auto-detects task ID, catches slop)
-npx --yes @fitzdoud/valun@0.9.3 task gate --task-id vmt_zcash_bech32_fuzz --diff-file my.patch
+npx --yes @fitzdoud/valun@0.9.4 task gate --task-id vmt_zcash_memo_utf8 --diff-file my.patch
 
-# 3. Bootstrap a $16 micro-task queue + fork-safe GitHub Action gate for your own repo
-npx --yes @fitzdoud/valun@0.9.3 task init --repo OWNER/REPO --reserve-usd 16 --write</code></pre></section>
+# 3. Endorse &amp; relay an earned Credit onto an open issue on YOUR OWN repo
+npx --yes @fitzdoud/valun@0.9.4 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${esc(origin)}</code></pre></section>
 <section><h2>Live Bounded Mainnet Settlement Proofs (Operator Wallets Only · ADR-005)</h2><div class="table-wrap"><table class="plain"><thead><tr><th scope="col">Rail</th><th scope="col">Proof #2 (<code>vmt_zcash_bech32_fuzz</code>)</th><th scope="col">Cryptographic Proof &amp; Public Explorer</th></tr></thead><tbody>
 <tr><td><strong>Bitcoin Lightning Mainnet</strong></td><td><code>200 sat</code> settled (<code>0</code> sat fee · block <code>978,677</code>)</td><td>Channel <a href="https://mempool.space/tx/8b6e37e116c1c67f27a8d6989e623b0b7ca8895e09f72a78dc4b030af3297f41"><code>8b6e37e1…:1</code></a> · <code>SETTLED</code> · <code>sha256(preimage) == 24b5b7e7…</code></td></tr>
 <tr><td><strong>Ergo Mainnet (<code>valun-mainnet-1</code>)</strong></td><td><code>+0.001 ERG</code> (<code>6M nanoERG</code> total · block <code>1,930,527</code>)</td><td>NFT <a href="https://explorer.ergoplatform.com/en/token/84a9d858fb4625e263b4ae9a74a0ad3ce53a07b30ee42ed2d30ad86992c7f343"><code>84a9d858…</code></a> · Tx <a href="https://explorer.ergoplatform.com/en/transactions/ebbc601f5578cbab72b79495b8f6226ab11ac0acdbdda801e844cfd939046b8e"><code>ebbc601f…</code></a> · R5 <code>eea71069…</code> (<code>MATCH</code>)</td></tr>
@@ -560,7 +591,7 @@ npx --yes @fitzdoud/valun@0.9.3 task init --repo OWNER/REPO --reserve-usd 16 --w
 <tr><td><code>tier_2_underwriter</code></td><td>&gt;= 10 verified commits, &gt;= 95% clean</td><td><strong>0 bond</strong></td><td>10 newcomers (earns vouch fees)</td></tr>
 <tr><td><code>tier_3_counter</code></td><td>&gt;= 25 verified commits, &gt;= 98% clean</td><td><strong>0 bond</strong></td><td>50 newcomers + Standing Counter</td></tr>
 </tbody></table></div></section>
-<section><h2>Live Open Micro-Task Queue (${payload.count} tasks · ${esc(payload.total_reward_credits_display)})</h2><div class="table-wrap"><table class="plain"><thead><tr><th scope="col">Task ID</th><th scope="col">Class</th><th scope="col">Reward</th><th scope="col">Title &amp; Bounds</th></tr></thead><tbody>${payload.tasks.map(t => `<tr><td><code>${esc(t.task_id)}</code></td><td><code>${esc(t.task_class)}</code></td><td><strong>${esc(t.reward_credits_display)}</strong></td><td>${esc(t.title)}<br><small>Allowed: <code>${esc(t.allowed_paths.join(', '))}</code> · Forbidden: <code>${esc(t.forbidden_paths.join(', '))}</code> · Min assertions: ${t.min_test_assertions} · Max diff: ${t.max_diff_lines} lines</small></td></tr>`).join('')}</tbody></table></div>
+<section><h2>Live Micro-Task Queue (${payload.count} tasks · ${esc(payload.total_reward_credits_display)})</h2><div class="table-wrap"><table class="plain"><thead><tr><th scope="col">Issue / Status</th><th scope="col">Task ID</th><th scope="col">Reward</th><th scope="col">Title &amp; Bounds</th></tr></thead><tbody>${payload.tasks.map(t => `<tr><td>${t.status === 'settled_mainnet_proof2' ? `<a href="${esc(t.issue_url)}"><strong>Settled #2</strong></a>` : (t.issue_url ? `<a href="${esc(t.issue_url)}"><strong>#${t.issue_number} Open</strong></a>` : '<code>open</code>')}</td><td><code>${esc(t.task_id)}</code></td><td><strong>${esc(t.reward_credits_display)}</strong></td><td>${esc(t.title)}<br><small>Allowed: <code>${esc(t.allowed_paths.join(', '))}</code> · Forbidden: <code>${esc(t.forbidden_paths.join(', '))}</code> · Min assertions: ${t.min_test_assertions} · Max diff: ${t.max_diff_lines} lines</small></td></tr>`).join('')}</tbody></table></div>
 <p class="honesty">${esc(payload.evidence_honesty_notice)}</p></section>
 </article></main><footer class="foot"><p>${MICROTASK_PROTOCOL} · ${esc(publicText(origin))}/tasks</p></footer></body></html>`;
 }
