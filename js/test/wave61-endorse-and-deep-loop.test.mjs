@@ -5,6 +5,7 @@ import {
   basis, endorse, CURATED_VALUN_MICROTASKS,
   signEndorsementHop, verifyEndorsementHop, endorseHopDigest, verifyEndorsementChain,
 } from '../src/index.js';
+import {sha256, canonical} from '../src/engine_common.js';
 import {runCli as cliRunner} from '../src/cli.js';
 
 test('JS Wave 61: valun-endorse/1 3-hop chain, velocity multiplier, closed loop, & tamper rejection', () => {
@@ -79,12 +80,13 @@ test('JS Wave 61 CLI: valun endorse, valun loop, and valun tab call --deep --wai
       }
       if (req.url === '/pilot/v1/tabs/tools/deep-audit/vda_1122334455667788') {
         polls++;
+        const deepReport = {model_label: 'claude-opus-flat-quota', verdict: 'findings_detected', summary: 'Found hardcoded AWS demo key.'};
         res.writeHead(200, {'Content-Type': 'application/json'});
         return res.end(JSON.stringify({
           job_id: 'vda_1122334455667788', status: 'completed',
           pre_audit: {security_signals: {risk_score: 25}},
-          deep_report: {model_label: 'claude-opus-flat-quota', verdict: 'findings_detected', summary: 'Found hardcoded AWS demo key.'},
-          deliverable_sha256: 'c'.repeat(64),
+          deep_report: deepReport,
+          deliverable_sha256: sha256(canonical(deepReport)),
         }));
       }
       res.writeHead(404); res.end();
