@@ -92,12 +92,12 @@ export async function dispatchFlagshipMcpTool(name, args = {}, options = {}) {
   if (!a) return mcpResult({error: 'bad_arguments', message: 'Arguments must be a JSON object.'}, true);
   try {
     if (name === 'valun_bond_check') {
-      const mode = a.mode ?? 'gate';
+      const mode = Object.hasOwn(a, 'mode') ? a.mode : 'gate';
       if (mode === 'workflow') {
         const yaml = renderBondWorkflowYaml({
-          repo: a.repo ?? 'example-org/example-repo',
-          maintainer: a.maintainer ?? 'valun-auditor',
-          minBondUnits: a.min_bond_units ?? 1_000_000,
+          repo: Object.hasOwn(a, 'repo') ? a.repo : 'example-org/example-repo',
+          maintainer: Object.hasOwn(a, 'maintainer') ? a.maintainer : 'valun-auditor',
+          minBondUnits: Object.hasOwn(a, 'min_bond_units') ? a.min_bond_units : 1_000_000,
         });
         return mcpResult({protocol: 'valun-bond/1', mode: 'workflow', workflow_path: '.github/workflows/valun-bond-gate.yml', workflow_yaml: yaml});
       }
@@ -106,7 +106,7 @@ export async function dispatchFlagshipMcpTool(name, args = {}, options = {}) {
           passport: a.passport ?? null,
           diffAudit: a.diff_audit ?? null,
           bond: a.bond ?? null,
-          minBondUnits: a.min_bond_units ?? 1_000_000,
+          minBondUnits: Object.hasOwn(a, 'min_bond_units') ? a.min_bond_units : 1_000_000,
           nowMs: options.nowMs ?? Date.now(),
         });
         return mcpResult(decision);
@@ -114,18 +114,20 @@ export async function dispatchFlagshipMcpTool(name, args = {}, options = {}) {
       return mcpResult({error: 'bad_arguments', message: 'mode must be gate or workflow'}, true);
     }
     if (name === 'valun_tab_verify') {
-      const mode = a.mode ?? 'verify';
+      const mode = Object.hasOwn(a, 'mode') ? a.mode : 'verify';
       if (mode === 'challenge') {
-        if (!a.payee_handle) return mcpResult({error: 'bad_arguments', message: 'payee_handle is required for challenge mode'}, true);
+        if (!a.payee_handle || typeof a.payee_handle !== 'string') return mcpResult({error: 'bad_arguments', message: 'payee_handle is required for challenge mode'}, true);
         const challenge = createTabChallenge({
           payee_handle: a.payee_handle,
-          unit_price: a.unit_price ?? 50_000,
-          mandate_cap: a.mandate_cap ?? 5_000_000,
+          unit_price: Object.hasOwn(a, 'unit_price') ? a.unit_price : 50_000,
+          mandate_cap: Object.hasOwn(a, 'mandate_cap') ? a.mandate_cap : 5_000_000,
         });
         return mcpResult(challenge);
       }
       if (mode === 'verify') {
-        if (!a.voucher || typeof a.voucher !== 'object') return mcpResult({error: 'bad_arguments', message: 'voucher is required for verify mode'}, true);
+        if (!a.voucher || typeof a.voucher !== 'object' || Array.isArray(a.voucher)) {
+          return mcpResult({error: 'bad_arguments', message: 'voucher is required for verify mode'}, true);
+        }
         const ok = verifyTabVoucher(a.voucher, {
           ...(a.public_key ? {publicKey: a.public_key} : {}),
           nowMs: options.nowMs ?? Date.now(),
@@ -135,9 +137,16 @@ export async function dispatchFlagshipMcpTool(name, args = {}, options = {}) {
       return mcpResult({error: 'bad_arguments', message: 'mode must be verify or challenge'}, true);
     }
     if (name === 'valun_coop_match') {
-      const useSample = !Array.isArray(a.members);
+      if (Object.hasOwn(a, 'members') && a.members !== undefined && !Array.isArray(a.members)) {
+        return mcpResult({error: 'bad_arguments', message: 'members must be an array'}, true);
+      }
+      const useSample = !Object.hasOwn(a, 'members') || a.members === undefined;
       const members = useSample ? SAMPLE_COOP_MEMBERS.map(m => ({...m})) : a.members;
-      const result = matchCoopCycles(members, {offer: a.offer, want: a.want, handle: a.handle});
+      const result = matchCoopCycles(members, {
+        ...(Object.hasOwn(a, 'offer') ? {offer: a.offer} : {}),
+        ...(Object.hasOwn(a, 'want') ? {want: a.want} : {}),
+        ...(Object.hasOwn(a, 'handle') ? {handle: a.handle} : {}),
+      });
       return mcpResult({...result, sample_ring: useSample, capabilities: [...COOP_CAPABILITIES]});
     }
     return mcpResult({error: 'unknown_tool', message: `Unknown flagship tool: ${name}`}, true);

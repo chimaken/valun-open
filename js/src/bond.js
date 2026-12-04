@@ -8,10 +8,19 @@ export const RELEASE_OUTCOMES = Object.freeze(['merged', 'good_faith_closed']);
 
 export function bondCreateStatement(b) {
   expiry(b.expires_at);
+  const contributor = text(b.contributor_handle, 'contributor_handle');
+  const maintainer = text(b.maintainer_handle, 'maintainer_handle');
+  if (contributor === maintainer) throw new Error('contributor_handle cannot equal maintainer_handle');
+  const backer = text(b.backer_handle || 'self', 'backer_handle');
+  if (backer !== 'self' && (backer === contributor || backer === maintainer)) {
+    throw new Error('backer_handle cannot equal contributor_handle or maintainer_handle');
+  }
+  const harness = text(b.agent_harness || 'human', 'agent_harness');
+  if (!AGENT_HARNESSES.includes(harness)) throw new Error('invalid agent_harness');
   return statement(BOND_PROTOCOL, [
     text(b.network), text(b.repo).toLowerCase(), integer(b.pr_number, 'pr_number', 1),
-    hex(b.diff_sha256), text(b.contributor_handle), text(b.maintainer_handle), integer(b.amount, 'amount', 1),
-    text(b.backer_handle || 'self'), text(b.agent_harness || 'human'), b.expires_at,
+    hex(b.diff_sha256), contributor, maintainer, integer(b.amount, 'amount', 1),
+    backer, harness, b.expires_at,
   ]);
 }
 export function bondVouchStatement(b) {
@@ -29,18 +38,25 @@ export const signBondRelease = (b, secret) => signed(b, secret, bondReleaseState
 export const signBondForfeit = (b, secret) => signed(b, secret, bondForfeitStatement, {keyField: 'maintainer_pubkey', sigField: 'maintainer_signature'});
 
 /** passport.verified and diffAudit are trusted local verifier outputs, never PR-supplied claims. */
-export function evaluateBondGate({passport = null, diffAudit = null, bond = null, minBondUnits = 1, nowMs = Date.now()} = {}) {
+export function evaluateBondGate({passport = null, diffAudit = null, bond = null, minBondUnits = 1, nowMs = Date.now(), trustedBackers = null} = {}) {
   integer(minBondUnits, 'minBondUnits', 1);
   const answer = (pass, reason, required) => ({protocol: 'valun-bond-gate/1', pass, reason, required_bond_units: required});
   if (!diffAudit || diffAudit.slop === true || diffAudit.pass === false || diffAudit.clean !== true)
     return answer(false, 'diff_audit_required_or_slop', minBondUnits);
   if (passport?.verified === true && (passport?.clean_pr === true || passport?.zero_bond_eligible === true))
     return answer(true, 'clean_pr_passport', 0);
-  if (bond && verifyPrBond(bond, {nowMs}) && (!diffAudit.diff_sha256 || bond.diff_sha256 === diffAudit.diff_sha256)) {
+  const auditSha = typeof diffAudit.diff_sha256 === 'string' && /^[0-9a-f]{64}$/.test(diffAudit.diff_sha256) ? diffAudit.diff_sha256 : null;
+  const bondActive = bond && (bond.state === undefined || bond.state === 'active');
+  if (bondActive && auditSha && bond.diff_sha256 === auditSha && verifyPrBond(bond, {nowMs})) {
     if (bond.amount >= minBondUnits) return answer(true, 'refundable_bond', minBondUnits);
     const v = bond.vouch;
-    if (v && verifyBondVouch(v, {nowMs}) && v.network === bond.network && v.backer_handle === bond.backer_handle
-        && v.bond_digest === sha256(bondCreateStatement(bond)) && v.cap_amount >= minBondUnits)
+    const backer = bond.backer_handle || 'self';
+    const distinctBacker = backer !== 'self' && backer !== bond.contributor_handle && backer !== bond.maintainer_handle
+      && v?.backer_pubkey !== bond.contributor_pubkey && (!bond.maintainer_pubkey || v?.backer_pubkey !== bond.maintainer_pubkey);
+    const backerTrusted = !Array.isArray(trustedBackers) || trustedBackers.includes(backer);
+    if (v && distinctBacker && backerTrusted && verifyBondVouch(v, {nowMs}) && v.network === bond.network
+        && v.backer_handle === backer && v.bond_digest === sha256(bondCreateStatement(bond))
+        && v.cap_amount >= minBondUnits)
       return answer(true, 'backer_vouch', minBondUnits);
   }
   return answer(false, 'bond_or_vouch_required', minBondUnits);

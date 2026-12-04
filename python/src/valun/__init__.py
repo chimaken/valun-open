@@ -8,7 +8,7 @@ cleared in a loop of notes (a set-off: the netting is committed, not final), or 
 tERG reserve locked under the key that signed it, if one was posted. The earlier pilot network
 (valun-pilot-1, synthetic units) was retired on 2026-11-13.
 """
-__version__ = '0.9.4'
+__version__ = '0.9.5'
 
 # A note receipt is checked offline by anyone, with no profile and no network (#231; valun.records).
 from .records import verify_note_receipt  # noqa: E402,F401
@@ -52,4 +52,8 @@ from . import endorse  # noqa: E402,F401
 from .endorse import (  # noqa: E402,F401
     ENDORSE_PROTOCOL, ENDORSE_PURPOSES, ENDORSE_ID_RE,
     create_endorse_chain_id, endorse_statement, sign_endorsement_hop, verify_endorsement_hop, endorse_hop_digest, verify_endorsement_chain,
+)
+from . import gate  # noqa: E402,F401
+from .gate import (  # noqa: E402,F401
+    GATE_PROTOCOL, evaluate_unified_pr_gate, render_unified_gate_workflow,
 )

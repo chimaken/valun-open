@@ -4356,3 +4356,12 @@ export function signEndorsementHop(fields: Record<string, any>, secretKey: strin
 export function verifyEndorsementHop(hop: Record<string, any>, options?: {publicKey?: string; nowMs?: number}): boolean;
 export function endorseHopDigest(hop: Record<string, any>): string;
 export function verifyEndorsementChain(hops: Record<string, any>[], options?: {nowMs?: number}): Record<string, any>;
+
+export namespace gate {
+  const GATE_PROTOCOL: 'valun-gate/1';
+  function evaluateUnifiedPrGate(input: Record<string, any>): Record<string, any>;
+  function renderUnifiedGateWorkflow(input?: Record<string, any>): string;
+}
+export const GATE_PROTOCOL: 'valun-gate/1';
+export function evaluateUnifiedPrGate(input: Record<string, any>): Record<string, any>;
+export function renderUnifiedGateWorkflow(input?: Record<string, any>): string;

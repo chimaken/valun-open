@@ -366,7 +366,7 @@ export function renderCirculatePage({stats, tasks = [], deepAuditStats = null, q
   const allChains = [...(stats.independent.chains || []), ...(stats.operator_and_team.chains || []), ...(stats.unknown.chains || [])];
   const featured = selectedChainId ? allChains.find(c => c.chain_id === selectedChainId) : allChains[0] || null;
 
-  const cliCmd = `npx --yes @fitzdoud/valun@0.9.4 endorse --to ${toHandle} --purpose ${purpose} --target ${targetRef} --amount ${amountMicro} --post ${cleanOrigin}`;
+  const cliCmd = `npx --yes @fitzdoud/valun@0.9.5 endorse --to ${toHandle} --purpose ${purpose} --target ${targetRef} --amount ${amountMicro} --post ${cleanOrigin}`;
   const openTasks = tasks.filter(t => t.status !== 'settled_mainnet_proof2');
 
   const renderGroup = (label, grp) => `<section><h3>${esc(label)} (${grp.chain_count} chains · ${grp.total_hops} hops · ${grp.velocity_multiplier}x velocity · ${grp.closed_loops} closed loops)</h3>
@@ -393,8 +393,8 @@ ${featured ? `<section><h2>Featured Circulating Bill (${esc(featured.chain_id)})
 <li><strong>Spend Inside or Redeem at Par:</strong> Spend <code>0.05</code>–<code>0.25 Credits</code> over <code>HTTP 402</code> for instant deterministic or Frontier Claude Opus Deep Security Audits at <a href="/tab">/tab</a>, or settle net residuals via Lightning, Ergo Mainnet (<a href="/pilot/v1/mainnet-proofs">Mainnet Proof #2</a>), or <a href="/zcash">Zcash Orchard</a>.</li>
 </ol>
 ${deepSummary}
-<pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.4 loop
-npx --yes @fitzdoud/valun@0.9.4 tab call ${esc(cleanOrigin)}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait</code></pre>
+<pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.5 loop
+npx --yes @fitzdoud/valun@0.9.5 tab call ${esc(cleanOrigin)}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait</code></pre>
 </section>
 
 <section><h2>Endorse &amp; Relay Builder (Generate Your Signed Hop Command)</h2>

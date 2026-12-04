@@ -10,8 +10,14 @@ import time
 from ._engine_common import text, integer, hex_value, expiry, statement, signed, verified, canonical, sha256
 
 _STATE_LOCK = threading.RLock()
+_DEFAULT_STORES = {}
 _EMPTY_HASH = '0' * 64
 _TAB_ID_RE = re.compile(r'^vtab_[0-9a-f]{16}$')
+_VOUCHER_FIELDS = frozenset({
+    'network', 'tab_id', 'payer_handle', 'payee_handle', 'payer_pubkey',
+    'call_seq', 'cumulative_amount', 'unit_price', 'mandate_cap',
+    'deliverable_sha256', 'backer_handle', 'expires_at', 'signature',
+})
 
 
 def _default_expiry():
@@ -75,6 +81,12 @@ def sign_tab_voucher(v, secret):
 
 
 def verify_tab_voucher(v, **options):
+    if not isinstance(v, dict):
+        return False
+    if any(not isinstance(k, str) or k not in _VOUCHER_FIELDS for k in v):
+        return False
+    if v.get('payer_handle') == v.get('payee_handle'):
+        return False
     return verified(v, tab_voucher_statement, key_field='payer_pubkey', sig_field='signature', **options)
 
 
@@ -103,10 +115,18 @@ def _pk_of(v):
     return v.get('payer_pubkey', v.get('pubkey'))
 
 
+def _default_store(network, payee_handle):
+    key = f'{network}:{payee_handle}'
+    with _STATE_LOCK:
+        if key not in _DEFAULT_STORES:
+            _DEFAULT_STORES[key] = {}
+        return _DEFAULT_STORES[key]
+
+
 def with_valun_tab(handler, *, store=None, payer_public_key=None, resolve_payer=None, accepted_backers=None,
                    mode='tool', now_ms=None, **options):
     challenge = create_tab_challenge(options)
-    store = {} if store is None else store
+    store = _default_store(challenge['network'], challenge['payee_handle']) if store is None else store
     if not isinstance(payer_public_key, str) and not callable(resolve_payer):
         raise ValueError('payer_public_key or resolve_payer is required')
     if mode not in ('tool', 'http'):
@@ -118,16 +138,33 @@ def with_valun_tab(handler, *, store=None, payer_public_key=None, resolve_payer=
         else:
             store[key] = value
 
+    def remove(key):
+        if hasattr(store, 'delete'):
+            store.delete(key)
+        elif hasattr(store, 'pop'):
+            store.pop(key, None)
+        elif key in store:
+            del store[key]
+
     def lock(key):
         return store.with_lock(key) if hasattr(store, 'with_lock') else _STATE_LOCK
 
     def begin(ctx):
         try:
-            headers = ctx.get('headers', {})
+            ctx_map = ctx if isinstance(ctx, dict) else {}
+            raw_headers = ctx_map.get('headers')
+            headers = raw_headers if isinstance(raw_headers, dict) else {}
             header = headers.get('x-valun-tab') or headers.get('X-Valun-Tab')
-            v = decode_tab_header(header) if header else ctx.get('voucher')
-            if not v:
-                return None, dict(status=402, challenge=challenge)
+            if header is not None:
+                if not isinstance(header, str):
+                    raise ValueError('invalid tab header')
+                v = decode_tab_header(header) if header else None
+            else:
+                v = ctx_map.get('voucher')
+            if v is None:
+                return None, None, dict(status=402, challenge=challenge)
+            if not isinstance(v, dict):
+                raise ValueError('invalid voucher')
             key = resolve_payer(v['payer_handle']) if resolve_payer else payer_public_key
             if not key or not verify_tab_voucher(v, public_key=key, now_ms=now_ms() if callable(now_ms) else now_ms):
                 raise ValueError('invalid voucher')
@@ -135,8 +172,8 @@ def with_valun_tab(handler, *, store=None, payer_public_key=None, resolve_payer=
                 raise ValueError('challenge mismatch')
             if accepted_backers is not None and (v.get('backer_handle') or 'none') not in accepted_backers:
                 raise ValueError('backer refused')
-        except (ValueError, KeyError, TypeError):
-            return None, dict(status=402, challenge=challenge, error='invalid_voucher')
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return None, None, dict(status=402, challenge=challenge, error='invalid_voucher')
         with lock(v['tab_id']):
             prev = store.get(v['tab_id'])
             bad = (prev and (prev.get('_pending') or _pk_of(v) != _pk_of(prev) or v['payer_handle'] != prev['payer_handle']
@@ -144,9 +181,16 @@ def with_valun_tab(handler, *, store=None, payer_public_key=None, resolve_payer=
                    or v['deliverable_sha256'] != prev['deliverable_sha256']))
             bad = bad or (not prev and (v['call_seq'] != 1 or v['cumulative_amount'] != v['unit_price'] or v['deliverable_sha256'] != _EMPTY_HASH))
             if bad:
-                return None, dict(status=402, challenge=challenge, error='replay_or_rollback')
+                return None, None, dict(status=402, challenge=challenge, error='replay_or_rollback')
             put(v['tab_id'], dict(v, _pending=True))
-        return v, None
+        return v, prev, None
+
+    def rollback(v, prev):
+        with lock(v['tab_id']):
+            if prev is None:
+                remove(v['tab_id'])
+            else:
+                put(v['tab_id'], prev)
 
     def finish(v, result, digest=None):
         digest = sha256(canonical(result)) if digest is None else digest
@@ -159,17 +203,29 @@ def with_valun_tab(handler, *, store=None, payer_public_key=None, resolve_payer=
             raise ValueError('async HTTP adapter unsupported; use tool mode')
 
         async def async_wrapped(value, ctx=None):
-            ctx = ctx or {}
-            v, error = begin(ctx)
+            ctx = ctx if isinstance(ctx, dict) else {}
+            v, prev, error = begin(ctx)
             if error:
                 return error
-            return finish(v, await handler(value, ctx))
+            try:
+                res = await handler(value, ctx)
+            except Exception:
+                rollback(v, prev)
+                raise
+            return finish(v, res)
         return async_wrapped
 
     def wrapped(value, ctx=None):
         if mode == 'http':
-            v, error = begin({'headers': value.headers})
-            answer = error or finish(v, handler(value))
+            v, prev, error = begin({'headers': dict(value.headers) if hasattr(value, 'headers') and value.headers is not None else {}})
+            if error:
+                answer = error
+            else:
+                try:
+                    answer = finish(v, handler(value))
+                except Exception:
+                    rollback(v, prev)
+                    raise
             body = canonical(answer['result'] if not error else answer).encode()
             value.send_response(answer['status'])
             value.send_header('Content-Type', 'application/json')
@@ -181,11 +237,16 @@ def with_valun_tab(handler, *, store=None, payer_public_key=None, resolve_payer=
             value.end_headers()
             value.wfile.write(body)
             return None
-        ctx = ctx or {}
-        v, error = begin(ctx)
+        ctx = ctx if isinstance(ctx, dict) else {}
+        v, prev, error = begin(ctx)
         if error:
             return error
-        return finish(v, handler(value, ctx))
+        try:
+            res = handler(value, ctx)
+        except Exception:
+            rollback(v, prev)
+            raise
+        return finish(v, res)
     return wrapped
 
 

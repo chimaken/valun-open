@@ -15,8 +15,13 @@ export function hex(value, bytes = 32) {
   if (typeof value !== 'string' || !new RegExp(`^[0-9a-f]{${bytes * 2}}$`).test(value)) throw new Error('invalid hex');
   return value;
 }
+const MAX_EPOCH_SECONDS = 8_640_000_000_000;
 export function expiry(value) {
-  if (typeof value === 'number') return integer(value, 'expires_at', 1) * 1000;
+  if (typeof value === 'number') {
+    const secs = integer(value, 'expires_at', 1);
+    if (secs > MAX_EPOCH_SECONDS) throw new Error('invalid expires_at');
+    return secs * 1000;
+  }
   if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(value)) throw new Error('invalid expires_at');
   const n = Date.parse(value);
   if (!Number.isFinite(n)) throw new Error('invalid expires_at');

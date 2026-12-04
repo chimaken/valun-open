@@ -30,6 +30,7 @@ const HASH_RE = /^[0-9a-f]{64}$/;
 const PUBKEY_RE = /^0[23][0-9a-f]{64}$/;
 const SIGNATURE_RE = /^0[23][0-9a-f]{128}$/;
 const MICRO_CREDITS = 1_000_000;
+const MIN_BOND_TTL_MS = 3_600_000;
 const MAX_RECORDS = 2000;
 const CREATE_KEYS = ['protocol', 'network', 'repo', 'pr_number', 'diff_sha256', 'contributor_handle',
   'maintainer_handle', 'amount', 'backer_handle', 'agent_harness', 'expires_at', 'contributor_pubkey',
@@ -124,7 +125,13 @@ export function verifyBondSignature(body, {network = NETWORK, now = Date.now()} 
   verify(body.contributor_pubkey, statement, body.contributor_signature);
   if (normalized.backer_handle !== 'self') {
     match(normalized.backer_handle, HANDLE_RE, 'backer_handle');
+    if (normalized.backer_handle === body.contributor_handle || normalized.backer_handle === body.maintainer_handle) {
+      fail('backer_handle');
+    }
     match(body.backer_pubkey, PUBKEY_RE, 'backer_pubkey');
+    if (body.backer_pubkey === body.contributor_pubkey || body.backer_pubkey === body.maintainer_pubkey) {
+      fail('backer_pubkey');
+    }
     integer(body.cap_amount, body.amount, 1_000_000_000_000, 'cap_amount');
     verify(body.backer_pubkey, bondVouchStatement({...normalized, bond_digest}), body.backer_signature);
   } else if (['backer_pubkey', 'backer_signature', 'cap_amount'].some(key => Object.hasOwn(body, key))) fail('backer_handle');
@@ -189,6 +196,7 @@ function persist(pilot, next, result) {
 export function createPrBond(pilot, body, now) {
   writable(pilot);
   const ms = nowOf(pilot, now), verified = verifyBondSignature(body, {network: pilot.network ?? NETWORK, now: ms});
+  if (Date.parse(verified.expires_at) < ms + MIN_BOND_TTL_MS) fail('expires_at');
   for (const role of ['contributor', 'maintainer', ...(verified.backer_handle === 'self' ? [] : ['backer'])]) {
     registeredKey(pilot, verified[`${role}_handle`], verified[`${role}_pubkey`]);
   }

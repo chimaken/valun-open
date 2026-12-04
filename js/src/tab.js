@@ -3,8 +3,14 @@ import {randomBytes} from './random.js';
 import {bytesToHex, concatBytes, utf8} from './bytes.js';
 import {text, integer, hex, expiry, statement, signed, verified, canonical, sha256} from './engine_common.js';
 const locks = new WeakMap();
+const defaultStores = new Map();
 const EMPTY_HASH = '0'.repeat(64);
 const TAB_ID_RE = /^vtab_[0-9a-f]{16}$/;
+const VOUCHER_FIELDS = new Set([
+  'network', 'tab_id', 'payer_handle', 'payee_handle', 'payer_pubkey',
+  'call_seq', 'cumulative_amount', 'unit_price', 'mandate_cap',
+  'deliverable_sha256', 'backer_handle', 'expires_at', 'signature',
+]);
 const B64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 const B64_LOOKUP = new Int16Array(128).fill(-1);
 for (let i = 0; i < B64_ALPHABET.length; i++) B64_LOOKUP[B64_ALPHABET.charCodeAt(i)] = i;
@@ -87,7 +93,17 @@ export const signTabVoucher = (v, secret) => {
   };
   return signed(clean, secret, tabVoucherStatement, {keyField: 'payer_pubkey', sigField: 'signature'});
 };
-export const verifyTabVoucher = (v, options = {}) => verified(v, tabVoucherStatement, {...options, keyField: 'payer_pubkey', sigField: 'signature'});
+export function verifyTabVoucher(v, options = {}) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  if (![Object.prototype, null].includes(Object.getPrototypeOf(v))) return false;
+  for (const k of Reflect.ownKeys(v)) {
+    if (typeof k !== 'string' || !VOUCHER_FIELDS.has(k)) return false;
+    const desc = Object.getOwnPropertyDescriptor(v, k);
+    if (!desc || !Object.hasOwn(desc, 'value')) return false;
+  }
+  if (v.payer_handle === v.payee_handle) return false;
+  return verified(v, tabVoucherStatement, {...options, keyField: 'payer_pubkey', sigField: 'signature'});
+}
 export const encodeTabHeader = v => toBase64Url(utf8(canonical(v)));
 export function decodeTabHeader(header) {
   if (typeof header !== 'string' || header.length > 16384 || !/^[A-Za-z0-9_-]+$/.test(header)) throw new Error('invalid tab header');
@@ -116,16 +132,24 @@ async function serialized(store, action) {
 /** Drop-in middleware for MCP tool handlers and Node HTTP `(req, res)` servers.
  * Vouchers are verified offline in <1ms via secp256k1 Basis Schnorr and consumed before execution.
  */
+function getDefaultStore(network, payeeHandle) {
+  const key = `${network}:${payeeHandle}`;
+  if (!defaultStores.has(key)) defaultStores.set(key, new Map());
+  return defaultStores.get(key);
+}
+
 export function withValunTab(handler, options = {}) {
-  const challenge = createTabChallenge(options), store = options.store ?? new Map();
+  const challenge = createTabChallenge(options);
+  const store = options.store ?? getDefaultStore(challenge.network, challenge.payee_handle);
   if (typeof options.payerPublicKey !== 'string' && typeof options.resolvePayer !== 'function')
     throw new Error('payerPublicKey or resolvePayer is required');
   if (!['tool', 'http', undefined].includes(options.mode)) throw new Error('invalid mode');
   async function authorize(ctx, execute) {
     let voucher;
     try {
-      const header = ctx?.headers?.['x-valun-tab'] ?? ctx?.headers?.['X-Valun-Tab'];
-      voucher = header ? decodeTabHeader(header) : ctx?.voucher;
+      const headers = ctx && typeof ctx === 'object' && ctx.headers && typeof ctx.headers === 'object' ? ctx.headers : {};
+      const header = headers['x-valun-tab'] ?? headers['X-Valun-Tab'];
+      voucher = typeof header === 'string' && header ? decodeTabHeader(header) : ctx?.voucher;
       if (!voucher) return {status: 402, challenge};
       const key = options.resolvePayer ? await options.resolvePayer(voucher.payer_handle) : options.payerPublicKey;
       if (!key || !verifyTabVoucher(voucher, {publicKey: key, nowMs: options.nowMs?.() ?? Date.now()})) throw new Error('invalid voucher');
@@ -136,16 +160,26 @@ export function withValunTab(handler, options = {}) {
     const pkOf = v => v.payer_pubkey ?? v.pubkey;
     const action = async () => {
       const previous = await store.get(voucher.tab_id);
-      if (previous && (pkOf(voucher) !== pkOf(previous) || voucher.payer_handle !== previous.payer_handle
+      if (previous && (previous._pending || pkOf(voucher) !== pkOf(previous) || voucher.payer_handle !== previous.payer_handle
           || voucher.call_seq <= previous.call_seq || voucher.cumulative_amount < previous.cumulative_amount + voucher.unit_price
           || voucher.deliverable_sha256 !== previous.deliverable_sha256)) return {status: 402, challenge, error: 'replay_or_rollback'};
       if (!previous && (voucher.call_seq !== 1 || voucher.cumulative_amount !== voucher.unit_price || voucher.deliverable_sha256 !== EMPTY_HASH))
         return {status: 402, challenge, error: 'replay_or_rollback'};
-      await store.set(voucher.tab_id, {...voucher});
-      const {result, digest} = await execute();
-      const r = receipt(voucher, digest);
-      await store.set(voucher.tab_id, {...voucher, deliverable_sha256: digest});
-      return {status: 200, result, receipt: r};
+      await store.set(voucher.tab_id, {...voucher, _pending: true});
+      try {
+        const {result, digest} = await execute();
+        const r = receipt(voucher, digest);
+        await store.set(voucher.tab_id, {...voucher, deliverable_sha256: digest});
+        return {status: 200, result, receipt: r};
+      } catch (err) {
+        if (previous === undefined) {
+          if (typeof store.delete === 'function') await store.delete(voucher.tab_id);
+          else await store.set(voucher.tab_id, undefined);
+        } else {
+          await store.set(voucher.tab_id, previous);
+        }
+        throw err;
+      }
     };
     return typeof store.withLock === 'function' ? store.withLock(voucher.tab_id, action) : serialized(store, action);
   }

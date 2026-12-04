@@ -212,3 +212,6 @@ export {
   ENDORSE_PROTOCOL, ENDORSE_PURPOSES, ENDORSE_ID_RE,
   createEndorseChainId, endorseStatement, signEndorsementHop, verifyEndorsementHop, endorseHopDigest, verifyEndorsementChain,
 } from './endorse.js';
+// Wave 62: Unified Fork-Safe GitHub PR Endorsement & Anti-Slop Gate (valun-gate/1)
+export * as gate from './gate.js';
+export {GATE_PROTOCOL, evaluateUnifiedPrGate, renderUnifiedGateWorkflow} from './gate.js';

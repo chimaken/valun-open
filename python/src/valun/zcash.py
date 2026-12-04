@@ -299,6 +299,8 @@ def build_zcash_zip321_uri(
         amount_zatoshi=amount_zatoshi,
         commitment_sha256=commitment_sha256,
     )
+    if isinstance(label, str) and any(0xD800 <= ord(c) <= 0xDFFF for c in label):
+        raise ZcashError('invalid_field', 'ZIP-321 label cannot contain lone surrogates.')
     clean_label = re.sub(r'[\x00-\x1f\x7f]', '', label).strip()[:80] if isinstance(label, str) else ''
     params = [f'amount={amount_zec}', f'memo={memo["memo_base64url"]}']
     if clean_label:
@@ -345,6 +347,15 @@ def parse_zcash_zip321_uri(uri: str, *, allow_testnet: bool = True) -> dict:
     memo = decode_valun_zcash_memo(fields['memo'])
     if memo['amount_zatoshi'] != amount_zatoshi:
         raise ZcashError('amount_mismatch', 'ZIP-321 amount does not match amount_zatoshi committed inside encrypted memo.')
+    label = ''
+    if 'label' in fields:
+        raw_label = fields['label']
+        if re.search(r'%(?![0-9A-Fa-f]{2})', raw_label):
+            raise ZcashError('invalid_zip321_uri', 'Malformed percent-encoding in ZIP-321 label.')
+        try:
+            label = urllib.parse.unquote(raw_label, errors='strict')
+        except UnicodeDecodeError as exc:
+            raise ZcashError('invalid_zip321_uri', 'Invalid UTF-8 percent-encoding in ZIP-321 label.') from exc
     return {
         'protocol': ZCASH_PROTOCOL,
         'rail': ZCASH_RAIL_MAINNET if addr_info['network_kind'] == 'mainnet' else ZCASH_RAIL_TESTNET,
@@ -354,7 +365,7 @@ def parse_zcash_zip321_uri(uri: str, *, allow_testnet: bool = True) -> dict:
         'amount_zatoshi': amount_zatoshi,
         'amount_zec': format_zatoshi_to_zec(amount_zatoshi),
         'memo': memo,
-        'label': urllib.parse.unquote(fields['label']) if 'label' in fields else '',
+        'label': label,
     }
 
 
@@ -450,6 +461,10 @@ def verify_zcash_shielded_settlement(payload: dict) -> dict:
         else:
             failures.append('invalid_zip311_payment_disclosure')
 
+    def _decode_memo_input(raw: str) -> dict:
+        b64 = _to_b64url(raw.encode('utf-8')) if raw.startswith(f'{ZCASH_MEMO_PROTOCOL}\n') else raw
+        return decode_valun_zcash_memo(b64)
+
     decoded_memo = None
     w = payload.get('chain_witness')
     raw_memo = payload.get('decrypted_memo')
@@ -457,8 +472,7 @@ def verify_zcash_shielded_settlement(payload: dict) -> dict:
         raw_memo = w.get('decrypted_memo_base64url') or w.get('decrypted_memo')
     if isinstance(raw_memo, str) and raw_memo:
         try:
-            b64 = _to_b64url(raw_memo.encode('utf-8')) if raw_memo.startswith(f'{ZCASH_MEMO_PROTOCOL}\n') else raw_memo
-            decoded_memo = decode_valun_zcash_memo(b64)
+            decoded_memo = _decode_memo_input(raw_memo)
             if decoded_memo['network'] != expected_network:
                 failures.append('memo_network_mismatch')
             if decoded_memo['kind'] != expected_kind:
@@ -469,6 +483,8 @@ def verify_zcash_shielded_settlement(payload: dict) -> dict:
                 failures.append('memo_commitment_mismatch')
             if decoded_memo['amount_zatoshi'] < expected_zatoshi:
                 failures.append('memo_amount_below_expected')
+            elif decoded_memo['amount_zatoshi'] != expected_zatoshi:
+                failures.append('memo_amount_mismatch')
         except ZcashError as exc:
             failures.append(f'memo_decode_failed:{exc.code}')
 
@@ -488,8 +504,21 @@ def verify_zcash_shielded_settlement(payload: dict) -> dict:
             w_amt_ok = not isinstance(obs_z, bool) and isinstance(obs_z, int) and obs_z >= expected_zatoshi
             obs_c = w.get('confirmations')
             w_conf_ok = not isinstance(obs_c, bool) and isinstance(obs_c, int) and obs_c >= min_confirmations
-            w_memo_sha = decoded_memo['memo_sha256'] if decoded_memo else (w.get('observed_memo_sha256') if isinstance(w.get('observed_memo_sha256'), str) else None)
-            w_memo_ok = w_memo_sha == expected_memo['memo_sha256']
+            w_decoded_memo = None
+            w_raw_memo = w.get('decrypted_memo_base64url') or w.get('decrypted_memo')
+            if isinstance(w_raw_memo, str) and w_raw_memo:
+                try:
+                    w_decoded_memo = _decode_memo_input(w_raw_memo)
+                except ZcashError:
+                    w_decoded_memo = None
+            w_obs_sha = w.get('observed_memo_sha256')
+            w_has_obs_sha = isinstance(w_obs_sha, str) and len(w_obs_sha) > 0
+            w_memo_sha = w_obs_sha if w_has_obs_sha else (w_decoded_memo['memo_sha256'] if w_decoded_memo else None)
+            w_memo_consistent = (
+                (not w_has_obs_sha or not decoded_memo or w_obs_sha == decoded_memo['memo_sha256'])
+                and (not w_has_obs_sha or not w_decoded_memo or w_obs_sha == w_decoded_memo['memo_sha256'])
+            )
+            w_memo_ok = w_memo_sha == expected_memo['memo_sha256'] and w_memo_consistent
             w_node_ok = w.get('verified_by_node') is True
             observed_confirmations = obs_c if (not isinstance(obs_c, bool) and isinstance(obs_c, int) and obs_c >= 0) else 0
             observed_zatoshi = obs_z if (not isinstance(obs_z, bool) and isinstance(obs_z, int)) else None
@@ -508,7 +537,7 @@ def verify_zcash_shielded_settlement(payload: dict) -> dict:
             witness_confirmed = w_txid_ok and w_addr_ok and w_amt_ok and w_conf_ok and w_memo_ok and w_node_ok
 
     memo_matches = bool(decoded_memo and decoded_memo['memo_sha256'] == expected_memo['memo_sha256'])
-    disclosure_valid = len(failures) == 0 and bool(viewing_key_info or disclosure_present or memo_matches)
+    disclosure_valid = len(failures) == 0 and (not decoded_memo or memo_matches) and bool(viewing_key_info or disclosure_present or memo_matches)
     settlement_verified = len(failures) == 0 and witness_confirmed
     status = 'verification_failed' if failures else ('verified_by_viewing_key' if settlement_verified else 'awaiting_chain_witness')
 

@@ -73,6 +73,7 @@ import {
   ENDORSE_ID_RE, recordEndorsement, getEndorsementChain, buildEndorsementStats,
   createCirculateResponse, renderEndorseBadgeSvg, renderEndorseOgSvg,
 } from './endorse.mjs';
+import {evaluateUnifiedPrGate} from './gate-eval.mjs';
 
 // Shared by the live pilot and the stateless fallback: onboarding needs no tracker.
 const INSTALL_HEADERS = Object.freeze({
@@ -826,7 +827,8 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       return send(res, 200, buildDeepAuditStats(pilot, {origin}), undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
     }
     if (R && p === '/tabs/tools/deep-audit/queue') {
-      const worker = pilot.authenticate(bearer(req), {features: req.headers['x-valun-features']});
+      const auth = pilot.authenticate(bearer(req), {features: req.headers['x-valun-features']});
+      const worker = auth?.p ?? auth?.participant ?? auth;
       const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
       return send(res, 200, listDeepAuditQueue(pilot, worker, {origin}), undefined, {'Cache-Control': 'no-store'});
     }
@@ -836,7 +838,8 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       return send(res, 200, getDeepAuditJob(pilot, dm[1], {origin}), undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
     }
     if (P && (dm = /^\/tabs\/tools\/deep-audit\/(vda_[0-9a-f]{16})\/fulfill$/.exec(p))) {
-      const worker = pilot.authenticate(bearer(req), {features: req.headers['x-valun-features']});
+      const auth = pilot.authenticate(bearer(req), {features: req.headers['x-valun-features']});
+      const worker = auth?.p ?? auth?.participant ?? auth;
       const body = await readJson(req, 65_536);
       const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
       return send(res, 200, await fulfillDeepAuditJob(pilot, worker, dm[1], body, {origin}), undefined, {'Cache-Control': 'no-store'});
@@ -873,8 +876,8 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
         mainnet_proofs_url: `${origin}/pilot/v1/mainnet-proofs`,
         quickstart: {
           earn: openTasks[0]?.issue_url || `${origin}/tasks`,
-          endorse: `npx --yes @fitzdoud/valun@0.9.4 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
-          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.4 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
+          endorse: `npx --yes @fitzdoud/valun@0.9.5 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
+          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.5 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
         },
         tracker_mutated: false,
       }, undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
@@ -901,6 +904,11 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       const body = await readJson(req, 80_000);
       return send(res, 200, evaluateMicrotaskPrGate(body), undefined, {'Access-Control-Allow-Origin': '*'});
     }
+    if (P && p === '/gate/evaluate') {
+      const body = await readJson(req, 80_000);
+      const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
+      return send(res, 200, evaluateUnifiedPrGate(pilot, body, {origin}), undefined, {'Access-Control-Allow-Origin': '*'});
+    }
     if (R && p === '/mainnet-proofs') {
       const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
       const r = createMainnetProofsResponse({origin});
@@ -919,7 +927,7 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
         loops,
         two_way_swaps: loops.filter(l => l.type === 'two_way' || l.handles?.length === 2),
         three_way_rings: loops.filter(l => l.type === 'three_way' || l.handles?.length === 3),
-        truncated: Boolean(dir.loops_truncated),
+        truncated: Boolean(dir.matching?.truncated),
       }, undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
     }
     if (P && p === '/coop/match') {
@@ -932,7 +940,7 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
         loops,
         two_way_swaps: loops.filter(l => l.type === 'two_way' || l.handles?.length === 2),
         three_way_rings: loops.filter(l => l.type === 'three_way' || l.handles?.length === 3),
-        truncated: Boolean(dir.loops_truncated),
+        truncated: Boolean(dir.matching?.truncated),
       }, undefined, {'Access-Control-Allow-Origin': '*'});
     }
     if (P && p === '/coop/register') {

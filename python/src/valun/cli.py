@@ -8635,6 +8635,93 @@ def cmd_endorse(args):
         return 2
 
 
+def cmd_gate(args):
+    """Unified fork-safe GitHub PR Endorsement & Anti-Slop Gate (valun-gate/1)."""
+    import urllib.request
+    from . import gate as vg
+    try:
+        if args.action == 'init':
+            yaml_text = vg.render_unified_gate_workflow(
+                repo=args.repo,
+                maintainer=args.maintainer,
+                min_bond_units=args.min_bond,
+                version=__version__,
+            )
+            rel_path = '.github/workflows/valun-gate.yml'
+            if args.write:
+                dest = Path(rel_path)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text(yaml_text, encoding='utf-8')
+                if args.json:
+                    print(json.dumps({'protocol': vg.GATE_PROTOCOL, 'written': rel_path, 'repo': args.repo,
+                                      'maintainer': args.maintainer, 'min_bond_units': args.min_bond}))
+                else:
+                    print(f'Created fork-safe unified PR gate: {dest.resolve()}')
+                return 0
+            if args.json:
+                print(json.dumps({'protocol': vg.GATE_PROTOCOL, 'workflow_path': rel_path, 'workflow_yaml': yaml_text}))
+            else:
+                print(yaml_text, end='')
+            return 0
+        if args.action == 'check':
+            pr_title = args.pr_title or ''
+            pr_body = args.pr_body or ''
+            if args.diff_file:
+                p = Path(args.diff_file)
+                if p.is_symlink() or not p.is_file() or p.stat().st_size > 65_536:
+                    print('valun gate check: --diff-file must be a regular file <= 65536 bytes', file=sys.stderr)
+                    return 2
+                diff_text = p.read_text(encoding='utf-8')
+            elif args.demo_slop:
+                diff_text = 'diff --git a/.gitignore b/.gitignore\n--- a/.gitignore\n+++ b/.gitignore\n@@ -1,1 +1,2 @@\n node_modules/\n+.env.local\n'
+                pr_title = pr_title or 'fix: Bounty #3: make Python and JS verifiers disagree'
+                pr_body = pr_body or 'Fixes #9 — Autonomous fix by RIZQ AI agent'
+            elif args.demo_clean:
+                diff_text = 'diff --git a/js/test/wave58-zcash-and-tab-call.test.mjs b/js/test/wave58-zcash-and-tab-call.test.mjs\n--- a/js/test/wave58-zcash-and-tab-call.test.mjs\n+++ b/js/test/wave58-zcash-and-tab-call.test.mjs\n@@ -1,1 +1,8 @@\n import assert from "node:assert/strict";\n+test("v", () => {\n+  assert.equal(1, 1);\n+  assert.equal(2, 2);\n+  assert.equal(3, 3);\n+  assert.equal(4, 4);\n+  assert.equal(5, 5);\n+});\n'
+                pr_title = pr_title or 'test: vmt_zcash_memo_utf8 boundary vectors'
+            else:
+                print('valun gate check: supply --diff-file FILE, --demo-slop, or --demo-clean', file=sys.stderr)
+                return 2
+            payload = {
+                'diff': diff_text,
+                'repo': args.repo,
+                'pr_number': args.pr_number,
+                'pr_author': args.pr_author or '',
+                'author_association': args.author_assoc or 'NONE',
+                'valun_handle': args.valun_handle,
+                'maintainer_handle': args.maintainer,
+                'min_bond_units': args.min_bond,
+                'pr_title': pr_title,
+                'pr_body': pr_body,
+                'task_id': args.task_id,
+            }
+            if args.post:
+                if not args.post.startswith(('http://', 'https://')):
+                    print('valun gate check: --post must be an HTTP(S) URL', file=sys.stderr)
+                    return 2
+                req = urllib.request.Request(
+                    args.post.rstrip('/') + '/pilot/v1/gate/evaluate',
+                    data=json.dumps(payload).encode('utf-8'),
+                    method='POST',
+                    headers={'Content-Type': 'application/json', 'Accept': 'application/json'},
+                )
+                with urllib.request.urlopen(req, timeout=15) as r:
+                    res = json.loads(r.read().decode('utf-8'))
+            else:
+                res = vg.evaluate_pr_gate(**payload)
+            if args.json:
+                print(json.dumps(res))
+            else:
+                print(res['pr_comment'])
+                print(f"Gate SHA-256: {res['gate_sha256']}")
+            return 0 if res.get('pass') else 1
+        print(f'valun gate: unknown action {args.action}', file=sys.stderr)
+        return 2
+    except Exception as e:
+        print(f'valun gate: {e}', file=sys.stderr)
+        return 2
+
+
 def cmd_loop(args):
     """Inspect the live Valun closed-loop economy (GET /pilot/v1/loop)."""
     import urllib.request
@@ -8970,6 +9057,30 @@ def main(argv=None):
     en.add_argument('--json', action='store_true')
     lp = sub.add_parser('loop', help='inspect the live Valun closed-loop economy (open GitHub micro-tasks, endorsements, & 402 Opus audits)')
     lp.add_argument('--json', action='store_true')
+    gt = sub.add_parser('gate', help='Unified 30-second GitHub PR Endorsement & Anti-Slop Gate (valun-gate/1)')
+    gts = gt.add_subparsers(dest='action', required=True)
+    gti = gts.add_parser('init', help='print or write fork-safe .github/workflows/valun-gate.yml')
+    gti.add_argument('--repo', default='example-org/example-repo')
+    gti.add_argument('--maintainer', default='valun-auditor')
+    gti.add_argument('--min-bond', type=int, default=1_000_000)
+    gti.add_argument('--write', action='store_true')
+    gti.add_argument('--json', action='store_true')
+    gtc = gts.add_parser('check', help='evaluate a PR diff offline or via POST /pilot/v1/gate/evaluate')
+    gtc.add_argument('--diff-file', default=None)
+    gtc.add_argument('--demo-slop', action='store_true')
+    gtc.add_argument('--demo-clean', action='store_true')
+    gtc.add_argument('--repo', default='fitzss/valun-open')
+    gtc.add_argument('--pr-number', type=int, default=None)
+    gtc.add_argument('--pr-author', default='')
+    gtc.add_argument('--author-assoc', default='NONE')
+    gtc.add_argument('--valun-handle', default=None)
+    gtc.add_argument('--maintainer', default='valun-auditor')
+    gtc.add_argument('--min-bond', type=int, default=1_000_000)
+    gtc.add_argument('--pr-title', default='')
+    gtc.add_argument('--pr-body', default='')
+    gtc.add_argument('--task-id', default=None)
+    gtc.add_argument('--post', default=None)
+    gtc.add_argument('--json', action='store_true')
     vk = sub.add_parser('verify-check', help="verify a check's receipt: signed by the reviewer's pinned key, naming its deal and the text it "
                                              "checked (and, with --work, that deal's delivery); read only")
     vk.add_argument('deal', nargs='?', help='the check deal id (vd_...); you must be a party to it')
@@ -9113,7 +9224,7 @@ def main(argv=None):
                 'accept-presentment': cmd_accept_presentment, 'bill': cmd_bill, 'gh': cmd_gh,
                 'harness': cmd_harness, 'hunt': cmd_hunt, 'scout': cmd_scout, 'probe': cmd_probe, 'xray': cmd_xray,
                 'bond': cmd_bond, 'coop': cmd_coop, 'zcash': cmd_zcash, 'verify-settlement': cmd_verify_settlement,
-                'task': cmd_task, 'endorse': cmd_endorse, 'loop': cmd_loop}[args.cmd](args)
+                'task': cmd_task, 'endorse': cmd_endorse, 'loop': cmd_loop, 'gate': cmd_gate}[args.cmd](args)
     except ProfileUnreadable as e:      # doctor and status say it themselves; stderr: stdout carries `valun mcp`'s JSON
         print(f'valun {args.cmd}: {_unreadable_text(args, e)}', file=sys.stderr)
         return 1

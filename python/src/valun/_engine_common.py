@@ -25,9 +25,15 @@ def hex_value(value, size=32):
     return value
 
 
+_MAX_EPOCH_SECONDS = 8_640_000_000_000
+
+
 def expiry(value):
     if type(value) is int:
-        return integer(value, 'expires_at', 1) * 1000
+        secs = integer(value, 'expires_at', 1)
+        if secs > _MAX_EPOCH_SECONDS:
+            raise ValueError('invalid expires_at')
+        return secs * 1000
     if not isinstance(value, str) or not re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z', value):
         raise ValueError('invalid expires_at')
     fmt = '%Y-%m-%dT%H:%M:%S.%fZ' if '.' in value else '%Y-%m-%dT%H:%M:%SZ'

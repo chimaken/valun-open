@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import {canonical} from '../lib/pilot/core.mjs';
 import {generateKeypair, schnorrSign} from '../lib/pilot/gitbills-claim.mjs';
 import {
   ENDORSE_PROTOCOL, endorseStatement, verifyEndorsementHop, recordEndorsement,
@@ -30,7 +31,7 @@ function signTabVoucher(priv, v) {
 }
 
 function encodeVoucherHeader(v) {
-  return Buffer.from(JSON.stringify(v), 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return Buffer.from(canonical(v), 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 function fakePilot(participants = {}) {
@@ -220,6 +221,54 @@ test('Wave 61: Enhanced fast static signals + 402 Deep Audit Queue -> Payee Pull
   assert.equal(stats.queued_count, 0);
   assert.equal(stats.completed_count, 1);
   assert.equal(stats.operator_and_team_completed, 1);
+});
+
+test('Wave 61 HTTP: pilot.authenticate {role, participant} unwrapping works for deep-audit queue & fulfill routes', async () => {
+  const {createPilotRoutes} = await import('../lib/pilot/http.mjs');
+  const kPayer = makeKeypair();
+  const workerParticipant = {id: 'vp_worker', handle: TAB_DEEP_AUDIT_PAYEE, pubkey: makeKeypair().pub, operator: 'Valun House'};
+  const pilot = {
+    ...fakePilot({
+      p1: {id: 'vp_payer', handle: 'alice-dev', pubkey: kPayer.pub, operator: 'Alice'},
+      vp_worker: workerParticipant,
+    }),
+    authenticate: tok => {
+      if (tok === 'vpa_valid_worker_token') return {role: 'agent', p: workerParticipant};
+      throw Object.assign(new Error('bad token'), {code: 'unauthorized', status: 401});
+    },
+  };
+  const ch = await executeMeteredTabAudit(pilot, {body: {diff: 'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1 +1,2 @@\n+eval(x)\n', tier: 'deep'}});
+  const v = signTabVoucher(kPayer.priv, {
+    network: 'valun-testnet-1', tab_id: ch.body.challenge.tab_id, payer_handle: 'alice-dev',
+    payee_handle: TAB_DEEP_AUDIT_PAYEE, payer_pubkey: kPayer.pub, call_seq: 1,
+    cumulative_amount: TAB_DEEP_AUDIT_UNIT_PRICE, unit_price: TAB_DEEP_AUDIT_UNIT_PRICE, mandate_cap: 5_000_000,
+    deliverable_sha256: 'c'.repeat(64), backer_handle: 'none', expires_at: new Date(pilot.now() + 3600_000).toISOString(),
+  });
+  const qRes = await executeMeteredTabAudit(pilot, {voucherHeader: encodeVoucherHeader(v), body: {diff: 'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1 +1,2 @@\n+eval(x)\n', tier: 'deep'}});
+  const jobId = qRes.body.job.job_id;
+  const routes = createPilotRoutes({pilot, cfg: {}});
+  const callRoute = async (method, urlStr, bodyObj = null) => {
+    const {Readable} = await import('node:stream');
+    const req = Readable.from(bodyObj ? [Buffer.from(JSON.stringify(bodyObj))] : []);
+    req.method = method;
+    req.url = urlStr;
+    req.headers = {authorization: 'Bearer vpa_valid_worker_token', 'content-type': 'application/json'};
+    req.socket = {remoteAddress: '127.0.0.1'};
+    let status = null, payload = null;
+    const send = (_res, st, body) => { status = st; payload = body; };
+    await routes(req, {}, new URL('https://valun.tech' + urlStr), send, () => '127.0.0.1');
+    return {status, payload};
+  };
+  const queueReply = await callRoute('GET', '/pilot/v1/tabs/tools/deep-audit/queue');
+  assert.equal(queueReply.status, 200);
+  assert.equal(queueReply.payload.pending_count, 1);
+  assert.equal(queueReply.payload.jobs[0].job_id, jobId);
+
+  const fulfillReply = await callRoute('POST', `/pilot/v1/tabs/tools/deep-audit/${jobId}/fulfill`, {
+    model_label: 'claude-opus-flat-quota', verdict: 'critical_risk', summary: 'Found eval(x).', findings: [],
+  });
+  assert.equal(fulfillReply.status, 200);
+  assert.equal(fulfillReply.payload.status, 'completed');
 });
 
 test('Wave 61: All 9 open CURATED_VALUN_MICROTASKS link to live GitHub Issues #43-#51 and #1 is settled_mainnet_proof2', () => {

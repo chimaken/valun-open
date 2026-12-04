@@ -20,10 +20,15 @@ const SLOP_BODY_PATTERNS = Object.freeze([
   ['bounty_farmer_payout_tag', /<!--\s*(?:issuehunt|algora|gitcoin|polar)-payout\s*:/i],
   ['boilerplate_readme_claim', /Updated\s+`?README\.md`?\s+to\s+address\s+the\s+reported\s+issue/i],
   ['generic_no_breaking_boilerplate', /Verified the change resolves the described problem[\s\S]{0,80}No breaking changes introduced/i],
+  ['unverified_autonomous_agent_spam', /Autonomous\s+fix\s+by\s+[A-Za-z0-9_ -]{1,40}\s+AI\s+agent/i],
 ]);
 const ASSERTION_RE = /\b(?:assert(?:\.|Equal|True|False|Raises|In|NotIn|IsNone|IsNotNone)?|expect\s*\(|assert_eq!|assert!|t\.Fatal|t\.Error|test\s*\()/;
 const SKIP_TEST_RE = /\.\s*only\s*\(|\b(?:test|describe)\s*\.\s*skip\s*\(|@\s*(?:unittest\s*\.\s*skip(?:If|Unless)?|pytest\s*\.\s*mark\s*\.\s*skip(?:if)?)\b/;
 const BIDI_RE = /[\u202a-\u202e\u2066-\u2069\u061c]/u;
+const CODE_TEST_EXT_RE = /\.(?:js|mjs|cjs|ts|mts|cts|jsx|tsx|py|rs|go|rb|java|kt|swift|c|cc|cpp|cxx|cs|php|sh|bash|zsh|lua|ex|exs|erl|hs|ml|zig|nim|dart|scala|clj|pl|r)$/i;
+const TEST_PATH_HINT_RE = /(?:^|\/)(?:test|tests|__tests__|spec|specs)\/|(?:^|\/)(?:test_[^/]+|[^/]+\.(?:test|spec)\.[a-z0-9]+|[^/]+_test\.[a-z0-9]+)$/i;
+const mdSafe = v => String(v ?? '').replace(/[\r\n\x00-\x1f\x7f]+/g, ' ').replaceAll('`', '\\`').replaceAll('**', '\\*\\*');
+const isCodeTestPath = p => typeof p === 'string' && CODE_TEST_EXT_RE.test(p) && TEST_PATH_HINT_RE.test(p.replaceAll('\\', '/'));
 
 function fail(code, message) {
   const err = new Error(message);
@@ -206,8 +211,13 @@ export const CURATED_VALUN_MICROTASKS = Object.freeze([
 ]);
 
 export function evaluateReputationTier({verified_tasks = 0, slop_forfeits = 0} = {}) {
-  const v = Number.isSafeInteger(verified_tasks) && verified_tasks >= 0 ? verified_tasks : 0;
-  const f = Number.isSafeInteger(slop_forfeits) && slop_forfeits >= 0 ? slop_forfeits : 0;
+  const validV = Number.isSafeInteger(verified_tasks) && verified_tasks >= 0;
+  const validF = Number.isSafeInteger(slop_forfeits) && slop_forfeits >= 0;
+  const v = validV ? verified_tasks : 0;
+  if (!validV || !validF) {
+    return {tier: 'tier_0_unverified', label: 'Unverified Newcomer (Refundable Micro-Bond Required)', clean_pr_passport: false, bond_required: true, vouch_capacity: 0, clean_rate_bps: 0, verified_tasks: v, slop_forfeits: validF ? slop_forfeits : null};
+  }
+  const f = slop_forfeits;
   const total = v + f;
   const clean_rate_bps = total === 0 ? 0 : Math.floor((v * 10_000) / total);
   if (v >= 25 && clean_rate_bps >= 9800) {
@@ -243,8 +253,153 @@ export function simulateMicrotaskEconomy({reserve_usd = 16, task_cents = 2, velo
 function globMatch(pattern, filePath) {
   const norm = String(filePath || '').replaceAll('\\', '/').replace(/^\/+/, '');
   const pat = String(pattern || '').replaceAll('\\', '/').replace(/^\/+/, '');
-  const escaped = pat.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*\//g, '(?:.*/)?').replace(/\*\*/g, '.*').replace(/\*/g, '[^/]*');
-  return new RegExp(`^${escaped}$`, 'i').test(norm);
+  let out = '^';
+  for (let i = 0; i < pat.length;) {
+    if (pat.slice(i, i + 3) === '**/') { out += '(?:.*/)?'; i += 3; }
+    else if (pat.slice(i, i + 2) === '**') { out += '.*'; i += 2; }
+    else if (pat[i] === '*') { out += '[^/]*'; i += 1; }
+    else { out += pat[i].replace(/[.+^${}()|[\]\\?]/g, '\\$&'); i += 1; }
+  }
+  out += '$';
+  return new RegExp(out, 'i').test(norm);
+}
+
+function stripCommentsAndStrings(line, state) {
+  let out = '';
+  let i = 0;
+  const n = line.length;
+  if (!state.inBlock && /^\s*\*/.test(line)) return '';
+  while (i < n) {
+    if (state.inBlock) {
+      const end = line.indexOf('*/', i);
+      if (end === -1) return out;
+      state.inBlock = false;
+      i = end + 2;
+      continue;
+    }
+    const ch = line[i], next = line[i + 1];
+    if (ch === '/' && next === '*') { state.inBlock = true; i += 2; continue; }
+    if (ch === '/' && next === '/') break;
+    if (ch === '#') break;
+    if (ch === '"' || ch === "'" || ch === '`') {
+      const q = ch;
+      out += q + q;
+      i++;
+      while (i < n) {
+        if (line[i] === '\\') { i += 2; continue; }
+        if (line[i] === q) { i++; break; }
+        i++;
+      }
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+function unquoteHeaderPath(raw, stripPrefix = true) {
+  let val = raw.trim();
+  if (val.startsWith('"')) {
+    const m = /^"((?:\\.|[^"\\])*)"/.exec(val);
+    if (!m) return null;
+    const bytes = [];
+    const s = m[1];
+    const escMap = {a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, '\\': 92};
+    for (let i = 0; i < s.length; i++) {
+      if (s[i] !== '\\') { for (const b of utf8(s[i])) bytes.push(b); continue; }
+      const oct = /^[0-7]{1,3}/.exec(s.slice(i + 1, i + 4));
+      if (oct) { bytes.push(parseInt(oct[0], 8)); i += oct[0].length; }
+      else { const c = s[++i]; if (Object.hasOwn(escMap, c)) bytes.push(escMap[c]); }
+    }
+    try { val = new TextDecoder('utf-8', {fatal: false}).decode(new Uint8Array(bytes)); } catch { return null; }
+  } else {
+    val = val.split('\t', 1)[0];
+  }
+  if (val === '/dev/null') return null;
+  return stripPrefix ? val.replace(/^[ab]\//, '') : val;
+}
+
+function scanDiffDetails(diffText) {
+  let addedAssertions = 0;
+  let skippedAdded = false;
+  let bidiAdded = false;
+  let changeOutsideHunk = false;
+  let currentFile = null;
+  let hunkOldRem = 0, hunkNewRem = 0, inHunk = false;
+  const extraPaths = new Set();
+  const blockState = {inBlock: false};
+  const lines = diffText.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].replace(/\r$/, '');
+    if (inHunk && hunkOldRem <= 0 && hunkNewRem <= 0) inHunk = false;
+    if (inHunk) {
+      if (line.startsWith('+')) {
+        hunkNewRem--;
+        const added = line.slice(1);
+        if (SKIP_TEST_RE.test(added)) skippedAdded = true;
+        if (BIDI_RE.test(added)) bidiAdded = true;
+        if (isCodeTestPath(currentFile)) {
+          const stripped = stripCommentsAndStrings(added, blockState);
+          if (ASSERTION_RE.test(stripped)) addedAssertions++;
+        }
+        continue;
+      }
+      if (line.startsWith('-')) { hunkOldRem--; continue; }
+      if (line.startsWith(' ') || (line === '' && i !== lines.length - 1)) { hunkOldRem--; hunkNewRem--; continue; }
+      if (line === '\\ No newline at end of file') continue;
+      inHunk = false;
+    }
+    if (line.startsWith('diff --git ')) {
+      blockState.inBlock = false;
+      const pair = /^("(?:\\.|[^"\\])*"|a\/.*?) ("(?:\\.|[^"\\])*"|b\/.*)$/.exec(line.slice(11));
+      if (pair) {
+        const oldP = unquoteHeaderPath(pair[1], true), newP = unquoteHeaderPath(pair[2], true);
+        if (oldP) extraPaths.add(oldP);
+        if (newP) extraPaths.add(newP);
+        currentFile = newP || oldP;
+      }
+      continue;
+    }
+    if (line.startsWith('--- ')) {
+      const p = unquoteHeaderPath(line.slice(4), true);
+      if (p) extraPaths.add(p);
+      continue;
+    }
+    if (line.startsWith('+++ ')) {
+      blockState.inBlock = false;
+      const p = unquoteHeaderPath(line.slice(4), true);
+      if (p) extraPaths.add(p);
+      currentFile = p;
+      continue;
+    }
+    if (line.startsWith('rename from ') || line.startsWith('copy from ')) {
+      const p = unquoteHeaderPath(line.replace(/^(?:rename|copy) from /, ''), false);
+      if (p) extraPaths.add(p);
+      continue;
+    }
+    if (line.startsWith('rename to ') || line.startsWith('copy to ')) {
+      const p = unquoteHeaderPath(line.replace(/^(?:rename|copy) to /, ''), false);
+      if (p) extraPaths.add(p);
+      currentFile = p;
+      continue;
+    }
+    if (line.startsWith('@@')) {
+      const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+      if (m) {
+        hunkOldRem = m[2] === undefined ? 1 : Number(m[2]);
+        hunkNewRem = m[4] === undefined ? 1 : Number(m[4]);
+        inHunk = true;
+        blockState.inBlock = false;
+      }
+      continue;
+    }
+    if (line.startsWith('+') || line.startsWith('-')) {
+      changeOutsideHunk = true;
+      if (line.startsWith('+') && BIDI_RE.test(line.slice(1))) bidiAdded = true;
+    }
+  }
+  return {addedAssertions, skippedAdded, bidiAdded, changeOutsideHunk, extraPaths: [...extraPaths]};
 }
 
 export function gradeMicrotaskSubmission({task_id = null, task = null, diff, pr_body = '', tests_passed = null} = {}) {
@@ -255,6 +410,7 @@ export function gradeMicrotaskSubmission({task_id = null, task = null, diff, pr_
   if (task_id && !resolvedTask) fail('task_not_found', `Unknown micro-task: ${task_id}.`);
 
   const audit = auditUnifiedPatch(diff);
+  const scan = scanDiffDetails(diff);
   const bodyStr = typeof pr_body === 'string' ? pr_body.slice(0, 16_384) : '';
   const slopReasons = [];
   const scopeReasons = [];
@@ -262,19 +418,10 @@ export function gradeMicrotaskSubmission({task_id = null, task = null, diff, pr_
   for (const [code, re] of SLOP_BODY_PATTERNS) if (re.test(bodyStr)) slopReasons.push(code);
   if (audit.secret_findings.length) slopReasons.push(`secret_leak:${audit.secret_findings.join(',')}`);
 
-  let addedAssertions = 0;
-  let skippedAdded = false;
-  let bidiAdded = false;
-  for (const line of diff.split('\n')) {
-    if (line.startsWith('+') && !line.startsWith('+++')) {
-      const added = line.slice(1);
-      if (ASSERTION_RE.test(added)) addedAssertions++;
-      if (SKIP_TEST_RE.test(added)) skippedAdded = true;
-      if (BIDI_RE.test(added)) bidiAdded = true;
-    }
-  }
-  if (skippedAdded) slopReasons.push('focused_or_skipped_test_added');
-  if (bidiAdded) slopReasons.push('trojan_source_bidi');
+  const addedAssertions = scan.addedAssertions;
+  if (scan.skippedAdded) slopReasons.push('focused_or_skipped_test_added');
+  if (scan.bidiAdded) slopReasons.push('trojan_source_bidi');
+  if (scan.changeOutsideHunk) scopeReasons.push('change_outside_hunk');
   if (audit.problems.length) {
     for (const p of audit.problems) scopeReasons.push(String(p));
   }
@@ -282,8 +429,11 @@ export function gradeMicrotaskSubmission({task_id = null, task = null, diff, pr_
     for (const u of audit.unsafe_paths) slopReasons.push(`unsafe_path:${u}`);
   }
 
-  const changedPaths = [...(audit.paths || [])].sort();
+  const changedPaths = [...new Set([...(audit.paths || []), ...scan.extraPaths])].sort();
   if (!changedPaths.length) slopReasons.push('empty_or_unparseable_diff');
+  if (!resolvedTask && audit.sensitive_paths.length) {
+    for (const sp of audit.sensitive_paths) slopReasons.push(`sensitive_path:${sp}`);
+  }
 
   if (resolvedTask) {
     const allowed = Array.isArray(resolvedTask.allowed_paths) ? resolvedTask.allowed_paths : [];
@@ -410,11 +560,11 @@ export function evaluateMicrotaskPrGate({
     '',
     `- **Task:** \`${grade.task_id || 'unassigned'}\`${resolvedTask ? ` (${resolvedTask.reward_credits_display})` : ''}`,
     `- **Bond action:** \`${bond_action}\``,
-    `- **Changed paths:** ${grade.changed_paths.length ? grade.changed_paths.map(p => `\`${p}\``).join(', ') : 'none'} (+${grade.lines_added}/-${grade.lines_removed}, ${grade.added_test_assertions} assertion(s))`,
+    `- **Changed paths:** ${grade.changed_paths.length ? grade.changed_paths.map(p => `\`${mdSafe(p)}\``).join(', ') : 'none'} (+${grade.lines_added}/-${grade.lines_removed}, ${grade.added_test_assertions} assertion(s))`,
     `- **Grade SHA-256:** \`${grade.grade_sha256}\``,
   ];
-  if (grade.slop_reasons.length) details.push(`- **Slop flags:** ${grade.slop_reasons.map(r => `\`${r}\``).join(', ')}`);
-  if (grade.scope_reasons.length) details.push(`- **Scope flags:** ${grade.scope_reasons.map(r => `\`${r}\``).join(', ')}`);
+  if (grade.slop_reasons.length) details.push(`- **Slop flags:** ${grade.slop_reasons.map(r => `\`${mdSafe(r)}\``).join(', ')}`);
+  if (grade.scope_reasons.length) details.push(`- **Scope flags:** ${grade.scope_reasons.map(r => `\`${mdSafe(r)}\``).join(', ')}`);
   if (payout_bridge) {
     details.push(`- **Auto-payout bridge:** Ready on merge + CI green (\`${payout_bridge.reward_credits_display}\` from \`@${payout_bridge.issuer_handle}\`).`);
   }
@@ -440,7 +590,7 @@ export function evaluateMicrotaskPrGate({
   };
 }
 
-export function renderMicrotaskGateWorkflow({repo = 'fitzss/valun-open', issuer = 'valun-auditor', version = '0.9.3'} = {}) {
+export function renderMicrotaskGateWorkflow({repo = 'fitzss/valun-open', issuer = 'valun-auditor', version = '0.9.5'} = {}) {
   const cleanRepo = String(repo || 'fitzss/valun-open').trim().toLowerCase();
   if (!/^[a-z0-9_.-]{1,39}\/[a-z0-9_.-]{1,100}$/.test(cleanRepo)) fail('invalid_repo', 'Provide repo as owner/repo.');
   const cleanIssuer = String(issuer || 'valun-auditor').trim().toLowerCase();

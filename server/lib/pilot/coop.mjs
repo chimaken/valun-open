@@ -268,12 +268,12 @@ function listedMembers(pilot) {
 }
 function graphOf(members) {
   const nodes = new Map(members.map(member => [member.handle, member]));
-  const suppliers = new Map(COOP_CAPABILITIES.map(cap => [cap, []]));
-  for (const member of members) for (const cap of member.offers) suppliers.get(cap).push(member.handle);
+  const demanders = new Map(COOP_CAPABILITIES.map(cap => [cap, []]));
+  for (const member of members) for (const cap of member.wants) demanders.get(cap).push(member.handle);
   const adjacency = new Map();
   for (const member of members) {
     const next = new Set();
-    for (const cap of member.wants) for (const handle of suppliers.get(cap)) if (handle !== member.handle) next.add(handle);
+    for (const cap of member.offers) for (const handle of demanders.get(cap)) if (handle !== member.handle) next.add(handle);
     adjacency.set(member.handle, [...next].sort(cmp));
   }
   return {nodes, adjacency, edges: new Map([...adjacency].map(([handle, next]) => [handle, new Set(next)]))};
@@ -284,11 +284,12 @@ function rotate(handles) {
 }
 function loopEntry(graph, handles, visitor = false) {
   handles = rotate(handles);
-  const legs = handles.map((to, index) => {
-    const from = handles[(index + 1) % handles.length];
-    return {from, to, supplies: sortedCaps(graph.nodes.get(from).offers.filter(cap => graph.nodes.get(to).wants.includes(cap)))};
+  const legs = handles.map((from, index) => {
+    const to = handles[(index + 1) % handles.length];
+    const caps = sortedCaps(graph.nodes.get(from).offers.filter(cap => graph.nodes.get(to).wants.includes(cap)));
+    return {from, to, supplies: caps, capabilities: caps};
   });
-  return {type: handles.length === 2 ? 'reciprocal' : 'three_party', handles, legs, visitor};
+  return {type: handles.length === 2 ? 'two_way' : 'three_way', handles, legs, visitor};
 }
 function enumerate(graph, visitorHandle = null, {limit = Infinity, workLimit = Infinity} = {}) {
   const loops = [], seen = new Set();
@@ -402,7 +403,7 @@ export function buildCoopDirectory(pilot, query, {origin = 'https://valun.tech'}
     capability_matrix: COOP_CAPABILITIES.map(capability => ({capability, label: LABELS[capability],
       supply: activeMembers.filter(member => member.offers.includes(capability)).length,
       demand: activeMembers.filter(member => member.wants.includes(capability)).length})),
-    loops, matching: {...loops.metadata, registered_loop_count: loops.filter(loop => !loop.visitor).length,
+    loops, loops_truncated: Boolean(loops.metadata.truncated), matching: {...loops.metadata, registered_loop_count: loops.filter(loop => !loop.visitor).length,
       visitor_loop_count: loops.filter(loop => loop.visitor).length,
       reads_as: 'Capability proposals only. Selected offers and wants are a hypothetical preview; availability windows, capacity, scope, and each party’s consent still need agreement.'},
     canary_policy: {protocol: CANARY_PROTOCOL, minimum_checks: QUARANTINE_MIN_CHECKS,

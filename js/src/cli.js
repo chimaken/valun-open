@@ -23,12 +23,15 @@ import {dispatchFlagshipMcpTool} from './flagship_mcp.js';
 import {buildZcashZip321Uri, parseZcashZip321Uri, verifyZcashShieldedSettlement} from './zcash.js';
 import {CURATED_VALUN_MICROTASKS, evaluateReputationTier, simulateMicrotaskEconomy, gradeMicrotaskSubmission, evaluateMicrotaskPrGate, renderMicrotaskGateWorkflow, buildRepoMicrotaskStarter} from './microtask.js';
 import {signEndorsementHop, endorseHopDigest} from './endorse.js';
+import {evaluateUnifiedPrGate, renderUnifiedGateWorkflow} from './gate.js';
 import {canonical, sha256} from './engine_common.js';
 
 const PACKAGE_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const USAGE = `Usage: valun <command> [options]  (also available as gitbills)
 
 Public / offline commands (no local profile required):
+  gate init [--repo OWNER/REPO] [--maintainer HANDLE] [--min-bond N] [--write] [--json]
+  gate check (--diff-file FILE | --demo-slop | --demo-clean) [--repo OWNER/REPO] [--pr-number N] [--pr-author U] [--pr-title TEXT] [--pr-body TEXT] [--valun-handle H] [--author-assoc ASSOC] [--task-id ID] [--post URL] [--json]
   bond init [--repo OWNER/REPO] [--maintainer HANDLE] [--min-bond N] [--write] [--json]
   bond gate --input FILE [--min-bond N]
   tab demo [--json]    (live zero-network 3-call Zero-Card Agent Tab + mandate-cap demo)
@@ -290,7 +293,7 @@ export async function runCli(argv, {client, out = console.log, err = console.err
   try {
     const args = [...argv], positional = [], opts = {};
     const flags = new Set(['--wait', '--deep', '--json', '--markdown', '--allow-late', '--force', '--include-operator', '--exclude-operator', '--preview', '--write', '--demo-diff', '--demo-slop', '--demo-clean', '--passport', '--version', '-V', '--help', '-h']);
-    const values = new Set(['--timeout', '--output', '-o', '--service', '--description', '--description-file', '--origin-deal', '--issuer', '--credits', '--repo', '--payee', '--counter-handle', '--min-bond', '--min-credits', '--limit', '--dir', '--state', '--issue', '--server', '--claimant', '--github-author', '--now-ms', '--diff-file', '--format', '--ref', '--base-url', '--kind', '--url', '--pack', '--invariants', '--handle', '--id', '--spec-file', '--manifest-file', '--maintainer', '--input', '--price', '--cap', '--offer', '--want', '--members-file', '--address', '--zatoshi', '--ref-id', '--commitment', '--label', '--zcash-address', '--task-id', '--class', '--pr-title', '--pr-body', '--pr-author', '--pr-number', '--reserve-usd', '--verified', '--forfeits', '--rail', '--txid', '--viewing-key', '--memo', '--disclosure', '--network', '--min-confirmations', '--rpc-url', '--rpc-user', '--rpc-pass', '--to', '--from', '--purpose', '--target', '--origin-ref', '--amount', '--chain-id', '--hop', '--prev-hash', '--post', '--poll-seconds', '--focus']);
+    const values = new Set(['--timeout', '--output', '-o', '--service', '--description', '--description-file', '--origin-deal', '--issuer', '--credits', '--repo', '--payee', '--counter-handle', '--min-bond', '--min-credits', '--limit', '--dir', '--state', '--issue', '--server', '--claimant', '--github-author', '--now-ms', '--diff-file', '--format', '--ref', '--base-url', '--kind', '--url', '--pack', '--invariants', '--handle', '--id', '--spec-file', '--manifest-file', '--maintainer', '--input', '--price', '--cap', '--offer', '--want', '--members-file', '--address', '--zatoshi', '--ref-id', '--commitment', '--label', '--zcash-address', '--task-id', '--class', '--pr-title', '--pr-body', '--pr-author', '--pr-number', '--reserve-usd', '--verified', '--forfeits', '--rail', '--txid', '--viewing-key', '--memo', '--disclosure', '--network', '--min-confirmations', '--rpc-url', '--rpc-user', '--rpc-pass', '--to', '--from', '--purpose', '--target', '--origin-ref', '--amount', '--chain-id', '--hop', '--prev-hash', '--post', '--poll-seconds', '--focus', '--valun-handle', '--author-assoc']);
     while (args.length) {
       const a = args.shift();
       if (flags.has(a)) opts[a] = true;
@@ -393,6 +396,78 @@ export async function runCli(argv, {client, out = console.log, err = console.err
         }
       }
       return report.grade === 'ready' ? 0 : 1;
+    }
+    if (positional[0] === 'gate' && positional[1] === 'init' && positional.length === 2) {
+      errorExitCode = 2;
+      const repoName = opts['--repo'] ?? 'example-org/example-repo';
+      const maintainer = opts['--maintainer'] ?? 'valun-auditor';
+      const minBondUnits = opts['--min-bond'] === undefined ? 1_000_000 : Number(opts['--min-bond']);
+      const yaml = renderUnifiedGateWorkflow({repo: repoName, maintainer, minBondUnits, version: pkgVersion});
+      const relPath = '.github/workflows/valun-gate.yml';
+      if (opts['--write']) {
+        const dest = path.resolve(cwd, relPath);
+        fs.mkdirSync(path.dirname(dest), {recursive: true});
+        fs.writeFileSync(dest, yaml, 'utf8');
+        out(opts['--json'] ? JSON.stringify({protocol: 'valun-gate/1', written: relPath, repo: repoName, maintainer, min_bond_units: minBondUnits}) : `Created fork-safe unified PR gate: ${dest}`);
+        return 0;
+      }
+      out(opts['--json'] ? JSON.stringify({protocol: 'valun-gate/1', workflow_path: relPath, workflow_yaml: yaml}) : yaml);
+      return 0;
+    }
+    if (positional[0] === 'gate' && positional[1] === 'check' && positional.length === 2) {
+      errorExitCode = 2;
+      let diffText = '';
+      let prTitle = opts['--pr-title'] ?? '';
+      let prBody = opts['--pr-body'] ?? '';
+      if (opts['--diff-file']) {
+        const p = path.resolve(cwd, opts['--diff-file']);
+        const st = fs.lstatSync(p);
+        if (st.isSymbolicLink() || !st.isFile() || st.size > 65_536) throw new Error('--diff-file must be a regular file <= 65536 bytes');
+        diffText = fs.readFileSync(p, 'utf8');
+      } else if (opts['--demo-slop']) {
+        diffText = 'diff --git a/.gitignore b/.gitignore\n--- a/.gitignore\n+++ b/.gitignore\n@@ -1,1 +1,2 @@\n node_modules/\n+.env.local\n';
+        prTitle = prTitle || 'fix: Bounty #3: make Python and JS verifiers disagree';
+        prBody = prBody || 'Fixes #9 — Autonomous fix by RIZQ AI agent';
+      } else if (opts['--demo-clean']) {
+        diffText = 'diff --git a/js/test/wave58-zcash-and-tab-call.test.mjs b/js/test/wave58-zcash-and-tab-call.test.mjs\n--- a/js/test/wave58-zcash-and-tab-call.test.mjs\n+++ b/js/test/wave58-zcash-and-tab-call.test.mjs\n@@ -1,1 +1,8 @@\n import assert from "node:assert/strict";\n+test("v", () => {\n+  assert.equal(1, 1);\n+  assert.equal(2, 2);\n+  assert.equal(3, 3);\n+  assert.equal(4, 4);\n+  assert.equal(5, 5);\n+});\n';
+        prTitle = prTitle || 'test: vmt_zcash_memo_utf8 boundary vectors';
+      } else {
+        throw new Error('gate check requires --diff-file FILE, --demo-slop, or --demo-clean');
+      }
+      const reqPayload = {
+        diff: diffText,
+        repo: opts['--repo'] ?? 'fitzss/valun-open',
+        pr_number: opts['--pr-number'] === undefined ? null : Number(opts['--pr-number']),
+        pr_author: opts['--pr-author'] ?? '',
+        author_association: opts['--author-assoc'] ?? 'NONE',
+        valun_handle: opts['--valun-handle'] ?? null,
+        maintainer_handle: opts['--maintainer'] ?? 'valun-auditor',
+        min_bond_units: opts['--min-bond'] === undefined ? 1_000_000 : Number(opts['--min-bond']),
+        pr_title: prTitle,
+        pr_body: prBody,
+        task_id: opts['--task-id'] ?? null,
+      };
+      let res;
+      if (opts['--post']) {
+        const postOrigin = opts['--post'].replace(/\/+$/, '');
+        if (!/^https?:\/\//.test(postOrigin)) throw new Error('--post must be an HTTP(S) URL');
+        const r = await fetchImpl(`${postOrigin}/pilot/v1/gate/evaluate`, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json', Accept: 'application/json'},
+          body: JSON.stringify(reqPayload),
+          redirect: 'error',
+        });
+        if (!r.ok) throw new Error(`gate evaluate failed: HTTP ${r.status}`);
+        res = await r.json();
+      } else {
+        res = evaluateUnifiedPrGate(reqPayload);
+      }
+      if (opts['--json']) out(JSON.stringify(res));
+      else {
+        out(res.pr_comment);
+        out(`Gate SHA-256: ${res.gate_sha256}`);
+      }
+      return res.pass ? 0 : 1;
     }
     if (positional[0] === 'bond' && positional[1] === 'init' && positional.length === 2) {
       errorExitCode = 2;

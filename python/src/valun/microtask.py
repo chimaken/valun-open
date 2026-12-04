@@ -20,10 +20,25 @@ _SLOP_BODY_PATTERNS = (
     ('bounty_farmer_payout_tag', re.compile(r'<!--\s*(?:issuehunt|algora|gitcoin|polar)-payout\s*:', re.I)),
     ('boilerplate_readme_claim', re.compile(r'Updated\s+`?README\.md`?\s+to\s+address\s+the\s+reported\s+issue', re.I)),
     ('generic_no_breaking_boilerplate', re.compile(r'Verified the change resolves the described problem[\s\S]{0,80}No breaking changes introduced', re.I)),
+    ('unverified_autonomous_agent_spam', re.compile(r'Autonomous\s+fix\s+by\s+[A-Za-z0-9_ -]{1,40}\s+AI\s+agent', re.I)),
 )
 _ASSERTION_RE = re.compile(r'\b(?:assert(?:\.|Equal|True|False|Raises|In|NotIn|IsNone|IsNotNone)?|expect\s*\(|assert_eq!|assert!|t\.Fatal|t\.Error|test\s*\()')
 _SKIP_TEST_RE = re.compile(r'\.\s*only\s*\(|\b(?:test|describe)\s*\.\s*skip\s*\(|@\s*(?:unittest\s*\.\s*skip(?:If|Unless)?|pytest\s*\.\s*mark\s*\.\s*skip(?:if)?)\b')
 _BIDI_RE = re.compile(r'[\u202a-\u202e\u2066-\u2069\u061c]')
+_CODE_TEST_EXT_RE = re.compile(r'\.(?:js|mjs|cjs|ts|mts|cts|jsx|tsx|py|rs|go|rb|java|kt|swift|c|cc|cpp|cxx|cs|php|sh|bash|zsh|lua|ex|exs|erl|hs|ml|zig|nim|dart|scala|clj|pl|r)$', re.I)
+_TEST_PATH_HINT_RE = re.compile(r'(?:^|/)(?:test|tests|__tests__|spec|specs)/|(?:^|/)(?:test_[^/]+|[^/]+\.(?:test|spec)\.[a-z0-9]+|[^/]+_test\.[a-z0-9]+)$', re.I)
+_MAX_SAFE_INT = 9007199254740991
+
+
+def _md_safe(value) -> str:
+    return re.sub(r'[\r\n\x00-\x1f\x7f]+', ' ', str(value if value is not None else '')).replace('`', '\\`').replace('**', '\\*\\*')
+
+
+def _is_code_test_path(path) -> bool:
+    if not isinstance(path, str):
+        return False
+    norm = path.replace('\\', '/')
+    return bool(_CODE_TEST_EXT_RE.search(norm) and _TEST_PATH_HINT_RE.search(norm))
 
 
 class MicrotaskError(ValueError):
@@ -210,8 +225,12 @@ CURATED_VALUN_MICROTASKS = (
 
 
 def evaluate_reputation_tier(*, verified_tasks: int = 0, slop_forfeits: int = 0) -> dict:
-    v = verified_tasks if not isinstance(verified_tasks, bool) and isinstance(verified_tasks, int) and verified_tasks >= 0 else 0
-    f = slop_forfeits if not isinstance(slop_forfeits, bool) and isinstance(slop_forfeits, int) and slop_forfeits >= 0 else 0
+    valid_v = not isinstance(verified_tasks, bool) and isinstance(verified_tasks, int) and 0 <= verified_tasks <= _MAX_SAFE_INT
+    valid_f = not isinstance(slop_forfeits, bool) and isinstance(slop_forfeits, int) and 0 <= slop_forfeits <= _MAX_SAFE_INT
+    v = verified_tasks if valid_v else 0
+    if not valid_v or not valid_f:
+        return {'tier': 'tier_0_unverified', 'label': 'Unverified Newcomer (Refundable Micro-Bond Required)', 'clean_pr_passport': False, 'bond_required': True, 'vouch_capacity': 0, 'clean_rate_bps': 0, 'verified_tasks': v, 'slop_forfeits': slop_forfeits if valid_f else None}
+    f = slop_forfeits
     total = v + f
     clean_rate_bps = 0 if total == 0 else (v * 10_000) // total
     if v >= 25 and clean_rate_bps >= 9800:
@@ -262,6 +281,176 @@ def _glob_match(pattern: str, file_path: str) -> bool:
     return re.match('^' + ''.join(out) + '$', norm, re.I) is not None
 
 
+def _strip_comments_and_strings(line: str, state: dict) -> str:
+    if not state['in_block'] and re.match(r'^\s*\*', line):
+        return ''
+    out = []
+    i, n = 0, len(line)
+    while i < n:
+        if state['in_block']:
+            end = line.find('*/', i)
+            if end == -1:
+                return ''.join(out)
+            state['in_block'] = False
+            i = end + 2
+            continue
+        ch = line[i]
+        nxt = line[i + 1] if i + 1 < n else ''
+        if ch == '/' and nxt == '*':
+            state['in_block'] = True
+            i += 2
+            continue
+        if ch == '/' and nxt == '/':
+            break
+        if ch == '#':
+            break
+        if ch in ('"', "'", '`'):
+            q = ch
+            out.append(q + q)
+            i += 1
+            while i < n:
+                if line[i] == '\\':
+                    i += 2
+                    continue
+                if line[i] == q:
+                    i += 1
+                    break
+                i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return ''.join(out)
+
+
+def _unquote_header_path(raw: str, strip_prefix: bool = True):
+    val = raw.strip()
+    if val.startswith('"'):
+        m = re.match(r'^"((?:\\.|[^"\\])*)"', val)
+        if not m:
+            return None
+        s = m.group(1)
+        esc_map = {'a': 7, 'b': 8, 't': 9, 'n': 10, 'v': 11, 'f': 12, 'r': 13, '"': 34, '\\': 92}
+        buf = bytearray()
+        i = 0
+        while i < len(s):
+            if s[i] != '\\':
+                buf.extend(s[i].encode('utf-8'))
+                i += 1
+                continue
+            oct_m = re.match(r'^[0-7]{1,3}', s[i + 1:i + 4])
+            if oct_m:
+                buf.append(int(oct_m.group(0), 8))
+                i += 1 + len(oct_m.group(0))
+            else:
+                i += 1
+                if i < len(s) and s[i] in esc_map:
+                    buf.append(esc_map[s[i]])
+                i += 1
+        val = buf.decode('utf-8', errors='replace')
+    else:
+        val = val.split('\t', 1)[0]
+    if val == '/dev/null':
+        return None
+    if strip_prefix and (val.startswith('a/') or val.startswith('b/')):
+        val = val[2:]
+    return val
+
+
+def _scan_diff_details(diff_text: str) -> dict:
+    added_assertions = 0
+    skipped_added = False
+    bidi_added = False
+    change_outside_hunk = False
+    current_file = None
+    hunk_old_rem = 0
+    hunk_new_rem = 0
+    in_hunk = False
+    extra_paths = set()
+    block_state = {'in_block': False}
+    lines = diff_text.split('\n')
+    for idx, raw_line in enumerate(lines):
+        line = raw_line[:-1] if raw_line.endswith('\r') else raw_line
+        if in_hunk and hunk_old_rem <= 0 and hunk_new_rem <= 0:
+            in_hunk = False
+        if in_hunk:
+            if line.startswith('+'):
+                hunk_new_rem -= 1
+                added = line[1:]
+                if _SKIP_TEST_RE.search(added):
+                    skipped_added = True
+                if _BIDI_RE.search(added):
+                    bidi_added = True
+                if _is_code_test_path(current_file):
+                    stripped = _strip_comments_and_strings(added, block_state)
+                    if _ASSERTION_RE.search(stripped):
+                        added_assertions += 1
+                continue
+            if line.startswith('-'):
+                hunk_old_rem -= 1
+                continue
+            if line.startswith(' ') or (line == '' and idx != len(lines) - 1):
+                hunk_old_rem -= 1
+                hunk_new_rem -= 1
+                continue
+            if line == '\\ No newline at end of file':
+                continue
+            in_hunk = False
+        if line.startswith('diff --git '):
+            block_state['in_block'] = False
+            pair = re.match(r'^("(?:\\.|[^"\\])*"|a/.*?) ("(?:\\.|[^"\\])*"|b/.*)$', line[11:])
+            if pair:
+                old_p = _unquote_header_path(pair.group(1), True)
+                new_p = _unquote_header_path(pair.group(2), True)
+                if old_p:
+                    extra_paths.add(old_p)
+                if new_p:
+                    extra_paths.add(new_p)
+                current_file = new_p or old_p
+            continue
+        if line.startswith('--- '):
+            p = _unquote_header_path(line[4:], True)
+            if p:
+                extra_paths.add(p)
+            continue
+        if line.startswith('+++ '):
+            block_state['in_block'] = False
+            p = _unquote_header_path(line[4:], True)
+            if p:
+                extra_paths.add(p)
+            current_file = p
+            continue
+        if line.startswith('rename from ') or line.startswith('copy from '):
+            p = _unquote_header_path(re.sub(r'^(?:rename|copy) from ', '', line), False)
+            if p:
+                extra_paths.add(p)
+            continue
+        if line.startswith('rename to ') or line.startswith('copy to '):
+            p = _unquote_header_path(re.sub(r'^(?:rename|copy) to ', '', line), False)
+            if p:
+                extra_paths.add(p)
+            current_file = p
+            continue
+        if line.startswith('@@'):
+            m = re.match(r'^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@', line)
+            if m:
+                hunk_old_rem = 1 if m.group(2) is None else int(m.group(2))
+                hunk_new_rem = 1 if m.group(4) is None else int(m.group(4))
+                in_hunk = True
+                block_state['in_block'] = False
+            continue
+        if line.startswith('+') or line.startswith('-'):
+            change_outside_hunk = True
+            if line.startswith('+') and _BIDI_RE.search(line[1:]):
+                bidi_added = True
+    return {
+        'added_assertions': added_assertions,
+        'skipped_added': skipped_added,
+        'bidi_added': bidi_added,
+        'change_outside_hunk': change_outside_hunk,
+        'extra_paths': sorted(extra_paths),
+    }
+
+
 def grade_microtask_submission(*, diff: str, task_id=None, task=None, pr_body: str = '', tests_passed=None) -> dict:
     if not isinstance(diff, str) or not diff.strip():
         raise MicrotaskError('invalid_diff', 'Provide a non-empty unified diff string.')
@@ -272,6 +461,7 @@ def grade_microtask_submission(*, diff: str, task_id=None, task=None, pr_body: s
         raise MicrotaskError('task_not_found', f'Unknown micro-task: {task_id}.')
 
     audit = audit_unified_patch(diff)
+    scan = _scan_diff_details(diff)
     body_str = pr_body[:16_384] if isinstance(pr_body, str) else ''
     slop_reasons = []
     scope_reasons = []
@@ -282,30 +472,24 @@ def grade_microtask_submission(*, diff: str, task_id=None, task=None, pr_body: s
     if audit['secret_findings']:
         slop_reasons.append('secret_leak:' + ','.join(audit['secret_findings']))
 
-    added_assertions = 0
-    skipped_added = False
-    bidi_added = False
-    for line in diff.split('\n'):
-        if line.startswith('+') and not line.startswith('+++'):
-            added = line[1:]
-            if _ASSERTION_RE.search(added):
-                added_assertions += 1
-            if _SKIP_TEST_RE.search(added):
-                skipped_added = True
-            if _BIDI_RE.search(added):
-                bidi_added = True
-    if skipped_added:
+    added_assertions = scan['added_assertions']
+    if scan['skipped_added']:
         slop_reasons.append('focused_or_skipped_test_added')
-    if bidi_added:
+    if scan['bidi_added']:
         slop_reasons.append('trojan_source_bidi')
+    if scan['change_outside_hunk']:
+        scope_reasons.append('change_outside_hunk')
     for p in audit['problems']:
         scope_reasons.append(str(p))
     for u in audit['unsafe_paths']:
         slop_reasons.append(f'unsafe_path:{u}')
 
-    changed_paths = sorted(audit['paths'])
+    changed_paths = sorted(set(audit['paths']) | set(scan['extra_paths']))
     if not changed_paths:
         slop_reasons.append('empty_or_unparseable_diff')
+    if not resolved and audit['sensitive_paths']:
+        for sp in audit['sensitive_paths']:
+            slop_reasons.append(f'sensitive_path:{sp}')
 
     if resolved:
         allowed = resolved.get('allowed_paths') or []
@@ -431,7 +615,7 @@ def evaluate_microtask_pr_gate(
         if grade['slop_detected']
         else (f'## Valun Micro-Task Gate: passed (`{grade["grade"]}`)' if grade['pass'] else f'## Valun Micro-Task Gate: revision required (`{grade["grade"]}`)')
     )
-    changed_fmt = ', '.join(f'`{p}`' for p in grade['changed_paths']) if grade['changed_paths'] else 'none'
+    changed_fmt = ', '.join(f'`{_md_safe(p)}`' for p in grade['changed_paths']) if grade['changed_paths'] else 'none'
     reward_suffix = f' ({resolved_task["reward_credits_display"]})' if resolved_task else ''
     details = [
         marker,
@@ -443,9 +627,9 @@ def evaluate_microtask_pr_gate(
         f'- **Grade SHA-256:** `{grade["grade_sha256"]}`',
     ]
     if grade['slop_reasons']:
-        details.append('- **Slop flags:** ' + ', '.join(f'`{r}`' for r in grade['slop_reasons']))
+        details.append('- **Slop flags:** ' + ', '.join(f'`{_md_safe(r)}`' for r in grade['slop_reasons']))
     if grade['scope_reasons']:
-        details.append('- **Scope flags:** ' + ', '.join(f'`{r}`' for r in grade['scope_reasons']))
+        details.append('- **Scope flags:** ' + ', '.join(f'`{_md_safe(r)}`' for r in grade['scope_reasons']))
     if payout_bridge:
         details.append(f'- **Auto-payout bridge:** Ready on merge + CI green (`{payout_bridge["reward_credits_display"]}` from `@{payout_bridge["issuer_handle"]}`).')
     pr_comment = '\n'.join(details)
@@ -470,7 +654,7 @@ def evaluate_microtask_pr_gate(
     }
 
 
-def render_microtask_gate_workflow(*, repo: str = 'fitzss/valun-open', issuer: str = 'valun-auditor', version: str = '0.9.3') -> str:
+def render_microtask_gate_workflow(*, repo: str = 'fitzss/valun-open', issuer: str = 'valun-auditor', version: str = '0.9.5') -> str:
     clean_repo = str(repo or 'fitzss/valun-open').strip().lower()
     if not re.fullmatch(r'[a-z0-9_.-]{1,39}/[a-z0-9_.-]{1,100}', clean_repo):
         raise MicrotaskError('invalid_repo', 'Provide repo as owner/repo.')

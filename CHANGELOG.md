@@ -3,6 +3,14 @@
 Release notes for the two packages in this repository: `valun` (Python, PyPI) and `@fitzdoud/valun` (JavaScript, npm).
 The Hermes plugin keeps its own changelog in [hermes-plugin-valun](https://github.com/fitzss/hermes-plugin-valun).
 
+## 0.9.5 (2026-12-04)
+
+### Added
+- **Unified Fork-Safe GitHub PR Endorsement & Anti-Slop Gate (`gate`: `valun-gate/1`, `@fitzdoud/valun/gate`, `valun.gate`, `valun gate init`, `valun gate check`, `POST /pilot/v1/gate/evaluate`, `.github/workflows/valun-gate.yml`):** combines Maintainer Exemption, Clean-PR Passports, live `valun-endorse/1` cryptographic peer endorsements (`vouch_pr` with live Bill-of-Exchange SVG cards), Refundable PR Review Bonds (`valun-bond/1`), `vmt_*` Micro-Task Auto-Grader, and hardened AI-slop detection (blocking `.gitignore`-only / `.aider*` / `SALADIN_SOLUTION_*` / `README.md` claim spam / autonomous-agent spam PRs cold), plus upgraded `/gate` on both `valun.tech` and `gitbills.org` and Wave 62 `server/` sync (`c5b3fca`, `skill_pin` `dff2eb88c288`).
+
+### Fixed
+- **Wave 62 Adversarial Security & Cross-Runtime Hardening (`RT60-01`–`RT60-28`, `0` remaining red-team findings):** fixes path traversal (`..`/`.git`/leading `/`) and `**`/`**/` glob matching in micro-task diff grading, hunk-aware executable test assertion scanning (ignoring comments/strings/format-patch preambles and non-test files), rename old+new path tracking, symlink/submodule slop flags, Markdown injection sanitization in PR comments, fail-closed `evaluateReputationTier`, Zcash witness `observed_memo_sha256` integrity & code-point-safe ZIP-321 label parsing (eliminating `URIError` 502s) + unified `invalid_memo` errors + overpayment mismatch flags, PR bond self-vouching & minimum TTL enforcement & active-state/diff-hash verification, `withValunTab` handler-throw rollback & closed voucher schema & cross-endpoint default-store replay isolation & canonical `X-Valun-Tab` header enforcement, `canonicalAscii` (`\u007f` + UTF-8) 3-way parity across server/JS/Python, Co-op quarantined desk filtering + 3-way cycle direction/schema parity + `canaryPassed` separation + `loops_truncated` reporting, Flagship MCP JS/Python error parity, and `Access-Control-Allow-Origin: *` on 4xx stateless POST routes.
+
 ## 0.9.4 (2026-12-03)
 
 ### Added

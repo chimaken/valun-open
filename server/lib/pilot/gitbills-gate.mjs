@@ -34,6 +34,14 @@ function validRepo(v) {
 
 const WILD_EXHIBITS = Object.freeze([
   Object.freeze({
+    id: 'rizq_ai_pr52',
+    label: 'PR #52 · RIZQ AI Autonomous Bot (2026-12-03)',
+    verdict: 'flagged',
+    score: 20,
+    rule: 'ai_tool_artifact_only + unverified_autonomous_agent_spam',
+    detail: 'Claimed "Fixes #9 — Autonomous fix by RIZQ AI agent" with +1/-0 touching only .gitignore and 0 tests — blocked cold in <50ms.',
+  }),
+  Object.freeze({
     id: 'rizq_ai_pr28',
     label: 'PR #28 · RIZQ AI Autonomous Bot',
     verdict: 'flagged',
@@ -84,10 +92,10 @@ function parseGateQuery(query) {
   return {repo, payee, ref};
 }
 
-export function buildGatePayload({query, client = 'valun==0.9.4'} = {}) {
+export function buildGatePayload({query, client = 'valun==0.9.5'} = {}) {
   const {repo, payee, ref} = parseGateQuery(query);
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(client);
-  const version = versionMatch ? versionMatch[1] : '0.9.4';
+  const version = versionMatch ? versionMatch[1] : '0.9.5';
   const effectiveRepo = repo ?? 'example-org/example-repo';
   const effectivePayee = payee ?? 'valun-auditor';
 
@@ -114,7 +122,8 @@ export function buildGatePayload({query, client = 'valun==0.9.4'} = {}) {
     "          post-comment: 'true'",
   ].join('\n');
 
-  const initCommand = `npx --yes @fitzdoud/valun@${version} gh init --repo ${effectiveRepo} --payee ${effectivePayee}`;
+  const initCommand = `npx --yes @fitzdoud/valun@${version} gate init --repo ${effectiveRepo} --maintainer ${effectivePayee} --write`;
+  const vouchCommand = `npx --yes @fitzdoud/valun@${version} endorse --to contributor-handle --purpose vouch_pr --target ${effectiveRepo}#1 --post https://valun.tech`;
 
   return {
     protocol: GATE_PROTOCOL,
@@ -127,6 +136,8 @@ export function buildGatePayload({query, client = 'valun==0.9.4'} = {}) {
     executes_untrusted_pr_code: false,
     latency_target_ms: 50,
     init_command: initCommand,
+    vouch_command: vouchCommand,
+    evaluate_endpoint: 'POST /pilot/v1/gate/evaluate',
     workflow_path: '.github/workflows/valun-pr-gate.yml',
     workflow_yaml: workflowYaml,
     caught_in_the_wild: WILD_EXHIBITS,
@@ -168,9 +179,9 @@ export function renderGatePage(payload, {isGitBillsHost = false} = {}) {
     </nav>
   </header>
   <main id="main" class="wrap">
-    <p class="eyebrow">Fork-Safe GitHub Action · Zero Untrusted Code Execution</p>
-    <h1>Block AI PR Slop in &lt;50ms While Rewarding Real Pioneers</h1>
-    <p class="lede">Catch <code>.aider*</code> history dumps and <code>SALADIN_SOLUTION_*</code> bot stubs automatically with sticky PR scorecards.</p>
+    <p class="eyebrow">Fork-Safe GitHub Action · Zero Untrusted Code Execution · Portable PR Endorsements</p>
+    <h1>Block AI PR Slop in &lt;50ms. Fast-Track Endorsed &amp; Passported Pioneers.</h1>
+    <p class="lede">Catch <code>.gitignore +1</code> bot PRs, <code>.aider*</code> history dumps, and <code>SALADIN_SOLUTION_*</code> stubs automatically — while letting trusted peers vouch good newcomer PRs at <code>$0</code> cash with live Bill-of-Exchange SVG cards.</p>
 
     <section class="card" aria-labelledby="wild-head">
       <h2 id="wild-head">Caught Live on fitzss/valun-open</h2>
@@ -187,10 +198,13 @@ export function renderGatePage(payload, {isGitBillsHost = false} = {}) {
         ${payload.referral ? `<input type="hidden" name="ref" value="${esc(payload.referral)}">` : ''}
         <button class="btn" type="submit">Customize Workflow</button>
       </form>
-      <h3>One-Line Repo Init</h3>
+      <h3>One-Line Repo Init (Unified Endorsement + Anti-Slop Gate)</h3>
       <pre><code>${esc(payload.init_command)}</code></pre>
+      <h3>Peer PR Endorsement (Zero-Cash Vouch)</h3>
+      <pre><code>${esc(payload.vouch_command)}</code></pre>
       <h3>Generated <code>${esc(payload.workflow_path)}</code></h3>
       <pre><code>${esc(payload.workflow_yaml)}</code></pre>
+      <p>Live evaluation API: <code>${esc(payload.evaluate_endpoint)}</code> · <a href="/circulate">Endorse &amp; Circulate</a> · <a href="/bond">Bonded PRs</a> · <a href="/tasks">Micro-Tasks</a></p>
     </section>
     <p class="provenance">${GATE_PROTOCOL}</p>
   </main>
@@ -198,7 +212,7 @@ export function renderGatePage(payload, {isGitBillsHost = false} = {}) {
 </html>`;
 }
 
-export function createGateResponse(query, {isGitBillsHost = false, format = 'html', client = 'valun==0.9.4'} = {}) {
+export function createGateResponse(query, {isGitBillsHost = false, format = 'html', client = 'valun==0.9.5'} = {}) {
   try {
     if (!['html', 'json'].includes(format)) invalidQuery();
     const payload = buildGatePayload({query, client});

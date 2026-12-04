@@ -1,4 +1,5 @@
 """Offline sleeping-capacity discovery (`valun-coop/1`). Matches are proposals, never settlements."""
+import re
 from ._engine_common import text, integer, hex_value, statement, signed, verified
 
 COOP_PROTOCOL = 'valun-coop/1'
@@ -7,6 +8,11 @@ COOP_CAPABILITIES = (
     'cross-os-test', 'mcp-boundary-check', 'local-gpu-eval',
 )
 OFF_PEAK_WINDOWS = ('00-08', '08-16', '16-24', 'any')
+_MIN_CREDIT_LIMIT = 1_000_000
+_MAX_CREDIT_LIMIT = 500_000_000
+_MIN_SLA_HOURS = 1
+_MAX_SLA_HOURS = 72
+_HANDLE_RE = re.compile(r'^[a-z][a-z0-9_-]{2,23}$')
 
 
 def _capabilities(values):
@@ -22,10 +28,19 @@ def _capabilities(values):
 def coop_register_statement(b):
     if b.get('off_peak_utc') not in OFF_PEAK_WINDOWS:
         raise ValueError('invalid off_peak_utc')
+    handle = text(b['handle'], 'handle')
+    if not _HANDLE_RE.fullmatch(handle):
+        raise ValueError('invalid handle')
+    credit_limit = integer(b['credit_limit'], 'credit_limit', _MIN_CREDIT_LIMIT)
+    if credit_limit > _MAX_CREDIT_LIMIT:
+        raise ValueError('invalid credit_limit')
+    sla_hours = integer(b['sla_hours'], 'sla_hours', _MIN_SLA_HOURS)
+    if sla_hours > _MAX_SLA_HOURS:
+        raise ValueError('invalid sla_hours')
     return statement('valun-coop/register/1', [
-        text(b['network']), text(b['handle']), ','.join(_capabilities(b['offers'])),
-        ','.join(_capabilities(b['wants'])), integer(b['credit_limit'], 'credit_limit', 1),
-        b['off_peak_utc'], integer(b['sla_hours'], 'sla_hours', 1),
+        text(b['network']), handle, ','.join(_capabilities(b['offers'])),
+        ','.join(_capabilities(b['wants'])), credit_limit,
+        b['off_peak_utc'], sla_hours,
     ])
 
 
@@ -44,9 +59,12 @@ def coop_canary_statement(b):
     ])
 
 
+def canary_passed(b):
+    return isinstance(b, dict) and isinstance(b.get('expected_sha256'), str) and b.get('expected_sha256') == b.get('actual_sha256')
+
+
 def verify_canary_result(b, **options):
-    return (isinstance(b, dict) and b.get('expected_sha256') == b.get('actual_sha256')
-            and verified(b, coop_canary_statement, key_field='verifier_pubkey', sig_field='signature', **options))
+    return isinstance(b, dict) and verified(b, coop_canary_statement, key_field='verifier_pubkey', sig_field='signature', **options)
 
 
 def match_coop_cycles(members, options=None, *, offer=None, want=None, handle=None):
@@ -60,10 +78,17 @@ def match_coop_cycles(members, options=None, *, offer=None, want=None, handle=No
         raise ValueError('invalid want')
     if handle is not None:
         text(handle, 'handle')
-    rows = sorted([dict(handle=text(m['handle']), offers=_capabilities(m['offers']), wants=_capabilities(m['wants']))
-                   for m in members], key=lambda m: m['handle'])
-    if len({m['handle'] for m in rows}) != len(rows):
+    all_rows = []
+    for m in members:
+        if not isinstance(m, dict):
+            raise ValueError('invalid member')
+        is_quarantined = m.get('quarantined') is True or m.get('status') == 'quarantined'
+        is_active = (not is_quarantined) and (m.get('active') is not False) and (m.get('status') in (None, '', 'active'))
+        all_rows.append(dict(handle=text(m['handle']), offers=_capabilities(m['offers']), wants=_capabilities(m['wants']), active=is_active))
+    all_rows.sort(key=lambda m: m['handle'])
+    if len({m['handle'] for m in all_rows}) != len(all_rows):
         raise ValueError('duplicate handle')
+    rows = [m for m in all_rows if m['active']]
 
     def edge(a, b):
         return [v for v in a['offers'] if v in b['wants']]
@@ -81,8 +106,12 @@ def match_coop_cycles(members, options=None, *, offer=None, want=None, handle=No
         cycles.append(dict(
             type='two_way' if len(ring) == 2 else 'three_way',
             handles=[m['handle'] for m in ring],
-            legs=[dict(**{'from': m['handle']}, to=ring[(i + 1) % len(ring)]['handle'], capabilities=edge(m, ring[(i + 1) % len(ring)]))
-                  for i, m in enumerate(ring)],
+            legs=[
+                dict(**{'from': m['handle']}, to=ring[(i + 1) % len(ring)]['handle'],
+                     capabilities=edge(m, ring[(i + 1) % len(ring)]),
+                     supplies=edge(m, ring[(i + 1) % len(ring)]))
+                for i, m in enumerate(ring)
+            ],
         ))
 
     for i, a in enumerate(rows):

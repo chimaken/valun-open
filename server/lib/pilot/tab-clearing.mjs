@@ -45,6 +45,7 @@ const invalidQuery = () => fail('invalid_query', 'Use calls, unit_price and cap 
 const cmp = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const publicText = v => safePioneerText(v).replace(/\b[0-9a-f]{64}\b/gi, '[REDACTED]');
+const canonicalAscii = v => canonical(v).replace(/[\x7f-\uffff]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 const display = n => SCALE === CREDIT_SCALE ? creditsText(n) : formatCredits(n, {scale: CREDIT_SCALE});
 const participant = (pilot, handle) => Object.values(pilot?.s?.participants ?? {}).find(p => p?.handle === handle)
   ?? (Object.hasOwn(pilot?.s?.participants ?? {}, handle) ? pilot.s.participants[handle] : null);
@@ -254,8 +255,8 @@ export function renderTabPage(stats, {query, origin = 'https://valun.tech', isGi
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>Agent Tabs · ${brand}</title><link rel="stylesheet" href="/site.css"><link rel="stylesheet" href="/bill.css"></head><body><a class="skip" href="#main">Skip to content</a>
 <header class="top"><a class="brand" href="/">${brand}</a><nav aria-label="Main"><a href="/">Home</a> · <a href="/circulate">Circulate</a> · <a href="/bond">Bonded PRs</a> · <a href="/tab" aria-current="page">Agent Tabs</a> · <a href="/coop">Compute Co-op</a> · <a href="/zcash">Zcash</a> · <a href="/tasks">Micro-Tasks</a> · <a href="/network">Network</a> · <a href="/start">Start</a></nav></header>
 <main id="main" class="wrap bill index"><article class="bill-card index-card"><div class="bill-head"><p class="eyebrow">${TAB_VOUCHER_PROTOCOL}</p><h1>Agent calls. One signed tab. Zero card.</h1><p>Authorize cumulative work inside a signed cap. Present the latest voucher, spend earned micro-task Credits on instant deterministic or <strong>Frontier Claude Opus Deep Security Audits</strong>, endorse &amp; circulate Credits at <a href="/circulate">/circulate</a>, or settle net residuals privately via <a href="/zcash">Zcash Orchard</a>, Lightning, or Ergo.</p><p>1 Credit = 1,000,000 micro-Credits. Recording a voucher moves no reserve funds.</p></div>
-<section><h2>Try a Live 402 Metered Audit Right Now (Zero Signup · Two Tiers)</h2><p>Call <code>POST ${esc(origin)}/pilot/v1/tabs/tools/audit</code> without a voucher to receive a live <code>HTTP 402 Payment Required</code> challenge — <strong>Fast Tier</strong> (<code>0.05 Credits</code>, synchronous deterministic vulnerability &amp; boundary audit) or <strong>Deep Frontier Tier</strong> (<code>0.25 Credits</code>, queued for live flat-quota Claude Opus adversarial review with signed <code>valun-deliverable/1</code> receipt):</p><pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.4 tab call ${esc(origin)}/pilot/v1/tabs/tools/audit --demo-diff
-npx --yes @fitzdoud/valun@0.9.4 tab call ${esc(origin)}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait</code></pre><p>Fast tier checks secret leaks, Trojan Source bidi, skipped tests, eval/exec, shell/SQL injection sinks, prototype pollution, SSRF redirects, unpinned GitHub Actions, and ReDoS patterns in &lt;50ms. Deep tier runs full adversarial frontier model review with zero API key and zero credit card.</p></section>
+<section><h2>Try a Live 402 Metered Audit Right Now (Zero Signup · Two Tiers)</h2><p>Call <code>POST ${esc(origin)}/pilot/v1/tabs/tools/audit</code> without a voucher to receive a live <code>HTTP 402 Payment Required</code> challenge — <strong>Fast Tier</strong> (<code>0.05 Credits</code>, synchronous deterministic vulnerability &amp; boundary audit) or <strong>Deep Frontier Tier</strong> (<code>0.25 Credits</code>, queued for live flat-quota Claude Opus adversarial review with signed <code>valun-deliverable/1</code> receipt):</p><pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.5 tab call ${esc(origin)}/pilot/v1/tabs/tools/audit --demo-diff
+npx --yes @fitzdoud/valun@0.9.5 tab call ${esc(origin)}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait</code></pre><p>Fast tier checks secret leaks, Trojan Source bidi, skipped tests, eval/exec, shell/SQL injection sinks, prototype pollution, SSRF redirects, unpinned GitHub Actions, and ReDoS patterns in &lt;50ms. Deep tier runs full adversarial frontier model review with zero API key and zero credit card.</p></section>
 <section><h2>Three lines at the boundary</h2><p>Middleware integration contract preview; use a client release that implements these exports. Select a block to copy.</p><h3>JavaScript</h3><pre class="bill-cmd"><code>${esc(js)}</code></pre><h3>Python</h3><pre class="bill-cmd"><code>${esc(py)}</code></pre></section>
 <section><h2>402 Payment Required · wire flow</h2><pre class="bill-cmd"><code>Agent → service: request work
 Service → agent: 402 Payment Required (${TAB_CHALLENGE_PROTOCOL})
@@ -277,21 +278,30 @@ export function createTabResponse(pilot, query, {origin = 'https://valun.tech', 
 }
 
 function encodeHeaderJson(value) {
-  return Buffer.from(canonical(value), 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return Buffer.from(canonicalAscii(value), 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 function decodeVoucherHeader(rawHeader) {
-  if (typeof rawHeader !== 'string') fail('invalid_voucher', 'Tab voucher header must be text.');
+  if (typeof rawHeader !== 'string') fail('invalid_voucher', 'Tab voucher header must be text.', 402);
   const trimmed = rawHeader.trim().replace(/^ValunTab\s+/i, '');
-  if (!trimmed || trimmed.length > 16_384 || !/^[A-Za-z0-9_-]+$/.test(trimmed)) {
-    fail('invalid_voucher', 'X-Valun-Tab header must be unpadded base64url JSON.');
+  if (!trimmed || trimmed.length > 16_384 || trimmed.length % 4 === 1 || !/^[A-Za-z0-9_-]+$/.test(trimmed)) {
+    fail('invalid_voucher', 'X-Valun-Tab header must be unpadded base64url JSON.', 402);
   }
   const padded = trimmed + '='.repeat((4 - (trimmed.length % 4)) % 4);
   const bytes = Buffer.from(padded.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+  if (bytes.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') !== trimmed) {
+    fail('invalid_voucher', 'Non-canonical base64url X-Valun-Tab header.', 402);
+  }
+  let textStr;
+  try { textStr = new TextDecoder('utf-8', {fatal: true}).decode(bytes); }
+  catch { fail('invalid_voucher', 'X-Valun-Tab header is not valid UTF-8.', 402); }
   let parsed;
-  try { parsed = JSON.parse(bytes.toString('utf8')); }
-  catch { fail('invalid_voucher', 'X-Valun-Tab header did not decode to valid JSON.'); }
-  if (!plain(parsed)) fail('invalid_voucher', 'X-Valun-Tab voucher must be a plain JSON object.');
+  try { parsed = JSON.parse(textStr); }
+  catch { fail('invalid_voucher', 'X-Valun-Tab header did not decode to valid JSON.', 402); }
+  if (!plain(parsed)) fail('invalid_voucher', 'X-Valun-Tab voucher must be a plain JSON object.', 402);
+  if (encodeHeaderJson(parsed) !== trimmed) {
+    fail('invalid_voucher', 'X-Valun-Tab header must contain canonical JSON.', 402);
+  }
   return parsed;
 }
 
@@ -495,7 +505,7 @@ export async function fulfillDeepAuditJob(pilot, worker, jobId, body, {origin = 
       patch_recommendations: recommendations,
       fulfilled_at: new Date(at).toISOString(),
     };
-    const deliverableSha = sha256(canonical(deepReport));
+    const deliverableSha = sha256(canonicalAscii(deepReport));
     const previous = pilot.s.deep_audit_jobs;
     const updated = {
       ...existing,
@@ -540,21 +550,51 @@ export async function executeMeteredTabAudit(pilot, {voucherHeader, body, origin
     prMeta.repo = body.repo;
     prMeta.pull_number = body.pr_number;
   }
+  const challengeFor402 = () => buildTabAuditChallenge({network, origin, now: at, tier, payeeHandle: requestedPayee});
   if (!voucherHeader) {
-    const ch = buildTabAuditChallenge({network, origin, now: at, tier, payeeHandle: requestedPayee});
+    const ch = challengeFor402();
     return {status: 402, headers: ch.headers, body: ch.payload};
   }
-  const voucher = decodeVoucherHeader(voucherHeader);
+  let voucher;
+  try {
+    voucher = decodeVoucherHeader(voucherHeader);
+  } catch (err) {
+    const ch = challengeFor402();
+    throw new PilotError(err?.code || 'invalid_voucher', err?.message || 'Invalid X-Valun-Tab header.', 402, {
+      challenge: ch.payload.challenge,
+      www_authenticate: ch.headers['WWW-Authenticate'],
+    });
+  }
   if (voucher.payee_handle !== requestedPayee) {
-    fail('wrong_payee', `This endpoint requires payee_handle "${requestedPayee}".`, 402);
+    const ch = challengeFor402();
+    throw new PilotError('wrong_payee', `This endpoint requires payee_handle "${requestedPayee}".`, 402, {
+      challenge: ch.payload.challenge,
+      www_authenticate: ch.headers['WWW-Authenticate'],
+    });
   }
   if (!whole(voucher.unit_price, minPrice, 1_000_000_000) || !whole(voucher.cumulative_amount, minPrice, 1_000_000_000_000)) {
-    fail('underpriced_voucher', `Minimum unit_price for tier "${tier}" is ${minPrice} micro-Credits (${display(minPrice)}).`, 402);
+    const ch = challengeFor402();
+    throw new PilotError('underpriced_voucher', `Minimum unit_price for tier "${tier}" is ${minPrice} micro-Credits (${display(minPrice)}).`, 402, {
+      challenge: ch.payload.challenge,
+      www_authenticate: ch.headers['WWW-Authenticate'],
+    });
   }
   // Run deterministic diff audit + enhanced static security signals before mutating tab storage.
   const audit = auditPrDiff(body.diff, prMeta);
   const security_signals = runDeepStaticSignals(body.diff);
-  const settled = await settleTabVoucher(pilot, voucher, at);
+  let settled;
+  try {
+    settled = await settleTabVoucher(pilot, voucher, at);
+  } catch (err) {
+    if (err instanceof PilotError && ['invalid_voucher', 'invalid_signature', 'wrong_network'].includes(err.code)) {
+      const ch = challengeFor402();
+      throw new PilotError(err.code, err.message, 402, {
+        challenge: ch.payload.challenge,
+        www_authenticate: ch.headers['WWW-Authenticate'],
+      });
+    }
+    throw err;
+  }
 
   if (tier === 'deep') {
     const jobId = `vda_${randomBytes(8).toString('hex')}`;
@@ -596,7 +636,7 @@ export async function executeMeteredTabAudit(pilot, {voucherHeader, body, origin
       catch (err) { pilot.s.deep_audit_jobs = previous; throw err; }
     });
     const pubJob = publicDeepJob(pilot, jobRecord, origin);
-    const deliverable_sha256 = sha256(canonical(pubJob));
+    const deliverable_sha256 = sha256(canonicalAscii(pubJob));
     const receipt = {
       protocol: 'valun-deliverable/1',
       network: settled.tab.network,
@@ -650,7 +690,7 @@ export async function executeMeteredTabAudit(pilot, {voucherHeader, body, origin
       allowTestnet: true,
     });
   }
-  const deliverable_sha256 = sha256(canonical(result));
+  const deliverable_sha256 = sha256(canonicalAscii(result));
   const receipt = {
     protocol: 'valun-deliverable/1',
     network: settled.tab.network,

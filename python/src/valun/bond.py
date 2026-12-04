@@ -10,11 +10,20 @@ RELEASE_OUTCOMES = ('merged', 'good_faith_closed')
 
 def bond_create_statement(b):
     expiry(b['expires_at'])
+    contributor = text(b['contributor_handle'], 'contributor_handle')
+    maintainer = text(b['maintainer_handle'], 'maintainer_handle')
+    if contributor == maintainer:
+        raise ValueError('contributor_handle cannot equal maintainer_handle')
+    backer = text(b.get('backer_handle') or 'self', 'backer_handle')
+    if backer != 'self' and backer in (contributor, maintainer):
+        raise ValueError('backer_handle cannot equal contributor_handle or maintainer_handle')
+    harness = text(b.get('agent_harness') or 'human', 'agent_harness')
+    if harness not in AGENT_HARNESSES:
+        raise ValueError('invalid agent_harness')
     return statement(BOND_PROTOCOL, [
         text(b['network']), text(b['repo']).lower(), integer(b['pr_number'], 'pr_number', 1),
-        hex_value(b['diff_sha256']), text(b['contributor_handle']), text(b['maintainer_handle']),
-        integer(b['amount'], 'amount', 1), text(b.get('backer_handle') or 'self'),
-        text(b.get('agent_harness') or 'human'), b['expires_at'],
+        hex_value(b['diff_sha256']), contributor, maintainer,
+        integer(b['amount'], 'amount', 1), backer, harness, b['expires_at'],
     ])
 
 
@@ -58,7 +67,7 @@ def sign_bond_forfeit(b, secret):
     return signed(b, secret, bond_forfeit_statement, key_field='maintainer_pubkey', sig_field='maintainer_signature')
 
 
-def evaluate_bond_gate(options=None, *, passport=None, diff_audit=None, bond=None, min_bond_units=1, now_ms=None):
+def evaluate_bond_gate(options=None, *, passport=None, diff_audit=None, bond=None, min_bond_units=1, now_ms=None, trusted_backers=None):
     """passport.verified and diff_audit must be trusted verifier outputs, not PR-supplied claims."""
     if options is not None:
         passport = options.get('passport', passport)
@@ -66,6 +75,7 @@ def evaluate_bond_gate(options=None, *, passport=None, diff_audit=None, bond=Non
         bond = options.get('bond', bond)
         min_bond_units = options.get('minBondUnits', min_bond_units)
         now_ms = options.get('nowMs', now_ms)
+        trusted_backers = options.get('trustedBackers', trusted_backers)
     integer(min_bond_units, 'minBondUnits', 1)
 
     def answer(passed, reason, required):
@@ -75,12 +85,26 @@ def evaluate_bond_gate(options=None, *, passport=None, diff_audit=None, bond=Non
         return answer(False, 'diff_audit_required_or_slop', min_bond_units)
     if passport and passport.get('verified') is True and (passport.get('clean_pr') is True or passport.get('zero_bond_eligible') is True):
         return answer(True, 'clean_pr_passport', 0)
-    if bond and verify_pr_bond(bond, now_ms=now_ms) and (not diff_audit.get('diff_sha256') or bond['diff_sha256'] == diff_audit['diff_sha256']):
+    raw_sha = diff_audit.get('diff_sha256') if isinstance(diff_audit, dict) else None
+    audit_sha = raw_sha if isinstance(raw_sha, str) and re.fullmatch(r'[0-9a-f]{64}', raw_sha) else None
+    bond_active = isinstance(bond, dict) and bond.get('state') in (None, 'active')
+    if bond_active and audit_sha and bond.get('diff_sha256') == audit_sha and verify_pr_bond(bond, now_ms=now_ms):
         if bond['amount'] >= min_bond_units:
             return answer(True, 'refundable_bond', min_bond_units)
         v = bond.get('vouch')
-        if (v and verify_bond_vouch(v, now_ms=now_ms) and v['network'] == bond['network']
-                and v['backer_handle'] == bond.get('backer_handle') and v['bond_digest'] == sha256(bond_create_statement(bond))
+        backer = bond.get('backer_handle') or 'self'
+        distinct_backer = (
+            backer != 'self'
+            and backer != bond.get('contributor_handle')
+            and backer != bond.get('maintainer_handle')
+            and isinstance(v, dict)
+            and v.get('backer_pubkey') != bond.get('contributor_pubkey')
+            and (not bond.get('maintainer_pubkey') or v.get('backer_pubkey') != bond.get('maintainer_pubkey'))
+        )
+        backer_trusted = trusted_backers is None or backer in trusted_backers
+        if (v and distinct_backer and backer_trusted and verify_bond_vouch(v, now_ms=now_ms)
+                and v['network'] == bond['network'] and v['backer_handle'] == backer
+                and v['bond_digest'] == sha256(bond_create_statement(bond))
                 and v['cap_amount'] >= min_bond_units):
             return answer(True, 'backer_vouch', min_bond_units)
     return answer(False, 'bond_or_vouch_required', min_bond_units)

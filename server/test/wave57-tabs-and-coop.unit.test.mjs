@@ -617,8 +617,8 @@ test('cooperative graph returns every live two- and three-party cycle exactly on
   freeze(pilot.s);
   const loops = C.matchCoopLoops(pilot);
   assert.equal(loops.length, 2);
-  assert.equal(loops.filter(loop => loop.type === 'reciprocal').length, 1);
-  assert.equal(loops.filter(loop => loop.type === 'three_party').length, 1);
+  assert.equal(loops.filter(loop => loop.type === 'two_way').length, 1);
+  assert.equal(loops.filter(loop => loop.type === 'three_way').length, 1);
   assert.equal(new Set(loops.map(loop => loop.handles.join('>'))).size, loops.length);
   for (const loop of loops) {
     assert.equal(loop.handles[0], [...loop.handles].sort()[0]);
@@ -640,7 +640,7 @@ test('cooperative matcher adds an unregistered visitor only in memory and exclud
   const before = structuredClone(pilot.s);
   const visitorLoops = C.matchCoopLoops(pilot, {offer: x, want: y});
   const match = visitorLoops.find(loop => loop.handles.includes('you'));
-  assert.ok(match); assert.equal(match.type, 'reciprocal'); assert.equal(match.visitor, true);
+  assert.ok(match); assert.equal(match.type, 'two_way'); assert.equal(match.visitor, true);
   assert.equal(Object.hasOwn(pilot.s.coop_members, 'you'), false);
   assert.deepEqual(pilot.s, before);
   pilot.s.coop_members.alice.quarantined = true;
@@ -705,8 +705,8 @@ test('pure cooperative matching enumerates every dense cycle while the public di
   pilot.save = () => assert.fail('matching must not persist');
   const complete = C.matchCoopLoops(pilot);
   assert.equal(complete.length, 11_440);
-  assert.equal(complete.filter(loop => loop.type === 'reciprocal').length, 528);
-  assert.equal(complete.filter(loop => loop.type === 'three_party').length, 10_912);
+  assert.equal(complete.filter(loop => loop.type === 'two_way').length, 528);
+  assert.equal(complete.filter(loop => loop.type === 'three_way').length, 10_912);
   assert.equal(complete.metadata.truncated, false);
   assert.equal(complete.metadata.work_limit_reached, false);
   const directory = C.buildCoopDirectory(pilot);

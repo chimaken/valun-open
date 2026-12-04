@@ -334,7 +334,7 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
       const r = createClaimResponse(url.searchParams, {isGitBillsHost, format: 'html'});
       return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
     }
-    if (GH && (p === '/gitbills/gate' || (p === '/gate' && isGitBillsHost))) {
+    if (GH && (p === '/gitbills/gate' || p === '/gate')) {
       if (pilotRoutes?.gitBillsGatePage) return pilotRoutes.gitBillsGatePage(req, res, url, send, clientIp, {isGitBillsHost});
       const r = createGateResponse(url.searchParams, {isGitBillsHost, format: 'html', client: CLIENT});
       return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
@@ -721,11 +721,18 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
         || p.startsWith('/pilot/v1/gitbills/pioneer/')
         || p.startsWith('/pilot/v1/gitbills/probe-request/')
         || p === '/pilot/v1/bonds' || p.startsWith('/pilot/v1/bonds/')
-        || p === '/pilot/v1/tabs/stats' || p === '/pilot/v1/zcash/quote' || p === '/pilot/v1/microtasks'
+        || p === '/pilot/v1/tabs/stats' || p === '/pilot/v1/tabs/tools/deep-audit'
+        || /^\/pilot\/v1\/tabs\/tools\/deep-audit\/vda_[0-9a-f]{16}$/.test(p)
+        || p === '/pilot/v1/endorse' || /^\/pilot\/v1\/endorse\/vend_[0-9a-f]{16}$/.test(p)
+        || p === '/pilot/v1/loop' || p === '/pilot/v1/mainnet-proofs'
+        || p === '/pilot/v1/zcash/quote' || p === '/pilot/v1/microtasks'
         || p === '/pilot/v1/coop' || p === '/pilot/v1/coop/match')
       || (req.method === 'POST' && (p === '/pilot/v1/gitbills/probe-preview' || p === '/pilot/v1/gitbills/xray'
         || p === '/pilot/v1/bonds' || /^\/pilot\/v1\/bonds\/vbond_[0-9a-f]{16}\/(?:release|forfeit)$/.test(p)
-        || p === '/pilot/v1/tabs/settle' || p === '/pilot/v1/tabs/tools/audit' || p === '/pilot/v1/microtasks/grade'
+        || p === '/pilot/v1/tabs/settle' || p === '/pilot/v1/tabs/tools/audit' || p === '/pilot/v1/tabs/tools/deep-audit'
+        || p === '/pilot/v1/endorse' || p === '/pilot/v1/zcash/verify'
+        || p === '/pilot/v1/microtasks/grade' || p === '/pilot/v1/microtasks/gate'
+        || p === '/pilot/v1/gate/evaluate'
         || p === '/pilot/v1/coop/register' || p === '/pilot/v1/coop/canary' || p === '/pilot/v1/coop/match')))
       && p.startsWith('/pilot/v1/') ? {'Access-Control-Allow-Origin': '*'} : null;
   }
@@ -743,7 +750,11 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
       }
       const cors = publicRead(req) || {};
       if (e instanceof UserError) return send(res, e.code, {error: e.message}, undefined, cors);
-      if (e.name === 'PilotError') return send(res, e.status, {error: e.code, message: e.message, ...(e.extra || {})}, undefined, cors);
+      if (e.name === 'PilotError') {
+        const {www_authenticate: wwwAuth, ...restExtra} = e.extra || {};
+        const hdrs = wwwAuth ? {...cors, 'WWW-Authenticate': wwwAuth} : cors;
+        return send(res, e.status, {error: e.code, message: e.message, ...restExtra}, undefined, hdrs);
+      }
       console.error(`[${new Date().toISOString()}] ${req.method} ${req.url}: ${e.message}`);
       // Tracker and signer failures get their own code and a fixed, non-secret message (OQ-35); a signer outage is a 503
       // (OQ-31). The details stay in the log line above.

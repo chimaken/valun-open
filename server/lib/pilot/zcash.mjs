@@ -43,6 +43,9 @@ const fail = (code, message, status = 400) => { throw new PilotError(code, messa
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const plain = v => v !== null && typeof v === 'object' && [Object.prototype, null].includes(Object.getPrototypeOf(v));
 const publicText = v => safePioneerText(v).replace(/\b[0-9a-f]{64}\b/gi, '[REDACTED]');
+const LONE_SURROGATE_RE = /(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]|[\uD800-\uDBFF](?:[^\uDC00-\uDFFF]|$)/;
+const clipCodePoints = (str, max) => Array.from(str).slice(0, max).join('');
+const canonicalAscii = v => canonical(v).replace(/[\x7f-\uffff]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
 function polymod(values) {
   let chk = 1;
@@ -233,7 +236,12 @@ export function encodeValunZcashMemo({
 export function decodeValunZcashMemo(memoBase64Url) {
   const bytes = fromBase64Url(memoBase64Url);
   if (bytes.length > ZCASH_MEMO_MAX_BYTES) fail('memo_too_large', `Encrypted Zcash memo exceeds ${ZCASH_MEMO_MAX_BYTES} bytes.`);
-  const text = bytes.toString('utf8');
+  let text;
+  try {
+    text = new TextDecoder('utf-8', {fatal: true}).decode(bytes);
+  } catch {
+    fail('invalid_memo', 'Memo is not valid UTF-8.');
+  }
   const parts = text.split('\n');
   if (parts.length !== 6 || parts[0] !== ZCASH_MEMO_PROTOCOL) {
     fail('invalid_memo', 'Memo does not match valun-zcash-memo/1.');
@@ -241,7 +249,13 @@ export function decodeValunZcashMemo(memoBase64Url) {
   const [, network, kind, ref_id, amountStr, commitment_sha256] = parts;
   if (!/^[1-9][0-9]{0,15}$/.test(amountStr)) fail('invalid_memo', 'Invalid memo amount_zatoshi.');
   const amount_zatoshi = Number(amountStr);
-  const reencoded = encodeValunZcashMemo({network, kind, ref_id, amount_zatoshi, commitment_sha256});
+  let reencoded;
+  try {
+    reencoded = encodeValunZcashMemo({network, kind, ref_id, amount_zatoshi, commitment_sha256});
+  } catch (err) {
+    if (err?.code === 'memo_too_large') throw err;
+    fail('invalid_memo', err?.message || 'Invalid valun-zcash-memo/1 field.');
+  }
   if (reencoded.text !== text) fail('invalid_memo', 'Non-canonical valun-zcash-memo/1 encoding.');
   return {
     protocol: ZCASH_MEMO_PROTOCOL,
@@ -269,7 +283,10 @@ export function buildZcashZip321Uri({
   const addrInfo = validateZcashShieldedAddress(address, {allowTestnet});
   const amount_zec = formatZatoshiToZec(amount_zatoshi);
   const memo = encodeValunZcashMemo({network, kind, ref_id, amount_zatoshi, commitment_sha256});
-  const cleanLabel = typeof label === 'string' ? label.replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 80) : '';
+  if (typeof label === 'string' && LONE_SURROGATE_RE.test(label)) {
+    fail('invalid_field', 'ZIP-321 label cannot contain lone UTF-16 surrogates.');
+  }
+  const cleanLabel = typeof label === 'string' ? clipCodePoints(label.replace(/[\x00-\x1f\x7f]/g, '').trim(), 80) : '';
   const params = [`amount=${amount_zec}`, `memo=${memo.memo_base64url}`];
   if (cleanLabel) params.push(`label=${encodeURIComponent(cleanLabel)}`);
   const uri = `zcash:${addrInfo.address}?${params.join('&')}`;
@@ -315,6 +332,14 @@ export function parseZcashZip321Uri(uri, {allowTestnet = true} = {}) {
   if (memo.amount_zatoshi !== amount_zatoshi) {
     fail('amount_mismatch', 'ZIP-321 amount does not match amount_zatoshi committed inside encrypted memo.');
   }
+  let label = '';
+  if (fields.label) {
+    try {
+      label = decodeURIComponent(fields.label);
+    } catch {
+      fail('invalid_zip321_uri', 'Malformed percent-encoding in ZIP-321 label.');
+    }
+  }
   return {
     protocol: ZCASH_PROTOCOL,
     rail: addrInfo.network_kind === 'mainnet' ? ZCASH_RAIL_MAINNET : ZCASH_RAIL_TESTNET,
@@ -324,7 +349,7 @@ export function parseZcashZip321Uri(uri, {allowTestnet = true} = {}) {
     amount_zatoshi,
     amount_zec: formatZatoshiToZec(amount_zatoshi),
     memo,
-    label: fields.label ? decodeURIComponent(fields.label) : '',
+    label,
   };
 }
 
@@ -438,19 +463,24 @@ export function verifyZcashShieldedSettlement(input = {}) {
     }
   }
 
+  const decodeMemoInput = raw => {
+    const b64 = raw.startsWith(`${ZCASH_MEMO_PROTOCOL}\n`)
+      ? toBase64Url(Buffer.from(raw, 'utf8'))
+      : raw;
+    return decodeValunZcashMemo(b64);
+  };
+
   let decodedMemo = null;
   const rawMemo = input.decrypted_memo ?? input.chain_witness?.decrypted_memo_base64url ?? input.chain_witness?.decrypted_memo ?? null;
   if (typeof rawMemo === 'string' && rawMemo.length > 0) {
     try {
-      const b64 = rawMemo.startsWith(`${ZCASH_MEMO_PROTOCOL}\n`)
-        ? toBase64Url(Buffer.from(rawMemo, 'utf8'))
-        : rawMemo;
-      decodedMemo = decodeValunZcashMemo(b64);
+      decodedMemo = decodeMemoInput(rawMemo);
       if (decodedMemo.network !== expected_network) failures.push('memo_network_mismatch');
       if (decodedMemo.kind !== expected_kind) failures.push('memo_kind_mismatch');
       if (decodedMemo.ref_id !== expected_ref_id) failures.push('memo_ref_id_mismatch');
       if (decodedMemo.commitment_sha256 !== expected_commitment_sha256) failures.push('memo_commitment_mismatch');
       if (decodedMemo.amount_zatoshi < expected_zatoshi) failures.push('memo_amount_below_expected');
+      else if (decodedMemo.amount_zatoshi !== expected_zatoshi) failures.push('memo_amount_mismatch');
     } catch (err) {
       failures.push(`memo_decode_failed:${err.code || 'invalid_memo'}`);
     }
@@ -465,13 +495,21 @@ export function verifyZcashShieldedSettlement(input = {}) {
     if (!plain(w)) {
       failures.push('invalid_chain_witness');
     } else {
-      witness_source = typeof w.source === 'string' && w.source.trim() ? w.source.trim().slice(0, 80) : 'unspecified';
+      witness_source = typeof w.source === 'string' && w.source.trim() ? clipCodePoints(w.source.trim(), 80) : 'unspecified';
       const wTxidOk = w.txid === txid;
       const wAddrOk = typeof w.address === 'string' && w.address.toLowerCase() === addrInfo.address;
       const wAmtOk = Number.isSafeInteger(w.observed_zatoshi) && w.observed_zatoshi >= expected_zatoshi;
       const wConfOk = Number.isSafeInteger(w.confirmations) && w.confirmations >= min_confirmations;
-      const wMemoSha = decodedMemo ? decodedMemo.memo_sha256 : (typeof w.observed_memo_sha256 === 'string' ? w.observed_memo_sha256 : null);
-      const wMemoOk = wMemoSha === expectedMemo.memo_sha256;
+      let wDecodedMemo = null;
+      const wRawMemo = w.decrypted_memo_base64url ?? w.decrypted_memo ?? null;
+      if (typeof wRawMemo === 'string' && wRawMemo.length > 0) {
+        try { wDecodedMemo = decodeMemoInput(wRawMemo); } catch { wDecodedMemo = null; }
+      }
+      const wHasObsSha = typeof w.observed_memo_sha256 === 'string' && w.observed_memo_sha256.length > 0;
+      const wMemoSha = wHasObsSha ? w.observed_memo_sha256 : (wDecodedMemo ? wDecodedMemo.memo_sha256 : null);
+      const wMemoConsistent = (!wHasObsSha || !decodedMemo || w.observed_memo_sha256 === decodedMemo.memo_sha256)
+        && (!wHasObsSha || !wDecodedMemo || w.observed_memo_sha256 === wDecodedMemo.memo_sha256);
+      const wMemoOk = wMemoSha === expectedMemo.memo_sha256 && wMemoConsistent;
       const wNodeOk = w.verified_by_node === true;
       observed_confirmations = Number.isSafeInteger(w.confirmations) && w.confirmations >= 0 ? w.confirmations : 0;
       observed_zatoshi = Number.isSafeInteger(w.observed_zatoshi) ? w.observed_zatoshi : null;
@@ -486,7 +524,7 @@ export function verifyZcashShieldedSettlement(input = {}) {
   }
 
   const memo_matches = Boolean(decodedMemo && decodedMemo.memo_sha256 === expectedMemo.memo_sha256);
-  const disclosure_valid = failures.length === 0 && Boolean(viewing_key_info || disclosure_present || memo_matches);
+  const disclosure_valid = failures.length === 0 && (!decodedMemo || memo_matches) && Boolean(viewing_key_info || disclosure_present || memo_matches);
   const settlement_verified = failures.length === 0 && witness_confirmed;
   const status = failures.length > 0
     ? 'verification_failed'
@@ -516,7 +554,7 @@ export function verifyZcashShieldedSettlement(input = {}) {
   };
   return {
     ...core,
-    verification_sha256: sha256(canonical(core)),
+    verification_sha256: sha256(canonicalAscii(core)),
     evidence_notice: settlement_verified
       ? 'Independent node viewing-key witness verified shielded recipient, zatoshi amount, encrypted 512-byte Valun memo commitment, and minimum confirmations.'
       : 'Offline viewing-key/memo checks prove cryptographic structure only. Supply a live zcashd z_viewtransaction or lightwalletd witness (--rpc-url) to verify chain settlement.',
@@ -567,13 +605,13 @@ export function renderZcashPage(quote, {origin = 'https://valun.tech', isGitBill
 <pre class="bill-cmd"><code>${esc(quote.memo.text)}</code></pre>
 <p class="honesty">${illustrative ? 'Preview uses a non-spendable illustrative utest1 address until you enter your own shielded address. ' : ''}${esc(quote.evidence_notice)}</p></section>
 <section><h2>Phase Z2: Viewing-Key &amp; ZIP-311 Settlement Verifier (<code>valun-zcash-verify/2</code>)</h2><p>Never trust a bare txid. Verify a shielded settlement selectively with an Incoming Viewing Key (<code>uivk1...</code> / <code>uview1...</code>) or ZIP-311 payment disclosure against your own <code>zcashd</code> / <code>lightwalletd</code> node:</p><pre class="bill-cmd"><code># Offline structural + memo verification (returns status: awaiting_chain_witness)
-npx --yes @fitzdoud/valun@0.9.4 verify-settlement --rail zcash-shielded \
+npx --yes @fitzdoud/valun@0.9.5 verify-settlement --rail zcash-shielded \
   --address ${esc(quote.address)} --txid &lt;64-hex-txid&gt; \
   --ref-id ${esc(quote.memo.ref_id)} --commitment ${esc(quote.memo.commitment_sha256)} \
   --zatoshi ${quote.amount_zatoshi} --viewing-key &lt;uivk1...&gt; --memo ${esc(quote.memo.memo_base64url)}
 
 # Live node witness verification (promotes to verified_by_viewing_key on &gt;=1 conf)
-npx --yes @fitzdoud/valun@0.9.4 verify-settlement --rail zcash-shielded ... --rpc-url http://127.0.0.1:8232</code></pre><p>HTTP endpoint: <code>POST /pilot/v1/zcash/verify</code> (zero custody, zero tracker mutation, never fakes chain confirmations).</p></section>
+npx --yes @fitzdoud/valun@0.9.5 verify-settlement --rail zcash-shielded ... --rpc-url http://127.0.0.1:8232</code></pre><p>HTTP endpoint: <code>POST /pilot/v1/zcash/verify</code> (zero custody, zero tracker mutation, never fakes chain confirmations).</p></section>
 <section><h2>Zero-Dependency SDK Parity (Browser-Safe JS &amp; Python)</h2><h3>JavaScript</h3><pre class="bill-cmd"><code>${esc(js)}</code></pre><h3>Python</h3><pre class="bill-cmd"><code>${esc(py)}</code></pre><p>Transparent <code>t1</code>/<code>t3</code> addresses are refused on the <code>zcash-shielded</code> rail by construction. Settlement is recorded as verified only when an independent Viewing Key or ZIP-311 payment disclosure confirms recipient, zatoshi, memo SHA-256, and confirmations &gt;= 1.</p></section>
 </article></main><footer class="foot"><p>${ZCASH_PROTOCOL} · ${esc(publicText(origin))}/zcash</p></footer></body></html>`;
 }

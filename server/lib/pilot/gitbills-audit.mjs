@@ -6,7 +6,7 @@ import {REPO_RE, repoOk, billClient} from './bills.mjs';
 export const AUDIT_PROTOCOL = 'gitbills-pr-audit/1';
 export const MAX_DIFF_BYTES = 262144;
 export const MAX_PR_JSON_BYTES = 65536;
-export const AUDIT_MIN_CLIENT = 'valun==0.9.4';
+export const AUDIT_MIN_CLIENT = 'valun==0.9.5';
 const MAX_HUNK_PROBLEMS = 128, MAX_PROBLEM_PATH = 1024;
 
 const REF_NUMBER_MAX = 10_000_000;
@@ -47,6 +47,15 @@ const sensitivePath = path => {
     || ['dockerfile', '.env', 'package.json', 'pyproject.toml', 'id_rsa', 'cargo.toml'].includes(name)
     || name.startsWith('.env.')
     || /\.(?:pem|key)$/.test(name);
+};
+const isUnsafeRepoPath = path => {
+  if (typeof path !== 'string' || !path) return true;
+  if (path.startsWith('/') || path.startsWith('\\') || path.includes('\\') || /^[a-z]:/i.test(path)) return true;
+  if (/[\x00-\x1f\x7f]/.test(path)) return true;
+  const parts = path.split('/');
+  return parts.some(seg => !seg || seg === '.' || seg === '..'
+    || seg.toLowerCase().replace(/[. ]+$/, '') === '.git'
+    || /^git~1(?:\.|$)/i.test(seg));
 };
 const testPath = path => /test|spec/i.test(path);
 const aiToolArtifactPath = path => {
@@ -130,7 +139,10 @@ export function auditPrDiff(patchText, prMeta = {}) {
   const setPath = (side, raw, line, stripPrefix = true) => {
     const path = gitPath(raw, stripPrefix);
     if (path === undefined) problem('malformed_file_path', line);
-    else file[side] = path;
+    else {
+      file[side] = path;
+      if (path !== null && isUnsafeRepoPath(path)) problem('unsafe_path', line, path);
+    }
   };
 
   for (let i = 0; i < lines.length; i++) {

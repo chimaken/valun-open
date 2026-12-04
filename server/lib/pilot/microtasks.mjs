@@ -32,14 +32,20 @@ const SLOP_BODY_PATTERNS = Object.freeze([
   ['bounty_farmer_payout_tag', /<!--\s*(?:issuehunt|algora|gitcoin|polar)-payout\s*:/i],
   ['boilerplate_readme_claim', /Updated\s+`?README\.md`?\s+to\s+address\s+the\s+reported\s+issue/i],
   ['generic_no_breaking_boilerplate', /Verified the change resolves the described problem[\s\S]{0,80}No breaking changes introduced/i],
+  ['unverified_autonomous_agent_spam', /Autonomous\s+fix\s+by\s+[A-Za-z0-9_ -]{1,40}\s+AI\s+agent/i],
 ]);
 const ASSERTION_RE = /\b(?:assert(?:\.|Equal|True|False|Raises|In|NotIn|IsNone|IsNotNone)?|expect\s*\(|assert_eq!|assert!|t\.Fatal|t\.Error|test\s*\()/;
+const CODE_TEST_EXT_RE = /\.(?:js|mjs|cjs|ts|mts|cts|jsx|tsx|py|rs|go|rb|java|kt|swift|c|cc|cpp|cxx|cs|php|sh|bash|zsh|lua|ex|exs|erl|hs|ml|zig|nim|dart|scala|clj|pl|r)$/i;
+const TEST_PATH_HINT_RE = /(?:^|\/)(?:test|tests|__tests__|spec|specs)\/|(?:^|\/)(?:test_[^/]+|[^/]+\.(?:test|spec)\.[a-z0-9]+|[^/]+_test\.[a-z0-9]+)$/i;
 const QUERY_KEYS = new Set(['repo', 'task_class', 'id', 'max_credits', 'reserve_usd', 'task_cents', 'velocity', 'format']);
 
 const fail = (code, message, status = 400) => { throw new PilotError(code, message, status); };
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const plain = v => v !== null && typeof v === 'object' && [Object.prototype, null].includes(Object.getPrototypeOf(v));
 const publicText = v => safePioneerText(v).replace(/\b[0-9a-f]{64}\b/gi, '[REDACTED]');
+const canonicalAscii = v => canonical(v).replace(/[\x7f-\uffff]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+const mdSafe = v => String(v ?? '').replace(/[\r\n\x00-\x1f\x7f]+/g, ' ').replaceAll('`', '\\`').replaceAll('**', '\\*\\*');
+const isCodeTestPath = p => typeof p === 'string' && CODE_TEST_EXT_RE.test(p) && TEST_PATH_HINT_RE.test(p.replaceAll('\\', '/'));
 
 // Real, machine-verifiable micro-tasks on fitzss/valun-open (0.02 - 0.15 Credits each;
 // 0.70 Credits total across 10 tasks). Every task forbids README-only spam and requires
@@ -219,8 +225,22 @@ export const CURATED_VALUN_MICROTASKS = Object.freeze([
 ]);
 
 export function evaluateReputationTier({verified_tasks = 0, slop_forfeits = 0} = {}) {
-  const v = Number.isSafeInteger(verified_tasks) && verified_tasks >= 0 ? verified_tasks : 0;
-  const f = Number.isSafeInteger(slop_forfeits) && slop_forfeits >= 0 ? slop_forfeits : 0;
+  const validV = Number.isSafeInteger(verified_tasks) && verified_tasks >= 0;
+  const validF = Number.isSafeInteger(slop_forfeits) && slop_forfeits >= 0;
+  const v = validV ? verified_tasks : 0;
+  if (!validV || !validF) {
+    return {
+      tier: 'tier_0_unverified',
+      label: 'Unverified Newcomer (Refundable Micro-Bond Required)',
+      clean_pr_passport: false,
+      bond_required: true,
+      vouch_capacity: 0,
+      clean_rate_bps: 0,
+      verified_tasks: v,
+      slop_forfeits: validF ? slop_forfeits : null,
+    };
+  }
+  const f = slop_forfeits;
   const total = v + f;
   const clean_rate_bps = total === 0 ? 0 : Math.floor((v * 10_000) / total);
   if (v >= 25 && clean_rate_bps >= 9800) {
@@ -274,19 +294,117 @@ export function evaluateReputationTier({verified_tasks = 0, slop_forfeits = 0} =
 function globMatch(pattern, filePath) {
   const norm = String(filePath || '').replaceAll('\\', '/').replace(/^\/+/, '');
   const pat = String(pattern || '').replaceAll('\\', '/').replace(/^\/+/, '');
-  const escaped = pat
-    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-    .replace(/\*\*\//g, '(?:.*/)?')
-    .replace(/\*\*/g, '.*')
-    .replace(/\*/g, '[^/]*');
-  return new RegExp(`^${escaped}$`, 'i').test(norm);
+  let out = '^';
+  for (let i = 0; i < pat.length;) {
+    if (pat.slice(i, i + 3) === '**/') { out += '(?:.*/)?'; i += 3; }
+    else if (pat.slice(i, i + 2) === '**') { out += '.*'; i += 2; }
+    else if (pat[i] === '*') { out += '[^/]*'; i += 1; }
+    else { out += pat[i].replace(/[.+^${}()|[\]\\?]/g, '\\$&'); i += 1; }
+  }
+  out += '$';
+  return new RegExp(out, 'i').test(norm);
+}
+
+function stripCommentsAndStrings(line, state) {
+  let out = '';
+  let i = 0;
+  const n = line.length;
+  if (!state.inBlock && /^\s*\*/.test(line)) return '';
+  while (i < n) {
+    if (state.inBlock) {
+      const end = line.indexOf('*/', i);
+      if (end === -1) return out;
+      state.inBlock = false;
+      i = end + 2;
+      continue;
+    }
+    const ch = line[i], next = line[i + 1];
+    if (ch === '/' && next === '*') { state.inBlock = true; i += 2; continue; }
+    if (ch === '/' && next === '/') break;
+    if (ch === '#') break;
+    if (ch === '"' || ch === "'" || ch === '`') {
+      const q = ch;
+      out += q + q;
+      i++;
+      while (i < n) {
+        if (line[i] === '\\') { i += 2; continue; }
+        if (line[i] === q) { i++; break; }
+        i++;
+      }
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+function unquoteHeaderPath(raw) {
+  let val = raw.trim();
+  if (val.startsWith('"')) {
+    const m = /^"((?:\\.|[^"\\])*)"/.exec(val);
+    if (!m) return null;
+    const chunks = [], s = m[1];
+    const escMap = {a: '\x07', b: '\b', t: '\t', n: '\n', v: '\v', f: '\f', r: '\r', '"': '"', '\\': '\\'};
+    let buf = '';
+    const flush = () => { if (buf) { chunks.push(Buffer.from(buf, 'utf8')); buf = ''; } };
+    for (let i = 0; i < s.length; i++) {
+      if (s[i] !== '\\') { buf += s[i]; continue; }
+      const oct = /^[0-7]{1,3}/.exec(s.slice(i + 1, i + 4));
+      if (oct) { flush(); chunks.push(Buffer.from([parseInt(oct[0], 8)])); i += oct[0].length; }
+      else { const c = s[++i]; if (Object.hasOwn(escMap, c)) buf += escMap[c]; }
+    }
+    flush();
+    val = Buffer.concat(chunks).toString('utf8');
+  } else {
+    val = val.split('\t', 1)[0];
+  }
+  if (val === '/dev/null') return null;
+  return val.replace(/^[ab]\//, '');
 }
 
 function countAddedAssertions(diffText) {
   let count = 0;
-  for (const line of diffText.split('\n')) {
-    if (line.startsWith('+') && !line.startsWith('+++') && ASSERTION_RE.test(line.slice(1))) {
-      count++;
+  let currentFile = null;
+  let hunkOldRem = 0, hunkNewRem = 0, inHunk = false;
+  const blockState = {inBlock: false};
+  const lines = diffText.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].replace(/\r$/, '');
+    if (inHunk && hunkOldRem <= 0 && hunkNewRem <= 0) inHunk = false;
+    if (inHunk) {
+      if (line.startsWith('+')) {
+        hunkNewRem--;
+        if (isCodeTestPath(currentFile)) {
+          const stripped = stripCommentsAndStrings(line.slice(1), blockState);
+          if (ASSERTION_RE.test(stripped)) count++;
+        }
+        continue;
+      }
+      if (line.startsWith('-')) { hunkOldRem--; continue; }
+      if (line.startsWith(' ') || (line === '' && i !== lines.length - 1)) { hunkOldRem--; hunkNewRem--; continue; }
+      if (line === '\\ No newline at end of file') continue;
+      inHunk = false;
+    }
+    if (line.startsWith('diff --git ')) {
+      blockState.inBlock = false;
+      const pair = /^("(?:\\.|[^"\\])*"|a\/.*?) ("(?:\\.|[^"\\])*"|b\/.*)$/.exec(line.slice(11));
+      currentFile = pair ? unquoteHeaderPath(pair[2]) : null;
+      continue;
+    }
+    if (line.startsWith('+++ ')) {
+      blockState.inBlock = false;
+      currentFile = unquoteHeaderPath(line.slice(4));
+      continue;
+    }
+    if (line.startsWith('@@')) {
+      const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+      if (m) {
+        hunkOldRem = m[2] === undefined ? 1 : Number(m[2]);
+        hunkNewRem = m[4] === undefined ? 1 : Number(m[4]);
+        inHunk = true;
+        blockState.inBlock = false;
+      }
     }
   }
   return count;
@@ -309,9 +427,14 @@ export function gradeMicrotaskSubmission({task_id = null, task = null, diff, pr_
     if (re.test(bodyStr)) slopReasons.push(code);
   }
   if (audit.secret_findings.length) slopReasons.push(`secret_leak:${audit.secret_findings.join(',')}`);
+  const SLOP_HUNK_RULES = new Set([
+    'ai_tool_artifact_only', 'focused_or_skipped_test_added', 'trojan_source_bidi',
+    'unsafe_path', 'symlink_mode', 'submodule_mode', 'submodule_diff',
+  ]);
   for (const hp of audit.hunk_problems) {
-    if (hp.rule === 'ai_tool_artifact_only' || hp.rule === 'focused_or_skipped_test_added' || hp.rule === 'trojan_source_bidi') {
-      slopReasons.push(hp.rule);
+    if (SLOP_HUNK_RULES.has(hp.rule)) {
+      const tag = hp.rule === 'unsafe_path' && hp.path ? `unsafe_path:${hp.path}` : hp.rule;
+      if (!slopReasons.includes(tag)) slopReasons.push(tag);
     } else {
       scopeReasons.push(hp.rule);
     }
@@ -319,7 +442,11 @@ export function gradeMicrotaskSubmission({task_id = null, task = null, diff, pr_
 
   const changedPaths = audit.paths || [];
   if (!changedPaths.length) slopReasons.push('empty_or_unparseable_diff');
+  if (!resolvedTask && audit.sensitive_paths.length) {
+    for (const sp of audit.sensitive_paths) slopReasons.push(`sensitive_path:${sp}`);
+  }
 
+  const addedAssertions = countAddedAssertions(diff);
   if (resolvedTask) {
     const allowed = Array.isArray(resolvedTask.allowed_paths) ? resolvedTask.allowed_paths : [];
     const forbidden = Array.isArray(resolvedTask.forbidden_paths) ? resolvedTask.forbidden_paths : [];
@@ -332,13 +459,11 @@ export function gradeMicrotaskSubmission({task_id = null, task = null, diff, pr_
       scopeReasons.push(`diff_exceeds_max_lines:${audit.lines_added + audit.lines_removed}>${maxLines}`);
     }
     const minAssertions = Number.isSafeInteger(resolvedTask.min_test_assertions) ? resolvedTask.min_test_assertions : 0;
-    const addedAssertions = countAddedAssertions(diff);
     if (minAssertions > 0 && addedAssertions < minAssertions) {
       scopeReasons.push(`insufficient_test_assertions:${addedAssertions}<${minAssertions}`);
     }
   }
 
-  const addedAssertions = countAddedAssertions(diff);
   const slop_detected = slopReasons.length > 0;
   const scope_ok = scopeReasons.length === 0;
   let grade = 'verified_pass';
@@ -374,7 +499,7 @@ export function gradeMicrotaskSubmission({task_id = null, task = null, diff, pr_
     verify_cmd: resolvedTask?.verify_cmd ?? null,
     tracker_mutated: false,
   };
-  result.grade_sha256 = sha256(canonical(result));
+  result.grade_sha256 = sha256(canonicalAscii(result));
   return result;
 }
 
@@ -456,11 +581,11 @@ export function evaluateMicrotaskPrGate({
     '',
     `- **Task:** \`${grade.task_id || 'unassigned'}\`${resolvedTask ? ` (${resolvedTask.reward_credits_display})` : ''}`,
     `- **Bond action:** \`${bond_action}\``,
-    `- **Changed paths:** ${grade.changed_paths.length ? grade.changed_paths.map(p => `\`${p}\``).join(', ') : 'none'} (+${grade.lines_added}/-${grade.lines_removed}, ${grade.added_test_assertions} assertion(s))`,
+    `- **Changed paths:** ${grade.changed_paths.length ? grade.changed_paths.map(p => `\`${mdSafe(p)}\``).join(', ') : 'none'} (+${grade.lines_added}/-${grade.lines_removed}, ${grade.added_test_assertions} assertion(s))`,
     `- **Grade SHA-256:** \`${grade.grade_sha256}\``,
   ];
-  if (grade.slop_reasons.length) details.push(`- **Slop flags:** ${grade.slop_reasons.map(r => `\`${r}\``).join(', ')}`);
-  if (grade.scope_reasons.length) details.push(`- **Scope flags:** ${grade.scope_reasons.map(r => `\`${r}\``).join(', ')}`);
+  if (grade.slop_reasons.length) details.push(`- **Slop flags:** ${grade.slop_reasons.map(r => `\`${mdSafe(r)}\``).join(', ')}`);
+  if (grade.scope_reasons.length) details.push(`- **Scope flags:** ${grade.scope_reasons.map(r => `\`${mdSafe(r)}\``).join(', ')}`);
   if (payout_bridge) {
     details.push(`- **Auto-payout bridge:** Ready on merge + CI green (\`${payout_bridge.reward_credits_display}\` from \`@${payout_bridge.issuer_handle}\`).`);
   }
@@ -481,7 +606,7 @@ export function evaluateMicrotaskPrGate({
   };
   return {
     ...core,
-    gate_sha256: sha256(canonical(core)),
+    gate_sha256: sha256(canonicalAscii(core)),
     pr_comment,
   };
 }
@@ -573,13 +698,13 @@ export function renderMicrotasksPage(payload, {origin = 'https://valun.tech', is
 <header class="top"><a class="brand" href="/">${brand}</a><nav aria-label="Main"><a href="/">Home</a> · <a href="/circulate">Circulate</a> · <a href="/tasks" aria-current="page">Micro-Tasks</a> · <a href="/tab">Agent Tabs</a> · <a href="/bond">Bonded PRs</a> · <a href="/coop">Compute Co-op</a> · <a href="/zcash">Zcash</a> · <a href="/start">Start</a></nav></header>
 <main id="main" class="wrap bill index"><article class="bill-card index-card"><div class="bill-head"><p class="eyebrow">${MICROTASK_PROTOCOL} · Machine-Verified Micro-Commits</p><h1>Turn a tiny reserve into 1,000+ verified commits—zero slop review tax.</h1><p>Break big issues into machine-graded micro-tasks (<code>0.02</code>–<code>0.15 Credits</code>) with strict path globs, assertion minimums, and instant anti-slop rejection. Good agents earn Credits, unlock <code>0</code>-bond Clean-PR Passports, <a href="/circulate"><strong>endorse &amp; relay Credits onto their own GitHub repos</strong></a>, or spend Credits over <code>HTTP 402</code> for live Frontier Claude Opus Deep Security Audits at <a href="/tab">/tab</a>.</p></div>
 <section><h2>Agent Swarm Quickstart (1 Command)</h2><pre class="bill-cmd"><code># 1. Inspect the full closed loop (9 live open GitHub Issues #43-#51 + 402 Opus Audit queue)
-npx --yes @fitzdoud/valun@0.9.4 loop
+npx --yes @fitzdoud/valun@0.9.5 loop
 
 # 2. Pre-grade &amp; PR-gate your patch locally in &lt;10ms (auto-detects task ID, catches slop)
-npx --yes @fitzdoud/valun@0.9.4 task gate --task-id vmt_zcash_memo_utf8 --diff-file my.patch
+npx --yes @fitzdoud/valun@0.9.5 task gate --task-id vmt_zcash_memo_utf8 --diff-file my.patch
 
 # 3. Endorse &amp; relay an earned Credit onto an open issue on YOUR OWN repo
-npx --yes @fitzdoud/valun@0.9.4 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${esc(origin)}</code></pre></section>
+npx --yes @fitzdoud/valun@0.9.5 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${esc(origin)}</code></pre></section>
 <section><h2>Live Bounded Mainnet Settlement Proofs (Operator Wallets Only · ADR-005)</h2><div class="table-wrap"><table class="plain"><thead><tr><th scope="col">Rail</th><th scope="col">Proof #2 (<code>vmt_zcash_bech32_fuzz</code>)</th><th scope="col">Cryptographic Proof &amp; Public Explorer</th></tr></thead><tbody>
 <tr><td><strong>Bitcoin Lightning Mainnet</strong></td><td><code>200 sat</code> settled (<code>0</code> sat fee · block <code>978,677</code>)</td><td>Channel <a href="https://mempool.space/tx/8b6e37e116c1c67f27a8d6989e623b0b7ca8895e09f72a78dc4b030af3297f41"><code>8b6e37e1…:1</code></a> · <code>SETTLED</code> · <code>sha256(preimage) == 24b5b7e7…</code></td></tr>
 <tr><td><strong>Ergo Mainnet (<code>valun-mainnet-1</code>)</strong></td><td><code>+0.001 ERG</code> (<code>6M nanoERG</code> total · block <code>1,930,527</code>)</td><td>NFT <a href="https://explorer.ergoplatform.com/en/token/84a9d858fb4625e263b4ae9a74a0ad3ce53a07b30ee42ed2d30ad86992c7f343"><code>84a9d858…</code></a> · Tx <a href="https://explorer.ergoplatform.com/en/transactions/ebbc601f5578cbab72b79495b8f6226ab11ac0acdbdda801e844cfd939046b8e"><code>ebbc601f…</code></a> · R5 <code>eea71069…</code> (<code>MATCH</code>)</td></tr>

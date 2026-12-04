@@ -149,7 +149,12 @@ def dispatch_flagship_mcp_tool(name, args=None, *, base_url='https://valun.tech'
                 })
             return _mcp_result({'error': 'bad_arguments', 'message': 'mode must be verify or challenge'}, True)
         if name == 'valun_coop_match':
-            use_sample = not isinstance(args.get('members'), list)
+            for opt_key in ('offer', 'want', 'handle'):
+                if opt_key in args and args[opt_key] is None:
+                    return _mcp_result({'error': 'bad_arguments', 'message': f'invalid {opt_key}'}, True)
+            if 'members' in args and not isinstance(args['members'], list):
+                return _mcp_result({'error': 'bad_arguments', 'message': 'members must be an array'}, True)
+            use_sample = 'members' not in args
             members = [dict(m) for m in SAMPLE_COOP_MEMBERS] if use_sample else args['members']
             res = coop.match_coop_cycles(members, offer=args.get('offer'), want=args.get('want'), handle=args.get('handle'))
             return _mcp_result(dict(res, sample_ring=use_sample, capabilities=list(coop.COOP_CAPABILITIES)))
