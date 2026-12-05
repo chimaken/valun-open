@@ -9111,10 +9111,23 @@ _GATE_REPO_SOURCES = {
 }
 
 
-def _gate_init_notes(repo, repo_source, mode, vouch_file, badge, version):
+def _gate_init_notes(repo, repo_source, mode, vouch_file, badge, version, read_only=False, pin=None):
     notes = [f'Repository: {repo} ({_GATE_REPO_SOURCES[repo_source]})']
-    if mode == 'action':
-        notes.append(f'Workflow: fitzss/valun-open@v{version} (unified-gate: pull_request_target + /valun vouch comments, zero checkout)')
+    if mode == 'action' and read_only:
+        notes.append(f"Workflow: fitzss/valun-open v{pin['version']} pinned to commit {pin['sha']} (unified-gate, read-only: "
+                     'pull_request with contents: read and pull-requests: read, no comment; each run\'s scorecard is its Job Summary)')
+        if pin['version'] != version:
+            notes.append(f"Pin: v{pin['version']} is the newest release this valun {version} knows by commit; pass --action-sha "
+                         "to pin another release's tag commit")
+        notes.append('Caution: pull_request runs the workflow as the pull request has it, so review every change to '
+                     '.github/workflows/ (a CODEOWNERS entry for it)')
+        notes.append(f'VOUCHED.td: {vouch_file} (read from the default branch through the GitHub API, never from the PR head)'
+                     if vouch_file else
+                     'VOUCHED.td: none found (add .github/VOUCHED.td or pass --vouch-file PATH to honor mitchellh/vouch lists)')
+    elif mode == 'action':
+        notes.append(f"Workflow: fitzss/valun-open v{pin['version']} pinned to commit {pin['sha']} (unified-gate: "
+                     'pull_request_target + /valun vouch comments, zero checkout)' if pin else
+                     f'Workflow: fitzss/valun-open@v{version} (unified-gate: pull_request_target + /valun vouch comments, zero checkout)')
         notes.append(f'VOUCHED.td: {vouch_file} (read from the default branch through the GitHub API, never from the PR head)'
                      if vouch_file else
                      'VOUCHED.td: none found (add .github/VOUCHED.td or pass --vouch-file PATH to honor mitchellh/vouch lists)')
@@ -9150,6 +9163,25 @@ def _cmd_gate_init(args):
         vouch_file = _detect_vouch_file(root)
     if mode == 'action' and args.min_bond % 1_000_000:
         raise ValueError('--min-bond must be whole Credits (a multiple of 1000000) with --mode action; use --standalone for another amount')
+    # Wave 76: --read-only (pull_request, no write permission, no comment) and --action-sha pin the Action by full commit
+    # SHA. --read-only without --action-sha pins the newest release this CLI knows by commit (GATE_ACTION_RELEASE_COMMITS).
+    read_only = bool(getattr(args, 'read_only', False))
+    action_sha = getattr(args, 'action_sha', None)
+    if (read_only or action_sha is not None) and mode != 'action':
+        raise ValueError(f"{'--read-only' if read_only else '--action-sha'} needs --mode action (the standalone workflow runs an "
+                         'inline script)')
+    pin = None
+    if action_sha is not None:
+        sha = action_sha.lower()
+        if not re.fullmatch(r'[0-9a-f]{40}', sha):
+            raise ValueError('--action-sha must be the full 40-hex commit SHA of a fitzss/valun-open release tag')
+        pin = {'version': vg.gate_action_release_of(sha) or __version__, 'sha': sha}
+    elif read_only:
+        pin = vg.gate_action_release_pin(__version__)
+        if pin is None:
+            raise ValueError(f'--read-only pins fitzss/valun-open by commit SHA, and this valun {__version__} knows no release '
+                             'commit at or below it: pass --action-sha with the commit of the release tag (git ls-remote '
+                             'https://github.com/fitzss/valun-open refs/tags/vX.Y.Z^{})')
     # W74-RT-03: an Action workflow for a placeholder would refuse every pull request in the real repository.
     if mode == 'action' and isinstance(repo_name, str) and repo_name.strip().lower() in _PLACEHOLDER_REPOS:
         raise ValueError('no GitHub origin remote was detected: pass --repo OWNER/REPO (gate init reads .git/config without '
@@ -9159,13 +9191,18 @@ def _cmd_gate_init(args):
                          f"--repo {repo_name.strip()} is a placeholder: pass your repository's OWNER/REPO")
     if mode == 'action':
         yaml_text = vg.render_unified_gate_action_workflow(repo=repo_name, maintainer=args.maintainer,
-                                                           min_bond_units=args.min_bond, version=__version__, vouch_file=vouch_file)
+                                                           min_bond_units=args.min_bond,
+                                                           version=pin['version'] if pin else __version__, vouch_file=vouch_file,
+                                                           read_only=read_only, action_sha=pin['sha'] if pin else None)
     else:
         yaml_text = vg.render_unified_gate_workflow(repo=repo_name, maintainer=args.maintainer, min_bond_units=args.min_bond,
                                                     version=__version__)
     badge = vg.gate_readme_badge_markdown(repo=repo_name)
-    notes = _gate_init_notes(repo_name, repo_source, mode, vouch_file, badge, __version__)
+    notes = _gate_init_notes(repo_name, repo_source, mode, vouch_file, badge, __version__, read_only, pin)
     extra = {'mode': mode, 'repo_source': repo_source, 'vouch_file': vouch_file, 'readme_badge_markdown': badge}
+    # Wave 76: the read-only and SHA-pinned workflows say how they are pinned; the default JSON is unchanged.
+    if pin:
+        extra.update(read_only=read_only, action_ref=f"fitzss/valun-open@{pin['sha']}", action_version=pin['version'])
     rel_path = '.github/workflows/valun-gate.yml'
     if args.write:
         # Refuses a symbolic link anywhere on the path (a checkout cannot redirect the write), replacing a regular file.
@@ -9186,6 +9223,192 @@ def _cmd_gate_init(args):
     return 0
 
 
+# ---------- Wave 76: `valun gate doctor` (JavaScript twin: cli.js runGateDoctor) ----------
+# What it reads: .git/config (_detect_github_repo: git is never run), .github/workflows/*.yml|*.yaml, .github/VOUCHED.td or
+# VOUCHED.td, and .github/CODEOWNERS, CODEOWNERS or docs/CODEOWNERS; each bounded, read only as a regular file reached
+# through no symbolic link. gh.gate_doctor_report judges what was read; nothing is written, and nothing is sent unless
+# --server asks for one bounded GET of /pilot/v1/info.
+_GATE_DOCTOR_PROBE_MAX = 262_144
+_GATE_DOCTOR_PROBE_S = 5
+
+
+def _is_link_or_junction(path, st):
+    import stat as _stat
+    return _stat.S_ISLNK(st.st_mode) or bool(getattr(os.path, 'isjunction', lambda _p: False)(path))
+
+
+def _doctor_read(root, rel, max_bytes):
+    """{'bytes', 'size'} of root/rel (`/`-separated), or {'error': 'missing' | 'symlink' | 'not_regular' | 'too_large' (with
+    'size') | 'unreadable'}: every component is lstat'ed, so no symbolic link (or junction) on the path is followed."""
+    import stat as _stat
+    parts = rel.split('/')
+    p = root
+    for k, part in enumerate(parts):
+        p = os.path.join(p, part)
+        try:
+            st = os.lstat(p)
+        except OSError:
+            return {'error': 'missing'}
+        if _is_link_or_junction(p, st):
+            return {'error': 'symlink'}
+        if k < len(parts) - 1:
+            if not _stat.S_ISDIR(st.st_mode):
+                return {'error': 'missing'}
+            continue
+        if not _stat.S_ISREG(st.st_mode):
+            return {'error': 'not_regular'}
+        if st.st_size > max_bytes:
+            return {'error': 'too_large', 'size': st.st_size}
+        try:
+            fd = os.open(p, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0))
+            with os.fdopen(fd, 'rb') as f:
+                data = f.read(max_bytes + 1)
+        except OSError:
+            return {'error': 'unreadable'}
+        return {'error': 'too_large', 'size': len(data)} if len(data) > max_bytes else {'bytes': data, 'size': len(data)}
+    return {'error': 'missing'}
+
+
+def _doctor_listed(root, rel):
+    """Whether root/rel is listed in its folder under exactly that name (GitHub's paths are case-sensitive)."""
+    parts = rel.split('/')
+    try:
+        return parts[-1] in os.listdir(os.path.join(root, *parts[:-1]))
+    except OSError:
+        return False
+
+
+def _gate_doctor_inputs(base):
+    from . import gate as vg
+    from . import gh as vgh
+    detected = _detect_github_repo(base)
+    root = detected['root'] if detected else base
+    inputs = {'repo': detected['repo'] if detected else None,
+              'repo_source': ('git_remote' if detected['repo'] else 'no_github_remote') if detected else 'not_a_checkout',
+              'workflows': [], 'workflows_note': None, 'vouched_td': None, 'codeowners': None, 'server': None}
+
+    def linked(rel):
+        p = os.path.join(root, *rel.split('/'))
+        try:
+            return _is_link_or_junction(p, os.lstat(p))
+        except OSError:
+            return False
+
+    if linked('.github') or linked('.github/workflows'):
+        inputs['workflows_note'] = 'symlink'
+    else:
+        try:
+            names = os.listdir(os.path.join(root, '.github', 'workflows'))
+        except OSError:
+            names = []
+        names = sorted((n for n in names if n.endswith(('.yml', '.yaml'))), key=lambda n: [ord(ch) for ch in n])
+        if len(names) > vgh.GATE_DOCTOR_WORKFLOWS_MAX:
+            inputs['workflows_note'] = 'too_many'
+            names = names[:vgh.GATE_DOCTOR_WORKFLOWS_MAX]
+        for name in names:
+            rel = f'.github/workflows/{name}'
+            r = _doctor_read(root, rel, vgh.GATE_DOCTOR_WORKFLOW_MAX_BYTES)
+            if r.get('error') == 'missing':
+                continue
+            inputs['workflows'].append({'path': rel, 'skipped': r['error']} if 'error' in r else
+                                       {'path': rel, 'text': r['bytes'].decode('utf-8', 'replace')})
+    vouch_rel = next((rel for rel in vgh.GATE_DOCTOR_VOUCHED_TD_PATHS if _doctor_listed(root, rel)), None)
+    if vouch_rel:
+        r = _doctor_read(root, vouch_rel, vg.VOUCH_TD_MAX_BYTES)
+        if 'error' in r:
+            inputs['vouched_td'] = {'path': vouch_rel, 'size': r.get('size'),
+                                    'error': 'unreadable' if r['error'] == 'missing' else r['error']}
+        elif r['bytes'].startswith((b'\xff\xfe', b'\xfe\xff')):
+            inputs['vouched_td'] = {'path': vouch_rel, 'size': r['size'], 'error': 'utf16'}
+        elif b'\x00' in r['bytes']:
+            inputs['vouched_td'] = {'path': vouch_rel, 'size': r['size'], 'error': 'nul'}
+        else:
+            try:
+                inputs['vouched_td'] = {'path': vouch_rel, 'size': r['size'], 'text': r['bytes'].decode('utf-8')}
+            except UnicodeDecodeError:
+                inputs['vouched_td'] = {'path': vouch_rel, 'size': r['size'], 'error': 'invalid_utf8'}
+    owners_rel = next((rel for rel in vgh.GATE_DOCTOR_CODEOWNERS_PATHS if _doctor_listed(root, rel)), None)
+    if owners_rel:
+        r = _doctor_read(root, owners_rel, vgh.GATE_DOCTOR_CODEOWNERS_MAX_BYTES)
+        inputs['codeowners'] = ({'path': owners_rel, 'error': 'unreadable' if r['error'] == 'missing' else r['error']}
+                                if 'error' in r else {'path': owners_rel, 'text': r['bytes'].decode('utf-8', 'replace')})
+    return inputs
+
+
+def _probe_gate_server(origin):
+    """One bounded GET of {origin}/pilot/v1/info: 5 seconds, at most 256 KiB, no redirect followed."""
+    import http.client
+    import urllib.error
+    import urllib.request
+    res = {'origin': origin, 'reachable': False, 'http_status': None, 'network': None, 'build': None, 'error': None}
+
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None         # urllib then raises HTTPError for the 3xx answer itself
+
+    req = urllib.request.Request(origin + '/pilot/v1/info', headers={'Accept': 'application/json',
+                                                                     'User-Agent': f'valun-gate-doctor/{__version__}'})
+    try:
+        with urllib.request.build_opener(_NoRedirect()).open(req, timeout=_GATE_DOCTOR_PROBE_S) as r:
+            res['http_status'] = r.status
+            raw = r.read(_GATE_DOCTOR_PROBE_MAX + 1)
+    except urllib.error.HTTPError as e:
+        res['http_status'] = e.code
+        res['error'] = 'redirect_refused' if 300 <= e.code < 400 else f'http_{e.code}'
+        e.close()
+        return res
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
+        res['error'] = 'unreachable'
+        return res
+    if len(raw) > _GATE_DOCTOR_PROBE_MAX:
+        res['error'] = 'too_large'
+        return res
+    try:
+        info = json.loads(raw.decode('utf-8'))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        res['error'] = 'bad_json'
+        return res
+    res['reachable'] = True
+    if isinstance(info, dict):
+        if isinstance(info.get('network'), str) and re.fullmatch(r'[a-z0-9][a-z0-9-]{0,39}', info['network']):
+            res['network'] = info['network']
+        if isinstance(info.get('build'), str) and re.fullmatch(r'[0-9a-f]{7,40}', info['build']):
+            res['build'] = info['build']
+    return res
+
+
+def cmd_gate_doctor(args):
+    """Wave 76: `valun gate doctor` (valun-gate-doctor/1): is this checkout's Valun gate set up well? owner/repo from
+    .git/config (git is never run), each fitzss/valun-open workflow step (full commit-SHA pin, least-privilege permissions,
+    trigger), VOUCHED.td (parsed as the Action parses it) and CODEOWNERS (individual @logins). Offline unless --server
+    (one bounded GET of /pilot/v1/info). Exit 0 when healthy, when it only needs attention, or when nothing is set up yet
+    (with the exact `valun gate init` to run); 1 when a check fails; 2 for a bad option. JavaScript twin: cli.js
+    runGateDoctor (the same report, byte for byte as --json)."""
+    from . import gh as vgh
+    from .slop_gate import clean_gate_origin
+    server = getattr(args, 'server', None)
+    if getattr(args, 'offline', False) and server is not None:
+        print('gate doctor: --offline and --server cannot be combined', file=sys.stderr)
+        return 2
+    origin = None
+    if server is not None:
+        origin = server.strip().rstrip('/')
+        if not origin or clean_gate_origin(origin) != origin:
+            print('gate doctor: --server must be an https:// origin (or http:// on 127.0.0.1 or localhost), without a path',
+                  file=sys.stderr)
+            return 2
+    base = os.path.abspath(args.cwd or '.')
+    if not os.path.isdir(base):
+        print('gate doctor: --cwd is not a folder', file=sys.stderr)
+        return 2
+    inputs = _gate_doctor_inputs(base)
+    if origin:
+        inputs['server'] = _probe_gate_server(origin)
+    report = vgh.gate_doctor_report(**inputs)
+    print(json.dumps(report, ensure_ascii=True, separators=(',', ':')) if args.json else vgh.format_gate_doctor_terminal(report))
+    return 1 if report['grade'] == 'misconfigured' else 0
+
+
 def cmd_gate(args):
     """Unified fork-safe GitHub PR Endorsement & Anti-Slop Gate (valun-gate/1)."""
     from pathlib import Path
@@ -9195,6 +9418,8 @@ def cmd_gate(args):
     from .slop_gate import clean_gate_origin
     if args.action == 'triage':
         return cmd_triage(args, label='valun gate triage')
+    if args.action == 'doctor':
+        return cmd_gate_doctor(args)
     try:
         if args.action == 'init':
             return _cmd_gate_init(args)
@@ -9266,7 +9491,8 @@ def cmd_gate(args):
                 print(json.dumps(res))
             else:
                 print(re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]', ' ', str(res.get('pr_comment', ''))))
-                print(f"Gate SHA-256: {re.sub(r'[\x00-\x1f\x7f-\x9f]', '', str(res.get('gate_sha256', '')))}")
+                clean_gate_sha = re.sub(r'[\x00-\x1f\x7f-\x9f]', '', str(res.get('gate_sha256', '')))
+                print(f'Gate SHA-256: {clean_gate_sha}')
                 if local_check is not None:
                     print(format_diff_check_terminal(local_check))
             return 0 if res.get('pass') and (local_check or {}).get('overall_verdict') != 'blocked_security' else 1
@@ -9765,8 +9991,21 @@ def main(argv=None):
     gti.add_argument('--vouch-file', default=None, metavar='PATH',
                      help='VOUCHED.td path the Action reads from the default branch (default: .github/VOUCHED.td or '
                           'VOUCHED.td when present here)')
+    gti.add_argument('--read-only', action='store_true', dest='read_only',
+                     help='pull_request only, contents: read + pull-requests: read, post-comment false (the scorecard is the '
+                          'Job Summary), pinned by full commit SHA')
+    gti.add_argument('--action-sha', default=None, metavar='SHA', dest='action_sha',
+                     help='pin fitzss/valun-open by this full 40-hex release tag commit (default with --read-only: the newest '
+                          'release this valun knows)')
     gti.add_argument('--write', action='store_true')
     gti.add_argument('--json', action='store_true')
+    gtd = gts.add_parser('doctor', help="check this checkout's Valun gate: fitzss/valun-open workflows (commit-SHA pin, "
+                                        'least-privilege permissions), VOUCHED.td and CODEOWNERS; offline unless --server',
+                         server_help='also probe this Valun server (GET /pilot/v1/info, 5 s, at most 256 KiB; https, or '
+                                     'http on loopback); without it the doctor reads no network')
+    gtd.add_argument('--cwd', default='.', metavar='DIR', help='the checkout to inspect (default: the current folder)')
+    gtd.add_argument('--json', action='store_true', help='print the valun-gate-doctor/1 JSON report')
+    gtd.add_argument('--offline', action='store_true', help='read nothing from the network (the default)')
     gtc = gts.add_parser('check', help='evaluate a PR diff offline or via POST /pilot/v1/gate/evaluate')
     gtc.add_argument('--diff-file', default=None)
     gtc.add_argument('--demo-slop', action='store_true')

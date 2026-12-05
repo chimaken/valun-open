@@ -10,7 +10,7 @@ from .microtask import CURATED_VALUN_MICROTASKS, detect_microtask_id, grade_micr
 from .slop_gate import SLOP_GATE_PROTOCOL, evaluate_pr_slop_gate, safe_markdown_inline, clean_gate_origin, fold_for_match
 
 GATE_PROTOCOL = 'valun-gate/1'
-_REPO_RE = re.compile(r'^[a-z0-9_.-]{1,39}/[a-z0-9_.-]{1,100}$', re.I)
+_REPO_RE = re.compile(r'^[a-z0-9_.-]{1,39}/[a-z0-9_.-]{1,100}$', re.I | re.A)
 _HANDLE_RE = re.compile(r'^[a-z][a-z0-9_-]{2,23}$')
 _MAINTAINER_ASSOC = frozenset({'OWNER', 'MEMBER', 'COLLABORATOR'})
 _CLAIM_FIX_RE = re.compile(r'\b(?:fixes|closes|resolves|bounty)\s*#?\d+\b', re.I)
@@ -85,6 +85,17 @@ _REMOTE_SCP_RE = re.compile(r'(?:[A-Za-z0-9._-]+@)?(?:ssh\.)?github\.com:(?!//)/
 _GIT_SECTION_RE = re.compile(r'\[[ \t]*([A-Za-z0-9.-]+)(?:[ \t]+"((?:[^"\\]|\\[\s\S])*)")?[ \t]*\]')
 _GIT_KV_RE = re.compile(r'([A-Za-z][A-Za-z0-9-]*)[ \t]*=([\s\S]*)')
 _ACTION_VERSION_RE = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?')
+# Wave 76: the commit each fitzss/valun-open release tag names (`git rev-parse vX.Y.Z^{commit}`, the same as
+# `git ls-remote https://github.com/fitzss/valun-open refs/tags/vX.Y.Z^{}`). `valun gate init --read-only` pins the
+# newest of them at or below its own version by full commit SHA: a tag can be moved, and the Diff X-Ray grades a tag pin
+# B (unpinned_github_action). A release cannot name its own commit, so each release adds the one before it. Releases
+# before 0.9.17 are left out: their Action has no vouch-file input. JavaScript's GATE_ACTION_RELEASE_COMMITS is the same.
+GATE_ACTION_RELEASE_COMMITS = {
+    '0.9.17': '2ab4b3cf9a5a002b8f1db7f65a9e5a8df2bdd6fb',
+    '0.9.18': '554369ee8a1ab948be6f591c238dcd65d574cf79',
+}
+_ACTION_SHA_RE = re.compile(r'[0-9a-f]{40}')
+_RELEASE_VERSION_RE = re.compile(r'([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})(?:-[A-Za-z0-9.-]+)?', re.A)
 
 
 class GateError(ValueError):
@@ -339,6 +350,36 @@ def parse_git_config_origin_url(text):
         kv = _GIT_KV_RE.fullmatch(line)
         if kv and kv.group(1).lower() == 'url':
             return _git_config_value(kv.group(2))
+    return None
+
+
+def _version_key(v):
+    m = _RELEASE_VERSION_RE.fullmatch(_td_trim(v)) if isinstance(v, str) else None
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
+
+
+def gate_action_release_pin(version):
+    """Wave 76: {'version', 'sha'} of the newest GATE_ACTION_RELEASE_COMMITS release at or below `version` (X.Y.Z; a
+    pre-release suffix is ignored), or None when there is none (or `version` is not X.Y.Z)."""
+    want = _version_key(version)
+    if want is None:
+        return None
+    best = None
+    for v, sha in GATE_ACTION_RELEASE_COMMITS.items():
+        k = _version_key(v)
+        if k <= want and (best is None or k > _version_key(best['version'])):
+            best = {'version': v, 'sha': sha}
+    return best
+
+
+def gate_action_release_of(sha):
+    """Wave 76: the release whose tag GATE_ACTION_RELEASE_COMMITS records at commit `sha` (40 lowercase hex), or None."""
+    if not isinstance(sha, str):
+        return None
+    s = _ascii_lower(sha)
+    for v, c in GATE_ACTION_RELEASE_COMMITS.items():
+        if c == s:
+            return v
     return None
 
 
@@ -837,6 +878,8 @@ def render_unified_gate_action_workflow(
     origin: str = 'https://valun.tech',
     version=None,
     vouch_file=None,
+    read_only=False,
+    action_sha=None,
 ) -> str:
     """The canonical fork-safe `.github/workflows/valun-gate.yml` (Wave 74, `valun gate init` default): this repository's
     composite Action pinned at fitzss/valun-open@v{version} in mode unified-gate, on pull_request_target and on
@@ -845,7 +888,13 @@ def render_unified_gate_action_workflow(
     (W74-RT-03): in a fork both steps skip, and in any other repository the first step fails, so a workflow generated for
     the wrong repository is a red check, never a skipped job GitHub reports as Success. With vouch_file, the Action reads
     that VOUCHED.td from the default branch through the GitHub API, never the PR head. min_bond_units must be whole
-    Credits (the Action's min-bond input). version is required: the pin is never guessed."""
+    Credits (the Action's min-bond input). version is required: the pin is never guessed.
+
+    Wave 76: action_sha (40 lowercase hex, the commit of the v{version} release tag) pins the Action by full commit SHA
+    (`uses: fitzss/valun-open@<sha> # v{version}`) instead of by tag. read_only writes the read-only flavor: pull_request
+    only (no issue_comment), `contents: read` and `pull-requests: read` (no write permission at all), post-comment
+    'false' (the scorecard is each run's Job Summary). Without either, the output is byte for byte the Wave 74
+    workflow. JavaScript's renderUnifiedGateActionWorkflow gives the same text."""
     clean_repo = _ascii_lower(_td_trim(str(repo or '')))
     if not _REPO_RE.fullmatch(clean_repo) or any(s in ('.', '..') for s in clean_repo.split('/')):
         raise GateError('invalid_repo', 'Provide repo as owner/repo.')
@@ -861,53 +910,98 @@ def render_unified_gate_action_workflow(
         raise GateError('invalid_field', 'Provide the valun release version (X.Y.Z) the workflow pins.')
     clean_version = _td_trim(version)
     clean_vouch = None if vouch_file is None or vouch_file == '' else clean_vouch_file_path(vouch_file)
-    lines = [
-        'name: Valun PR Gate',
-        '',
-        f'# Fork-safe pull-request gate: fitzss/valun-open@v{clean_version} (mode unified-gate) on pull_request_target and on',
-        '# `/valun vouch` pull-request comments. Zero checkout of pull-request code, zero Valun secrets: every value below',
-        '# reaches the Action through `with:` and its runner through `env:`, never a shell line.',
+    if not isinstance(read_only, bool):
+        raise GateError('invalid_field', 'readOnly must be true or false.')
+    clean_sha = None
+    if action_sha is not None and action_sha != '':
+        clean_sha = _ascii_lower(_td_trim(action_sha)) if isinstance(action_sha, str) else ''
+        if not _ACTION_SHA_RE.fullmatch(clean_sha):
+            raise GateError('invalid_field', 'actionSha must be the full 40-hex commit SHA of the fitzss/valun-open release.')
+    uses = f'fitzss/valun-open@{clean_sha} # v{clean_version}' if clean_sha else f'fitzss/valun-open@v{clean_version}'
+    lines = ['name: Valun PR Gate', '']
+    if read_only:
+        pin = f'fitzss/valun-open v{clean_version} by commit SHA' if clean_sha else f'fitzss/valun-open@v{clean_version}'
+        lines.extend([
+            f'# Read-only pull-request gate: {pin} (mode unified-gate) on pull_request.',
+            '# No write permission at all (contents: read, pull-requests: read): it posts no comment, and each run writes its',
+            "# scorecard to the run's Job Summary. Zero checkout of pull-request code, zero Valun secrets: every value below",
+            '# reaches the Action through `with:` and its runner through `env:`, never a shell line.',
+            "# pull_request runs this file as the pull request's own merge commit has it, so a pull request can change its own",
+            '# check: review every change to .github/workflows/ (a CODEOWNERS entry for it, for example).',
+        ])
+    elif clean_sha:
+        lines.extend([
+            f'# Fork-safe pull-request gate: fitzss/valun-open v{clean_version} by commit SHA (mode unified-gate) on pull_request_target and on',
+            '# `/valun vouch` pull-request comments. Zero checkout of pull-request code, zero Valun secrets: every value below',
+            '# reaches the Action through `with:` and its runner through `env:`, never a shell line.',
+        ])
+    else:
+        lines.extend([
+            f'# Fork-safe pull-request gate: fitzss/valun-open@v{clean_version} (mode unified-gate) on pull_request_target and on',
+            '# `/valun vouch` pull-request comments. Zero checkout of pull-request code, zero Valun secrets: every value below',
+            '# reaches the Action through `with:` and its runner through `env:`, never a shell line.',
+        ])
+    lines.extend([
         f'# The gate runs in {clean_repo} only: a fork skips it, and any other repository fails the first step (a skipped job',
         '# would report Success and pass a required check without gating anything).',
-    ]
+    ])
     if clean_vouch:
         lines.append(f'# VOUCHED.td ({clean_vouch}) is read from the default branch through the GitHub API, never from the pull request head.')
+    lines.extend([f'# README badge: {gate_readme_badge_markdown(repo=clean_repo, origin=clean_origin)}', 'on:'])
+    if read_only:
+        lines.extend([
+            '  pull_request:',
+            '    types: [opened, edited, synchronize, reopened]',
+            '',
+            'permissions:',
+            '  contents: read',
+            '  pull-requests: read',
+            '',
+            'jobs:',
+            '  valun-gate:',
+            '    runs-on: ubuntu-24.04',
+            '    timeout-minutes: 5',
+            '    concurrency:',
+            '      group: valun-gate-${{ github.event.pull_request.number }}',
+            '      cancel-in-progress: true',
+        ])
+    else:
+        lines.extend([
+            '  pull_request_target:',
+            '    types: [opened, edited, synchronize, reopened]',
+            '  issue_comment:',
+            '    types: [created]',
+            '',
+            'permissions:',
+            '  contents: read',
+            '  pull-requests: write',
+            '',
+            'jobs:',
+            '  valun-gate:',
+            "    if: github.event_name == 'pull_request_target' || (github.event.issue.pull_request && contains(github.event.comment.body, '/valun vouch'))",
+            '    runs-on: ubuntu-24.04',
+            '    timeout-minutes: 5',
+            '    concurrency:',
+            '      group: valun-gate-${{ github.event.pull_request.number || github.event.issue.number }}',
+            '      cancel-in-progress: false',
+        ])
     lines.extend([
-        f'# README badge: {gate_readme_badge_markdown(repo=clean_repo, origin=clean_origin)}',
-        'on:',
-        '  pull_request_target:',
-        '    types: [opened, edited, synchronize, reopened]',
-        '  issue_comment:',
-        '    types: [created]',
-        '',
-        'permissions:',
-        '  contents: read',
-        '  pull-requests: write',
-        '',
-        'jobs:',
-        '  valun-gate:',
-        "    if: github.event_name == 'pull_request_target' || (github.event.issue.pull_request && contains(github.event.comment.body, '/valun vouch'))",
-        '    runs-on: ubuntu-24.04',
-        '    timeout-minutes: 5',
-        '    concurrency:',
-        '      group: valun-gate-${{ github.event.pull_request.number || github.event.issue.number }}',
-        '      cancel-in-progress: false',
         '    steps:',
         '      - name: Refuse a gate generated for another repository',
         f"        if: github.repository != '{clean_repo}' && github.event.repository.fork != true",
         '        run: |',
         f'          echo "::error::valun-gate.yml was generated for {clean_repo}; re-run \'valun gate init\' in this repository."',
         '          exit 1',
-        '      - name: Valun unified PR gate',
+        '      - name: Valun unified PR gate (read-only)' if read_only else '      - name: Valun unified PR gate',
         f"        if: github.repository == '{clean_repo}'",
-        f'        uses: fitzss/valun-open@v{clean_version}',
+        f'        uses: {uses}',
         '        with:',
         "          mode: 'unified-gate'",
         f"          payee: '{clean_maintainer}'",
         f"          min-bond: '{min_bond_units // 1_000_000}'",
         "          policy-mode: 'advisory'",
         "          fail-on-slop: 'true'",
-        "          post-comment: 'true'",
+        "          post-comment: 'false'" if read_only else "          post-comment: 'true'",
     ])
     if clean_origin != 'https://valun.tech':
         lines.append(f"          server: '{clean_origin}'")

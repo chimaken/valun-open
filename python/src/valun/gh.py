@@ -27,7 +27,10 @@ pins them).
   audit_pull_request         (Wave 41) a pull request's diff through the deterministic patch audit (harness.run_patch_audit:
                              nothing runs) and its cold pull-request gate, as one valun-gh-pr-audit/1 report; offline when
                              the diff is given. parse_pr_ref reads OWNER/REPO#N or https://github.com/OWNER/REPO/pull/N
-                             strictly; GitHubClient.get_pull_request_diff reads the diff as every request is sent."""
+                             strictly; GitHubClient.get_pull_request_diff reads the diff as every request is sent.
+  render_gate_scorecard_markdown (Wave 76) the unified gate's Job Summary scorecard (valun-gate-scorecard/1) the Action
+                             writes on every run; analyze_gate_workflow, gate_doctor_report and format_gate_doctor_terminal
+                             are the pure half of `valun gate doctor` (valun-gate-doctor/1; cli.py reads the files)."""
 import http.client
 import ipaddress
 import json
@@ -1214,3 +1217,759 @@ def audit_pull_request(pr_ref=None, *, diff_text=None, pr_data=None, gh_client=N
     clean = result['verdict'] == 'clean' and (gate is None or gate['pass'] is True)
     return {'protocol': PR_AUDIT_PROTOCOL, 'verdict': PR_AUDIT_VERDICTS[0] if clean else PR_AUDIT_VERDICTS[1],
             'repo': repo, 'number': number, 'patch_audit': result, 'pr_gate': gate}
+
+
+# ---------- Wave 76: the Action's Job Summary scorecard and `valun gate doctor` ----------
+# Both are pure: the Action's runner (scripts/gh_action_runner.py) builds the scorecard's input, and `valun gate doctor`
+# (cli.py) reads the files; js/src/gh.js gives the same text and the same report for the same input.
+GATE_SCORECARD_PROTOCOL = 'valun-gate-scorecard/1'
+GATE_DOCTOR_PROTOCOL = 'valun-gate-doctor/1'
+GATE_DOCTOR_GRADES = ('healthy', 'needs_attention', 'misconfigured', 'not_initialized')
+_SC_SIGNALS_SHOWN = 20                  # X-Ray signals the scorecard lists (summary-json has every one)
+_SC_LIST_SHOWN = 5
+_SC_SAFE_INT = 9_007_199_254_740_991
+_SC_HEX40_RE = re.compile(r'[0-9a-f]{40}')
+_SC_VOUCH_LINE_RE = re.compile(r'/valun vouch [0-9a-f]{40}')
+_SC_MD_PUNCT_RE = re.compile(r'[!-/:-@\[-`{-~]')
+_SC_NO_COMMENT = ('disabled', 'skipped_readonly_token', 'skipped_no_token', 'failed')
+_SC_COMMENT_NOTES = {
+    'disabled': "No pull request comment was posted (`post-comment` is `'false'`): this Job Summary is the scorecard.",
+    'skipped_readonly_token': ("No pull request comment was posted: the token is read-only (HTTP 403, as on a fork's "
+                               '`pull_request` run), so this Job Summary is the scorecard.'),
+    'skipped_no_token': 'No pull request comment was posted (no token): this Job Summary is the scorecard.',
+    'failed': 'The pull request comment could not be posted: this Job Summary is the scorecard.',
+}
+
+
+def _sc_text(value, max_points=300):
+    """One line of untrusted text as valun triage shows it (triage.triage_display_text): ANSI CSI and OSC sequences and
+    whitespace runs as one space, each control, bidi, zero-width, filler, tag or lone surrogate code point a visible
+    [U+XXXX] mark, at most max_points code points. Anything but a string is ''."""
+    from .triage import triage_display_text
+    return triage_display_text(value if isinstance(value, str) else '', max_points)
+
+
+def _sc_code(value, max_points=300):
+    """Untrusted text as one inline code span, as valun triage writes it: a backtick becomes ' and a pipe / (no table
+    cell breaks), so GitHub renders no Markdown, HTML, link, image or @mention in it. '?' for nothing."""
+    s = _sc_text(value, max_points).replace('`', "'").replace('|', '/')
+    return '`' + (s or '?') + '`'
+
+
+def _sc_escape(value, max_points=300):
+    return _SC_MD_PUNCT_RE.sub(lambda m: '\\' + m.group(0), _sc_text(value, max_points))
+
+
+def _sc_int(v):
+    return str(v) if isinstance(v, int) and not isinstance(v, bool) and -_SC_SAFE_INT <= v <= _SC_SAFE_INT else '?'
+
+
+def _sc_obj(v):
+    return v if isinstance(v, dict) else {}
+
+
+def _sc_strs(v):
+    return [x for x in v if isinstance(x, str)] if isinstance(v, list) else []
+
+
+def _sc_str(v):
+    return v if isinstance(v, str) else ''
+
+
+def _sc_more(items, shown):
+    return f', and {len(items) - shown} more' if len(items) > shown else ''
+
+
+def render_gate_scorecard_markdown(card):
+    """The unified gate's Job Summary scorecard (valun-gate-scorecard/1), which the Action writes to $GITHUB_STEP_SUMMARY
+    on every run: the pull request and its decision, Layer 1 anti-slop, the local 14-rule Diff X-Ray (grade A to F, each
+    signal with its fix), Layer 2 standing and VOUCHED.td, and the copy-paste `/valun vouch <head_sha>` line when a clean
+    pull request from a newcomer needs a vouch. `card` is the dict the runner builds (any field may be missing). Every
+    text a pull request, a file or a server supplied is an inline code span made safe as valun triage makes it (see
+    _sc_code); the remediations are escaped. JavaScript's renderGateScorecardMarkdown gives the same text."""
+    from .security_scan import DEEP_STATIC_RULE_REMEDIATIONS as remediations
+    c = _sc_obj(card)
+    slop, xray, standing = _sc_obj(c.get('slop')), _sc_obj(c.get('xray')), _sc_obj(c.get('standing'))
+    vtd = c.get('vouch_td') if isinstance(c.get('vouch_td'), dict) else None
+    repo, author, decision = _sc_str(c.get('repo')), _sc_str(c.get('author')), _sc_str(c.get('decision'))
+    where = f"{repo}#{_sc_int(c.get('pr_number'))}" if _sc_int(c.get('pr_number')) != '?' else repo
+    head = _sc_str(c.get('head_sha'))
+    comment_status = _sc_str(c.get('comment_status'))
+    lines = [
+        '## GitBills PR Gate Scorecard',
+        '',
+        f"- **Pull request:** {_sc_code(where, 140)}: {_sc_code(c.get('title'), 200)}",
+        f"- **Author:** {_sc_code('@' + author if author else 'unknown', 60)} ({_sc_code(c.get('author_association'), 40)}), "
+        f"head commit {_sc_code(head[:12] if _SC_HEX40_RE.fullmatch(head) else 'unknown', 20)}",
+        f"- **Decision:** {_sc_code(decision, 80)}: the check {'passes' if c.get('check_passes') is True else 'fails'} "
+        f"(policy {_sc_code(c.get('policy_mode'), 20)}, evaluation {_sc_code(c.get('evaluation_mode'), 40)})",
+        '',
+        '| Layer | Verdict | Details |',
+        '| --- | --- | --- |',
+    ]
+    reasons = _sc_strs(slop.get('reasons'))
+    slop_details = f"score {_sc_int(slop.get('score'))}/100"
+    if reasons:
+        slop_details += ': ' + ', '.join(_sc_code(r, 80) for r in reasons[:_SC_LIST_SHOWN]) + _sc_more(reasons, _SC_LIST_SHOWN)
+    lines.append(f"| Layer 1: anti-slop | {_sc_code('slop' if slop.get('detected') is True else 'clean', 10)} | {slop_details} |")
+    xray_error = xray.get('error') if isinstance(xray.get('error'), str) else (None if xray else 'not_run')
+    if xray_error is not None:
+        lines.append(f"| Security X-Ray | {_sc_code('not run', 10)} | {_sc_code(xray_error, 60)}: review the diff by hand |")
+    else:
+        lines.append(f"| Security X-Ray | grade {_sc_code(xray.get('risk_grade'), 4)} | risk {_sc_int(xray.get('risk_score'))}/100, "
+                     f"{_sc_int(xray.get('signal_count'))} signal(s) from {_sc_int(xray.get('rules_checked'))} rules, verdict "
+                     f"{_sc_code(xray.get('overall_verdict'), 40)} |")
+    details = [f"bond action {_sc_code(standing.get('bond_action'), 60)}"]
+    if vtd is not None:
+        details.append(f"VOUCHED.td {_sc_code(_sc_str(vtd.get('status')) or _sc_str(vtd.get('fetch')), 20)}")
+    if _sc_str(standing.get('vouched_by')):
+        details.append(f"vouched by {_sc_code('@' + standing['vouched_by'], 60)}")
+    scope = _sc_strs(standing.get('scope_reasons'))
+    if scope:
+        details.append('scope ' + ', '.join(_sc_code(r, 60) for r in scope[:_SC_LIST_SHOWN]) + _sc_more(scope, _SC_LIST_SHOWN))
+    lines.append(f"| Layer 2: standing | {_sc_code(decision, 80)} | {'; '.join(details)} |")
+    if c.get('truncated_diff') is True:
+        lines += ['', 'The diff is over 262,144 bytes: only its first 262,144 bytes were checked. Review the rest by hand.']
+    if xray_error is None:
+        signals = [s for s in xray.get('signals') if isinstance(s, dict)] if isinstance(xray.get('signals'), list) else []
+        found = _sc_strs(xray.get('secret_findings'))
+        problems = [p for p in xray.get('hunk_problems') if isinstance(p, dict)] if isinstance(xray.get('hunk_problems'), list) else []
+        if signals or found or problems:
+            lines += ['', '### Security X-Ray', '']
+            for s in signals[:_SC_SIGNALS_SHOWN]:
+                at = f" in {_sc_code(s['file'], 200)}" if isinstance(s.get('file'), str) else ''
+                if _sc_int(s.get('line')) != '?':
+                    at += f" line {_sc_int(s.get('line'))}"
+                elif _sc_int(s.get('diff_line')) != '?':
+                    at += f" (diff line {_sc_int(s.get('diff_line'))})"
+                # A known rule's fix is the 14-rule table's own text; anything else stays a code span (an escaped `@`
+                # would still be a mention once rendered).
+                fix = remediations.get(s['rule']) if isinstance(s.get('rule'), str) else None
+                fix = _sc_escape(fix) if fix else _sc_code(s.get('remediation'))
+                lines.append(f"- {_sc_code(s.get('rule'), 60)} ({_sc_code(s.get('severity'), 20)}){at}: {fix}")
+            if len(signals) > _SC_SIGNALS_SHOWN:
+                lines.append(f'- {len(signals) - _SC_SIGNALS_SHOWN} more signal(s): see the summary-json output')
+            if found:
+                lines.append('- Secret patterns added: ' + ', '.join(_sc_code(x, 60) for x in found[:_SC_LIST_SHOWN])
+                             + _sc_more(found, _SC_LIST_SHOWN))
+            if problems:
+                lines.append('- Diff problems: ' + '; '.join(
+                    _sc_code(p.get('rule'), 60) + (f" in {_sc_code(p['path'], 200)}" if isinstance(p.get('path'), str) else '')
+                    + f" (diff line {_sc_int(p.get('line'))})" for p in problems[:_SC_LIST_SHOWN]) + _sc_more(problems, _SC_LIST_SHOWN))
+    workflows = _sc_strs(c.get('workflow_paths'))
+    if workflows:
+        lines += ['', '### Workflow changes', '',
+                  f"This pull request changes {', '.join(_sc_code(p, 200) for p in workflows[:_SC_LIST_SHOWN])}"
+                  f"{_sc_more(workflows, _SC_LIST_SHOWN)}: review it by hand. A read-only workflow on `pull_request` runs "
+                  "the pull request's own copy, so such a change can alter its own check."]
+    if vtd is not None:
+        name, ref = _sc_code(vtd.get('file'), 130), _sc_code(vtd.get('ref'), 120)
+        if vtd.get('fetch') == 'not_found':
+            text = f'{name} was not found on the default branch ({ref}): no list applies.'
+        else:
+            text = (f"{name} on the default branch ({ref}): the author is {_sc_code(vtd.get('status'), 20)}; "
+                    f"{_sc_int(vtd.get('vouched_count'))} vouched, {_sc_int(vtd.get('denounced_count'))} denounced; list sha256 "
+                    f"{_sc_code(_sc_str(vtd.get('list_sha256'))[:16], 20)}.")
+        lines += ['', '### Layer 2: VOUCHED.td', '', text]
+    cmd = _sc_str(c.get('vouch_command'))
+    if _SC_VOUCH_LINE_RE.fullmatch(cmd):
+        lines += ['', '### Maintainer fast-track', '',
+                  'This clean pull request from a newcomer needs a vouch. A maintainer can comment the line below on it: '
+                  f'the vouch binds to commit {_sc_code(cmd[-40:-28], 20)}, and a new push expires it.',
+                  '', '```text', cmd, '```']
+        if comment_status in _SC_NO_COMMENT:
+            lines += ['', 'This run posted no comment, so a `/valun vouch` comment is recorded only where the comment-posting '
+                          'workflow (`valun gate init`) also runs. With the read-only workflow, add the author to VOUCHED.td '
+                          'on the default branch instead.']
+    note = _SC_COMMENT_NOTES.get(comment_status)
+    if note:
+        lines += ['', note]
+    lines += ['', f"Scorecard {_sc_code(GATE_SCORECARD_PROTOCOL, 40)}: gate sha256 {_sc_code(_sc_str(c.get('gate_sha256'))[:16], 20)}, "
+                  f"diff sha256 {_sc_code(_sc_str(c.get('diff_sha256'))[:16], 20)}."]
+    return '\n'.join(lines) + '\n'
+
+
+# A conservative reader of the YAML GitHub workflows are written in: block mappings and sequences (indented or not),
+# one-line flow lists and mappings, single- and double-quoted and plain scalars with ` #` comments; a block scalar
+# (`run: |`) is skipped whole, and anything it cannot place is skipped, never guessed into a pass. Bounded: 20,000
+# significant lines, 64 levels of nesting. Nothing in the file is run or resolved (no anchors, tags or expressions).
+_YAML_KEY_RE = re.compile(r'''([A-Za-z0-9_][A-Za-z0-9_.-]*|"[^"\\]*"|'[^']*')[ \t]*:(?:[ \t]+(.*))?''', re.S)
+_YAML_BLOCK_SCALAR_RE = re.compile(r'[|>][0-9+-]*')
+_YAML_MAX_LINES = 20_000
+_YAML_MAX_DEPTH = 64
+_GH_USES_RE = re.compile(r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)((?:/[!-?A-~]*)?)@([!-~]+)')
+_TAG_REF_RE = re.compile(r'v?[0-9]+(?:\.[0-9]+){0,2}(?:-[0-9A-Za-z.-]+)?')
+_RELEASE_REF_RE = re.compile(r'v?([0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9})')
+_SHA40_RE = re.compile(r'[0-9a-fA-F]{40}')
+_HEAD_REF_HINTS = ('pull_request.head', 'head_ref', 'refs/pull/', 'merge_commit_sha', "['head']", '["head"]',
+                   'env.', 'steps.', 'inputs.', 'github.event.number')
+_RUN_CHECKOUT_RE = re.compile(r'\b(?:git[ \t]+(?:fetch|checkout|switch)|gh[ \t]+pr[ \t]+checkout)\b|refs/pull/|pull/\$\{\{', re.I)
+_FLOW_TRIGGER_RE = re.compile(r'\b(pull_request_target|pull_request)\b')
+_DEFAULT_GH_TOKEN_RE = re.compile(r'^\$\{\{[ \t]*(?:github\.token|secrets\.github_token)[ \t]*\}\}$', re.I)
+_VALID_PERM_LEVELS = frozenset({'read', 'write', 'none'})
+_YAML_SPLIT_RE = re.compile(r'\r\n|\r|\n')
+_ASCII_UPPER = str.maketrans('abcdefghijklmnopqrstuvwxyz', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ')
+_COMMENT_WRITE_SCOPES = ('pull-requests', 'issues')
+GATE_DOCTOR_WORKFLOWS_MAX = 200
+GATE_DOCTOR_WORKFLOW_MAX_BYTES = 524_288
+GATE_DOCTOR_CODEOWNERS_MAX_BYTES = 3_145_728
+GATE_DOCTOR_VOUCHED_TD_PATHS = ('.github/VOUCHED.td', 'VOUCHED.td')
+GATE_DOCTOR_CODEOWNERS_PATHS = ('.github/CODEOWNERS', 'CODEOWNERS', 'docs/CODEOWNERS')
+
+
+def _yaml_strip(s):
+    return s.strip(' \t')
+
+
+def _yaml_scalar(raw):
+    """(value, comment) of one scalar written on one line: '...' (with '' for a quote), "..." (a backslash keeps the
+    character after it), or plain, cut at the first # after a space or tab."""
+    s = _yaml_strip(raw)
+    if s[:1] in ("'", '"'):
+        quote, out, i = s[0], [], 1
+        while i < len(s):
+            ch = s[i]
+            if quote == "'" and ch == "'" and s[i + 1:i + 2] == "'":
+                out.append("'")
+                i += 2
+                continue
+            if quote == '"' and ch == '\\' and i + 1 < len(s):
+                out.append(s[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                rest = _yaml_strip(s[i + 1:])
+                return ''.join(out), _yaml_strip(rest[1:]) if rest[:1] == '#' else ''
+            out.append(ch)
+            i += 1
+        return s, ''
+    if s[:1] == '#':
+        return '', _yaml_strip(s[1:])
+    for k in range(1, len(s)):
+        if s[k] == '#' and s[k - 1] in ' \t':
+            return _yaml_strip(s[:k]), _yaml_strip(s[k + 1:])
+    return s, ''
+
+
+def _yaml_flow_items(value):
+    """The items of a one-line flow list or mapping (`[a, b]`, `{a: b}`) as text, or None for anything else."""
+    if len(value) < 2 or (value[0], value[-1]) not in (('[', ']'), ('{', '}')):
+        return None
+    inner = value[1:-1]
+    if any(ch in inner for ch in '[]{}'):
+        return None
+    return [p for p in (_yaml_strip(x) for x in inner.split(',')) if p]
+
+
+def _yaml_lines(text):
+    out, raw, i = [], _YAML_SPLIT_RE.split(text), 0
+    while i < len(raw) and len(out) < _YAML_MAX_LINES:
+        line = raw[i]
+        i += 1
+        n = len(line)
+        indent = 0
+        while indent < n and line[indent] == ' ':
+            indent += 1
+        pos = indent
+        trimmed = line[pos:].strip(' \t')
+        if not trimmed or trimmed[0] == '#':
+            continue
+        while len(out) < _YAML_MAX_LINES and (pos == n - 1 and line[pos] == '-'
+                                               or (pos + 1 < n and line[pos] == '-' and line[pos + 1] in (' ', '\t'))):
+            out.append({'indent': pos, 'content': '-', 'item': True, 'line': i, 'block': ''})
+            pos += 1
+            while pos < n and line[pos] in (' ', '\t'):
+                pos += 1
+        if len(out) >= _YAML_MAX_LINES or pos >= n or line[pos] == '#':
+            continue
+        content = line[pos:]
+        block_lines = []
+        m = _YAML_KEY_RE.fullmatch(content)
+        if _YAML_BLOCK_SCALAR_RE.fullmatch(_yaml_scalar((m.group(2) or '') if m else content)[0]):
+            while i < len(raw):
+                nxt = raw[i]
+                nxt_indent = 0
+                while nxt_indent < len(nxt) and nxt[nxt_indent] == ' ':
+                    nxt_indent += 1
+                if nxt[nxt_indent:].strip(' \t') and nxt_indent <= pos:
+                    break
+                block_lines.append(nxt)
+                i += 1
+        out.append({'indent': pos, 'content': content, 'item': False, 'line': i, 'block': '\n'.join(block_lines)})
+    return out
+
+
+def _yaml_tree(lines):
+    def parse(i, parent, depth):
+        nodes, ind = [], None
+        while i < len(lines) and lines[i]['indent'] > parent:
+            ln = lines[i]
+            if depth > _YAML_MAX_DEPTH:
+                i += 1
+                continue
+            if ind is None:
+                ind = ln['indent']
+            if ln['indent'] != ind:
+                if ln['indent'] < ind:
+                    break
+                i += 1          # deeper than its block with no key above it: a plain scalar's next line
+                continue
+            if ln['item']:
+                children, i = parse(i + 1, ln['indent'], depth + 1)
+                nodes.append({'key': None, 'value': '', 'block': '', 'item': True, 'line': ln['line'], 'children': children})
+                continue
+            m = _YAML_KEY_RE.fullmatch(ln['content'])
+            if not m:
+                nodes.append({'key': None, 'value': ln['content'], 'block': ln.get('block', ''), 'item': False, 'line': ln['line'], 'children': []})
+                i += 1
+                continue
+            key, value = m.group(1), m.group(2) or ''
+            if key[:1] in ('"', "'"):
+                key = key[1:-1]
+            children, i = parse(i + 1, ln['indent'], depth + 1)
+            if not children and not _yaml_scalar(value)[0]:
+                # A sequence written at its key's own indentation (`steps:` then `- ...` below it) is that key's value.
+                while i < len(lines) and lines[i]['item'] and lines[i]['indent'] == ln['indent']:
+                    item_line = lines[i]
+                    sub, i = parse(i + 1, item_line['indent'], depth + 1)
+                    children.append({'key': None, 'value': '', 'block': '', 'item': True, 'line': item_line['line'], 'children': sub})
+            nodes.append({'key': key, 'value': value, 'block': ln.get('block', ''), 'item': False, 'line': ln['line'], 'children': children})
+        return nodes, i
+    return parse(0, -1, 0)[0]
+
+
+def _ymap(nodes):
+    out = {}
+    for nd in nodes:
+        if not nd['item'] and nd['key'] is not None and nd['key'] not in out:
+            out[nd['key']] = nd
+    return out
+
+
+def _yaml_mapping(node):
+    """{key: scalar} of a block mapping node or of a one-line flow mapping (`with: {mode: x}`); a repeated key keeps its
+    first value. {} for anything else."""
+    if node is None:
+        return {}
+    if node['children']:
+        return {k: _yaml_scalar(nd['value'])[0] for k, nd in _ymap(node['children']).items()}
+    value = _yaml_scalar(node['value'])[0]
+    out = {}
+    for item in (_yaml_flow_items(value) or []) if value[:1] == '{' else []:
+        k, sep, v = item.partition(':')
+        if sep and _yaml_scalar(k)[0] not in out:
+            out[_yaml_scalar(k)[0]] = _yaml_scalar(v)[0]
+    return out
+
+
+def _yaml_events(node):
+    if node is None:
+        return []
+    value = _yaml_scalar(node['value'])[0]
+    if node['children']:
+        events = []
+        if value[:1] == '{':
+            events += list(dict.fromkeys(_FLOW_TRIGGER_RE.findall(value)))
+        for ch in node['children']:
+            if ch['item']:
+                events += [_yaml_scalar(sub['value'])[0] if sub['key'] is None else sub['key'] for sub in ch['children'][:1]]
+            elif ch['key'] is not None:
+                events.append(ch['key'])
+        return events
+    items = _yaml_flow_items(value)
+    if items is not None:
+        return [_yaml_scalar(x)[0] for x in items]
+    if value[:1] == '{':
+        found = list(dict.fromkeys(_FLOW_TRIGGER_RE.findall(value)))
+        return found if found else [value]
+    return [value] if value else []
+
+
+def _yaml_permissions(node):
+    """None (no `permissions:`), else {'all': None | 'read' | 'write' | 'unknown', 'scopes': [[scope, level], ...] (in
+    file order, a repeated scope keeping its first place and its last level), 'raw'}."""
+    if node is None:
+        return None
+    value = _yaml_scalar(node['value'])[0]
+    scopes = {}
+    if node['children'] or value == '':
+        if value != '':
+            return {'all': 'unknown', 'scopes': [], 'raw': value}
+        for ch in node['children']:
+            if ch['item'] or ch['key'] is None or ch['children']:
+                return {'all': 'unknown', 'scopes': [], 'raw': ''}
+            level = _ascii_lower(_yaml_scalar(ch['value'])[0])
+            if level not in _VALID_PERM_LEVELS:
+                return {'all': 'unknown', 'scopes': [], 'raw': ''}
+            scopes[_ascii_lower(ch['key'])] = level
+        return {'all': None, 'scopes': [list(kv) for kv in scopes.items()], 'raw': ''}
+    if value in ('read-all', 'write-all'):
+        return {'all': value[:-4], 'scopes': [], 'raw': value}
+    items = _yaml_flow_items(value) if value[:1] == '{' else None
+    if items is None:
+        return {'all': 'unknown', 'scopes': [], 'raw': value}
+    for item in items:
+        k, sep, v = item.partition(':')
+        if not sep:
+            return {'all': 'unknown', 'scopes': [], 'raw': value}
+        level = _ascii_lower(_yaml_scalar(v)[0])
+        if level not in _VALID_PERM_LEVELS:
+            return {'all': 'unknown', 'scopes': [], 'raw': value}
+        scopes[_ascii_lower(_yaml_scalar(k)[0])] = level
+    return {'all': None, 'scopes': [list(kv) for kv in scopes.items()], 'raw': value}
+
+
+def analyze_gate_workflow(text):
+    """The fitzss/valun-open steps of one GitHub workflow file and what governs them, read from its text."""
+    from . import gate as vg
+    t = text if isinstance(text, str) else ''
+    if t[:1] == chr(0xFEFF):
+        t = t[1:]
+    top = _ymap(_yaml_tree(_yaml_lines(t)))
+    triggers = [e for e in _yaml_events(top.get('on')) if e]
+    top_perm = _yaml_permissions(top.get('permissions'))
+    jobs = top.get('jobs')
+    steps = []
+    any_checkout_head = False
+    for job_id, job in _ymap(jobs['children'] if jobs else []).items():
+        jm = _ymap(job['children'])
+        job_perm = _yaml_permissions(jm.get('permissions'))
+        steps_node = jm.get('steps')
+        found, checkout_head = [], False
+        for item in (nd for nd in (steps_node['children'] if steps_node else []) if nd['item']):
+            sm = _ymap(item['children'])
+            run_node = sm.get('run')
+            if run_node is not None:
+                run_body = _yaml_scalar(run_node['value'])[0] + '\n' + (run_node.get('block') or '')
+                if _RUN_CHECKOUT_RE.search(run_body):
+                    checkout_head = True
+            if sm.get('uses') is None:
+                continue
+            ref_text, comment = _yaml_scalar(sm['uses']['value'])
+            m = _GH_USES_RE.fullmatch(ref_text)
+            if not m:
+                continue
+            owner_repo = _ascii_lower(f'{m.group(1)}/{m.group(2)}')
+            with_map = _yaml_mapping(sm.get('with'))
+            if owner_repo == 'actions/checkout':
+                aim = _ascii_lower(with_map.get('ref', '') + ' ' + with_map.get('repository', ''))
+                checkout_head = checkout_head or any(h in aim for h in _HEAD_REF_HINTS)
+                continue
+            if owner_repo != 'fitzss/valun-open':
+                continue
+            ref = m.group(4)
+            pin = 'sha' if _SHA40_RE.fullmatch(ref) else 'tag' if _TAG_REF_RE.fullmatch(ref) else 'branch'
+            rel = _RELEASE_REF_RE.fullmatch(ref)
+            noted = _RELEASE_REF_RE.search(comment)
+            post = with_map.get('post-comment', 'false')
+            tok = (with_map.get('github-token') or '').strip()
+            custom_token = bool(tok and not _DEFAULT_GH_TOKEN_RE.fullmatch(tok))
+            found.append({
+                'job': _sc_text(job_id, 100),
+                'line': sm['uses']['line'],
+                'ref': _sc_text(ref, 100),
+                'pin': pin,
+                'release': vg.gate_action_release_of(ref) if pin == 'sha' else (rel.group(1) if pin == 'tag' and rel else None),
+                'comment_version': noted.group(1) if noted else None,
+                'mode': _sc_text(with_map.get('mode') or 'gate-pr', 40),
+                'post_comment': _ascii_lower(post) if _ascii_lower(post) in ('true', 'false') else _sc_text(post, 40),
+                'vouch_file': _sc_text(with_map['vouch-file'], 130) if with_map.get('vouch-file') else None,
+                'custom_token': custom_token,
+            })
+        any_checkout_head = any_checkout_head or checkout_head
+        for st in found:
+            st.update(permissions=job_perm if job_perm is not None else top_perm,
+                      permissions_source='job' if job_perm is not None else 'workflow' if top_perm is not None else 'none',
+                      checkout_head=checkout_head)
+        steps += found
+    if any_checkout_head:
+        for st in steps:
+            st['checkout_head'] = True
+    return {'triggers': [_sc_text(e, 60) for e in triggers], 'steps': steps}
+
+
+def _group(n):
+    return f'{n:,}' if isinstance(n, int) and not isinstance(n, bool) else '?'
+
+
+def _cp_key(s):
+    return [ord(ch) for ch in s]
+
+
+def _perm_detail(perm, source):
+    where = {'job': " (the job's permissions)", 'workflow': " (the workflow's permissions)"}.get(source, '')
+    if perm['all'] in ('read', 'write'):
+        return f"permissions: {perm['all']}-all{where}"
+    shown = ', '.join(f'{_sc_text(k, 40)}: {_sc_text(v, 20)}' for k, v in perm['scopes']) or 'none'
+    return f'{shown}{where}'
+
+
+def _check_permissions(st):
+    perm, post = st['permissions'], st['post_comment']
+    if perm is None:
+        return ('warn', "no permissions block: the token gets the repository's default permissions (read and write in older "
+                        'repositories); set contents: read and pull-requests: read (pull-requests: write only to post the '
+                        'sticky comment)')
+    detail = _perm_detail(perm, st['permissions_source'])
+    if perm['all'] == 'write':
+        return ('fail', f"{detail} gives the gate's token write access to everything; it needs contents: read and "
+                        'pull-requests: read (pull-requests: write only to post the sticky comment)')
+    if perm['all'] == 'unknown':
+        return ('warn', f"permissions {_sc_text(perm['raw'], 60)} could not be read; set contents: read and "
+                        'pull-requests: read')
+    writes = [k for k, v in perm['scopes'] if v == 'write']
+    extra = [k for k in writes if k not in _COMMENT_WRITE_SCOPES]
+    if extra:
+        return ('fail', f"{detail}: {', '.join(_sc_text(k, 40) + ': write' for k in extra)} is more than the gate needs (at "
+                        'most pull-requests: write, for its sticky comment)')
+    if writes and post != 'true':
+        return ('warn', f'{detail}: write access with post-comment {_sc_text(post, 40)} is not needed; pull-requests: read '
+                        'is enough')
+    if writes:
+        return ('pass', f'{detail}: write only to post the sticky comment')
+    if st.get('custom_token'):
+        return ('warn', f"{detail}: github-token uses a custom secret whose permissions this workflow's permissions block does not bound")
+    if post == 'true':
+        return ('warn', f"{detail}: post-comment is 'true' but the token cannot write, so each comment is refused (HTTP "
+                        "403); set post-comment: 'false' (the scorecard is in the Job Summary)")
+    return ('pass', f'{detail}: no write permission (read-only, fork-safe)')
+
+
+def _check_trigger(st, triggers):
+    shown = ', '.join(triggers) or 'none'
+    if st['checkout_head'] and 'pull_request_target' in triggers:
+        return ('fail', f"on: {shown} with a checkout of the pull request's head in the same job: the pull request's code "
+                        "runs with this repository's token (a pwn request); the gate needs no checkout")
+    if 'pull_request_target' in triggers:
+        return ('pass', f'on: {shown}: the workflow runs as the default branch has it, with zero checkout of pull-request code')
+    if 'pull_request' in triggers:
+        return ('pass', f'on: {shown}: read-only; the workflow runs as the pull request has it, so review every change to '
+                        '.github/workflows/')
+    return ('warn', f'on: {shown}: the workflow does not run on pull requests')
+
+
+def _init_command(read_only, repo_known, action_sha=None):
+    parts = ['valun gate init']
+    if read_only:
+        parts.append('--read-only')
+    if action_sha:
+        parts.append(f'--action-sha {action_sha}')
+    if not repo_known:
+        parts.append('--repo OWNER/REPO')
+    parts.append('--write')
+    return ' '.join(parts)
+
+
+def _read_only_flavor(st):
+    return 'pull_request' in st['triggers'] and 'pull_request_target' not in st['triggers']
+
+
+def gate_doctor_report(*, repo=None, repo_source='not_a_checkout', workflows=(), workflows_note=None, vouched_td=None,
+                       codeowners=None, server=None):
+    """The valun-gate-doctor/1 report of one checkout, from what `valun gate doctor` read (cli.py; nothing here touches a
+    file or the network):
+      repo, repo_source  owner/repo from .git/config ('git_remote'), or None ('no_github_remote', 'not_a_checkout');
+      workflows          [{'path', 'text'} | {'path', 'skipped': 'symlink' | 'not_regular' | 'too_large' | 'unreadable'}]
+                         of .github/workflows/*.yml and *.yaml; workflows_note: None, 'symlink' (the folder is a link,
+                         not read) or 'too_many' (only the first GATE_DOCTOR_WORKFLOWS_MAX were read);
+      vouched_td         None, {'path', 'size', 'text'}, or {'path', 'size', 'error': 'symlink' | 'too_large' | 'utf16' |
+                         'nul' | 'invalid_utf8' | 'unreadable'};
+      codeowners         None, {'path', 'text'}, or {'path', 'error': 'symlink' | 'too_large' | 'unreadable'};
+      server             None (offline), or the --server probe's {'origin', 'reachable', 'http_status', 'network',
+                         'build', 'error'}.
+    Returns {protocol, repo, repo_source, grade, checks: [{id, status, path, detail}], workflows, vouched_td, codeowners,
+    server, next_commands}. status is pass, warn, fail or info; grade is misconfigured (a fail), not_initialized (no step
+    uses fitzss/valun-open), needs_attention (a warn) or healthy. Every path and text from the checkout is display-safe
+    (see _sc_text). JavaScript's gateDoctorReport gives the same report."""
+    from . import gate as vg
+    from .triage import parse_codeowners_logins
+    checks = []
+
+    def add(cid, status, detail, path=None):
+        checks.append({'id': cid, 'status': status, 'path': path, 'detail': detail})
+
+    def error_of(entry, key):
+        value = entry.get(key)
+        return value if isinstance(value, str) and value else None
+
+    workflows = workflows if isinstance(workflows, (list, tuple)) else []
+    vouched_td = vouched_td if isinstance(vouched_td, dict) else None
+    codeowners = codeowners if isinstance(codeowners, dict) else None
+    repo_known = repo_source == 'git_remote' and isinstance(repo, str) and repo != ''
+    if repo_known:
+        add('repository', 'pass', f'{_sc_text(repo, 140)} (the origin remote in .git/config; git was not run)')
+    elif repo_source == 'no_github_remote':
+        add('repository', 'warn', 'this checkout has no github.com origin remote: pass --repo OWNER/REPO to valun gate init')
+    else:
+        add('repository', 'warn', 'not inside a git checkout (no .git up to your home folder): run valun gate doctor in your '
+                                  'repository, or pass --cwd')
+    if workflows_note == 'symlink':
+        add('workflow.file', 'warn', 'is a symbolic link: not read here', '.github/workflows')
+    elif workflows_note == 'too_many':
+        add('workflow.file', 'warn', f'more than {GATE_DOCTOR_WORKFLOWS_MAX} workflow files: only the first '
+                                     f'{GATE_DOCTOR_WORKFLOWS_MAX} were read', '.github/workflows')
+    skipped_why = {'symlink': 'is a symbolic link: not read here', 'not_regular': 'is not a regular file: not read here',
+                   'too_large': f'is over {_group(GATE_DOCTOR_WORKFLOW_MAX_BYTES)} bytes: not read here'}
+    found = []
+    for wf in sorted((w for w in workflows if isinstance(w, dict)), key=lambda w: _cp_key(_sc_str(w.get('path')))):
+        path = _sc_text(wf.get('path'), 200)
+        skipped = error_of(wf, 'skipped')
+        if skipped:
+            add('workflow.file', 'warn', skipped_why.get(skipped, 'could not be read'), path)
+            continue
+        analysis = analyze_gate_workflow(wf.get('text'))
+        for st in analysis['steps']:
+            found.append({'path': path, 'triggers': analysis['triggers'], **st})
+    commands = []
+    if not found:
+        add('workflow', 'info', 'no workflow uses fitzss/valun-open yet: valun gate init --read-only --write writes a '
+                                'read-only, commit-pinned one')
+        commands.append(_init_command(True, repo_known))
+    for st in found:
+        at = f"{st['path']}:{st['line']}"
+        if st['pin'] == 'sha':
+            if st['release'] is None:
+                add('workflow.pin', 'warn',
+                    f"fitzss/valun-open@{st['ref'][:12]}... is pinned by full commit SHA, but to a commit this valun does not "
+                    'know as a release tag: verify against git ls-remote https://github.com/fitzss/valun-open refs/tags/vX.Y.Z^{}', at)
+            elif st['comment_version'] and st['comment_version'] != st['release']:
+                add('workflow.pin', 'warn',
+                    f"fitzss/valun-open@{st['ref'][:12]}... is v{st['release']}, but its comment says v{st['comment_version']}", at)
+            else:
+                add('workflow.pin', 'pass', f"fitzss/valun-open@{st['ref'][:12]}... is pinned by full commit SHA (v{st['release']})", at)
+        else:
+            known = vg.GATE_ACTION_RELEASE_COMMITS.get(st['release']) if st['pin'] == 'tag' and st['release'] else None
+            if st['pin'] == 'tag':
+                why = (f"fitzss/valun-open@{st['ref']} is a tag pin: a tag can be moved, and the Diff X-Ray grades it B "
+                       '(unpinned_github_action)')
+            else:
+                why = f"fitzss/valun-open@{st['ref']} follows a branch: each run takes whatever it holds then"
+            fix = (f"; pin the release's commit: uses: fitzss/valun-open@{known} # v{st['release']}" if known else
+                   "; pin a release's full 40-hex commit SHA (git ls-remote https://github.com/fitzss/valun-open "
+                   'refs/tags/vX.Y.Z^{})')
+            add('workflow.pin', 'warn', why + fix, at)
+            if _read_only_flavor(st):
+                commands.append(_init_command(True, repo_known))
+            elif known:
+                commands.append(_init_command(False, repo_known, known))
+        status, detail = _check_permissions(st)
+        add('workflow.permissions', status, detail, at)
+        if status != 'pass':
+            commands.append(_init_command(_read_only_flavor(st), repo_known))
+        status, detail = _check_trigger(st, st['triggers'])
+        add('workflow.trigger', status, detail, at)
+    vouch_summary = None
+    if vouched_td is None:
+        add('vouched_td', 'info', 'none: add .github/VOUCHED.td (mitchellh/vouch: a GitHub login per line, -login to '
+                                  'denounce) and the gate reads it from the default branch')
+    else:
+        vpath = _sc_text(vouched_td.get('path'), 130)
+        err = error_of(vouched_td, 'error')
+        vouch_summary = {'path': vpath, 'status': err or 'ok', 'vouched_count': None, 'denounced_count': None,
+                         'list_sha256': None}
+        refused = {'too_large': f"is {_group(vouched_td.get('size'))} bytes, over the {_group(vg.VOUCH_TD_MAX_BYTES)}-byte limit",
+                   'utf16': 'is UTF-16 (it starts with a UTF-16 byte-order mark)', 'nul': 'holds a NUL byte',
+                   'invalid_utf8': 'is not valid UTF-8'}
+        if err == 'symlink':
+            add('vouched_td', 'warn', 'is a symbolic link: not read here', vpath)
+        elif err in refused:
+            code = 'vouch_file_too_large' if err == 'too_large' else 'vouch_file_bad_encoding'
+            add('vouched_td', 'fail', f'{refused[err]}: the Action refuses it (exit 2, {code}); save it as UTF-8 text', vpath)
+        elif err:
+            add('vouched_td', 'warn', 'could not be read', vpath)
+        else:
+            parsed = vg.parse_vouched_td(_sc_str(vouched_td.get('text')))
+            vouch_summary.update(vouched_count=parsed['vouched_count'], denounced_count=parsed['denounced_count'],
+                                 list_sha256=parsed['list_sha256'])
+            if parsed['truncated']:
+                vouch_summary['status'] = 'too_large'
+                add('vouched_td', 'fail', f'has more than {_group(vg.VOUCH_TD_MAX_LINES)} lines: the Action refuses it '
+                                          '(exit 2, vouch_file_too_large)', vpath)
+            else:
+                status = 'pass'
+                detail = (f"{parsed['vouched_count']} vouched, {parsed['denounced_count']} denounced, list sha256 "
+                          f"{parsed['list_sha256'][:16]}")
+                if parsed['unsafe_lines']:
+                    status = 'warn'
+                    detail += f"; {parsed['unsafe_lines']} line(s) with control, bidi or invisible characters (never a vouch)"
+                if parsed['ignored_lines']:
+                    detail += f"; {parsed['ignored_lines']} line(s) ignored"
+                if found and not any(st['vouch_file'] == vpath for st in found):
+                    status = 'warn'
+                    detail += '; no fitzss/valun-open step reads it (vouch-file)'
+                    commands.append(_init_command(any(_read_only_flavor(st) for st in found), repo_known))
+                add('vouched_td', status, detail, vpath)
+    for st in found:
+        vf = st['vouch_file']
+        if vf in GATE_DOCTOR_VOUCHED_TD_PATHS and (vouch_summary is None or vouch_summary['path'] != vf):
+            add('workflow.vouch_file', 'warn', f'vouch-file {vf} is not in this checkout: the Action reads the default '
+                                               "branch's copy (missing: a warning, and exit 2 in enforce mode)",
+                f"{st['path']}:{st['line']}")
+    owners_summary = None
+    if codeowners is None:
+        add('codeowners', 'info', 'none: GitHub reads .github/CODEOWNERS, CODEOWNERS or docs/CODEOWNERS (valun triage '
+                                  'counts the @logins it names as maintainers)')
+    else:
+        opath = _sc_text(codeowners.get('path'), 60)
+        err = error_of(codeowners, 'error')
+        owners_summary = {'path': opath, 'status': err or 'ok', 'individual_owners': None}
+        if err == 'symlink':
+            add('codeowners', 'warn', 'is a symbolic link: not read here', opath)
+        elif err == 'too_large':
+            add('codeowners', 'warn', f'is over {_group(GATE_DOCTOR_CODEOWNERS_MAX_BYTES)} bytes: GitHub ignores it', opath)
+        elif err:
+            add('codeowners', 'warn', 'could not be read', opath)
+        else:
+            n = len(parse_codeowners_logins(_sc_str(codeowners.get('text'))))
+            owners_summary['individual_owners'] = n
+            if n:
+                add('codeowners', 'pass', f'{n} individual @login owner(s) (teams and e-mail addresses not counted)', opath)
+            else:
+                add('codeowners', 'info', 'names no individual @login (teams or e-mail addresses only)', opath)
+    server_summary = None
+    if isinstance(server, dict):
+        origin = _sc_text(server.get('origin'), 200)
+        server_summary = {'origin': origin, 'reachable': server.get('reachable') is True,
+                          'http_status': server.get('http_status') if _sc_int(server.get('http_status')) != '?' else None,
+                          'network': _sc_text(server.get('network'), 40) or None,
+                          'build': _sc_text(server.get('build'), 40) or None,
+                          'error': _sc_text(server.get('error'), 60) or None}
+        if server_summary['reachable']:
+            add('server', 'pass', f"{origin} answered (network {server_summary['network'] or 'unknown'}"
+                                  + (f", build {server_summary['build']})" if server_summary['build'] else ')'))
+        else:
+            add('server', 'warn', f"{origin} did not answer ({server_summary['error'] or 'unreachable'}); the gate decides "
+                                  'offline when its server does not answer')
+    statuses = [c['status'] for c in checks]
+    grade = ('misconfigured' if 'fail' in statuses else 'not_initialized' if not found else
+             'needs_attention' if 'warn' in statuses else 'healthy')
+    return {
+        'protocol': GATE_DOCTOR_PROTOCOL,
+        'repo': _sc_text(repo, 140) if repo_known else None,
+        'repo_source': repo_source if repo_source in ('git_remote', 'no_github_remote') else 'not_a_checkout',
+        'grade': grade,
+        'checks': checks,
+        'workflows': [{k: st[k] for k in ('path', 'job', 'line', 'ref', 'pin', 'release', 'comment_version', 'mode',
+                                          'post_comment', 'vouch_file', 'triggers', 'permissions_source')}
+                      for st in found],
+        'vouched_td': vouch_summary,
+        'codeowners': owners_summary,
+        'server': server_summary,
+        'next_commands': list(dict.fromkeys(commands)),
+    }
+
+
+def format_gate_doctor_terminal(report):
+    """A valun-gate-doctor/1 report as terminal lines: the grade, each check, then the next commands. Every text is
+    display-safe (_sc_text: no control, CSI or OSC sequence reaches the terminal). JavaScript's formatGateDoctorTerminal
+    gives the same text."""
+    r = _sc_obj(report)
+    lines = [f"Valun gate doctor ({GATE_DOCTOR_PROTOCOL}): {_sc_text(r.get('repo') or 'no GitHub repository', 140)} - "
+             f"{_sc_text(r.get('grade'), 40)}"]
+    for c in [x for x in r.get('checks') if isinstance(x, dict)] if isinstance(r.get('checks'), list) else []:
+        where = f" {_sc_text(c.get('path'), 220)}" if _sc_str(c.get('path')) else ''
+        lines.append(f"  [{_sc_text(c.get('status'), 10).translate(_ASCII_UPPER)}] {_sc_text(c.get('id'), 40)}{where}: "
+                     f"{_sc_text(c.get('detail'), 1000)}")
+    for cmd in _sc_strs(r.get('next_commands')):
+        lines.append(f'Next: {_sc_text(cmd, 300)}')
+    return '\n'.join(lines)
