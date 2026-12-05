@@ -6,7 +6,10 @@ import {randomUUID} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {Client, PAYOUT_PAID_STATES} from './client.js';
 import {FileStore} from './file-store.js';
-import {buildRepoInitFiles, huntOpenBounties} from './gh.js';
+import {
+  buildRepoInitFiles, huntOpenBounties, gateDoctorReport, formatGateDoctorTerminal, GATE_DOCTOR_WORKFLOWS_MAX,
+  GATE_DOCTOR_WORKFLOW_MAX_BYTES, GATE_DOCTOR_VOUCHED_TD_PATHS, GATE_DOCTOR_CODEOWNERS_PATHS, GATE_DOCTOR_CODEOWNERS_MAX_BYTES,
+} from './gh.js';
 import {BILL_ID_RE, billBodyOf, formatCredits, repoOk, verifyBill, verifyBillAward} from './presentment.js';
 import {doctorRepository, reportJson} from './gh_doctor.js';
 import {scoutRepository, reportJson as scoutReportJson} from './gh_scout.js';
@@ -23,7 +26,7 @@ import {dispatchFlagshipMcpTool, fetchHousesScorecard, HousesScorecardError} fro
 import {buildZcashZip321Uri, parseZcashZip321Uri, verifyZcashShieldedSettlement} from './zcash.js';
 import {CURATED_VALUN_MICROTASKS, evaluateReputationTier, simulateMicrotaskEconomy, gradeMicrotaskSubmission, evaluateMicrotaskPrGate, renderMicrotaskGateWorkflow, buildRepoMicrotaskStarter} from './microtask.js';
 import {signEndorsementHop, endorseHopDigest, signPrOutcome, prOutcomeDigest, HOUSES_DEFAULT_SERVER, housesServerOrigin, underwriterBadgeMarkdown, formatScorecardSummary} from './endorse.js';
-import {evaluateUnifiedPrGate, renderUnifiedGateWorkflow, renderUnifiedGateActionWorkflow, gateReadmeBadgeMarkdown, cleanVouchFilePath, parseGitConfigOriginUrl, parseGithubRemoteUrl} from './gate.js';
+import {evaluateUnifiedPrGate, renderUnifiedGateWorkflow, renderUnifiedGateActionWorkflow, gateReadmeBadgeMarkdown, cleanVouchFilePath, parseGitConfigOriginUrl, parseGithubRemoteUrl, gateActionReleasePin, gateActionReleaseOf, VOUCH_TD_MAX_BYTES} from './gate.js';
 import {cleanGateOrigin} from './slop_gate.js';
 import {checkDiffLocal, formatDiffCheckTerminal} from './security_scan.js';
 import {triageGithubRepo, formatTriageTerminal, formatTriageMarkdown, TriageError, TRIAGE_MAX_LIMIT} from './triage.js';
@@ -34,8 +37,11 @@ const USAGE = `Usage: valun <command> [options]  (also available as gitbills)
 
 Public / offline commands (no local profile required):
   quickstart [--offline] [--pr OWNER/REPO#N] [--server URL] [--json]  (<1s end-to-end PR slop gate + Schnorr vouch + HTTP 402 signed tab receipt)
-  gate init [--repo OWNER/REPO] [--maintainer HANDLE] [--min-bond N] [--mode action|standalone] [--standalone] [--vouch-file PATH] [--write] [--json]
+  gate init [--repo OWNER/REPO] [--maintainer HANDLE] [--min-bond N] [--mode action|standalone] [--standalone] [--vouch-file PATH] [--read-only] [--action-sha SHA] [--write] [--json]
     --repo defaults to the git origin remote (action mode refuses to run without one); action mode (default) pins fitzss/valun-open and reads VOUCHED.td from the default branch
+    --read-only: pull_request only, contents: read + pull-requests: read, no comment (the scorecard is the Job Summary), pinned by full commit SHA
+  gate doctor [--cwd DIR] [--json] [--offline | --server URL]
+    check this checkout's Valun gate: fitzss/valun-open workflows (commit-SHA pin, least-privilege permissions), VOUCHED.td, CODEOWNERS; offline unless --server
   gate check (--diff-file FILE | --demo-slop | --demo-clean) [--repo OWNER/REPO] [--pr-number N] [--pr-author U] [--pr-title TEXT] [--pr-body TEXT] [--valun-handle H] [--author-assoc ASSOC] [--task-id ID] [--post URL] [--security] [--json]
     --security: also run the local Diff X-Ray (14 static security rules, secrets, Trojan Source bidi, Layer 1 slop); exit 1 when it blocks on security
   triage OWNER/REPO [--limit 1..50] [--markdown | --json] [--token TOKEN]  (also: gate triage OWNER/REPO)
@@ -265,16 +271,238 @@ function detectVouchFile(cwd) {
   return null;
 }
 
+// ---------- Wave 76: `valun gate doctor` (Python twin: cli.py cmd_gate_doctor) ----------
+// What it reads: .git/config (detectGithubRepo: git is never run), .github/workflows/*.yml|*.yaml, .github/VOUCHED.td or
+// VOUCHED.td, and .github/CODEOWNERS, CODEOWNERS or docs/CODEOWNERS; each bounded, read only as a regular file reached
+// through no symbolic link. gh.js gateDoctorReport judges what was read; nothing is written, and nothing is sent unless
+// --server asks for one bounded GET of /pilot/v1/info.
+const GATE_DOCTOR_USAGE = 'Usage: valun gate doctor [--cwd DIR] [--json] [--offline | --server URL]';
+const GATE_DOCTOR_PROBE_MAX = 262_144;
+const GATE_DOCTOR_PROBE_MS = 5_000;
+const cpCompareNames = (a, b) => {
+  const x = Array.from(a, ch => ch.codePointAt(0)), y = Array.from(b, ch => ch.codePointAt(0));
+  for (let k = 0; k < Math.min(x.length, y.length); k++) if (x[k] !== y[k]) return x[k] - y[k];
+  return x.length - y.length;
+};
+
+// {bytes, size} of root/rel (`/`-separated), or {error: 'missing' | 'symlink' | 'not_regular' | 'too_large' (with size) |
+// 'unreadable'}: every component is lstat'ed, so no symbolic link (or junction) anywhere on the path is followed.
+function doctorRead(root, rel, maxBytes) {
+  const parts = rel.split('/');
+  let p = root;
+  for (let k = 0; k < parts.length; k++) {
+    p = path.join(p, parts[k]);
+    let st;
+    try { st = fs.lstatSync(p); } catch { return {error: 'missing'}; }
+    if (st.isSymbolicLink()) return {error: 'symlink'};
+    if (k < parts.length - 1) {
+      if (!st.isDirectory()) return {error: 'missing'};
+      continue;
+    }
+    if (!st.isFile()) return {error: 'not_regular'};
+    if (st.size > maxBytes) return {error: 'too_large', size: st.size};
+    let fd;
+    try {
+      fd = fs.openSync(p, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    } catch {
+      return {error: 'unreadable'};
+    }
+    try {
+      // At most maxBytes + 1 bytes, in chunks (as Python's f.read(max_bytes + 1)): a file that grew since lstat is
+      // still too_large, and no buffer is sized by the limit.
+      const chunks = [];
+      let n = 0;
+      while (n <= maxBytes) {
+        const chunk = Buffer.alloc(Math.min(65_536, maxBytes + 1 - n));
+        const got = fs.readSync(fd, chunk, 0, chunk.length, null);
+        if (!got) break;
+        chunks.push(chunk.subarray(0, got));
+        n += got;
+      }
+      return n > maxBytes ? {error: 'too_large', size: n} : {bytes: Buffer.concat(chunks, n), size: n};
+    } catch {
+      return {error: 'unreadable'};
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+  return {error: 'missing'};
+}
+
+// Whether root/rel is listed in its folder under exactly that name (GitHub's paths are case-sensitive even where this
+// file system is not).
+function doctorListed(root, rel) {
+  const parts = rel.split('/');
+  try { return fs.readdirSync(path.join(root, ...parts.slice(0, -1))).includes(parts.at(-1)); } catch { return false; }
+}
+
+function gateDoctorInputs(base) {
+  const detected = detectGithubRepo(base);
+  const root = detected?.root ?? base;
+  const inputs = {repo: detected?.repo ?? null, repoSource: detected ? (detected.repo ? 'git_remote' : 'no_github_remote') : 'not_a_checkout',
+    workflows: [], workflowsNote: null, vouchedTd: null, codeowners: null, server: null};
+  const linked = rel => {
+    try { return fs.lstatSync(path.join(root, ...rel.split('/'))).isSymbolicLink(); } catch { return false; }
+  };
+  if (linked('.github') || linked('.github/workflows')) inputs.workflowsNote = 'symlink';
+  else {
+    let names = [];
+    try { names = fs.readdirSync(path.join(root, '.github', 'workflows')); } catch { names = []; }
+    names = names.filter(n => n.endsWith('.yml') || n.endsWith('.yaml')).sort(cpCompareNames);
+    if (names.length > GATE_DOCTOR_WORKFLOWS_MAX) {
+      inputs.workflowsNote = 'too_many';
+      names = names.slice(0, GATE_DOCTOR_WORKFLOWS_MAX);
+    }
+    for (const name of names) {
+      const rel = `.github/workflows/${name}`;
+      const r = doctorRead(root, rel, GATE_DOCTOR_WORKFLOW_MAX_BYTES);
+      if (r.error === 'missing') continue;
+      inputs.workflows.push(r.error ? {path: rel, skipped: r.error} : {path: rel, text: new TextDecoder('utf-8', {ignoreBOM: true}).decode(r.bytes)});
+    }
+  }
+  const vouchRel = GATE_DOCTOR_VOUCHED_TD_PATHS.find(rel => doctorListed(root, rel));
+  if (vouchRel) {
+    const r = doctorRead(root, vouchRel, VOUCH_TD_MAX_BYTES);
+    if (r.error) inputs.vouchedTd = {path: vouchRel, size: r.size ?? null, error: r.error === 'missing' ? 'unreadable' : r.error};
+    else if ((r.bytes[0] === 0xff && r.bytes[1] === 0xfe) || (r.bytes[0] === 0xfe && r.bytes[1] === 0xff)) inputs.vouchedTd = {path: vouchRel, size: r.size, error: 'utf16'};
+    else if (r.bytes.includes(0)) inputs.vouchedTd = {path: vouchRel, size: r.size, error: 'nul'};
+    else {
+      try {
+        inputs.vouchedTd = {path: vouchRel, size: r.size, text: new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(r.bytes)};
+      } catch {
+        inputs.vouchedTd = {path: vouchRel, size: r.size, error: 'invalid_utf8'};
+      }
+    }
+  }
+  const ownersRel = GATE_DOCTOR_CODEOWNERS_PATHS.find(rel => doctorListed(root, rel));
+  if (ownersRel) {
+    const r = doctorRead(root, ownersRel, GATE_DOCTOR_CODEOWNERS_MAX_BYTES);
+    inputs.codeowners = r.error ? {path: ownersRel, error: r.error === 'missing' ? 'unreadable' : r.error}
+      : {path: ownersRel, text: new TextDecoder('utf-8', {ignoreBOM: true}).decode(r.bytes)};
+  }
+  return inputs;
+}
+
+// One bounded GET of {origin}/pilot/v1/info: 5 seconds, at most 256 KiB, no redirect followed.
+async function probeGateServer(origin, fetchImpl) {
+  const res = {origin, reachable: false, http_status: null, network: null, build: null, error: null};
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GATE_DOCTOR_PROBE_MS);
+  try {
+    const r = await fetchImpl(`${origin}/pilot/v1/info`, {method: 'GET', redirect: 'manual', signal: controller.signal,
+      headers: {accept: 'application/json'}});
+    res.http_status = Number.isSafeInteger(r.status) && r.status > 0 ? r.status : null;
+    if (r.type === 'opaqueredirect' || (r.status >= 300 && r.status < 400)) {
+      await r.body?.cancel?.();
+      res.error = 'redirect_refused';
+      return res;
+    }
+    if (!r.ok) {
+      await r.body?.cancel?.();
+      res.error = `http_${r.status}`;
+      return res;
+    }
+    let bytes;
+    if (r.body && typeof r.body.getReader === 'function') {
+      const reader = r.body.getReader(), chunks = [];
+      let total = 0;
+      for (;;) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > GATE_DOCTOR_PROBE_MAX) {
+          await reader.cancel().catch(() => {});
+          res.error = 'too_large';
+          return res;
+        }
+        chunks.push(value);
+      }
+      bytes = Buffer.concat(chunks.map(c => Buffer.from(c)), total);
+    } else {
+      bytes = Buffer.from(await r.text(), 'utf8');
+      if (bytes.length > GATE_DOCTOR_PROBE_MAX) {
+        res.error = 'too_large';
+        return res;
+      }
+    }
+    let info;
+    try {
+      info = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
+    } catch {
+      res.error = 'bad_json';
+      return res;
+    }
+    res.reachable = true;
+    if (info && typeof info === 'object' && !Array.isArray(info)) {
+      if (typeof info.network === 'string' && /^[a-z0-9][a-z0-9-]{0,39}$/.test(info.network)) res.network = info.network;
+      if (typeof info.build === 'string' && /^[0-9a-f]{7,40}$/.test(info.build)) res.build = info.build;
+    }
+    return res;
+  } catch {
+    res.error = 'unreachable';
+    return res;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function runGateDoctor(args, {out, err, cwd, fetchImpl}) {
+  let json = false, offline = false, server = null, dir = null;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === '--json') json = true;
+    else if (a === '--offline') offline = true;
+    else if (a === '--help' || a === '-h') { out(GATE_DOCTOR_USAGE); return 0; }
+    else if (a === '--server' || a === '--cwd') {
+      const v = args[i + 1];
+      if (v === undefined || v.startsWith('--')) { err(`gate doctor: missing value for ${a}`); return 2; }
+      if (a === '--server') server = v;
+      else dir = v;
+      i++;
+    } else {
+      err(`gate doctor: unknown option ${probeText(String(a))}\n${GATE_DOCTOR_USAGE}`);
+      return 2;
+    }
+  }
+  if (offline && server !== null) { err('gate doctor: --offline and --server cannot be combined'); return 2; }
+  let origin = null;
+  if (server !== null) {
+    origin = server.trim().replace(/\/+$/, '');
+    if (!origin || cleanGateOrigin(origin) !== origin) {
+      err('gate doctor: --server must be an https:// origin (or http:// on 127.0.0.1 or localhost), without a path');
+      return 2;
+    }
+  }
+  const base = path.resolve(cwd, dir ?? '.');
+  if (!fs.statSync(base, {throwIfNoEntry: false})?.isDirectory()) { err('gate doctor: --cwd is not a folder'); return 2; }
+  const inputs = gateDoctorInputs(base);
+  if (origin) inputs.server = await probeGateServer(origin, fetchImpl);
+  const report = gateDoctorReport(inputs);
+  out(json ? asciiJson(report) : formatGateDoctorTerminal(report));
+  return report.grade === 'misconfigured' ? 1 : 0;
+}
+
 const GATE_REPO_SOURCES = {
   flag: 'from --repo',
   git_remote: 'detected from git remote origin',
   default: 'placeholder: no GitHub origin remote found, pass --repo OWNER/REPO',
 };
 
-function gateInitNotes({repo, repoSource, mode, vouchFile, badge, version}) {
+function gateInitNotes({repo, repoSource, mode, vouchFile, badge, version, readOnly = false, pin = null, cliVersion = version}) {
   const notes = [`Repository: ${repo} (${GATE_REPO_SOURCES[repoSource]})`];
-  if (mode === 'action') {
-    notes.push(`Workflow: fitzss/valun-open@v${version} (unified-gate: pull_request_target + /valun vouch comments, zero checkout)`);
+  if (mode === 'action' && readOnly) {
+    notes.push(`Workflow: fitzss/valun-open v${pin.version} pinned to commit ${pin.sha} (unified-gate, read-only: pull_request with contents: read and pull-requests: read, no comment; each run's scorecard is its Job Summary)`);
+    if (pin.version !== cliVersion) {
+      notes.push(`Pin: v${pin.version} is the newest release this valun ${cliVersion} knows by commit; pass --action-sha to pin another release's tag commit`);
+    }
+    notes.push('Caution: pull_request runs the workflow as the pull request has it, so review every change to .github/workflows/ (a CODEOWNERS entry for it)');
+    notes.push(vouchFile
+      ? `VOUCHED.td: ${vouchFile} (read from the default branch through the GitHub API, never from the PR head)`
+      : 'VOUCHED.td: none found (add .github/VOUCHED.td or pass --vouch-file PATH to honor mitchellh/vouch lists)');
+  } else if (mode === 'action') {
+    notes.push(pin
+      ? `Workflow: fitzss/valun-open v${pin.version} pinned to commit ${pin.sha} (unified-gate: pull_request_target + /valun vouch comments, zero checkout)`
+      : `Workflow: fitzss/valun-open@v${version} (unified-gate: pull_request_target + /valun vouch comments, zero checkout)`);
     notes.push(vouchFile
       ? `VOUCHED.td: ${vouchFile} (read from the default branch through the GitHub API, never from the PR head)`
       : 'VOUCHED.td: none found (add .github/VOUCHED.td or pass --vouch-file PATH to honor mitchellh/vouch lists)');
@@ -478,11 +706,20 @@ export async function runCli(argv, {client, out = console.log, err = console.err
     const {runQuickstartCli} = await import('./quickstart.js');
     return runQuickstartCli(argv.slice(1), {out, err, fetchImpl});
   }
+  // Wave 76: `gate doctor` parses its own flags (--cwd, --offline), so they never reach the other commands' parser.
+  if (Array.isArray(argv) && argv[0] === 'gate' && argv[1] === 'doctor') {
+    try {
+      return await runGateDoctor(argv.slice(2), {out, err, cwd, fetchImpl});
+    } catch (e) {
+      err(probeText(`gate doctor: ${e?.message ?? e}`));
+      return 1;
+    }
+  }
   let errorExitCode;
   try {
     const args = [...argv], positional = [], opts = {};
-    const flags = new Set(['--wait', '--deep', '--ephemeral', '--json', '--markdown', '--security', '--allow-late', '--force', '--include-operator', '--exclude-operator', '--preview', '--write', '--demo-diff', '--demo-slop', '--demo-clean', '--passport', '--fail-on-slop', '--badge', '--standalone', '--version', '-V', '--help', '-h']);
-    const values = new Set(['--timeout', '--output', '-o', '--service', '--description', '--description-file', '--origin-deal', '--issuer', '--credits', '--repo', '--payee', '--counter-handle', '--min-bond', '--min-credits', '--limit', '--dir', '--state', '--issue', '--server', '--claimant', '--github-author', '--now-ms', '--diff-file', '--format', '--ref', '--base-url', '--kind', '--url', '--pack', '--invariants', '--handle', '--id', '--spec-file', '--manifest-file', '--maintainer', '--input', '--price', '--cap', '--offer', '--want', '--members-file', '--address', '--zatoshi', '--ref-id', '--commitment', '--label', '--zcash-address', '--task-id', '--class', '--pr-title', '--pr-body', '--pr-author', '--pr-number', '--reserve-usd', '--verified', '--forfeits', '--rail', '--txid', '--viewing-key', '--memo', '--disclosure', '--network', '--min-confirmations', '--rpc-url', '--rpc-user', '--rpc-pass', '--to', '--from', '--purpose', '--target', '--origin-ref', '--amount', '--chain-id', '--chain', '--hop', '--prev-hash', '--post', '--poll-seconds', '--focus', '--valun-handle', '--author-assoc', '--secret-key', '--profile-dir', '--outcome', '--evidence-sha', '--head-sha', '--revert-commit-sha', '--claim-id', '--claim-kind', '--backer', '--consideration', '--max-price', '--pr', '--mode', '--vouch-file', '--token']);
+    const flags = new Set(['--wait', '--deep', '--ephemeral', '--json', '--markdown', '--security', '--allow-late', '--force', '--include-operator', '--exclude-operator', '--preview', '--write', '--demo-diff', '--demo-slop', '--demo-clean', '--passport', '--fail-on-slop', '--badge', '--standalone', '--read-only', '--version', '-V', '--help', '-h']);
+    const values = new Set(['--timeout', '--output', '-o', '--service', '--description', '--description-file', '--origin-deal', '--issuer', '--credits', '--repo', '--payee', '--counter-handle', '--min-bond', '--min-credits', '--limit', '--dir', '--state', '--issue', '--server', '--claimant', '--github-author', '--now-ms', '--diff-file', '--format', '--ref', '--base-url', '--kind', '--url', '--pack', '--invariants', '--handle', '--id', '--spec-file', '--manifest-file', '--maintainer', '--input', '--price', '--cap', '--offer', '--want', '--members-file', '--address', '--zatoshi', '--ref-id', '--commitment', '--label', '--zcash-address', '--task-id', '--class', '--pr-title', '--pr-body', '--pr-author', '--pr-number', '--reserve-usd', '--verified', '--forfeits', '--rail', '--txid', '--viewing-key', '--memo', '--disclosure', '--network', '--min-confirmations', '--rpc-url', '--rpc-user', '--rpc-pass', '--to', '--from', '--purpose', '--target', '--origin-ref', '--amount', '--chain-id', '--chain', '--hop', '--prev-hash', '--post', '--poll-seconds', '--focus', '--valun-handle', '--author-assoc', '--secret-key', '--profile-dir', '--outcome', '--evidence-sha', '--head-sha', '--revert-commit-sha', '--claim-id', '--claim-kind', '--backer', '--consideration', '--max-price', '--pr', '--mode', '--vouch-file', '--action-sha', '--token']);
     while (args.length) {
       const a = args.shift();
       if (flags.has(a)) opts[a] = true;
@@ -642,6 +879,24 @@ export async function runCli(argv, {client, out = console.log, err = console.err
       if (mode === 'action' && Number.isSafeInteger(minBondUnits) && minBondUnits % 1_000_000 !== 0) {
         throw new Error('--min-bond must be whole Credits (a multiple of 1000000) with --mode action; use --standalone for another amount');
       }
+      // Wave 76: --read-only (pull_request, no write permission, no comment) and --action-sha pin the Action by full commit
+      // SHA. --read-only without --action-sha pins the newest release this CLI knows by commit (GATE_ACTION_RELEASE_COMMITS).
+      const readOnly = !!opts['--read-only'];
+      if ((readOnly || opts['--action-sha'] !== undefined) && mode !== 'action') {
+        throw new Error(`${readOnly ? '--read-only' : '--action-sha'} needs --mode action (the standalone workflow runs an inline script)`);
+      }
+      let pin = null;
+      if (opts['--action-sha'] !== undefined) {
+        const sha = String(opts['--action-sha']).toLowerCase();
+        if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error('--action-sha must be the full 40-hex commit SHA of a fitzss/valun-open release tag');
+        pin = {version: gateActionReleaseOf(sha) ?? pkgVersion, sha};
+      } else if (readOnly) {
+        pin = gateActionReleasePin(pkgVersion);
+        if (!pin) {
+          throw new Error(`--read-only pins fitzss/valun-open by commit SHA, and this valun ${pkgVersion} knows no release commit at or below it: `
+            + 'pass --action-sha with the commit of the release tag (git ls-remote https://github.com/fitzss/valun-open refs/tags/vX.Y.Z^{})');
+        }
+      }
       // W74-RT-03: an Action workflow for a placeholder would refuse every pull request in the real repository.
       if (mode === 'action' && typeof repoName === 'string' && PLACEHOLDER_REPOS.has(repoName.trim().toLowerCase())) {
         throw new Error(repoSource === 'default'
@@ -651,11 +906,14 @@ export async function runCli(argv, {client, out = console.log, err = console.err
           : `--repo ${repoName.trim()} is a placeholder: pass your repository's OWNER/REPO`);
       }
       const yaml = mode === 'action'
-        ? renderUnifiedGateActionWorkflow({repo: repoName, maintainer, minBondUnits, version: pkgVersion, vouchFile})
+        ? renderUnifiedGateActionWorkflow({repo: repoName, maintainer, minBondUnits, version: pin ? pin.version : pkgVersion, vouchFile,
+          readOnly, actionSha: pin ? pin.sha : null})
         : renderUnifiedGateWorkflow({repo: repoName, maintainer, minBondUnits, version: pkgVersion});
       const badge = gateReadmeBadgeMarkdown({repo: repoName});
-      const notes = gateInitNotes({repo: repoName, repoSource, mode, vouchFile, badge, version: pkgVersion});
+      const notes = gateInitNotes({repo: repoName, repoSource, mode, vouchFile, badge, version: pkgVersion, readOnly, pin, cliVersion: pkgVersion});
       const extra = {mode, repo_source: repoSource, vouch_file: vouchFile, readme_badge_markdown: badge};
+      // Wave 76: the read-only and SHA-pinned workflows say how they are pinned; the default JSON is unchanged.
+      if (pin) Object.assign(extra, {read_only: readOnly, action_ref: `fitzss/valun-open@${pin.sha}`, action_version: pin.version});
       const relPath = '.github/workflows/valun-gate.yml';
       if (opts['--write']) {
         // Refuses a symbolic link anywhere on the path (a checkout cannot redirect the write), replacing a regular file.

@@ -22,6 +22,14 @@ through `env:` and runs `python "${GITHUB_ACTION_PATH}/scripts/gh_action_runner.
                   denouncement the server did not, the offline gate re-decides (evaluation_mode `remote+vouch_td`). A
                   server's rejection (reject_*, slop) is final: no re-decision ever turns it into a pass (W74-RT-01), and
                   a server that refuses the list (HTTP 4xx) is never asked again without it: the offline gate decides.
+                  Wave 76: every run writes the GitBills PR Gate Scorecard (gh.render_gate_scorecard_markdown) to the Job
+                  Summary, with or without a comment: Layer 1, the local 14-rule Diff X-Ray (security_scan.
+                  check_diff_local; output security-grade), Layer 2 and VOUCHED.td, and, for a clean pull request from a
+                  newcomer, the copy-paste `/valun vouch <head_sha>` line. Every pull-request text in it is an inline code
+                  span (no HTML, link or @mention renders), and it is capped at SCORECARD_MAX_BYTES. post-comment 'false',
+                  or a token that may not comment (HTTP 403, a fork's read-only `pull_request` token), is a ::notice::
+                  pointing at the Job Summary, never a failure. `/valun vouch <head_sha>` vouches for that commit only: a
+                  head that moved since is vouch_stale_commit, and nothing is passed.
   gate-pr         the cold pull-request gate (gh.evaluate_pr_gate) with ZERO Valun secrets and ZERO code checkout: the
                   pull request is read from $GITHUB_EVENT_PATH (or the GitHub REST API), a Valun-Presentment line is
                   checked against INPUT_PAYEE through the server's public reads, and with INPUT_POST_COMMENT 'true' one
@@ -53,8 +61,10 @@ through `env:` and runs `python "${GITHUB_ACTION_PATH}/scripts/gh_action_runner.
                   an earlier run is never offered again.
 
 Outputs go to $GITHUB_OUTPUT with a random `ghadelim_<32 hex>` heredoc delimiter (a value holding NUL is refused); the
-step summary goes to $GITHUB_STEP_SUMMARY with every secret value replaced by ***. Exit 0 on success, 1 for a failed
-gate (with fail-on-unbonded), a bundle that does not verify or a payout that failed, 2 for inputs or events it refuses.
+step summary goes to $GITHUB_STEP_SUMMARY with every secret value replaced by ***, appended only to a regular file (a
+symbolic link, junction, folder, FIFO or device is refused with a ::warning::, never followed) and cut at
+STEP_SUMMARY_MAX_BYTES. Exit 0 on success, 1 for a failed gate (with fail-on-unbonded), a bundle that does not verify or a
+payout that failed, 2 for inputs or events it refuses.
 """
 import base64
 import binascii
@@ -65,6 +75,7 @@ import re
 import secrets
 import shutil
 import socket
+import stat
 import sys
 import tempfile
 import types
@@ -86,6 +97,7 @@ from valun import gh as vgh               # noqa: E402
 from valun import harness as vharness     # noqa: E402
 from valun import payout_watch as vpw     # noqa: E402
 from valun import presentment as vpr      # noqa: E402
+from valun import security_scan as vss    # noqa: E402
 
 MODES = ('gate-pr', 'unified-gate', 'audit-pr', 'verify-bundles', 'payout-watch', 'claim-status', 'record-outcome')
 STICKY_MARKER = '<!-- valun-pr-gate -->'
@@ -107,6 +119,8 @@ EVENT_MAX_BYTES = 26_214_400                # GitHub's webhook payload limit (25
 BUNDLE_MAX_BYTES = 5_242_880                # 5 MiB: a larger file is a bundle that does not verify (too_large)
 BUNDLES_MAX = 1_000
 PROFILE_MAX_BYTES = 262_144
+STEP_SUMMARY_MAX_BYTES = 1_048_576          # GitHub's limit on one step's Job Summary
+SCORECARD_MAX_BYTES = 65_536                # Wave 76: the unified gate's Job Summary scorecard
 OUTPUT_NAME_RE = re.compile(r'[A-Za-z][A-Za-z0-9_-]{0,63}')
 _NETWORK_RE = re.compile(r'[a-z0-9][a-z0-9-]{0,39}')
 _MIN_BOND_RE = re.compile(r'0|[1-9][0-9]{0,6}')
@@ -154,10 +168,41 @@ def redact(text, secret_values):
     return out
 
 
-def append_summary(path, markdown, secret_values=()):
-    if path:
-        with open(path, 'ab') as f:
-            f.write((redact(markdown, secret_values).rstrip('\n') + '\n').encode('utf-8'))
+def append_summary(path, markdown, secret_values=(), *, out=None, max_bytes=STEP_SUMMARY_MAX_BYTES):
+    """Append `markdown` (every secret value replaced by ***, see redact) to the Job Summary file at `path`, cut at a
+    UTF-8 boundary to at most max_bytes bytes. Returns 'written', 'no_summary_file' (no path), or a refusal:
+    'refused_symlink' (a symbolic link or junction: never followed, with O_NOFOLLOW where the platform has it),
+    'refused_not_regular' (a folder, FIFO or device) or 'refused_unwritable' (any other OSError). A refusal is a
+    ::warning:: on `out` (when given), never an exception: the Job Summary never fails or redirects the step."""
+    if not path:
+        return 'no_summary_file'
+    text = redact(markdown, secret_values).rstrip('\n') + '\n'
+    if len(text.encode('utf-8')) > max_bytes:
+        note = f'\n\n_The summary was cut at {max_bytes:,} bytes; summary-json has the whole report._\n'
+        text = _trim_utf8_bytes(text, max_bytes - len(note.encode('utf-8')))[0] + note
+    status = 'written'
+    try:
+        if _is_link(path):
+            status = 'refused_symlink'
+        else:
+            flags = (os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
+                     | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_CLOEXEC', 0))
+            fd = os.open(path, flags, 0o600)
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    status = 'refused_not_regular'
+                else:
+                    view = memoryview(text.encode('utf-8'))
+                    while view:
+                        view = view[os.write(fd, view):]
+            finally:
+                os.close(fd)
+    except OSError:
+        status = 'refused_symlink' if _is_link(path) else 'refused_unwritable'
+    if status != 'written' and out is not None:
+        why = {'refused_symlink': 'is a symbolic link', 'refused_not_regular': 'is not a regular file'}.get(status, 'cannot be written')
+        print(f'::warning::{command_text(f"valun: GITHUB_STEP_SUMMARY {why}; the Job Summary was not written")}', file=out)
+    return status
 
 
 def command_text(text):
@@ -436,7 +481,7 @@ def run_gate_pr(env, out, *, gh_client=None, valun_client=None):
     secret_values = [env.get('INPUT_GITHUB_TOKEN'), env.get('GITHUB_TOKEN')]
     write_outputs(env.get('GITHUB_OUTPUT'), outputs)
     append_summary(env.get('GITHUB_STEP_SUMMARY'), md + f"\n\n_Valun Action gate-pr: verdict `{report['verdict']}`; "
-                   f"comment {comment['comment_status']}._\n", secret_values)
+                   f"comment {comment['comment_status']}._\n", secret_values, out=out)
     print(f"valun gate-pr: verdict {report['verdict']} ({'passes' if report['pass'] else 'does not pass'}); comment "
           f"{comment['comment_status']}", file=out)
     if comment['comment_error']:
@@ -461,7 +506,10 @@ _UNIFIED_DIFF_MAX_BYTES = 262_144
 _VOUCH_FILE_FETCH_MAX = 1_048_576               # the most the GitHub Contents API returns inline (larger: encoding none)
 _DEFAULT_BRANCH_RE = re.compile(r'[A-Za-z0-9._/-]{1,255}')
 _VOUCH_ASSOC = frozenset({'OWNER', 'MEMBER', 'COLLABORATOR'})
-_VOUCH_CMD_RE = re.compile(r'^\s*/valun\s+vouch(?:\s+@?([a-z0-9][a-z0-9_-]{1,38}))?\s*$', re.I | re.M)
+# Wave 76: `/valun vouch <head_sha>` (the scorecard's copy-paste command) binds the vouch to the commit the maintainer
+# reviewed: it applies only while that commit is the pull request's head. A bare `/valun vouch` binds to the head at run
+# time, as before.
+_VOUCH_CMD_RE = re.compile(r'^\s*/valun\s+vouch(?:\s+(?:([0-9a-f]{40})|@?([a-z0-9][a-z0-9_-]{1,38})))?\s*$', re.I | re.M)
 _VOUCH_MARKER_RE = re.compile(r'<!--\s*valun-vouch:v1\s+sha=([0-9a-f]{40})\s+by=([A-Za-z0-9_-]{1,39})\s*-->')
 _HEX40_RE = re.compile(r'^[0-9a-f]{40}$')
 
@@ -505,6 +553,9 @@ def _emit_unified_noop(env, out, *, decision, note):
         'summary-json': json.dumps(summary, sort_keys=True, ensure_ascii=True),
     }
     write_outputs(env.get('GITHUB_OUTPUT'), outputs)
+    # Wave 76: every run leaves a Job Summary, this one too (the decision and the note are this runner's own words).
+    append_summary(env.get('GITHUB_STEP_SUMMARY'), f'## GitBills PR Gate Scorecard\n\nNo pull request was evaluated: '
+                                                   f'{vgh.md_code(decision, 60)} ({vgh.md_code(note, 300)}).\n', out=out)
     print(f"valun unified-gate: {decision} ({note})", file=out)
     return 0
 
@@ -671,7 +722,7 @@ def run_unified_gate(env, out, *, gh_client=None, remote_evaluator=None):
         raise ActionError('bad_input', 'GITHUB_REPOSITORY is not owner/repo')
 
     # Native GitHub PR comment slash-command (`/valun vouch`) handling on issue_comment events.
-    comment_voucher = None
+    comment_voucher, vouch_pin_sha = None, None
     is_comment_event = isinstance(event.get('comment'), dict) and isinstance(event.get('issue'), dict)
     if is_comment_event:
         issue_obj = event['issue']
@@ -691,6 +742,12 @@ def run_unified_gate(env, out, *, gh_client=None, remote_evaluator=None):
             raise ActionError('no_pull_request', 'issue_comment event has no valid pull request number')
         pr_event = None
         comment_voucher = re.sub(r'[^A-Za-z0-9_-]', '', c_login)[:39]
+        # Wave 76: `/valun vouch <head_sha>` vouches for that commit only (checked against the head below).
+        pinned = {m.group(1).lower() for m in _VOUCH_CMD_RE.finditer(comment_body) if m.group(1)}
+        if len(pinned) > 1:
+            return _emit_unified_noop(env, out, decision='vouch_ambiguous',
+                                      note='the comment names more than one commit: vouch one head commit at a time')
+        vouch_pin_sha = next(iter(pinned), None)
     elif isinstance(event.get('pull_request'), dict):
         number = vc.js_safe_int(event['pull_request'].get('number'))
         if number is None or number < 1:
@@ -715,6 +772,12 @@ def run_unified_gate(env, out, *, gh_client=None, remote_evaluator=None):
     head_obj = pr.get('head') if isinstance(pr.get('head'), dict) else {}
     raw_head_sha = head_obj.get('sha') if isinstance(head_obj.get('sha'), str) else ''
     head_sha = raw_head_sha.lower() if _HEX40_RE.fullmatch(raw_head_sha.lower()) else None
+    if vouch_pin_sha is not None and vouch_pin_sha != head_sha:
+        # Wave 76: the maintainer vouched for a commit that is no longer the head (a push came after the comment): the
+        # vouch never moves to code the maintainer did not see.
+        return _emit_unified_noop(env, out, decision='vouch_stale_commit',
+                                  note=f"the vouch names commit {vouch_pin_sha[:12]}, but the pull request's head is "
+                                       f"{(head_sha or 'unknown')[:12]}: vouch the current head")
     try:
         raw_diff = gh.get_pull_request_diff(repo, number)
     except vgh.GitHubError as e:
@@ -936,11 +999,28 @@ def run_unified_gate(env, out, *, gh_client=None, remote_evaluator=None):
     else:
         should_fail = policy_mode == 'enforce'
 
+    secret_values = [env.get('INPUT_GITHUB_TOKEN'), env.get('GITHUB_TOKEN')]
+    # Wave 76: the Job Summary scorecard on every run, with or without a comment (a read-only token or post-comment
+    # 'false'): Layer 1, the local Diff X-Ray, Layer 2 and VOUCHED.td, and the commit-pinned `/valun vouch` line for a
+    # clean newcomer. It never changes the decision or the exit code; a summary file it may not write is a ::warning::.
+    xray = local_xray(diff_text, pr_title, pr_body)
+    card = build_gate_scorecard(
+        repo=repo, number=number, pr=pr, pr_author=pr_author, author_assoc=author_assoc, head_sha=head_sha,
+        policy_mode=policy_mode, report=report, decision=decision, check_passes=not should_fail,
+        evaluation_mode=evaluation_mode, comment_status=comment['comment_status'], xray=xray,
+        vouch_info=vouch_info, vouch_status=vouch_status, author_is_bot=author_is_bot, truncated_diff=truncated_diff)
+    try:
+        scorecard_md = vgh.render_gate_scorecard_markdown(card)
+    except Exception:  # noqa: BLE001 - the scorecard never fails the gate
+        scorecard_md = '## GitBills PR Gate Scorecard\n\nThe scorecard could not be rendered: the summary-json output has the report.\n'
+    summary_status = append_summary(env.get('GITHUB_STEP_SUMMARY'), scorecard_md, secret_values, out=out,
+                                    max_bytes=SCORECARD_MAX_BYTES)
     summary = dict(report, policy_mode=policy_mode, fail_on_slop=fail_on_slop,
                    evaluation_mode=evaluation_mode, truncated_diff=truncated_diff, **comment)
     if vouch_info is not None:
         summary['vouch_file'] = vouch_info
-    secret_values = [env.get('INPUT_GITHUB_TOKEN'), env.get('GITHUB_TOKEN')]
+    summary['security_xray'] = xray
+    summary['step_summary'] = summary_status
     summary_text = redact(json.dumps(summary, sort_keys=True, ensure_ascii=True), secret_values)
     outputs = {
         'ok': 'false' if should_fail else 'true',
@@ -952,20 +1032,103 @@ def run_unified_gate(env, out, *, gh_client=None, remote_evaluator=None):
         'gate-sha256': _sanitize_line(gate_sha),
         'diff-sha256': _sanitize_line(diff_sha),
         'vouch-td-status': vouch_status,
+        'security-grade': card['xray'].get('risk_grade') if isinstance(card['xray'].get('risk_grade'), str) else '',
         'summary-json': summary_text,
     }
     write_outputs(env.get('GITHUB_OUTPUT'), outputs)
-    vouch_note = '' if vouch_info is None else f", VOUCHED.td `{vouch_status or vouch_info['fetch']}`"
-    append_summary(
-        env.get('GITHUB_STEP_SUMMARY'),
-        f"{md_body}\n\n_Valun Action unified-gate ({policy_mode}, {evaluation_mode}): decision `{decision}`, slop_score `{slop_score}/100`{vouch_note}, comment `{comment['comment_status']}`._\n",
-        secret_values,
-    )
     vouch_log = '' if vouch_info is None else f", vouch_td={vouch_status or vouch_info['fetch']}"
     print(f"valun unified-gate: decision {decision} (slop={slop_detected}, score={slop_score}, policy={policy_mode}, mode={evaluation_mode}{vouch_log}); comment {comment['comment_status']}", file=out)
     if comment['comment_error']:
         print(f"::warning::{command_text('valun unified-gate: comment ' + redact(comment['comment_error'], secret_values))}", file=out)
+    why = _NO_COMMENT_WHY.get(comment['comment_status'])
+    if why:
+        # Wave 76: a read-only run (post-comment 'false', or a fork's read-only token answering HTTP 403) is no failure:
+        # one clean note says where the scorecard is.
+        where = ("this run's Job Summary" if summary_status == 'written'
+                 else 'the summary-json output (the Job Summary was not written)')
+        print(f"::notice::{command_text(f'valun unified-gate: no pull request comment ({why}); the GitBills PR Gate Scorecard is in {where}')}",
+              file=out)
     return 1 if should_fail else 0
+
+
+_NO_COMMENT_WHY = {
+    'disabled': "post-comment is 'false'",
+    'skipped_readonly_token': "the token is read-only: HTTP 403, as on a fork's pull_request run",
+    'skipped_no_token': 'there is no token',
+}
+_XRAY_TITLE_MAX = 500           # code points: within check_diff_local's 1,000 UTF-16 units
+_XRAY_BODY_MAX = 32_768         # code points: within its 65,536 UTF-16 units
+_LONE_SURROGATE_RE = re.compile('[' + chr(0xD800) + '-' + chr(0xDFFF) + ']')
+_WORKFLOW_PATH_RE = re.compile(r'(?:^|/)\.github/workflows/', re.I)
+
+
+def local_xray(diff_text, title, body):
+    """The local Diff X-Ray of the pull request (security_scan.check_diff_local: the 14 static security rules, added
+    secrets, Trojan Source bidi, unsafe paths and symlinks, Layer 1): offline, nothing sent. The title and body are cut
+    within its bounds (a lone surrogate read as U+FFFD); {'error': code} when it cannot run, which never fails the gate."""
+    def clean(text, limit):
+        return _LONE_SURROGATE_RE.sub(chr(0xFFFD), text[:limit] if isinstance(text, str) else '')
+    try:
+        return vss.check_diff_local(diff_text, clean(title, _XRAY_TITLE_MAX), clean(body, _XRAY_BODY_MAX))
+    except vss.SecurityScanError as e:
+        return {'error': e.code}
+    except Exception:  # noqa: BLE001 - the X-Ray is advisory: it never fails the gate
+        return {'error': 'xray_failed'}
+
+
+def xray_card(xray):
+    """The scorecard's flat view of a check_diff_local result (its security and audit parts), or {'error': code}."""
+    if not isinstance(xray, dict) or 'error' in xray or not isinstance(xray.get('security'), dict):
+        return {'error': str((xray or {}).get('error') or 'not_run') if isinstance(xray, dict) else 'not_run'}
+    sec = xray['security']
+    audit = xray.get('audit') if isinstance(xray.get('audit'), dict) else {}
+    return {'overall_verdict': xray.get('overall_verdict'), 'risk_grade': sec.get('risk_grade'), 'risk_score': sec.get('risk_score'),
+            'signal_count': sec.get('signal_count'), 'rules_checked': sec.get('rules_checked'), 'signals': sec.get('signals') or [],
+            'secret_findings': audit.get('secret_findings') or [], 'hunk_problems': audit.get('hunk_problems') or []}
+
+
+def build_gate_scorecard(*, repo, number, pr, pr_author, author_assoc, head_sha, policy_mode, report, decision,
+                         check_passes, evaluation_mode, comment_status, xray, vouch_info, vouch_status, author_is_bot,
+                         truncated_diff):
+    """The valun-gate-scorecard/1 card gh.render_gate_scorecard_markdown renders. vouch_command is the commit-pinned
+    `/valun vouch <head_sha>` line, offered only for a clean pull request from a newcomer: no slop, nothing else passed
+    it, not denounced, not a bot, and an X-Ray that ran and found no security block."""
+    view = xray_card(xray)
+    xray_ok = 'error' not in view
+    offer_vouch = (head_sha is not None and not report.get('slop_detected') and decision == 'needs_endorsement_or_bond'
+                   and vouch_status != 'denounced' and not author_is_bot and xray_ok
+                   and view.get('overall_verdict') != 'blocked_security')
+    vtd = None
+    if vouch_info is not None:
+        vtd = {'file': vouch_info.get('file'), 'ref': vouch_info.get('ref'), 'fetch': vouch_info.get('fetch'),
+               'status': vouch_status or None, 'vouched_count': vouch_info.get('vouched_count'),
+               'denounced_count': vouch_info.get('denounced_count'), 'list_sha256': vouch_info.get('list_sha256')}
+    return {
+        'protocol': vgh.GATE_SCORECARD_PROTOCOL,
+        'repo': repo,
+        'pr_number': number,
+        'title': pr.get('title') if isinstance(pr.get('title'), str) else '',
+        'author': pr_author,
+        'author_association': author_assoc,
+        'head_sha': head_sha,
+        'policy_mode': policy_mode,
+        'decision': decision,
+        'check_passes': check_passes,
+        'evaluation_mode': evaluation_mode,
+        'comment_status': comment_status,
+        'slop': {'detected': bool(report.get('slop_detected')), 'score': int(report.get('slop_score') or 0),
+                 'reasons': [r for r in report.get('slop_reasons') or [] if isinstance(r, str)]},
+        'xray': view,
+        'standing': {'bond_action': report.get('bond_action') if isinstance(report.get('bond_action'), str) else '',
+                     'scope_reasons': [r for r in report.get('scope_reasons') or [] if isinstance(r, str)],
+                     'vouched_by': report.get('vouched_by') if isinstance(report.get('vouched_by'), str) else None},
+        'vouch_td': vtd,
+        'workflow_paths': [p for p in report.get('changed_paths') or [] if isinstance(p, str) and _WORKFLOW_PATH_RE.search(p)],
+        'truncated_diff': bool(truncated_diff),
+        'vouch_command': f'/valun vouch {head_sha}' if offer_vouch else None,
+        'gate_sha256': report.get('gate_sha256') if isinstance(report.get('gate_sha256'), str) else '',
+        'diff_sha256': report.get('diff_sha256') if isinstance(report.get('diff_sha256'), str) else '',
+    }
 
 
 # ---------- audit-pr ----------
@@ -1102,7 +1265,7 @@ def run_audit_pr(env, out, *, gh_client=None):
         outputs['sarif-path'] = sarif_written
     write_outputs(env.get('GITHUB_OUTPUT'), outputs)
     append_summary(env.get('GITHUB_STEP_SUMMARY'), md + f"\n\n_Valun Action audit-pr: verdict `{report['verdict']}`; "
-                   f"comment {comment['comment_status']}._\n", secret_values)
+                   f"comment {comment['comment_status']}._\n", secret_values, out=out)
     print(f"valun audit-pr: verdict {report['verdict']}; comment {comment['comment_status']}", file=out)
     if comment['comment_error']:
         print(f"::warning::{command_text('valun audit-pr: comment ' + redact(comment['comment_error'], secret_values))}",
@@ -1279,7 +1442,7 @@ def run_verify_bundles(env, out):
     write_outputs(env.get('GITHUB_OUTPUT'), {'ok': 'true' if ok else 'false', 'mode': 'verify-bundles',
                                              'verified-count': str(n_ok),
                                              'summary-json': json.dumps(summary, sort_keys=True, ensure_ascii=True)})
-    append_summary(env.get('GITHUB_STEP_SUMMARY'), '\n'.join(lines) + '\n')
+    append_summary(env.get('GITHUB_STEP_SUMMARY'), '\n'.join(lines) + '\n', out=out)
     print(f'valun verify-bundles: {n_ok} of {len(rows)} bundle(s) verified', file=out)
     if not rows:
         print(command_text('::error::valun verify-bundles: no bundle matched bundle-glob'), file=out)
@@ -1497,7 +1660,7 @@ def run_payout_watch(env, out, *, client_factory=None, gh_client=None):
     lines += ['', 'On valun-testnet-1, Credits carry no real-money value.']
     write_outputs(env.get('GITHUB_OUTPUT'), {'ok': 'true' if code == 0 else 'false', 'mode': 'payout-watch',
                                              'summary-json': text})
-    append_summary(env.get('GITHUB_STEP_SUMMARY'), '\n'.join(lines) + '\n', secret_values)
+    append_summary(env.get('GITHUB_STEP_SUMMARY'), '\n'.join(lines) + '\n', secret_values, out=out)
     print(redact(vpw.summary_line(summary), secret_values), file=out)
     return code
 
@@ -1565,7 +1728,7 @@ def run_claim_status(env, out, *, gh_client=None):
     write_outputs(env.get('GITHUB_OUTPUT'), outputs)
     md = f"## Valun Action: claim-status\n\nBounty claim on {vgh.md_code(repo + '#' + str(issue), 120)}: " \
          f"stage {vgh.md_code(stage, 40)}.\n"
-    append_summary(env.get('GITHUB_STEP_SUMMARY'), md, secret_values)
+    append_summary(env.get('GITHUB_STEP_SUMMARY'), md, secret_values, out=out)
     print(f"valun claim-status: {repo}#{issue} stage {stage}", file=out)
     return 0
 
@@ -1751,7 +1914,7 @@ def run_record_outcome(env, out, *, gh_client=None, http_get=None, http_post=Non
     ]
     if commands and not recorded:
         md_lines.extend(['', 'Run with an enrolled attester key to record on the live scorecard:', '', f'```bash\n{commands[0]}\n```'])
-    append_summary(env.get('GITHUB_STEP_SUMMARY'), '\n'.join(md_lines) + '\n', secret_values)
+    append_summary(env.get('GITHUB_STEP_SUMMARY'), '\n'.join(md_lines) + '\n', secret_values, out=out)
     print(f'valun record-outcome: {target_ref} -> {outcome} (matched={len(matched)}, posted={len(recorded)})', file=out)
     return 0
 
@@ -1787,7 +1950,8 @@ def main(env=None, out=None, **deps):
                                                      'summary-json': json.dumps({'error': e.code, 'message': message},
                                                                                 sort_keys=True, ensure_ascii=True)})
             append_summary(env.get('GITHUB_STEP_SUMMARY'), f'## Valun Action: {shown_mode}\n\nRefused '
-                                                           f'({vgh.md_code(e.code, 60)}): {vgh.md_code(message, 600)}\n')
+                                                           f'({vgh.md_code(e.code, 60)}): {vgh.md_code(message, 600)}\n',
+                           out=out)
         except (ActionError, OSError):
             pass
         return e.status

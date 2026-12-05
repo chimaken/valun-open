@@ -58,6 +58,11 @@ export function renderUnifiedGateWorkflow(input?: {
   origin?: string;
   version?: string;
 }): string;
+/**
+ * Wave 76: readOnly writes the read-only flavor (pull_request only, contents: read and pull-requests: read, post-comment
+ * 'false'); actionSha (40 hex, the commit of the v{version} tag) pins fitzss/valun-open by full commit SHA. Without
+ * either the output is the Wave 74 workflow, byte for byte.
+ */
 export function renderUnifiedGateActionWorkflow(input: {
   repo?: string;
   maintainer?: string;
@@ -65,4 +70,12 @@ export function renderUnifiedGateActionWorkflow(input: {
   origin?: string;
   version: string;
   vouchFile?: string | null;
+  readOnly?: boolean;
+  actionSha?: string | null;
 }): string;
+/** Wave 76: the commit each fitzss/valun-open release tag names (`git rev-parse vX.Y.Z^{commit}`), by version. */
+export const GATE_ACTION_RELEASE_COMMITS: Readonly<Record<string, string>>;
+/** The newest GATE_ACTION_RELEASE_COMMITS release at or below `version` (X.Y.Z), or null. */
+export function gateActionReleasePin(version: string): {version: string; sha: string} | null;
+/** The release whose tag GATE_ACTION_RELEASE_COMMITS records at commit `sha`, or null. */
+export function gateActionReleaseOf(sha: string): string | null;

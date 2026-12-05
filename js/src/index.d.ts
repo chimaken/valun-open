@@ -3657,6 +3657,19 @@ export namespace gh {
     subject?: {id: string | null; handle: string | null} | null; clientPin?: string}): {stage: ClaimStatusStage; next_command: string | null};
   function inspectClaimStatus(client: Client, ghClient: GitHubIssueReader, repo: string, issue: number, options?: {claimant?: string | null; githubAuthor?: string | null}): Promise<ClaimStatus>;
   const inspect_claim_status: typeof inspectClaimStatus;
+  // Wave 76: the Action's Job Summary scorecard and the pure half of `valun gate doctor`
+  const GATE_SCORECARD_PROTOCOL: 'valun-gate-scorecard/1';
+  const GATE_DOCTOR_PROTOCOL: 'valun-gate-doctor/1';
+  const GATE_DOCTOR_GRADES: readonly GateDoctorGrade[];
+  const GATE_DOCTOR_WORKFLOWS_MAX: 200;
+  const GATE_DOCTOR_WORKFLOW_MAX_BYTES: 524288;
+  const GATE_DOCTOR_CODEOWNERS_MAX_BYTES: 3145728;
+  const GATE_DOCTOR_VOUCHED_TD_PATHS: readonly ['.github/VOUCHED.td', 'VOUCHED.td'];
+  const GATE_DOCTOR_CODEOWNERS_PATHS: readonly ['.github/CODEOWNERS', 'CODEOWNERS', 'docs/CODEOWNERS'];
+  function renderGateScorecardMarkdown(card: GateScorecard | unknown): string;
+  function analyzeGateWorkflow(text: string): {triggers: string[]; steps: GateWorkflowStep[]};
+  function gateDoctorReport(inputs?: GateDoctorInputs): GateDoctorReport;
+  function formatGateDoctorTerminal(report: GateDoctorReport | unknown): string;
 }
 export function parseClaimMarker(text: unknown): ClaimMarker;
 export function parseBondMarker(text: unknown): BondMarker;
@@ -4483,7 +4496,10 @@ export namespace gate {
     'weblate[bot]', 'changeset-bot[bot]', 'mergify[bot]', 'allcontributors[bot]'];
   function evaluateUnifiedPrGate(input: Record<string, any>): Record<string, any>;
   function renderUnifiedGateWorkflow(input?: Record<string, any>): string;
-  function renderUnifiedGateActionWorkflow(input: {repo?: string; maintainer?: string; minBondUnits?: number; origin?: string; version: string; vouchFile?: string | null}): string;
+  function renderUnifiedGateActionWorkflow(input: GateActionWorkflowInput): string;
+  const GATE_ACTION_RELEASE_COMMITS: Readonly<Record<string, string>>;
+  function gateActionReleasePin(version: string): {version: string; sha: string} | null;
+  function gateActionReleaseOf(sha: string): string | null;
   function parseVouchedTd(text: string, options?: {platform?: string}): VouchedTdList;
   function lookupVouchedTd(list: string | Pick<VouchedTdList, 'vouched' | 'denounced'>, login: string, options?: {platform?: string}): VouchTdStatus;
   function cleanVouchFilePath(path: string): string;
@@ -4514,7 +4530,100 @@ export interface VouchedTdList {
 }
 export function parseVouchedTd(text: string, options?: {platform?: string}): VouchedTdList;
 export function lookupVouchedTd(list: string | Pick<VouchedTdList, 'vouched' | 'denounced'>, login: string, options?: {platform?: string}): VouchTdStatus;
-export function renderUnifiedGateActionWorkflow(input: {repo?: string; maintainer?: string; minBondUnits?: number; origin?: string; version: string; vouchFile?: string | null}): string;
+/**
+ * Wave 76: readOnly writes the read-only flavor (pull_request only, contents: read and pull-requests: read, post-comment
+ * 'false'); actionSha (40 hex, the commit of the v{version} tag) pins fitzss/valun-open by full commit SHA. Without
+ * either the output is the Wave 74 workflow, byte for byte.
+ */
+export interface GateActionWorkflowInput {
+  repo?: string;
+  maintainer?: string;
+  minBondUnits?: number;
+  origin?: string;
+  version: string;
+  vouchFile?: string | null;
+  readOnly?: boolean;
+  actionSha?: string | null;
+}
+export function renderUnifiedGateActionWorkflow(input: GateActionWorkflowInput): string;
+/** Wave 76: the commit each fitzss/valun-open release tag names (`git rev-parse vX.Y.Z^{commit}`), by version. */
+export const GATE_ACTION_RELEASE_COMMITS: Readonly<Record<string, string>>;
+/** The newest GATE_ACTION_RELEASE_COMMITS release at or below `version` (X.Y.Z), or null. */
+export function gateActionReleasePin(version: string): {version: string; sha: string} | null;
+/** The release whose tag GATE_ACTION_RELEASE_COMMITS records at commit `sha`, or null. */
+export function gateActionReleaseOf(sha: string): string | null;
+
+// ---------- Wave 76: the Action's Job Summary scorecard and `valun gate doctor` (gh.js) ----------
+export const GATE_SCORECARD_PROTOCOL: 'valun-gate-scorecard/1';
+/** The card the Action's runner builds for its Job Summary (any field may be missing; untrusted text is made safe). */
+export interface GateScorecard {
+  protocol?: 'valun-gate-scorecard/1';
+  repo?: string;
+  pr_number?: number | null;
+  title?: string;
+  author?: string;
+  author_association?: string;
+  head_sha?: string | null;
+  policy_mode?: string;
+  decision?: string;
+  check_passes?: boolean;
+  evaluation_mode?: string;
+  comment_status?: string;
+  slop?: {detected?: boolean; score?: number; reasons?: string[]};
+  /** The local Diff X-Ray, flattened from checkDiffLocal, or {error}. */
+  xray?: {
+    error?: string; overall_verdict?: string; risk_grade?: string; risk_score?: number; signal_count?: number; rules_checked?: number;
+    signals?: Array<{rule?: string; severity?: string; file?: string | null; line?: number | null; diff_line?: number; remediation?: string}>;
+    secret_findings?: string[]; hunk_problems?: Array<{rule?: string; path?: string | null; line?: number}>;
+  };
+  standing?: {bond_action?: string; scope_reasons?: string[]; vouched_by?: string | null};
+  vouch_td?: {file?: string; ref?: string; fetch?: string; status?: string | null; vouched_count?: number; denounced_count?: number;
+    list_sha256?: string} | null;
+  workflow_paths?: string[];
+  truncated_diff?: boolean;
+  /** `/valun vouch <40-hex head sha>`, offered only for a clean pull request from a newcomer. */
+  vouch_command?: string | null;
+  gate_sha256?: string;
+  diff_sha256?: string;
+}
+/** The scorecard as GitHub Markdown: every untrusted text an inline code span (no HTML, link, image or @mention renders). */
+export function renderGateScorecardMarkdown(card: GateScorecard | unknown): string;
+export const GATE_DOCTOR_PROTOCOL: 'valun-gate-doctor/1';
+export type GateDoctorGrade = 'healthy' | 'needs_attention' | 'misconfigured' | 'not_initialized';
+export const GATE_DOCTOR_GRADES: readonly GateDoctorGrade[];
+export interface GateWorkflowPermissions {all: 'read' | 'write' | 'unknown' | null; scopes: Array<[string, string]>; raw: string}
+export interface GateWorkflowStep {
+  job: string; line: number; ref: string; pin: 'sha' | 'tag' | 'branch'; release: string | null; comment_version: string | null;
+  mode: string; post_comment: string; vouch_file: string | null; permissions: GateWorkflowPermissions | null;
+  permissions_source: 'job' | 'workflow' | 'none'; checkout_head: boolean;
+}
+/** The fitzss/valun-open steps of one workflow file, read with a conservative YAML reader (nothing in it runs). */
+export function analyzeGateWorkflow(text: string): {triggers: string[]; steps: GateWorkflowStep[]};
+export interface GateDoctorCheck {id: string; status: 'pass' | 'warn' | 'fail' | 'info'; path: string | null; detail: string}
+export interface GateDoctorReport {
+  protocol: 'valun-gate-doctor/1';
+  repo: string | null;
+  repo_source: 'git_remote' | 'no_github_remote' | 'not_a_checkout';
+  grade: GateDoctorGrade;
+  checks: GateDoctorCheck[];
+  workflows: Array<Omit<GateWorkflowStep, 'permissions' | 'checkout_head'> & {path: string; triggers: string[]}>;
+  vouched_td: {path: string; status: string; vouched_count: number | null; denounced_count: number | null; list_sha256: string | null} | null;
+  codeowners: {path: string; status: string; individual_owners: number | null} | null;
+  server: {origin: string; reachable: boolean; http_status: number | null; network: string | null; build: string | null; error: string | null} | null;
+  next_commands: string[];
+}
+/** What `valun gate doctor` read from a checkout (the CLI reads the files; this judges them, offline). */
+export interface GateDoctorInputs {
+  repo?: string | null;
+  repoSource?: 'git_remote' | 'no_github_remote' | 'not_a_checkout';
+  workflows?: Array<{path: string; text?: string; skipped?: 'symlink' | 'not_regular' | 'too_large' | 'unreadable'}>;
+  workflowsNote?: 'symlink' | 'too_many' | null;
+  vouchedTd?: {path: string; size?: number | null; text?: string; error?: string} | null;
+  codeowners?: {path: string; text?: string; error?: string} | null;
+  server?: {origin: string; reachable: boolean; http_status?: number | null; network?: string | null; build?: string | null; error?: string | null} | null;
+}
+export function gateDoctorReport(inputs?: GateDoctorInputs): GateDoctorReport;
+export function formatGateDoctorTerminal(report: GateDoctorReport | unknown): string;
 
 export namespace slopGate {
   const SLOP_GATE_PROTOCOL: 'valun-slop-gate/2';

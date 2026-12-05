@@ -402,6 +402,28 @@ The list is also sent to the server as `vouched_td`, so a server that reads it (
 
 The `vouch-td-status` output is `vouched`, `denounced`, `unlisted`, or empty (no `vouch-file`, or no such file on the default branch). `summary-json` names the file, the branch read, its blob SHA, the list's `list_sha256` and its line counts (`ignored_lines`, `other_platform_lines`, `unsafe_lines`), and, after a server answered, `server_read` (and the server's `server_status` and `server_list_sha256` when it read the list).
 
+### Read-only mode, the Job Summary scorecard and `gate doctor`
+
+Many maintainers will not run `pull_request_target` or grant `pull-requests: write`. `--read-only` writes a gate with no write permission at all:
+
+```sh
+npx --yes @fitzdoud/valun gate init --read-only --write
+```
+
+The workflow runs `on: pull_request` with `permissions: contents: read, pull-requests: read` and `post-comment: 'false'`, and it pins `fitzss/valun-open` by the full commit SHA of a release tag (`uses: fitzss/valun-open@<40-hex> # vX.Y.Z`), so the local Diff X-Ray grades the file itself `A`. A tag pin such as `@vX.Y.Z` is graded `B` (`unpinned_github_action`), since a tag can be moved. `--read-only` pins the newest release this CLI knows by commit; `--action-sha SHA` pins another one, and adds the same SHA pin to the default workflow too. `pull_request` runs the workflow file as the pull request's merge commit has it, so a pull request can change its own check: review every change to `.github/workflows/`, for example with a CODEOWNERS entry. A `/valun vouch` comment cannot be recorded without a comment, so in read-only mode a maintainer vouches by adding the author to `VOUCHED.td` on the default branch.
+
+On every run, with or without a comment, `unified-gate` writes the **GitBills PR Gate Scorecard** to the run's Job Summary (`$GITHUB_STEP_SUMMARY`): the decision, Layer 1 anti-slop, the local 14-rule Diff X-Ray (grade `A` to `F`, each signal with its fix; also the `security-grade` output), Layer 2 standing and `VOUCHED.td`, and, for a clean pull request from a newcomer, a copy-paste `/valun vouch <head_sha>` line. Every pull-request title, login and path in it is an inline code span, so it renders no HTML, link, image or @mention. It is written only to a regular file (a symbolic link is refused with a warning, never followed) and is at most 64 KiB. `post-comment: 'false'`, or a token that may not comment (HTTP 403, as on a fork's `pull_request` run), is a `::notice::` pointing at the Job Summary, never a failed step.
+
+`/valun vouch <head_sha>` vouches for that commit only: when the pull request's head has moved since (a push after the comment), the run is `vouch_stale_commit` and nothing is passed. A bare `/valun vouch` still binds to the head at run time.
+
+`valun gate doctor` checks a checkout's gate offline (`--json` for the `valun-gate-doctor/1` report; `--cwd DIR`; `--server URL` adds one bounded probe of `/pilot/v1/info`):
+
+```sh
+npx --yes @fitzdoud/valun gate doctor
+```
+
+It reads `owner/repo` from `.git/config` without running git, checks each `fitzss/valun-open` step in `.github/workflows/*.yml` (a full 40-hex commit pin passes; a tag or branch pin is a warning that names the exact commit to pin when it knows the release; `write-all` or a write scope beyond `pull-requests` fails; a `pull_request_target` job that checks out the pull request's head fails), parses `VOUCHED.td` as the Action does (a list the Action would refuse fails), and counts the individual `@login` owners in `CODEOWNERS`. It exits 0 when the gate is healthy, only needs attention, or is not set up yet (with the exact `valun gate init` to run), 1 when a check fails, and 2 for a bad option.
+
 ## Inputs reference
 
 Quote boolean and numeric input values as strings in workflow YAML.
@@ -411,7 +433,7 @@ Quote boolean and numeric input values as strings in workflow YAML.
 | `mode` | `'gate-pr'` | All | Exactly `gate-pr`, `unified-gate`, `audit-pr`, `verify-bundles`, `payout-watch`, `claim-status` or `record-outcome`. |
 | `payee` | Unset | `gate-pr` | Required maintainer Valun handle or `vp_...` participant ID. |
 | `min-bond` | `'0'` | `gate-pr` | Minimum bond in whole Credits. Positive values are converted to Credits × 1,000,000 nanoERG; zero adds no positive minimum. |
-| `post-comment` | `'false'` | `gate-pr`, `audit-pr`, `payout-watch` | `'true'` enables the sticky gate comment, the sticky audit comment, or payout transition comments. |
+| `post-comment` | `'false'` | `gate-pr`, `audit-pr`, `unified-gate`, `payout-watch` | `'true'` enables the sticky gate comment, the sticky audit comment, or payout transition comments. With `'false'` (or a read-only token), `unified-gate`'s scorecard is in the Job Summary only. |
 | `fail-on-unbonded` | `'true'` | `gate-pr` | Exits 1 unless the verdict is `exempt` or `bonded`. Set `'false'` for advisory evaluation. |
 | `bundle-glob` | `'evidence/**/*.json'` | `verify-bundles` | Glob relative to `$GITHUB_WORKSPACE`. Paths and symlinks resolving outside the workspace are refused. |
 | `expected-network` | `'valun-testnet-1'` | `verify-bundles` | Network the verified evidence must name. |
@@ -447,6 +469,7 @@ GitHub Actions exposes outputs as strings. Mode-specific fields are meaningful w
 | `deal-id` | `claim-status`: the payout or award deal identifier, when present. |
 | `next-command` | `claim-status`: the suggested next command, when present (sanitized single line). |
 | `vouch-td-status` | `unified-gate`: the PR author in `vouch-file`: `vouched`, `denounced`, `unlisted`, or empty. |
+| `security-grade` | `unified-gate`: the local Diff X-Ray's risk grade, `A` to `F` (empty when it could not run). Advisory: it never changes the decision. |
 
 For a step with `id: verify`, the count is available as `${{ steps.verify.outputs['verified-count'] }}`. Pass outputs through `env:` before consuming them in scripts; keep them out of shell command interpolation.
 
