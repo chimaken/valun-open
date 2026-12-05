@@ -456,17 +456,25 @@ test('Wave 73 MCP: valun_houses_scorecard schema, gate toolset, and execution (l
 
   const mock = await startMock();
   try {
-    const all = await dispatchFlagshipMcpTool('valun_houses_scorecard', {server: mock.base});
+    const all = await dispatchFlagshipMcpTool('valun_houses_scorecard', {server: mock.base}, {allowedServers: [mock.base]});
     assert.equal(all.isError, false);
     assert.deepEqual(all.structuredContent, SCORECARD);
     assert.deepEqual(JSON.parse(all.content[0].text), SCORECARD);
     assert.equal(mock.requests.at(-1).path, '/pilot/v1/endorse/scorecard');
 
-    const one = await dispatchFlagshipMcpTool('valun_houses_scorecard', {server: mock.base + '/', handle: 'alice-house'});
+    const one = await dispatchFlagshipMcpTool('valun_houses_scorecard', {server: mock.base + '/', handle: 'alice-house'}, {allowedServers: [mock.base]});
     assert.equal(one.isError, false);
     assert.deepEqual(one.structuredContent, {...aliceScorecard(),
       badge_markdown: `[![GitBills Underwriter](${mock.base}/badge/underwriter/alice-house.svg)](${mock.base}/houses?handle=alice-house)`});
     assert.equal(mock.requests.at(-1).path, '/pilot/v1/endorse/scorecard?handle=alice-house');
+
+    // W73-08: Without operator allowlisting, arbitrary internal/unlisted servers are refused fail-closed before any request.
+    for (const badSrv of [mock.base, 'https://internal.corp', 'https://169.254.169.254']) {
+      const blocked = await dispatchFlagshipMcpTool('valun_houses_scorecard', {server: badSrv});
+      assert.equal(blocked.isError, true, badSrv);
+      assert.equal(blocked.structuredContent.error, 'bad_arguments');
+      assert.match(blocked.structuredContent.message, /allowlist/);
+    }
 
     const before = mock.requests.length;
     for (const [args, message] of [
@@ -479,7 +487,7 @@ test('Wave 73 MCP: valun_houses_scorecard schema, gate toolset, and execution (l
       [{server: mock.base, extra: true}, /takes only handle and server/],
       [[1], /takes only handle and server/],
     ]) {
-      const r = await dispatchFlagshipMcpTool('valun_houses_scorecard', args);
+      const r = await dispatchFlagshipMcpTool('valun_houses_scorecard', args, {allowedServers: [mock.base]});
       assert.equal(r.isError, true, JSON.stringify(args));
       assert.equal(r.structuredContent.error, 'bad_arguments');
       assert.match(r.structuredContent.message, message);
@@ -489,7 +497,7 @@ test('Wave 73 MCP: valun_houses_scorecard schema, gate toolset, and execution (l
     for (const [mode, code] of [['redirect', 'redirect_refused'], ['error404', 'http_error'], ['not_scorecard', 'bad_response'],
       ['bad_json', 'bad_response'], ['array', 'bad_response'], ['unsafe_number', 'bad_response'], ['deep', 'bad_response'], ['huge', 'too_large']]) {
       mock.mode = mode;
-      const r = await dispatchFlagshipMcpTool('valun_houses_scorecard', {server: mock.base});
+      const r = await dispatchFlagshipMcpTool('valun_houses_scorecard', {server: mock.base}, {allowedServers: [mock.base]});
       assert.equal(r.isError, true, mode);
       assert.equal(r.structuredContent.error, code, mode);
     }

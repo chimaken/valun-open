@@ -299,10 +299,11 @@ class McpServer:
     approval_wait_s = APPROVAL_WAIT_S   # ask_owner's limit (seconds); a test may shorten it
 
     def __init__(self, agent, approvals='ask', inp=None, out=None, log=None, command='valun', compact_schemas=None,
-                 toolset='all'):
+                 toolset='all', allowed_servers=None):
         self.agent, self.approvals, self.command = agent, approvals, command
         self.compact_schemas = compact_schemas
         self.toolset = toolset if toolset in ('all', 'flagship', 'gate') else 'all'
+        self.allowed_servers = list(allowed_servers) if allowed_servers else None
         self.approval_unavailable = approval_unavailable(command)     # its command names this profile (fix inbox #88)
         self.inp = inp or sys.stdin.buffer
         self.out = out or sys.stdout.buffer
@@ -430,7 +431,7 @@ class McpServer:
     def call_modern(self, p, meta):
         name, args = p.get('name'), p.get('arguments') or {}
         if name in FLAGSHIP_DISPATCHED:
-            out = flagship_mcp.dispatch_flagship_mcp_tool(name, args)
+            out = flagship_mcp.dispatch_flagship_mcp_tool(name, args, allowed_servers=self.allowed_servers)
             return self.result(out.get('structuredContent', out), error=bool(out.get('isError')), modern=True)
         if name not in self.agent.handlers:
             raise ValueError(f'unknown tool: {name}')
@@ -503,7 +504,7 @@ class McpServer:
         """One tools/call (2025-11-25 and earlier); call_id: its JSON-RPC id, for ask_owner. ANSWERED when the call was
         answered while it waited (ask_owner's timer)."""
         if name in FLAGSHIP_DISPATCHED:
-            out = flagship_mcp.dispatch_flagship_mcp_tool(name, args)
+            out = flagship_mcp.dispatch_flagship_mcp_tool(name, args, allowed_servers=self.allowed_servers)
             return self.result(out.get('structuredContent', out), error=bool(out.get('isError')))
         if name not in self.agent.handlers:
             raise ValueError(f'unknown tool: {name}')

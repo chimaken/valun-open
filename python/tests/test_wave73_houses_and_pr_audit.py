@@ -521,15 +521,22 @@ class Wave73HousesAndPrAuditTest(unittest.TestCase):
         self.assertNotEqual(flagship_mcp.houses_scorecard_mcp_tool()['inputSchema']['properties']['handle']['pattern'], 'mutated')
 
         srv = self.server()
-        everyone = flagship_mcp.dispatch_flagship_mcp_tool('valun_houses_scorecard', {'server': srv.base})
+        everyone = flagship_mcp.dispatch_flagship_mcp_tool('valun_houses_scorecard', {'server': srv.base}, allowed_servers=[srv.base])
         self.assertFalse(everyone['isError'])
         self.assertEqual(everyone['structuredContent'], SCORECARD)
         self.assertEqual(json.loads(everyone['content'][0]['text']), SCORECARD)
-        one = flagship_mcp.dispatch_flagship_mcp_tool('valun_houses_scorecard', {'server': srv.base + '/', 'handle': 'alice-house'})
+        one = flagship_mcp.dispatch_flagship_mcp_tool('valun_houses_scorecard', {'server': srv.base + '/', 'handle': 'alice-house'}, allowed_servers=[srv.base])
         self.assertFalse(one['isError'])
         self.assertEqual(one['structuredContent'], dict(alice_scorecard(), badge_markdown=(
             f'[![GitBills Underwriter]({srv.base}/badge/underwriter/alice-house.svg)]({srv.base}/houses?handle=alice-house)')))
         self.assertEqual(srv.requests[-1]['path'], '/pilot/v1/endorse/scorecard?handle=alice-house')
+
+        # W73-08: Without operator allowlisting, arbitrary internal/unlisted servers are refused fail-closed before any request.
+        for bad_srv in (srv.base, 'https://internal.corp', 'https://169.254.169.254'):
+            blocked = flagship_mcp.dispatch_flagship_mcp_tool('valun_houses_scorecard', {'server': bad_srv})
+            self.assertTrue(blocked['isError'], bad_srv)
+            self.assertEqual(blocked['structuredContent']['error'], 'bad_arguments')
+            self.assertIn('allowlist', blocked['structuredContent']['message'])
 
         before = len(srv.requests)
         for args, message in (({'handle': 'Alice'}, 'handle must be'), ({'handle': 12, 'server': srv.base}, 'handle must be'),
@@ -538,7 +545,7 @@ class Wave73HousesAndPrAuditTest(unittest.TestCase):
                               ({'server': srv.base + '/pilot/v1'}, 'lowercase https'), ({'server': 42}, 'lowercase https'),
                               ({'server': srv.base, 'extra': True}, 'takes only handle and server'),
                               ([1], 'takes only handle and server')):
-            r = flagship_mcp.dispatch_flagship_mcp_tool('valun_houses_scorecard', args)
+            r = flagship_mcp.dispatch_flagship_mcp_tool('valun_houses_scorecard', args, allowed_servers=[srv.base])
             self.assertTrue(r['isError'], args)
             self.assertEqual(r['structuredContent']['error'], 'bad_arguments')
             self.assertIn(message, r['structuredContent']['message'])
@@ -548,7 +555,7 @@ class Wave73HousesAndPrAuditTest(unittest.TestCase):
                            ('bad_json', 'bad_response'), ('array', 'bad_response'), ('unsafe_number', 'bad_response'),
                            ('deep', 'bad_response'), ('huge', 'too_large')):
             srv.mode = mode
-            r = flagship_mcp.dispatch_flagship_mcp_tool('valun_houses_scorecard', {'server': srv.base})
+            r = flagship_mcp.dispatch_flagship_mcp_tool('valun_houses_scorecard', {'server': srv.base}, allowed_servers=[srv.base])
             self.assertTrue(r['isError'], mode)
             self.assertEqual(r['structuredContent']['error'], code, mode)
         self.assertFalse(srv.redirect_hit)
@@ -576,7 +583,7 @@ class Wave73HousesAndPrAuditTest(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 'network_error')
 
         # The stdio server: --toolset gate lists it, and tools/call answers it without a joined profile.
-        srv_mcp = mcp_server.McpServer(ValunAgent(FileStore(os.path.join(self.tmp, 'p.json'))), approvals='none', toolset='gate')
+        srv_mcp = mcp_server.McpServer(ValunAgent(FileStore(os.path.join(self.tmp, 'p.json'))), approvals='none', toolset='gate', allowed_servers=[srv.base])
         listed = srv_mcp.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list', 'params': {}})['result']['tools']
         self.assertEqual([t['name'] for t in listed], list(flagship_mcp.GATE_TOOL_NAMES))
         called = srv_mcp.handle({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {
@@ -615,8 +622,8 @@ class Wave73HousesAndPrAuditTest(unittest.TestCase):
             " badge: v.underwriterBadgeMarkdown('alice-house', {server: d.base + '/'}),"
             " table: v.formatScorecardSummary(d.scorecard),"
             " tools: v.gateMcpTools(),"
-            " mcpAll: (await v.dispatchFlagshipMcpTool('valun_houses_scorecard', {server: d.base})).structuredContent,"
-            " mcpOne: (await v.dispatchFlagshipMcpTool('valun_houses_scorecard', {server: d.base, handle: 'alice-house'})).structuredContent,"
+            " mcpAll: (await v.dispatchFlagshipMcpTool('valun_houses_scorecard', {server: d.base}, {allowedServers: [d.base]})).structuredContent,"
+            " mcpOne: (await v.dispatchFlagshipMcpTool('valun_houses_scorecard', {server: d.base, handle: 'alice-house'}, {allowedServers: [d.base]})).structuredContent,"
             " mcpBad: (await v.dispatchFlagshipMcpTool('valun_houses_scorecard', {server: 'http://gitbills.com'})).structuredContent,"
             "};"
             "console.log(JSON.stringify(out));"
@@ -642,9 +649,9 @@ class Wave73HousesAndPrAuditTest(unittest.TestCase):
         self.assertEqual(js['table'], endorse.format_scorecard_summary(SCORECARD))
         self.assertEqual(js['table'], SCORECARD_TABLE)
         self.assertEqual(json.dumps(js['tools']), json.dumps(flagship_mcp.gate_mcp_tools()), 'byte-identical gate schemas')
-        self.assertEqual(js['mcpAll'], flagship_mcp.dispatch_flagship_mcp_tool('valun_houses_scorecard', {'server': srv.base})['structuredContent'])
+        self.assertEqual(js['mcpAll'], flagship_mcp.dispatch_flagship_mcp_tool('valun_houses_scorecard', {'server': srv.base}, allowed_servers=[srv.base])['structuredContent'])
         self.assertEqual(js['mcpOne'], flagship_mcp.dispatch_flagship_mcp_tool(
-            'valun_houses_scorecard', {'server': srv.base, 'handle': 'alice-house'})['structuredContent'])
+            'valun_houses_scorecard', {'server': srv.base, 'handle': 'alice-house'}, allowed_servers=[srv.base])['structuredContent'])
         self.assertEqual(js['mcpBad'], flagship_mcp.dispatch_flagship_mcp_tool(
             'valun_houses_scorecard', {'server': 'http://gitbills.com'})['structuredContent'])
 

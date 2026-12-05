@@ -163,14 +163,32 @@ def houses_scorecard_mcp_tool():
     }
 
 
-def _dispatch_houses_scorecard(args, opener):
+HOUSES_MCP_ALLOWED_SERVERS = (
+    'https://gitbills.com',
+    'https://valun.tech',
+    'https://valun-staging.fly.dev',
+)
+
+
+def _canonical_origin(origin):
+    p = urllib.parse.urlsplit(origin)
+    host = p.hostname or ''
+    if ':' in host and not host.startswith('['):
+        host = f'[{host}]'
+    port = p.port
+    default_port = 443 if p.scheme == 'https' else 80
+    netloc = host if (port is None or port == default_port) else f'{host}:{port}'
+    return f'{p.scheme}://{netloc}'
+
+
+def _dispatch_houses_scorecard(args, opener, *, allowed_servers=None, default_server=None):
     a = {} if args is None else args
     if not isinstance(a, dict) or any(k not in ('handle', 'server') for k in a):
         return _mcp_result({'error': 'bad_arguments', 'message': _HOUSES_ERRORS['bad_arguments']}, True)
     handle = a.get('handle')
     server = a.get('server')
     if server is None:
-        server = endorse.HOUSES_DEFAULT_SERVER
+        server = default_server or endorse.HOUSES_DEFAULT_SERVER
     try:
         if handle is not None and (not isinstance(handle, str) or not _HOUSES_HANDLE_RE.fullmatch(handle)):
             raise HousesScorecardError('bad_arguments', 'handle must be 3 to 24 lowercase letters, digits, underscores or hyphens, starting with a letter')
@@ -178,6 +196,21 @@ def _dispatch_houses_scorecard(args, opener):
             origin = endorse.houses_server_origin(server)
         except ValueError as e:
             raise HousesScorecardError('bad_arguments', str(e)) from None
+        # W73-08: Restrict model-supplied MCP server origins to an explicit allowlist so prompt-injected agents cannot probe internal hosts/ports.
+        allowed = set()
+        candidates = list(HOUSES_MCP_ALLOWED_SERVERS)
+        if default_server:
+            candidates.append(default_server)
+        if allowed_servers:
+            candidates.extend(allowed_servers)
+        for cand in candidates:
+            try:
+                allowed.add(_canonical_origin(endorse.houses_server_origin(cand)))
+            except ValueError:
+                pass
+        canon = _canonical_origin(origin)
+        if canon not in allowed:
+            raise HousesScorecardError('bad_arguments', f'server origin {canon} is not in the allowed MCP server allowlist')
         data = fetch_houses_scorecard(origin, handle, opener=opener)
         protocol = data.get('protocol')
         if not isinstance(protocol, str) or not protocol.startswith('valun-underwriter-scorecard/'):
@@ -333,14 +366,14 @@ def _mcp_result(payload, is_error=False):
     }
 
 
-def dispatch_flagship_mcp_tool(name, args=None, *, base_url='https://valun.tech', now_ms=None, opener=None):
+def dispatch_flagship_mcp_tool(name, args=None, *, base_url='https://valun.tech', now_ms=None, opener=None, allowed_servers=None, default_server=None):
     if name in ('gitbills_audit_pr', 'gitbills_hunt'):
         kwargs = {'base_url': base_url}
         if opener is not None:
             kwargs['opener'] = opener
         return gitbills_mcp.dispatch_gitbills_mcp_tool(name, args or {}, **kwargs)
     if name == 'valun_houses_scorecard':
-        return _dispatch_houses_scorecard(args, opener)
+        return _dispatch_houses_scorecard(args, opener, allowed_servers=allowed_servers, default_server=default_server)
     if args is None:
         args = {}
     if not isinstance(args, dict):

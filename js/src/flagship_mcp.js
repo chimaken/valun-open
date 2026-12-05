@@ -74,8 +74,12 @@ export async function fetchHousesScorecard({server = HOUSES_DEFAULT_SERVER, hand
         headers: {Accept: 'application/json', 'User-Agent': 'valun-houses'}});
     } catch { throw new HousesScorecardError('network_error'); }
     if (!response || typeof response.status !== 'number') throw new HousesScorecardError('bad_response');
+    let sameUrl = true;
+    if (response.url) {
+      try { sameUrl = new URL(response.url).href === new URL(url).href; } catch { sameUrl = false; }
+    }
     if (response.type === 'opaqueredirect' || response.redirected || (response.status >= 300 && response.status < 400)
-      || (response.url && response.url !== url)) throw new HousesScorecardError('redirect_refused');
+      || !sameUrl) throw new HousesScorecardError('redirect_refused');
     if (!(response.status >= 200 && response.status < 300)) {
       throw new HousesScorecardError('http_error', `scorecard request failed (HTTP ${response.status})`);
     }
@@ -137,19 +141,34 @@ export function housesScorecardMcpTool() {
   };
 }
 
+export const HOUSES_MCP_ALLOWED_SERVERS = Object.freeze([
+  'https://gitbills.com',
+  'https://valun.tech',
+  'https://valun-staging.fly.dev',
+]);
+
 async function dispatchHousesScorecard(args, options) {
   const a = args ?? {};
   if (typeof a !== 'object' || Array.isArray(a) || Object.keys(a).some(k => k !== 'handle' && k !== 'server')) {
     return mcpResult({error: 'bad_arguments', message: HOUSES_ERRORS.bad_arguments}, true);
   }
   const handle = a.handle ?? null;
-  const server = a.server ?? HOUSES_DEFAULT_SERVER;
+  const server = a.server ?? options?.defaultServer ?? HOUSES_DEFAULT_SERVER;
   let origin;
   try {
     if (handle !== null && (typeof handle !== 'string' || !HOUSES_HANDLE_RE.test(handle))) {
       throw new HousesScorecardError('bad_arguments', 'handle must be 3 to 24 lowercase letters, digits, underscores or hyphens, starting with a letter');
     }
     try { origin = housesServerOrigin(server); } catch (e) { throw new HousesScorecardError('bad_arguments', e.message); }
+    // W73-08: Restrict model-supplied MCP server origins to an explicit allowlist so prompt-injected agents cannot probe internal hosts/ports.
+    const extraAllowed = Array.isArray(options?.allowedServers) ? options.allowedServers : [];
+    const allowedSet = new Set([...HOUSES_MCP_ALLOWED_SERVERS, ...(options?.defaultServer ? [options.defaultServer] : []), ...extraAllowed].map(s => {
+      try { return new URL(housesServerOrigin(s)).origin; } catch { return ''; }
+    }).filter(Boolean));
+    const canonicalOrigin = new URL(origin).origin;
+    if (!allowedSet.has(canonicalOrigin)) {
+      throw new HousesScorecardError('bad_arguments', `server origin ${canonicalOrigin} is not in the allowed MCP server allowlist`);
+    }
     const data = await fetchHousesScorecard({server: origin, handle, fetchImpl: options.fetchImpl ?? globalThis.fetch});
     if (typeof data.protocol !== 'string' || !data.protocol.startsWith('valun-underwriter-scorecard/')) {
       throw new HousesScorecardError('bad_response');
