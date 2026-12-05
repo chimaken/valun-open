@@ -19,6 +19,7 @@ import {renderGitBillsProbePage} from './pilot/gitbills-probe.mjs';
 import {createSpecialistsResponse} from './pilot/gitbills-specialists.mjs';
 import {createClaimResponse, renderClaimClientScript, CLAIM_SCRIPT_HEADERS} from './pilot/gitbills-claim.mjs';
 import {createGateResponse, renderGateClientScript, GATE_SCRIPT_HEADERS, createGateBadgeResponse, createGateOgResponse} from './pilot/gitbills-gate.mjs';
+import {createStudyResponse} from './pilot/gitbills-study.mjs';
 import {createPortableCoverResponse} from './pilot/gitbills-cover.mjs';
 import {createProbePreviewResponse} from './pilot/gitbills-probe-preview.mjs';
 import {createXrayResponse, renderXrayBadgeSvg, renderXrayOgSvg} from './pilot/gitbills-xray.mjs';
@@ -29,7 +30,8 @@ import {createTabResponse} from './pilot/tab-clearing.mjs';
 import {createCoopResponse} from './pilot/coop.mjs';
 import {createZcashResponse} from './pilot/zcash.mjs';
 import {CURATED_VALUN_MICROTASKS, createMicrotasksResponse} from './pilot/microtasks.mjs';
-import {createCirculateResponse} from './pilot/endorse.mjs';
+import {createCirculateResponse, buildUnderwriterScorecard} from './pilot/endorse.mjs';
+import {createHousesResponse, renderHousesClientScript, renderUnderwriterBadgeSvg, HOUSES_SCRIPT_HEADERS} from './pilot/houses.mjs';
 import {buildGitHubAppManifest} from './pilot/gitbills-github-app.mjs';
 import {OG_HEADERS, OG_TYPE} from './pilot/gitbills-og.mjs';
 import {A2A_PATHS, LOCAL_MCP, CLIENT} from './a2a.mjs';
@@ -64,6 +66,7 @@ const STATIC = new Map([['/', 'index.html'], ['/app.js', 'app.js'], ['/styles.cs
   ['/home', 'home.html'], ['/home.js', 'home.js'], ['/home.css', 'home.css'], ['/loop.css', 'loop.css'],   // landing and loop cards
   ['/bill.css', 'bill.css'],   // a bounty bill's page (GET /bill/<id>, lib/pilot/bills.mjs; Wave 33)
   ['/counter.css', 'counter.css'],   // a Standing Redemption Counter's page (GET /counter/<handle>, lib/pilot/badges.mjs; Wave 34)
+  ['/houses.css', 'houses.css'],   // the Acceptance House Observatory (GET /houses, lib/pilot/houses.mjs; Wave 73)
   // The film on the landing (public/home.html #film): its poster and English captions; the video is streamed (STREAMED).
   // A copy without the media (the published one) answers 404 for them.
   ['/media/at-par-poster.jpg', 'media/at-par-poster.jpg'], ['/media/at-par.vtt', 'media/at-par.vtt'],
@@ -424,6 +427,20 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
       const r = createCirculateResponse(null, url.searchParams, {tasks: [...CURATED_VALUN_MICROTASKS], origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, format});
       return send(res, r.status, r.body, r.headers['Content-Type'], {...r.headers, ...(format === 'json' ? {'Access-Control-Allow-Origin': '*'} : {})});
     }
+    // The Acceptance House Observatory (lib/pilot/houses.mjs, Wave 73): its script, and the page (?handle=, ?format=json).
+    if (GH && (p === '/houses.js' || p === '/gitbills/houses.js')) {
+      return send(res, 200, renderHousesClientScript(), HOUSES_SCRIPT_HEADERS['Content-Type'], HOUSES_SCRIPT_HEADERS);
+    }
+    if (GH && (p === '/houses' || p === '/gitbills/houses')) {
+      if (pilotRoutes?.housesPage) return pilotRoutes.housesPage(req, res, url, send, clientIp, {isGitBillsHost});
+      const r = createHousesResponse(null, url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, client: CLIENT});
+      return send(res, r.status, r.body, r.headers['Content-Type'], {...r.headers, ...(r.headers['Content-Type'].includes('json') ? {'Access-Control-Allow-Origin': '*'} : {})});
+    }
+    if (GH && (p === '/study' || p === '/gitbills/study')) {
+      if (pilotRoutes?.studyPage) return pilotRoutes.studyPage(req, res, url, send, clientIp, {isGitBillsHost});
+      const r = createStudyResponse(url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, client: CLIENT});
+      return send(res, r.status, r.body, r.headers['Content-Type'], {...r.headers, ...(r.headers['Content-Type'].includes('json') ? {'Access-Control-Allow-Origin': '*'} : {})});
+    }
     if (GH && (p === '/gitbills/network' || (p === '/network' && isGitBillsHost))) {
       if (pilotRoutes?.gitBillsNetworkPage) return pilotRoutes.gitBillsNetworkPage(req, res, url, send, clientIp, {isGitBillsHost});
       const r = createNetworkResponse(url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, format: 'html'});
@@ -584,6 +601,14 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
       const chainId = decodeSegment(lm[1]);
       if (pilotRoutes?.endorseBadge) return pilotRoutes.endorseBadge(req, res, chainId, send, clientIp);
       return send(res, 404, notFoundBadge('endorse'), BADGE_TYPE, {...BADGE_HEADERS, 'Cache-Control': 'no-store'});
+    }
+    // An Acceptance House's badge (lib/pilot/houses.mjs, Wave 73): its live scorecard row as a two-part badge; a 400 badge
+    // (never cached) for anything but a Valun handle.
+    if (GH && (lm = /^\/badge\/underwriter\/([^/]{1,64})\.svg$/.exec(p))) {
+      const handle = decodeSegment(lm[1]);
+      if (pilotRoutes?.underwriterBadge) return pilotRoutes.underwriterBadge(req, res, handle, send, clientIp, {isGitBillsHost});
+      const r = renderUnderwriterBadgeSvg(buildUnderwriterScorecard(null), handle, {isGitBillsHost});
+      return send(res, r.status, r.svg, BADGE_TYPE, r.status === 200 ? BADGE_HEADERS : {...BADGE_HEADERS, 'Cache-Control': 'no-store'});
     }
     if (GH && (lm = /^\/badge\/bond\/([^/]+\/[^/]+)\.svg$/.exec(p))) {
       const repoInput = decodeSegment(lm[1]);

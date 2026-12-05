@@ -3,7 +3,7 @@
 // or executing untrusted PR code. Returns a deterministic decision, ASCII-canonical gate_sha256,
 // live SVG Bill-of-Exchange card (when endorsed), and sanitized sticky PR comment.
 import {PilotError, canonical, sha256, NETWORK} from './core.mjs';
-import {auditPrDiff} from './gitbills-audit.mjs';
+import {auditPrDiff, assertPublicGithubRepo} from './gitbills-audit.mjs';
 import {buildContributorPassport, listPrBonds} from './bonds.mjs';
 import {buildEndorsementStats, getUnderwriterCircuitStatus} from './endorse.mjs';
 import {CURATED_VALUN_MICROTASKS, detectMicrotaskId, gradeMicrotaskSubmission} from './microtasks.mjs';
@@ -524,54 +524,83 @@ export async function fetchPublicGithubPr(parsed, {
   maxDiffBytes = MAX_DIFF_BYTES,
   maxMetaBytes = MAX_PR_META_BYTES,
   timeoutMs = 8000,
-  client = 'valun==0.9.15',
+  client = 'valun==0.9.16',
 } = {}) {
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
-  const version = versionMatch ? versionMatch[1] : '0.9.15';
+  const version = versionMatch ? versionMatch[1] : '0.9.16';
   const apiUrl = `${GITHUB_API_ORIGIN}/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo_name)}/pulls/${parsed.pr_number}`;
+  const hasToken = typeof githubToken === 'string' && githubToken.trim().length > 0;
   const baseHeaders = {
     'User-Agent': `valun-gate/${version}`,
     'X-GitHub-Api-Version': '2022-11-28',
-    ...(typeof githubToken === 'string' && githubToken.trim() ? {Authorization: `Bearer ${githubToken.trim()}`} : {}),
+    ...(hasToken ? {Authorization: `Bearer ${githubToken.trim()}`} : {}),
   };
 
   let metaRes;
   let diffRes;
+  let meta;
   try {
-    [metaRes, diffRes] = await Promise.all([
-      fetchImpl(apiUrl, {
+    if (hasToken) {
+      // W73-01: When using an authenticated GitHub token, check public repo visibility BEFORE requesting any diff bytes.
+      metaRes = await fetchImpl(apiUrl, {
         headers: {...baseHeaders, Accept: 'application/vnd.github+json'},
         redirect: 'error',
         signal: AbortSignal.timeout(timeoutMs),
-      }),
-      fetchImpl(apiUrl, {
+      });
+      if (metaRes.status === 404) fail('pr_not_found', `Public pull request ${parsed.repo}#${parsed.pr_number} was not found.`, 404);
+      if (metaRes.status === 403 || metaRes.status === 429) fail('github_rate_limited', 'GitHub API rate limit reached; retry shortly or evaluate offline via CLI.', 429);
+      if (!metaRes.ok) fail('github_fetch_failed', `GitHub API returned HTTP ${metaRes.status}.`, 502);
+      const metaReadEarly = await readBoundedResponseText(metaRes, maxMetaBytes, {truncateOnLimit: false});
+      try { meta = JSON.parse(metaReadEarly.text); } catch { fail('github_fetch_failed', 'GitHub API returned malformed JSON metadata.', 502); }
+      if (!plain(meta)) fail('github_fetch_failed', 'GitHub API returned invalid pull request metadata.', 502);
+      assertPublicGithubRepo(meta, {requireExplicitPublic: true, code: 'pr_not_found', message: `Public pull request ${parsed.repo}#${parsed.pr_number} was not found.`});
+      diffRes = await fetchImpl(apiUrl, {
         headers: {...baseHeaders, Accept: 'application/vnd.github.diff'},
         redirect: 'error',
         signal: AbortSignal.timeout(timeoutMs),
-      }),
-    ]);
+      });
+    } else {
+      [metaRes, diffRes] = await Promise.all([
+        fetchImpl(apiUrl, {
+          headers: {...baseHeaders, Accept: 'application/vnd.github+json'},
+          redirect: 'error',
+          signal: AbortSignal.timeout(timeoutMs),
+        }),
+        fetchImpl(apiUrl, {
+          headers: {...baseHeaders, Accept: 'application/vnd.github.diff'},
+          redirect: 'error',
+          signal: AbortSignal.timeout(timeoutMs),
+        }),
+      ]);
+    }
   } catch (err) {
     if (err instanceof PilotError) throw err;
     fail('github_fetch_failed', 'Could not reach GitHub API to read this public pull request.', 502);
   }
 
-  for (const r of [metaRes, diffRes]) {
+  for (const r of (meta ? [diffRes] : [metaRes, diffRes])) {
     if (r.status === 404) fail('pr_not_found', `Public pull request ${parsed.repo}#${parsed.pr_number} was not found.`, 404);
     if (r.status === 403 || r.status === 429) fail('github_rate_limited', 'GitHub API rate limit reached; retry shortly or evaluate offline via CLI.', 429);
     if (!r.ok) fail('github_fetch_failed', `GitHub API returned HTTP ${r.status}.`, 502);
   }
 
-  const [metaRead, diffRead] = await Promise.all([
-    readBoundedResponseText(metaRes, maxMetaBytes, {truncateOnLimit: false}),
-    readBoundedResponseText(diffRes, maxDiffBytes, {truncateOnLimit: true}),
-  ]);
-  let meta;
-  try {
-    meta = JSON.parse(metaRead.text);
-  } catch {
-    fail('github_fetch_failed', 'GitHub API returned malformed JSON metadata.', 502);
+  let diffRead;
+  if (meta) {
+    diffRead = await readBoundedResponseText(diffRes, maxDiffBytes, {truncateOnLimit: true});
+  } else {
+    const [metaRead, dRead] = await Promise.all([
+      readBoundedResponseText(metaRes, maxMetaBytes, {truncateOnLimit: false}),
+      readBoundedResponseText(diffRes, maxDiffBytes, {truncateOnLimit: true}),
+    ]);
+    diffRead = dRead;
+    try {
+      meta = JSON.parse(metaRead.text);
+    } catch {
+      fail('github_fetch_failed', 'GitHub API returned malformed JSON metadata.', 502);
+    }
+    if (!plain(meta)) fail('github_fetch_failed', 'GitHub API returned invalid pull request metadata.', 502);
+    assertPublicGithubRepo(meta, {requireExplicitPublic: false, code: 'pr_not_found', message: `Public pull request ${parsed.repo}#${parsed.pr_number} was not found.`});
   }
-  if (!plain(meta)) fail('github_fetch_failed', 'GitHub API returned invalid pull request metadata.', 502);
   return {
     repo: parsed.repo,
     pr_number: parsed.pr_number,
@@ -595,7 +624,7 @@ export async function evaluatePublicGithubPrUrl(pilot, input = {}, {
   now,
   fetchImpl = globalThis.fetch,
   githubToken,
-  client = 'valun==0.9.15',
+  client = 'valun==0.9.16',
   cache = null,
   cacheTtlMs = 60_000,
   cacheMaxEntries = 256,
@@ -647,7 +676,7 @@ export async function evaluatePublicGithubPrUrl(pilot, input = {}, {
   }, {origin, now});
 
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
-  const version = versionMatch ? versionMatch[1] : '0.9.15';
+  const version = versionMatch ? versionMatch[1] : '0.9.16';
   const maint = typeof input.maintainer_handle === 'string' && HANDLE_RE.test(input.maintainer_handle.trim())
     ? input.maintainer_handle.trim()
     : 'valun-auditor';
@@ -707,7 +736,7 @@ export async function scanPublicGithubRepoQueue(pilot, input = {}, {
   now,
   fetchImpl = globalThis.fetch,
   githubToken,
-  client = 'valun==0.9.15',
+  client = 'valun==0.9.16',
   timeoutMs = 8000,
   cache = null,
   cacheTtlMs = 60_000,
@@ -749,11 +778,12 @@ export async function scanPublicGithubRepoQueue(pilot, input = {}, {
     }
   }
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
-  const version = versionMatch ? versionMatch[1] : '0.9.15';
+  const version = versionMatch ? versionMatch[1] : '0.9.16';
+  const hasToken = typeof githubToken === 'string' && githubToken.trim().length > 0;
   const baseHeaders = {
     'User-Agent': `valun-gate/${version}`,
     'X-GitHub-Api-Version': '2022-11-28',
-    ...(typeof githubToken === 'string' && githubToken.trim() ? {Authorization: `Bearer ${githubToken.trim()}`} : {}),
+    ...(hasToken ? {Authorization: `Bearer ${githubToken.trim()}`} : {}),
   };
 
   const t0 = Date.now();
@@ -779,6 +809,10 @@ export async function scanPublicGithubRepoQueue(pilot, input = {}, {
   if (!Array.isArray(rawPrs)) fail('github_fetch_failed', 'GitHub API returned unexpected PR list shape.', 502);
 
   const slice = rawPrs.slice(0, rawLimit).filter(p => plain(p) && Number.isSafeInteger(p.number) && p.number >= 1);
+  // W73-01: Refuse private repos fail-closed before reading any PR diffs when a token is configured.
+  for (const pr of slice) {
+    assertPublicGithubRepo(pr, {requireExplicitPublic: hasToken, code: 'repo_not_found', message: `Public repository ${repo} was not found.`});
+  }
   const scored = [];
   let failedPrs = 0;
   const batchSize = 4;

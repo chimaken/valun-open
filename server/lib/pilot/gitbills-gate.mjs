@@ -135,10 +135,10 @@ function parseGateQuery(query) {
   return {repo, payee, ref, pr, scan};
 }
 
-export function buildGatePayload({query, client = 'valun==0.9.15', origin, isGitBillsHost = false} = {}) {
+export function buildGatePayload({query, client = 'valun==0.9.16', origin, isGitBillsHost = false} = {}) {
   const {repo, payee, ref, pr, scan} = parseGateQuery(query);
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(client);
-  const version = versionMatch ? versionMatch[1] : '0.9.15';
+  const version = versionMatch ? versionMatch[1] : '0.9.16';
   const effectiveRepo = repo ?? 'example-org/example-repo';
   const effectivePayee = payee ?? 'valun-auditor';
   const cleanOrigin = (typeof origin === 'string' && /^https?:\/\/[^\s/]+$/i.test(origin.trim().replace(/\/+$/, '')))
@@ -671,7 +671,7 @@ ${scorecardHtml}
 </html>`;
 }
 
-export function createGateResponse(query, {isGitBillsHost = false, valunShell = false, origin, format = 'html', client = 'valun==0.9.15', underwriterScorecard = null} = {}) {
+export function createGateResponse(query, {isGitBillsHost = false, valunShell = false, origin, format = 'html', client = 'valun==0.9.16', underwriterScorecard = null} = {}) {
   try {
     if (!['html', 'json'].includes(format)) invalidQuery();
     const payload = buildGatePayload({query, client, origin, isGitBillsHost});

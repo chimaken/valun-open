@@ -44,6 +44,7 @@ import {createProbeRequest, getProbeRequest, fulfillProbeRequest, parseProbeForm
 import {createSpecialistsResponse} from './gitbills-specialists.mjs';
 import {createClaimResponse} from './gitbills-claim.mjs';
 import {createGateResponse} from './gitbills-gate.mjs';
+import {createStudyResponse} from './gitbills-study.mjs';
 import {createPortableCoverResponse} from './gitbills-cover.mjs';
 import {createProbePreviewResponse} from './gitbills-probe-preview.mjs';
 import {buildXrayReport, fetchRepoManifests, createXrayResponse, renderXrayBadgeSvg, renderXrayOgSvg} from './gitbills-xray.mjs';
@@ -75,6 +76,7 @@ import {
   recordPrOutcome, buildUnderwriterScorecard,
   createCirculateResponse, renderEndorseBadgeSvg, renderEndorseOgSvg,
 } from './endorse.mjs';
+import {createHousesResponse, renderUnderwriterBadgeSvg, UNDERWRITER_HANDLE_RE} from './houses.mjs';
 import {evaluateUnifiedPrGate, evaluatePublicGithubPrUrl, scanPublicGithubRepoQueue} from './gate-eval.mjs';
 
 // Shared by the live pilot and the stateless fallback: onboarding needs no tracker.
@@ -509,6 +511,19 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
   // A request over its budget: limited(key, max) gives how long until the key takes one again (0 within it).
   const budgets = slidingWindow();
   const limited = (key, max = perMinute) => budgets(key, max);
+  // POST /tabs/tools/audit and /tabs/tools/deep-audit: a paid pr_ref call reads one public pull request from GitHub, with
+  // the server's token when it has one. Each such call spends the address's gate-url budget (ipg:, shared with
+  // /gate/evaluate-url and /endorse/outcome), so one address cannot drain the GitHub quota. An unpaid one is answered 402
+  // before any read and spends none of it. The token is read per request, so a change to the environment applies at once.
+  const tabAuditGithub = (ip, body, voucherHeader, claimHeader) => {
+    const paid = [voucherHeader, claimHeader].some(h => typeof h === 'string' && h.trim());
+    if (paid && body && typeof body === 'object' && typeof body.pr_ref === 'string' && body.pr_ref.trim()) {
+      const gateWait = limited(`ipg:${ip}`, gateUrlPerMinute);
+      if (gateWait) throw rateLimited(gateWait);
+    }
+    return {fetchImpl: cfg.fetchImpl ?? globalThis.fetch,
+      githubToken: cfg.githubToken ?? (process.env.GITHUB_TOKEN || process.env.GH_TOKEN || undefined)};
+  };
   // GET /info `limits` on a local server: these budgets and the Pilot's join caps as they are in force, shaped as
   // lib/pilot/limits.mjs DEFAULT_LIMITS, with the A2A front door's and the body cap, which no setting changes.
   const localLimits = () => ({sandbox_joins: {...pilot.joinLimits}, writes_per_minute: {per_address: ipWritesPerMinute, per_token: perMinute},
@@ -824,7 +839,8 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
       const voucherHeader = req.headers['x-valun-tab'] ?? req.headers['x-valun-tab-voucher'] ?? '';
       const claimHeader = req.headers['x-valun-claim'] ?? '';
-      const r = await executeMeteredTabAudit(pilot, {voucherHeader, claimHeader, body, origin});
+      const github = tabAuditGithub(ip, body, voucherHeader, claimHeader);
+      const r = await executeMeteredTabAudit(pilot, {voucherHeader, claimHeader, body, origin, ...github});
       return send(res, r.status, r.body, undefined, r.headers);
     }
     if (P && p === '/tabs/tools/deep-audit') {
@@ -832,7 +848,8 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
       const voucherHeader = req.headers['x-valun-tab'] ?? req.headers['x-valun-tab-voucher'] ?? '';
       const claimHeader = req.headers['x-valun-claim'] ?? '';
-      const r = await executeMeteredTabAudit(pilot, {voucherHeader, claimHeader, body, origin, forceTier: 'deep'});
+      const github = tabAuditGithub(ip, body, voucherHeader, claimHeader);
+      const r = await executeMeteredTabAudit(pilot, {voucherHeader, claimHeader, body, origin, forceTier: 'deep', ...github});
       return send(res, r.status, r.body, undefined, r.headers);
     }
     if (R && p === '/tabs/tools/deep-audit') {
@@ -879,10 +896,7 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
     }
     if (P && p === '/endorse/outcome') {
       const gateWait = limited(`ipg:${clientIp(req)}`, gateUrlPerMinute);
-      if (gateWait) {
-        return send(res, 429, {error: 'rate_limited', message: `Wait ${gateWait}s before verifying another PR outcome.`},
-          undefined, {'Retry-After': String(gateWait), 'Access-Control-Allow-Origin': '*'});
-      }
+      if (gateWait) throw rateLimited(gateWait);
       const body = await readJson(req, 320_000);
       const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
       const githubToken = cfg.githubToken ?? (typeof process !== 'undefined' ? (process.env.GITHUB_TOKEN || process.env.GH_TOKEN || undefined) : undefined);
@@ -911,8 +925,8 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
         mainnet_proofs_url: `${origin}/pilot/v1/mainnet-proofs`,
         quickstart: {
           earn: openTasks[0]?.issue_url || `${origin}/tasks`,
-          endorse: `npx --yes @fitzdoud/valun@0.9.15 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
-          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.15 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
+          endorse: `npx --yes @fitzdoud/valun@0.9.16 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
+          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.16 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
         },
         tracker_mutated: false,
       }, undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
@@ -2247,6 +2261,48 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       format,
     });
     return send(res, r.status, r.body, r.headers['Content-Type'], {...r.headers, ...(format === 'json' ? {'Access-Control-Allow-Origin': '*'} : {})});
+  };
+  // The Acceptance House Observatory (GET /houses, /gitbills/houses; lib/pilot/houses.mjs, Wave 73): the live scorecard,
+  // a house's deep dive (?handle=) and the labelled Wave 69 simulation, as HTML or (?format=json) JSON with CORS. A query
+  // with any other or a repeated parameter is a 400 invalid_query. Counted against the per-address read budget.
+  handle.housesPage = async (req, res, url, send, clientIp, {isGitBillsHost = false} = {}) => {
+    readBudget(req, clientIp);
+    const r = createHousesResponse(pilot, url.searchParams, {
+      origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
+      isGitBillsHost,
+      client: CLIENT,
+    });
+    const isJson = r.headers['Content-Type'].includes('json');
+    return send(res, r.status, r.body, r.headers['Content-Type'], {...r.headers, ...(isJson ? {'Access-Control-Allow-Origin': '*'} : {})});
+  };
+  handle.studyPage = async (req, res, url, send, clientIp, {isGitBillsHost = false} = {}) => {
+    readBudget(req, clientIp);
+    const r = createStudyResponse(url.searchParams, {
+      origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
+      isGitBillsHost,
+      client: CLIENT,
+    });
+    const isJson = r.headers['Content-Type'].includes('json');
+    return send(res, r.status, r.body, r.headers['Content-Type'], {...r.headers, ...(isJson ? {'Access-Control-Allow-Origin': '*'} : {})});
+  };
+  // An Acceptance House's badge (GET /badge/underwriter/<handle>.svg): its live scorecard row through renderBadge, with
+  // BADGE_HEADERS. Only a 200 is cached (keyed by host brand and handle; a save moves the generation and drops it); any
+  // other name is a 400 badge with Cache-Control: no-store.
+  handle.underwriterBadge = async (req, res, name, send, clientIp, {isGitBillsHost = gitBillsHost(req)} = {}) => {
+    const h = typeof name === 'string' ? name : '';
+    if (!UNDERWRITER_HANDLE_RE.test(h)) {
+      readBudget(req, clientIp);
+      const r = renderUnderwriterBadgeSvg(null, h, {isGitBillsHost});
+      return send(res, r.status, r.svg, BADGE_TYPE, {...BADGE_HEADERS, 'Cache-Control': 'no-store'});
+    }
+    const key = `underwriter-badge:${isGitBillsHost ? 'gitbills' : 'valun'}:${h}`, hit = cachedHit(key);
+    if (hit) { const r = await hit; return send(res, r.status, r.body, BADGE_TYPE, BADGE_HEADERS); }
+    readBudget(req, clientIp);
+    const badge = await cachedRead(key, async () => {
+      const r = renderUnderwriterBadgeSvg(buildUnderwriterScorecard(pilot, {handle: h}), h, {isGitBillsHost});
+      return {status: r.status, body: r.svg};
+    });
+    return send(res, badge.status, badge.body, BADGE_TYPE, badge.status === 200 ? BADGE_HEADERS : {...BADGE_HEADERS, 'Cache-Control': 'no-store'});
   };
   handle.endorseBadge = async (req, res, chainId, send, clientIp) => {
     readBudget(req, clientIp);

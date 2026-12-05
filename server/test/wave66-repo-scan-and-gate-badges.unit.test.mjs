@@ -41,7 +41,7 @@ test('Wave 66 /badge/gate.svg and /og/gate.svg enforce sandbox CSP, XSS escaping
 });
 
 test('Wave 66 /gate?scan= permalink UI and /gate.js preserve strict CSP and zero chain jargon', () => {
-  const res = createGateResponse('scan=continuedev/continue', {format: 'html', client: 'valun==0.9.15'});
+  const res = createGateResponse('scan=continuedev/continue', {format: 'html', client: 'valun==0.9.16'});
   assert.equal(res.status, 200);
   assert.equal(res.headers['Content-Security-Policy'], GATE_CSP);
   assert.equal(res.json.initial_scan, 'continuedev/continue');

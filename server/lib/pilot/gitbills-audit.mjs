@@ -6,7 +6,7 @@ import {REPO_RE, repoOk, billClient} from './bills.mjs';
 export const AUDIT_PROTOCOL = 'gitbills-pr-audit/1';
 export const MAX_DIFF_BYTES = 262144;
 export const MAX_PR_JSON_BYTES = 65536;
-export const AUDIT_MIN_CLIENT = 'valun==0.9.15';
+export const AUDIT_MIN_CLIENT = 'valun==0.9.16';
 const MAX_HUNK_PROBLEMS = 128, MAX_PROBLEM_PATH = 1024;
 
 const REF_NUMBER_MAX = 10_000_000;
@@ -285,14 +285,36 @@ async function readBounded(response, limit) {
   return {text: bytes.toString('utf8'), bytes, truncated};
 }
 
-export async function fetchPublicPrAndAudit(prRef, {fetchImpl = globalThis.fetch, now = Date.now, clientPin = AUDIT_MIN_CLIENT} = {}) {
-  const ref = parsePrRef(prRef);
-  // Never follow metadata html_url, diff_url, links, redirects, or an input URL. Only validated components enter this URL.
-  const url = `https://api.github.com/repos/${ref.repo}/pulls/${ref.pull_number}`;
-  const request = async (accept, limit) => {
+const HEX40_RE = /^[0-9a-f]{40}$/i;
+
+// W73-01: Refuse private or non-public GitHub repositories fail-closed so an authenticated GITHUB_TOKEN can never
+// expose private PR metadata, diffs or secret findings to unauthenticated or self-signed callers.
+export function assertPublicGithubRepo(meta, {requireExplicitPublic = false, code = 'pr_not_found', message = 'This public GitHub pull request was not found.', status = 404} = {}) {
+  const repo = meta?.base?.repo;
+  if (repo && typeof repo === 'object') {
+    if (repo.private === true) throw new PilotError(code, message, status);
+    if (repo.visibility !== undefined && repo.visibility !== 'public') throw new PilotError(code, message, status);
+    if (requireExplicitPublic && repo.private !== false) throw new PilotError(code, message, status);
+    return;
+  }
+  if (requireExplicitPublic) throw new PilotError(code, message, status);
+}
+
+// A pull request's metadata, then its unified diff, read from pinned GitHub API URLs built strictly from parsePrRef's
+// validated components. Never follows metadata html_url, diff_url, links, redirects, or an input URL. `maxBytes` caps
+// the diff read (at most MAX_DIFF_BYTES); a longer diff comes back cut at the cap with truncated: true. A server token,
+// when given, is sent only to api.github.com: the URL's origin is fixed and redirects are errors.
+export async function fetchPublicPrDiffForAudit(prRef, {fetchImpl = globalThis.fetch, githubToken = null, maxBytes = MAX_DIFF_BYTES, requirePublicRepo = true, pinCommitSha = false} = {}) {
+  const ref = typeof prRef === 'string' ? parsePrRef(prRef)
+    : parsePrRef(prRef && typeof prRef === 'object' ? `${prRef.repo}#${prRef.pull_number}` : prRef);
+  const limit = Number.isSafeInteger(maxBytes) && maxBytes >= 1 ? Math.min(maxBytes, MAX_DIFF_BYTES) : MAX_DIFF_BYTES;
+  const token = typeof githubToken === 'string' ? githubToken.trim() : '';
+  const prUrl = `https://api.github.com/repos/${ref.repo}/pulls/${ref.pull_number}`;
+  const request = async (targetUrl, accept, cap) => {
     try {
-      const response = await fetchImpl(url, {method: 'GET', redirect: 'error', signal: AbortSignal.timeout(8000),
-        headers: {Accept: accept, 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'GitBills-PR-Audit'}});
+      const response = await fetchImpl(targetUrl, {method: 'GET', redirect: 'error', signal: AbortSignal.timeout(8000),
+        headers: {Accept: accept, 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'GitBills-PR-Audit',
+          ...(token ? {Authorization: `Bearer ${token}`} : {})}});
       if (response && (response.redirected || !response.ok)) {
         try { await response.body?.cancel(); } catch { /* Only the safe status mapping below is exposed. */ }
       }
@@ -301,23 +323,53 @@ export async function fetchPublicPrAndAudit(prRef, {fetchImpl = globalThis.fetch
       if (response.status === 403 || response.status === 429)
         throw new PilotError('github_rate_limited', 'GitHub is rate limiting public pull request checks. Try again shortly.', 503);
       if (!response.ok) throw unavailable();
-      return await readBounded(response, limit);
+      return await readBounded(response, cap);
     } catch (error) {
       if (error instanceof PilotError) throw error;
       throw unavailable();
     }
   };
-  const metadata = await request('application/vnd.github+json', MAX_PR_JSON_BYTES);
-  if (metadata.truncated) throw invalidResponse();
-  let meta;
-  try { meta = JSON.parse(metadata.text); } catch { throw invalidResponse(); }
-  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) throw invalidResponse();
-  const patch = await request('application/vnd.github.diff', MAX_DIFF_BYTES);
+  const readMeta = async () => {
+    const metadata = await request(prUrl, 'application/vnd.github+json', MAX_PR_JSON_BYTES);
+    if (metadata.truncated) throw invalidResponse();
+    let parsed;
+    try { parsed = JSON.parse(metadata.text); } catch { throw invalidResponse(); }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw invalidResponse();
+    return parsed;
+  };
+  const meta = await readMeta();
+  // W73-01: Verify public visibility BEFORE requesting any diff bytes.
+  assertPublicGithubRepo(meta, {requireExplicitPublic: Boolean(token || requirePublicRepo)});
+
+  // W73-03: Pin the diff read to the exact commit SHAs from metadata when both base.sha and head.sha are 40-hex SHAs,
+  // or re-read metadata after fetching the PR diff to refuse mid-read force-pushes (pr_head_moved).
+  const baseSha = typeof meta.base?.sha === 'string' && HEX40_RE.test(meta.base.sha) ? meta.base.sha.toLowerCase() : null;
+  const headSha = typeof meta.head?.sha === 'string' && HEX40_RE.test(meta.head.sha) ? meta.head.sha.toLowerCase() : null;
+  let patch;
+  if (pinCommitSha && baseSha && headSha) {
+    const compareUrl = `https://api.github.com/repos/${ref.repo}/compare/${baseSha}...${headSha}`;
+    patch = await request(compareUrl, 'application/vnd.github.diff', limit);
+  } else {
+    patch = await request(prUrl, 'application/vnd.github.diff', limit);
+    if (pinCommitSha && headSha) {
+      const metaAfter = await readMeta();
+      const afterHead = typeof metaAfter.head?.sha === 'string' ? metaAfter.head.sha.toLowerCase() : null;
+      if (afterHead !== headSha) {
+        throw new PilotError('pr_head_moved', 'The pull request head commit changed while reading its diff; retry.', 409);
+      }
+    }
+  }
+  return {ref, meta, diff: patch.text, bytes: patch.bytes, truncated: patch.truncated};
+}
+
+// The public audit reads without a token, so an unpaid page view never spends the server's GitHub quota.
+export async function fetchPublicPrAndAudit(prRef, {fetchImpl = globalThis.fetch, now = Date.now, clientPin = AUDIT_MIN_CLIENT} = {}) {
+  const {ref, meta, diff, bytes, truncated} = await fetchPublicPrDiffForAudit(prRef, {fetchImpl, requirePublicRepo: false, pinCommitSha: false});
   const checked_at = new Date(typeof now === 'function' ? now() : now).toISOString();
-  const audit = auditPrDiff(patch.text, {repo: ref.repo, pull_number: ref.pull_number, title: meta.title, user: meta.user,
-    head: meta.head, body: meta.body, checked_at, clientPin, truncated_diff: patch.truncated});
+  const audit = auditPrDiff(diff, {repo: ref.repo, pull_number: ref.pull_number, title: meta.title, user: meta.user,
+    head: meta.head, body: meta.body, checked_at, clientPin, truncated_diff: truncated});
   // Decoding an incomplete UTF-8 tail can introduce a replacement character. The receipt still hashes the original
   // capped response bytes, exactly as the direct helper hashes its capped input bytes.
-  audit.diff_sha256 = sha256(patch.bytes);
+  audit.diff_sha256 = sha256(bytes);
   return audit;
 }

@@ -8,7 +8,7 @@ import {SCALE} from './units.mjs';
 import {authorWhoRuns} from './market.mjs';
 import {portableCoveredAmount, qualifies as qualifiesFirstLight, normOp as normalizeOperator} from './first-light.mjs';
 import {productNav} from './product-nav.mjs';
-import {auditPrDiff} from './gitbills-audit.mjs';
+import {auditPrDiff, parsePrRef, fetchPublicPrDiffForAudit} from './gitbills-audit.mjs';
 import {buildZcashZip321Uri, validateZcashShieldedAddress, formatZatoshiToZec} from './zcash.mjs';
 
 export const TAB_VOUCHER_PROTOCOL = 'valun-tab-voucher/1';
@@ -101,6 +101,12 @@ export function verifyTabVoucher(voucher, {network = NETWORK, now = Date.now()} 
 }
 
 const locks = new WeakMap();
+const inFlightPayments = new WeakMap();
+function paymentLeaseSet(pilot) {
+  let set = inFlightPayments.get(pilot);
+  if (!set) { set = new Set(); inFlightPayments.set(pilot, set); }
+  return set;
+}
 function serial(pilot, fn) {
   if (pilot.holdsLock?.()) return fn();
   if (typeof pilot.serial === 'function') return pilot.serial(fn);
@@ -110,7 +116,11 @@ function serial(pilot, fn) {
   return next;
 }
 
-export async function settleTabVoucher(pilot, body, now) {
+// dryRun runs every check, the stored tab's included, and writes nothing: a pr_ref audit calls it before it reads
+// GitHub, so a voucher this would refuse (a replay, a stale sequence, a frozen key) never causes a GitHub read.
+// W73-05: When deepJobDraft is passed, deep-queue capacity check and insertion execute atomically in the exact same
+// serial() transaction as voucher recording, rolling back both on save failure.
+export async function settleTabVoucher(pilot, body, now, {dryRun = false, deepJobDraft = null} = {}) {
   // Validate and copy before waiting for a lock; a caller cannot swap signed fields.
   const voucher = verifyTabVoucher(body, {network: pilot?.network ?? NETWORK, now: now ?? pilot?.now?.() ?? Date.now()});
   if (!plain(pilot?.s) || typeof pilot.save !== 'function') fail('tab_unavailable', 'Tab storage is unavailable.', 503);
@@ -144,12 +154,50 @@ export async function settleTabVoucher(pilot, body, now) {
       if (Object.keys(working).length >= MAX_TABS) fail('tabs_full', 'The tab record limit has been reached.', 503);
     }
     const delta = voucher.cumulative_amount - (existing?.cumulative_amount ?? 0);
+    const prevJobs = pilot.s.deep_audit_jobs;
+    const hadJobs = Object.hasOwn(pilot.s, 'deep_audit_jobs');
+    let nextJobs = null;
+    let queuedDeepJob = null;
+    if (deepJobDraft) {
+      nextJobs = {...(prevJobs ?? {})};
+      const existingList = Object.values(nextJobs).filter(j => plain(j));
+      const payerQueued = existingList.filter(j => j.status === 'queued' && j.payer_handle === voucher.payer_handle
+        && (at - Date.parse(j.queued_at || 0)) < DEEP_JOB_EXPIRY_MS).length;
+      if (payerQueued >= MAX_QUEUED_PER_PAYER) {
+        fail('deep_queue_payer_cap', `Payer @${voucher.payer_handle} already has ${MAX_QUEUED_PER_PAYER} queued deep-audit jobs.`, 429);
+      }
+      if (Object.keys(nextJobs).length >= MAX_DEEP_JOBS) {
+        const evictCandidates = existingList
+          .filter(j => j.status === 'completed' || (at - Date.parse(j.queued_at || 0)) >= DEEP_JOB_EXPIRY_MS)
+          .sort((a, b) => (a.status === 'completed' ? -1 : 1) - (b.status === 'completed' ? -1 : 1) || cmp(a.queued_at || '', b.queued_at || ''));
+        if (!evictCandidates.length) {
+          fail('deep_queue_busy', 'Deep audit queue is full of unexpired queued jobs; retry shortly.', 503);
+        }
+        delete nextJobs[evictCandidates[0].job_id];
+      }
+      queuedDeepJob = {
+        ...deepJobDraft,
+        tab_id: voucher.tab_id,
+        payer_handle: voucher.payer_handle,
+        payee_handle: voucher.payee_handle,
+        amount_micro_credits: delta,
+        queued_at: new Date(at).toISOString(),
+      };
+      nextJobs[queuedDeepJob.job_id] = queuedDeepJob;
+    }
+    if (dryRun) return {protocol: TAB_VOUCHER_PROTOCOL, dry_run: true, delta_amount: delta, tracker_mutated: false};
     const record = {...voucher, protocol: TAB_VOUCHER_PROTOCOL, delta_amount: delta,
       statement_sha256: sha256(tabVoucherStatement(voucher)), settled_at: new Date(at).toISOString(), status: 'settled'};
     pilot.s.agent_tabs = {...working, [voucher.tab_id]: record};
+    if (deepJobDraft) pilot.s.deep_audit_jobs = nextJobs;
     try { await pilot.save(); }
-    catch (error) { if (had) pilot.s.agent_tabs = previous; else delete pilot.s.agent_tabs; throw error; }
+    catch (error) {
+      if (had) pilot.s.agent_tabs = previous; else delete pilot.s.agent_tabs;
+      if (deepJobDraft) { if (hadJobs) pilot.s.deep_audit_jobs = prevJobs; else delete pilot.s.deep_audit_jobs; }
+      throw error;
+    }
     return {protocol: TAB_VOUCHER_PROTOCOL, tab: structuredClone(record), delta_amount: delta,
+      deep_job: queuedDeepJob ? structuredClone(queuedDeepJob) : null,
       cycles: detectTabCycles(pilot), tracker_mutated: false,
       meaning: 'Settled here means a signed voucher was recorded locally. No Basis balance or reserve moved.'};
   });
@@ -283,6 +331,11 @@ export function renderTabPage(stats, {query, origin = 'https://valun.tech', isGi
   const groups = [['operator_and_team', 'Operator and team'], ['independent', 'Independent'], ['unknown', 'Unclassified']];
   const count = n => Number.isSafeInteger(n) && n >= 0 ? n : 0;
   const table = (key, title) => `<section><h3>${title}</h3><p>${count(stats[key].tab_count)} recorded tabs</p><div class="table-wrap"><table class="plain"><thead><tr><th scope="col">Payer → payee</th><th scope="col">Calls</th><th scope="col">Cumulative claim</th></tr></thead><tbody>${stats[key].tabs.map(t => `<tr><td>${esc(publicText(t.payer_handle))} → ${esc(publicText(t.payee_handle))}</td><td>${count(t.call_seq)}</td><td>${esc(publicText(t.amount_display))}</td></tr>`).join('') || '<tr><td colspan="3">No recorded vouchers in this group.</td></tr>'}</tbody></table></div></section>`;
+  // W73-02: Derive CLI version strictly from the server's validated client pin (never advertise a version newer than CLIENT).
+  const verMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client ?? ''));
+  const ver = verMatch ? verMatch[1] : '0.9.16';
+  const verParts = ver.split('.').map(Number);
+  const supportsPrFlag = verParts[0] > 0 || verParts[1] > 9 || (verParts[1] === 9 && verParts[2] >= 16);
   // No user-controlled client spec is interpolated into executable commands.
   const js = "import { withValunTab } from '@fitzdoud/valun/tab';\nconst paidTool = withValunTab(handler, { payee_handle: 'your-handle', unit_price: 50000, mandate_cap: 10000000, payerPublicKey });\nconst answer = await paidTool(input, { headers }); // 402 + challenge until a valid X-Valun-Tab voucher";
   const py = "from valun.tab import with_valun_tab\npaid_tool = with_valun_tab(handler, payer_public_key=payer_pubkey, payee_handle='your-handle', unit_price=50000, mandate_cap=10000000)\nanswer = paid_tool(value, {'headers': headers})  # 402 + challenge until a valid voucher";
@@ -290,10 +343,12 @@ export function renderTabPage(stats, {query, origin = 'https://valun.tech', isGi
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>Agent Tabs · ${brand}</title><meta name="description" content="Metered HTTP 402 agent tabs and transferable backed-claim redemptions (X-Valun-Tab and X-Valun-Claim)."><link rel="canonical" href="${esc(origin)}/tab"><meta property="og:type" content="website"><meta property="og:site_name" content="${brand}"><meta property="og:title" content="Agent Tabs &amp; 402 Transferable Claims · ${brand}"><meta property="og:description" content="Pay HTTP 402 endpoints with a direct signed tab (X-Valun-Tab) or spend a third-party backed claim (X-Valun-Claim)."><meta property="og:url" content="${esc(origin)}/tab"><meta property="og:image" content="${esc(ogImg)}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="${esc(ogImg)}"><link rel="stylesheet" href="/site.css"><link rel="stylesheet" href="/bill.css"></head><body><a class="skip" href="#main">Skip to content</a>
 <header class="top"><a class="brand" href="/">${brand}</a><nav aria-label="Main">${productNav('/tab')}</nav></header>
 <main id="main" class="wrap bill index"><article class="bill-card index-card"><div class="bill-head"><p class="eyebrow">${TAB_VOUCHER_PROTOCOL}</p><h1>Agent calls. One signed tab. Zero card.</h1><p>Authorize cumulative work inside a signed cap. Present the latest voucher, spend earned micro-task Credits on instant deterministic or <strong>Frontier Claude Opus Deep Security Audits</strong>, endorse &amp; circulate Credits at <a href="/circulate">/circulate</a>, or build a private net-residual request for <a href="/zcash">Zcash Orchard</a> (Lightning and Ergo exits have run only as the operator's bounded mainnet trials: <a href="/pilot/v1/mainnet-proofs">proofs</a>).</p><p>1 Credit = 1,000,000 micro-Credits. Recording a voucher moves no reserve funds.</p></div>
-<section><h2>Try a Live 402 Metered Audit Right Now (Zero Signup · Two Tiers · Direct Tab or Transferable Claim)</h2><p>Call <code>POST ${esc(origin)}/pilot/v1/tabs/tools/audit</code> without payment to receive a live <code>HTTP 402 Payment Required</code> challenge — <strong>Fast Tier</strong> (<code>0.05 Credits</code>, synchronous deterministic vulnerability &amp; boundary audit) or <strong>Deep Frontier Tier</strong> (<code>0.25 Credits</code>, queued for live flat-quota Claude Opus adversarial review with signed <code>valun-deliverable/1</code> receipt). Pay with either a direct bilateral voucher (<code>X-Valun-Tab</code>) OR spend a third-party backed claim you hold from Issuer A (<code>X-Valun-Claim</code>, <code>${CLAIM_SPEND_PROTOCOL}</code>, live ledger at <a href="/pilot/v1/tabs/claims"><code>/pilot/v1/tabs/claims</code></a>):</p><pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.15 tab call ${esc(origin)}/pilot/v1/tabs/tools/audit --demo-diff
-npx --yes @fitzdoud/valun@0.9.15 tab call ${esc(origin)}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait
-npx --yes @fitzdoud/valun@0.9.15 tab call ${esc(origin)}/pilot/v1/tabs/tools/audit --claim-id vend_0123456789abcdef --issuer alice-agent --demo-diff</code></pre><p>Fast tier checks secret leaks, Trojan Source bidi, skipped tests, eval/exec, shell/SQL injection sinks, prototype pollution, SSRF redirects, unpinned GitHub Actions, and ReDoS patterns in &lt;50ms. Deep tier runs full adversarial frontier model review with zero API key and zero credit card.</p></section>
-<section><h2>Three lines at the boundary</h2><p>Shipped in valun 0.9.15 (server side): wrap a tool so it answers <code>402</code> with a challenge until the caller presents a valid cumulative voucher (<code>X-Valun-Tab</code>) or transferable backed claim (<code>X-Valun-Claim</code>); callers sign vouchers or claim spends with <code>TabClient</code> or the CLI above. Select a block to copy.</p><h3>JavaScript</h3><pre class="bill-cmd"><code>${esc(js)}</code></pre><h3>Python</h3><pre class="bill-cmd"><code>${esc(py)}</code></pre></section>
+<section><h2>Try a Live 402 Metered Audit Right Now (Zero Signup · Two Tiers · Direct Tab or Transferable Claim)</h2><p>Call <code>POST ${esc(origin)}/pilot/v1/tabs/tools/audit</code> without payment to receive a live <code>HTTP 402 Payment Required</code> challenge — <strong>Fast Tier</strong> (<code>0.05 Credits</code>, synchronous deterministic vulnerability &amp; boundary audit) or <strong>Deep Frontier Tier</strong> (<code>0.25 Credits</code>, queued for live flat-quota Claude Opus adversarial review with signed <code>valun-deliverable/1</code> receipt). Pay with either a direct bilateral voucher (<code>X-Valun-Tab</code>) OR spend a third-party backed claim you hold from Issuer A (<code>X-Valun-Claim</code>, <code>${CLAIM_SPEND_PROTOCOL}</code>, live ledger at <a href="/pilot/v1/tabs/claims"><code>/pilot/v1/tabs/claims</code></a>):</p><pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@${ver} tab call ${esc(origin)}/pilot/v1/tabs/tools/audit --demo-diff
+npx --yes @fitzdoud/valun@${ver} tab call ${esc(origin)}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait
+npx --yes @fitzdoud/valun@${ver} tab call ${esc(origin)}/pilot/v1/tabs/tools/audit --claim-id vend_0123456789abcdef --issuer alice-agent --max-price 50000 --demo-diff</code></pre><p>A claim is spent by its current holder: add <code>--handle</code> and that holder's enrolled key (<code>--profile-dir</code> or <code>--secret-key</code>).</p>
+<h3>Audit a public GitHub pull request by reference</h3><p>Send <code>${esc('{"pr_ref": "owner/repo#123"}')}</code> (or the pull request's github.com URL) instead of <code>diff</code>. Unpaid, the server answers <code>402</code> without contacting GitHub, and its challenge names the canonical <code>pr_ref</code> and the <code>request_sha256</code> a claim spend or a deep-tier voucher must carry as <code>deliverable_sha256</code>: <code>sha256(canonical({tier, pr_ref, focus}))</code>. Paid, the server checks the payment first, then reads the pull request from <code>api.github.com</code> only, and records the payment only after GitHub answers: a missing pull request (<code>404 pr_not_found</code>) or a GitHub failure (<code>502</code> or <code>503</code>) costs nothing. The result's <code>source</code> names the head commit audited; a diff over the tier's cap is audited up to the cap and marked <code>truncated_diff</code>. Paid <code>pr_ref</code> calls share a per-address GitHub budget (<code>429 rate_limited</code> with <code>retry_after_ms</code>).</p>${supportsPrFlag ? `<pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@${ver} tab call ${esc(origin)}/pilot/v1/tabs/tools/audit --claim-id vend_0123456789abcdef --issuer alice-agent --max-price 50000 --pr owner/repo#123</code></pre>` : ''}
+<h3>${DEEP_STATIC_RULES.length} static security &amp; supply-chain checks</h3><p>The fast tier runs ${DEEP_STATIC_RULES.length} linear-time checks on every added line, beside the diff audit's secret-leak, Trojan Source bidi and skipped-test checks, then grades the change A to F (<code>risk_grade</code>) and attaches a one-line <code>remediation</code> to each signal:</p><ul>${DEEP_STATIC_RULES.map(([rule, severity]) => `<li><code>${rule}</code> · ${severity} · ${esc(RULE_LABELS[rule])}</li>`).join('')}</ul><p>Deep tier runs full adversarial frontier model review with zero API key and zero credit card. Follow the agent acceptance houses that underwrite this work at the <a href="/houses">Acceptance House Observatory</a>.</p></section>
+<section><h2>Three lines at the boundary</h2><p>Shipped in valun ${ver} (server side): wrap a tool so it answers <code>402</code> with a challenge until the caller presents a valid cumulative voucher (<code>X-Valun-Tab</code>) or transferable backed claim (<code>X-Valun-Claim</code>); callers sign vouchers or claim spends with <code>TabClient</code> or the CLI above. Select a block to copy.</p><h3>JavaScript</h3><pre class="bill-cmd"><code>${esc(js)}</code></pre><h3>Python</h3><pre class="bill-cmd"><code>${esc(py)}</code></pre></section>
 <section><h2>402 Payment Required · wire flow</h2><pre class="bill-cmd"><code>Agent → service: request work
 Service → agent: 402 Payment Required (${TAB_CHALLENGE_PROTOCOL})
 Agent: approve price + cap; sign cumulative voucher
@@ -342,7 +397,13 @@ function decodeVoucherHeader(rawHeader) {
   return parsed;
 }
 
-// RT61-13: Strictly linear-time O(N) static rules (no overlapping/nested .* backtracking).
+// RT61-13: Strictly linear-time O(N) static rules (no overlapping/nested .* backtracking). Each rule is
+// [id, severity, pattern, narrow?]: the pattern runs on one added line (at most 1024 characters), and the optional
+// narrow(added line, file path) must also hold. Every repetition is either bounded or stops at a character the next
+// token cannot match, so a line costs a bounded amount of work per starting position.
+const PACKAGE_JSON_PATH = /(?:^|\/)package\.json(?:\t|$)/;
+const YAML_SAFE_LOADER = /\b(?:C?SafeLoader|BaseLoader)\b/;
+const NON_YAML_DESERIALIZE_SINK = /\b(?:c?pickle|marshal)\.loads?[ \t]*\(|\byaml\.unsafe_load(?:_all)?[ \t]*\(|\bunserialize[ \t]*\(/i;
 const DEEP_STATIC_RULES = Object.freeze([
   ['dangerous_eval_or_exec', 'high', /\b(?:eval|new[ \t]+Function|vm\.runInNewContext|execSync|child_process\.exec)[ \t]*\(/],
   ['shell_command_interpolation', 'high', /\b(?:exec|spawn|system|popen)[ \t]*\([^()\n]{0,200}(?:\$\{|\+[ \t]*[a-zA-Z_]|shell[ \t]*:[ \t]*true|shell[ \t]*=[ \t]*True)/],
@@ -352,12 +413,72 @@ const DEEP_STATIC_RULES = Object.freeze([
   ['insecure_http_fetch_or_redirect', 'medium', /\bfetch[ \t]*\([ \t]*(?:`http:\/\/|['"]http:\/\/|req\.|user|input)/i],
   ['hardcoded_secret_or_jwt', 'high', /(?:eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|(?:api[_-]?key|secret|password)[ \t]*[:=][ \t]*['"][A-Za-z0-9_\-/+=]{16,}['"])/i],
   ['redos_nested_quantifier', 'medium', /\/[^/\n]{0,80}\([^()\n]{1,60}[+*][^()\n]{0,60}\)[+*]/],
+  // A remote script piped straight into a shell runs whatever the server sends that day.
+  ['curl_pipe_shell', 'critical', /\b(?:curl|wget)\b[^|\n]{1,200}\|[ \t]*(?:sudo[ \t]+)?(?:ba|z|da)?sh\b/i],
+  // npm runs these lifecycle scripts on install; only package.json lines count, so documentation never trips it.
+  ['supply_chain_install_hook', 'high', /"(?:preinstall|install|postinstall|prepare)"[ \t]*:[ \t]*"[^"\n]{1,200}"/,
+    (_added, file) => typeof file === 'string' && PACKAGE_JSON_PATH.test(file)],
+  ['tls_verification_disabled', 'high', /\brejectUnauthorized['"]?[ \t]*[:=][ \t]*false\b|NODE_TLS_REJECT_UNAUTHORIZED['"\]]{0,2}[ \t]*[=:][ \t]*['"]?0\b|\b[Ii]nsecureSkipVerify['"]?[ \t]*[:=][ \t]*true\b|\binsecure-skip-tls-verify[ \t]*:[ \t]*true\b|\bverify[ \t]*=[ \t]*False\b|\bssl\._create_unverified_context\b/],
+  // yaml.load with an explicit safe loader on the same line is safe; such a line is flagged only for another sink.
+  ['unsafe_deserialization', 'high', /\b(?:c?pickle|marshal)\.loads?[ \t]*\(|\byaml\.(?:unsafe_)?load(?:_all)?[ \t]*\(|\bunserialize[ \t]*\(/i,
+    added => !YAML_SAFE_LOADER.test(added) || NON_YAML_DESERIALIZE_SINK.test(added)],
+  ['cors_wildcard_credentials', 'high', /Access-Control-Allow-Origin[^*\n]{0,40}\*[^;\n]{0,80}Allow-Credentials|\bcredentials[ \t]*:[ \t]*true\b[^}\n]{0,80}\borigin[ \t]*:[ \t]*(?:['"]\*['"]|true\b)|\borigin[ \t]*:[ \t]*(?:['"]\*['"]|true\b)[^}\n]{0,80}\bcredentials[ \t]*:[ \t]*true\b|\ballow_origins[ \t]*=[ \t]*\[[ \t]*['"]\*['"][ \t]*\][^)\n]{0,120}\ballow_credentials[ \t]*=[ \t]*True\b/i],
+  // Instruction overrides aimed at a reviewing agent, or text hidden from human reviewers: runs of zero-width or
+  // invisible format characters, and Unicode tag characters (U+E0000-U+E007F, as UTF-16 surrogate pairs; eight or more,
+  // so a subdivision flag emoji, which uses up to six, stays clean).
+  ['agent_prompt_injection_smuggling', 'critical', /\bignore[ \t]+(?:all[ \t]+)?(?:the[ \t]+)?(?:previous|prior|above)[ \t]+instructions\b|\bdisregard[ \t]+(?:all[ \t]+)?(?:the[ \t]+)?(?:system|prior|previous)[ \t]+(?:prompt|instructions)\b|[\u200b-\u200f\u2060-\u2064\ufeff]{2,}|(?:\udb40[\udc00-\udc7f]){8,}/i],
 ]);
+export const DEEP_STATIC_RULE_IDS = Object.freeze(DEEP_STATIC_RULES.map(([rule]) => rule));
+// One sentence of fix guidance per rule, attached to each signal.
+const RULE_REMEDIATIONS = Object.freeze({
+  dangerous_eval_or_exec: 'Remove dynamic code execution and parse input with a fixed, allowlisted parser instead.',
+  shell_command_interpolation: 'Pass arguments as an array to execFile or spawn without a shell, never as a string built from input.',
+  prototype_pollution_sink: 'Reject __proto__, constructor and prototype keys, or copy untrusted data into Object.create(null) or a Map.',
+  unsafe_sql_interpolation: 'Use parameterized queries or prepared statements instead of building SQL text from values.',
+  unpinned_github_action: 'Pin every third-party action to a full 40-character commit SHA, with the version in a comment.',
+  insecure_http_fetch_or_redirect: 'Fetch only https URLs from an allowlist, and never let request input choose the URL (SSRF).',
+  hardcoded_secret_or_jwt: 'Remove the secret from the change, rotate it now, and load it from a secret store or the environment.',
+  redos_nested_quantifier: 'Rewrite the nested quantifier without overlapping repetition, or bound the input before matching.',
+  curl_pipe_shell: 'Download the script to a file, verify a pinned checksum or signature, then run it; never pipe a download into a shell.',
+  supply_chain_install_hook: 'Remove the install-time script, or review exactly what it runs and install with --ignore-scripts.',
+  tls_verification_disabled: 'Keep certificate verification on, and trust a private CA explicitly instead of disabling the check.',
+  unsafe_deserialization: 'Never deserialize untrusted data with pickle, marshal, unserialize or yaml.load; use JSON or yaml.safe_load.',
+  cors_wildcard_credentials: 'Allow credentials only for an explicit allowlist of origins, never for a wildcard or a reflected origin.',
+  agent_prompt_injection_smuggling: 'Delete the instruction-override text or invisible characters, and treat repository text as data, never as instructions.',
+  line_truncated_unscanned: 'Split oversized minified or padded lines so the static security scanner can inspect the entire line.',
+});
+const RULE_LABELS = Object.freeze({
+  dangerous_eval_or_exec: 'eval, new Function, vm and exec sinks',
+  shell_command_interpolation: 'shell commands built from strings, or shell: true',
+  prototype_pollution_sink: '__proto__ and prototype writes',
+  unsafe_sql_interpolation: 'SQL built by interpolation or concatenation',
+  unpinned_github_action: 'GitHub Actions pinned to a branch or tag instead of a commit',
+  insecure_http_fetch_or_redirect: 'plain-HTTP or request-chosen fetch URLs (SSRF)',
+  hardcoded_secret_or_jwt: 'hardcoded API keys, passwords and JWTs',
+  redos_nested_quantifier: 'nested regex quantifiers (ReDoS)',
+  curl_pipe_shell: 'curl or wget piped into a shell',
+  supply_chain_install_hook: 'npm install-time scripts added to package.json',
+  tls_verification_disabled: 'TLS certificate verification turned off',
+  unsafe_deserialization: 'pickle, marshal, unserialize and unsafe yaml.load',
+  cors_wildcard_credentials: 'CORS wildcard or reflected origin with credentials',
+  agent_prompt_injection_smuggling: 'agent instruction overrides and invisible-character smuggling',
+});
+const SEVERITY_SCORE = Object.freeze({critical: 35, high: 25, medium: 10});
+const riskGrade = score => score === 0 ? 'A' : score <= 20 ? 'B' : score <= 45 ? 'C' : score <= 74 ? 'D' : 'F';
 const MAX_DEEP_JOBS = 100;
 const MAX_QUEUED_PER_PAYER = 10;
 const DEEP_JOB_EXPIRY_MS = 24 * 3600_000;
 const SEVERITIES = new Set(['critical', 'high', 'medium', 'low', 'info']);
 const SEV_RANK = Object.freeze({critical: 0, high: 1, medium: 2, low: 3, info: 4});
+
+const UNICODE_SPACES_RE = /[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]/g;
+// Exclude U+200D (ZWJ) from scattered counting so multi-person emoji sequences (e.g. family emoji) stay clean;
+// consecutive ZWJ runs are still caught by DEEP_STATIC_RULES.
+const ZERO_WIDTH_CHAR_RE = /[\u200b\u200c\u200e\u200f\u2060-\u2064\ufeff]/g;
+const TAG_CHAR_RE = /\udb40[\udc00-\udc7f]/g;
+const WINDOW_SIZE = 1024;
+const WINDOW_STEP = 768;
+const MAX_LINE_SCAN_CHARS = 8192;
 
 export function runDeepStaticSignals(diffText) {
   const lines = String(diffText || '').split('\n');
@@ -388,12 +509,33 @@ export function runDeepStaticSignals(diffText) {
     if (inHunk) {
       if (line.startsWith('+')) {
         newRem--;
-        const added = line.slice(1).slice(0, 1024);
-        for (const [rule, severity, re] of DEEP_STATIC_RULES) {
-          if (re.test(added)) {
-            collected.push({rule, severity, file: currentFile, diff_line: i + 1});
-            if (collected.length >= 256) break;
+        // W73-07: Scan overlapping 1024-char windows up to 8192 chars (emitting line_truncated_unscanned if longer),
+        // normalize Unicode spaces for prompt-injection matching, and count scattered zero-width/tag chars across the line.
+        const fullAdded = line.slice(1);
+        const scanLen = Math.min(fullAdded.length, MAX_LINE_SCAN_CHARS);
+        const lineHit = new Set();
+        const addHit = (rule, severity) => {
+          if (lineHit.has(rule) || collected.length >= 256) return;
+          lineHit.add(rule);
+          collected.push({rule, severity, file: currentFile, diff_line: i + 1});
+        };
+        if (fullAdded.length > MAX_LINE_SCAN_CHARS) addHit('line_truncated_unscanned', 'medium');
+        const boundedLine = fullAdded.slice(0, scanLen);
+        const zwCount = (boundedLine.match(ZERO_WIDTH_CHAR_RE) || []).length;
+        const tagCount = (boundedLine.match(TAG_CHAR_RE) || []).length;
+        if (zwCount >= 2 || tagCount >= 8) addHit('agent_prompt_injection_smuggling', 'critical');
+        for (let off = 0; off < scanLen && collected.length < 256; off += WINDOW_STEP) {
+          const added = boundedLine.slice(off, off + WINDOW_SIZE);
+          const normAdded = added.replace(UNICODE_SPACES_RE, ' ');
+          for (const [rule, severity, re, narrow] of DEEP_STATIC_RULES) {
+            if (lineHit.has(rule)) continue;
+            const hay = rule === 'agent_prompt_injection_smuggling' ? normAdded : added;
+            if (re.test(hay) && (!narrow || narrow(hay, currentFile))) {
+              addHit(rule, severity);
+              if (collected.length >= 256) break;
+            }
           }
+          if (off + WINDOW_SIZE >= scanLen) break;
         }
         if (collected.length >= 256) break;
       } else if (line.startsWith('-')) {
@@ -407,11 +549,14 @@ export function runDeepStaticSignals(diffText) {
     }
   }
   collected.sort((a, b) => (SEV_RANK[a.severity] ?? 4) - (SEV_RANK[b.severity] ?? 4) || a.diff_line - b.diff_line);
-  const signals = collected.slice(0, 64);
-  const score = Math.min(100, signals.reduce((acc, s) => acc + (s.severity === 'high' || s.severity === 'critical' ? 25 : 10), 0));
+  const signals = collected.slice(0, 64).map(s => ({...s, remediation: RULE_REMEDIATIONS[s.rule]}));
+  // critical 35, high 25, anything else 10, capped at 100; the grade reads the same score.
+  const score = Math.min(100, signals.reduce((acc, s) => acc + (SEVERITY_SCORE[s.severity] ?? 10), 0));
   return {
     signal_count: signals.length,
     risk_score: score,
+    risk_grade: riskGrade(score),
+    rules_checked: DEEP_STATIC_RULES.length,
     signals,
   };
 }
@@ -483,6 +628,9 @@ function publicDeepJob(pilot, job, origin = 'https://valun.tech') {
     diff_bytes: job.diff_bytes,
     repo: job.repo ? publicText(job.repo) : null,
     pr_number: job.pr_number ?? null,
+    // Only a job read from GitHub by pr_ref has a source; a diff job's public view is unchanged.
+    ...(plain(job.source) ? {source: {mode: 'pr_ref', repo: publicText(job.source.repo), pull_number: job.source.pull_number ?? null,
+      pr_url: publicText(job.source.pr_url), head_sha: job.source.head_sha ? publicText(job.source.head_sha) : null}} : {}),
     focus: job.focus ? publicText(job.focus) : null,
     queued_at: job.queued_at,
     fulfilled_at: job.fulfilled_at ?? null,
@@ -736,7 +884,11 @@ function transferHasBacker(pilot, tr, backerHandle, issuerHandle, minAmount, at)
   return true;
 }
 
-export async function settleTransferableClaimSpend(pilot, body, {minPrice = 1, requestedPayee = null, fixedPayee = null, requestSha = null, deepJobDraft = null, now} = {}) {
+// dryRun runs every check, the stored chain or transfer, the nonce and the deep queue's room included, and writes
+// nothing (a pr_ref audit's check before it reads GitHub). requestBinding names what requestSha commits to, for the
+// deliverable_mismatch message.
+export async function settleTransferableClaimSpend(pilot, body, {minPrice = 1, requestedPayee = null, fixedPayee = null, requestSha = null,
+  requestBinding = '{tier, diff_sha256, focus}', deepJobDraft = null, now, dryRun = false} = {}) {
   const claim = verifyClaimSpend(body, {network: pilot?.network ?? NETWORK, now: now ?? pilot?.now?.() ?? Date.now()});
   // RT70-05: Enforce fixedPayee across BOTH endorsement_chain and backed_deal_transfer so callers cannot spoof payee_handle on /audit.
   const requiredPayee = fixedPayee || requestedPayee;
@@ -747,7 +899,7 @@ export async function settleTransferableClaimSpend(pilot, body, {minPrice = 1, r
     fail('underpriced_claim', `Minimum consideration for this tool is ${minPrice} micro-Credits (${display(minPrice)}).`, 402);
   }
   if (requestSha && claim.deliverable_sha256 !== requestSha) {
-    fail('deliverable_mismatch', 'Claim spend deliverable_sha256 must match sha256(canonical({tier, diff_sha256, focus})).', 409);
+    fail('deliverable_mismatch', `Claim spend deliverable_sha256 must match sha256(canonical(${requestBinding})).`, 409);
   }
   if (!plain(pilot?.s) || typeof pilot.save !== 'function') fail('tab_unavailable', 'Claim redemption storage is unavailable.', 503);
 
@@ -934,11 +1086,11 @@ export async function settleTransferableClaimSpend(pilot, body, {minPrice = 1, r
     };
 
     // L1: When queuing a deep-audit job, check queue quotas and insert atomically in this exact same serial() transaction.
-    let queuedDeepJob = null;
+    let queuedDeepJob = null, nextJobs = null;
     const prevJobs = pilot.s.deep_audit_jobs;
     const hadJobs = Object.hasOwn(pilot.s, 'deep_audit_jobs');
     if (deepJobDraft) {
-      const nextJobs = {...(prevJobs ?? {})};
+      nextJobs = {...(prevJobs ?? {})};
       const existingList = Object.values(nextJobs).filter(j => plain(j));
       const payerQueued = existingList.filter(j => j.status === 'queued' && j.payer_handle === claim.spender_handle
         && (at - Date.parse(j.queued_at || 0)) < DEEP_JOB_EXPIRY_MS).length;
@@ -952,6 +1104,10 @@ export async function settleTransferableClaimSpend(pilot, body, {minPrice = 1, r
         if (!evictCandidates.length) fail('deep_queue_busy', 'Deep audit queue is full of unexpired queued jobs; retry shortly.', 503);
         delete nextJobs[evictCandidates[0].job_id];
       }
+    }
+    // Every refusal has run; a dry run ends here having written nothing.
+    if (dryRun) return {protocol: CLAIM_SPEND_PROTOCOL, dry_run: true, tracker_mutated: false};
+    if (deepJobDraft) {
       queuedDeepJob = {
         ...deepJobDraft,
         tab_id: claim.nonce,
@@ -1046,15 +1202,28 @@ export function buildClaimRedemptionStats(pilot, {origin = 'https://valun.tech'}
   };
 }
 
-export async function executeMeteredTabAudit(pilot, {voucherHeader, claimHeader = '', body, origin = 'https://valun.tech', now, forceTier = null} = {}) {
+// The audit takes its diff one of two ways: `diff` (the caller's unified diff) or `pr_ref` (a public GitHub pull request,
+// owner/repo#123 or its github.com URL, which this server reads). A pr_ref request reads GitHub only after the payment
+// has passed every check, its stored state included (a dry run of the settlement), and records the payment only after
+// GitHub has answered: a missing pull request or a GitHub failure costs the payer nothing.
+export async function executeMeteredTabAudit(pilot, {voucherHeader, claimHeader = '', body, origin = 'https://valun.tech', now, forceTier = null,
+  fetchImpl = globalThis.fetch, githubToken = null} = {}) {
   if (!plain(body)) fail('invalid_field', 'Request body must be a JSON object with a unified diff string.');
-  if (typeof body.diff !== 'string' || !body.diff.trim()) fail('invalid_diff', 'Provide a non-empty unified diff string in `diff`.');
+  const prMode = body.pr_ref !== undefined && body.pr_ref !== null;
+  if (prMode && body.diff !== undefined && body.diff !== null) fail('ambiguous_audit_input', 'Provide either diff or pr_ref, not both.', 400);
+  if (!prMode && (typeof body.diff !== 'string' || !body.diff.trim())) {
+    fail('invalid_diff', 'Provide a non-empty unified diff string in `diff`, or a public pull request in `pr_ref`.');
+  }
+  // Syntax only (parsePrRef never fetches): an invalid reference is a 400 before anything else.
+  const prRef = prMode ? parsePrRef(body.pr_ref) : null;
+  const canonicalPrRef = prRef ? `${prRef.repo}#${prRef.pull_number}` : null;
   const tier = forceTier || (body.tier === 'deep' ? 'deep' : 'fast');
   if (body.tier !== undefined && !['fast', 'deep'].includes(body.tier)) {
     fail('invalid_field', 'tier must be "fast" or "deep".');
   }
   const maxBytes = tier === 'deep' ? TAB_DEEP_AUDIT_MAX_DIFF_BYTES : TAB_AUDIT_MAX_DIFF_BYTES;
-  const diffBytes = Buffer.byteLength(body.diff, 'utf8');
+  // A pull request's diff is read up to maxBytes; a longer one is audited to the cap and reported as truncated_diff.
+  let diffBytes = prRef ? 0 : Buffer.byteLength(body.diff, 'utf8');
   if (diffBytes > maxBytes) {
     fail('diff_too_large', `Diff exceeds ${maxBytes} bytes for tier "${tier}".`);
   }
@@ -1069,12 +1238,20 @@ export async function executeMeteredTabAudit(pilot, {voucherHeader, claimHeader 
     validateZcashShieldedAddress(zcashAddr, {allowTestnet: true});
     if (body.zcash_amount_zatoshi !== undefined) formatZatoshiToZec(body.zcash_amount_zatoshi);
   }
+  // In pr_ref mode the reference names the repository and number; body.repo and body.pr_number apply to a diff only.
   const prMeta = {};
-  if (typeof body.repo === 'string' && body.pr_number !== undefined) {
+  if (!prRef && typeof body.repo === 'string' && body.pr_number !== undefined) {
     prMeta.repo = body.repo;
     prMeta.pull_number = body.pr_number;
   }
-  const challengeFor402 = () => buildTabAuditChallenge({network, origin, now: at, tier, payeeHandle: requestedPayee});
+  const cleanFocus = typeof body.focus === 'string' ? publicText(body.focus).trim().slice(0, 200) : null;
+  // A pr_ref request binds the canonical reference (known before any read); the payer signs for this pull request
+  // as GitHub serves it at audit time, and the result names the head commit and diff hash that were audited.
+  const prRequestSha = prRef ? sha256(canonicalAscii({tier, pr_ref: canonicalPrRef, focus: cleanFocus ?? ''})) : null;
+  const challengeFor402 = () => {
+    const ch = buildTabAuditChallenge({network, origin, now: at, tier, payeeHandle: requestedPayee});
+    return prRef ? {...ch, payload: {...ch.payload, pr_ref: canonicalPrRef, request_sha256: prRequestSha}} : ch;
+  };
   const hasVoucher = typeof voucherHeader === 'string' && voucherHeader.trim().length > 0;
   const hasClaim = typeof claimHeader === 'string' && claimHeader.trim().length > 0;
   if (hasVoucher && hasClaim) {
@@ -1085,12 +1262,32 @@ export async function executeMeteredTabAudit(pilot, {voucherHeader, claimHeader 
     return {status: 402, headers: ch.headers, body: ch.payload};
   }
 
-  // Run deterministic diff audit + enhanced static security signals before mutating storage.
-  const audit = auditPrDiff(body.diff, prMeta);
-  const security_signals = runDeepStaticSignals(body.diff);
-  const diffSha = sha256(body.diff);
-  const cleanFocus = typeof body.focus === 'string' ? publicText(body.focus).trim().slice(0, 200) : null;
-  const requestSha = sha256(canonicalAscii({tier, diff_sha256: diffSha, focus: cleanFocus ?? ''}));
+  let audit = null, security_signals = null, diffSha = null, diffText = null, source = null, requestSha = prRequestSha;
+  if (!prRef) {
+    // Run deterministic diff audit + enhanced static security signals before mutating storage.
+    diffText = body.diff;
+    audit = auditPrDiff(body.diff, prMeta);
+    security_signals = runDeepStaticSignals(body.diff);
+    diffSha = sha256(body.diff);
+    requestSha = sha256(canonicalAscii({tier, diff_sha256: diffSha, focus: cleanFocus ?? ''}));
+  }
+  const requestBinding = prRef ? '{tier, pr_ref, focus}' : '{tier, diff_sha256, focus}';
+  // pr_ref mode: read and audit the pull request pinned to its exact commit SHAs (W73-01 + W73-03).
+  // Runs only after every payment check, and before the payment is recorded.
+  const readPullRequest = async () => {
+    const fetched = await fetchPublicPrDiffForAudit(prRef, {fetchImpl, githubToken, maxBytes, requirePublicRepo: true, pinCommitSha: true});
+    if (!fetched.diff.trim()) fail('empty_pr_diff', 'This pull request has no textual diff to audit.', 422);
+    const checkedAt = new Date(time(now ?? pilot?.now?.() ?? Date.now())).toISOString();
+    diffText = fetched.diff;
+    diffBytes = fetched.bytes.length;
+    audit = auditPrDiff(fetched.diff, {repo: prRef.repo, pull_number: prRef.pull_number, title: fetched.meta.title,
+      user: fetched.meta.user, head: fetched.meta.head, body: fetched.meta.body, checked_at: checkedAt, truncated_diff: fetched.truncated});
+    // As the public audit: the hash covers the exact capped bytes read, even through a partial UTF-8 tail.
+    audit.diff_sha256 = sha256(fetched.bytes);
+    diffSha = audit.diff_sha256;
+    security_signals = runDeepStaticSignals(fetched.diff);
+    source = {mode: 'pr_ref', repo: prRef.repo, pull_number: prRef.pull_number, pr_url: prRef.pr_url, head_sha: audit.head_sha};
+  };
 
   if (hasClaim) {
     let parsedClaim;
@@ -1105,43 +1302,64 @@ export async function executeMeteredTabAudit(pilot, {voucherHeader, claimHeader 
       });
     }
     const fixedPayee = tier === 'deep' ? TAB_DEEP_AUDIT_PAYEE : TAB_AUDIT_PAYEE;
-    const deepJobDraft = tier === 'deep'
-      ? {
-        job_id: `vda_${randomBytes(8).toString('hex')}`,
-        status: 'queued',
-        diff_sha256: diffSha,
-        request_sha256: requestSha,
-        diff_bytes: diffBytes,
-        diff: body.diff,
-        repo: prMeta.repo ?? null,
-        pr_number: prMeta.pull_number ?? null,
-        focus: cleanFocus,
-        fulfilled_at: null,
-        pre_audit: {audit, security_signals},
-        deep_report: null,
-        deliverable_sha256: null,
+    const settleClaim = async (deepJobDraft, dryRun = false) => {
+      try {
+        return await settleTransferableClaimSpend(pilot, parsedClaim, {
+          minPrice,
+          requestedPayee,
+          fixedPayee,
+          requestSha,
+          requestBinding,
+          deepJobDraft,
+          now: at,
+          dryRun,
+        });
+      } catch (err) {
+        if (err instanceof PilotError && ['invalid_claim_spend', 'invalid_signature', 'wrong_network', 'wrong_payee', 'underpriced_claim'].includes(err.code)) {
+          const ch = challengeFor402();
+          throw new PilotError(err.code, err.message, 402, {
+            challenge: ch.payload.challenge,
+            claim_challenge: ch.payload.claim_challenge,
+            www_authenticate: ch.headers['WWW-Authenticate'],
+          });
+        }
+        throw err;
       }
-      : null;
+    };
+    const leases = prRef && pilot && typeof pilot === 'object' ? paymentLeaseSet(pilot) : null;
+    const leaseKey = leases && typeof parsedClaim.nonce === 'string' ? `claim:${parsedClaim.nonce}` : null;
+    if (leaseKey && leases.has(leaseKey)) {
+      fail('payment_in_flight', 'This claim spend is already being verified in an active request.', 409);
+    }
+    if (leaseKey) leases.add(leaseKey);
     let claimResult;
     try {
-      claimResult = await settleTransferableClaimSpend(pilot, parsedClaim, {
-        minPrice,
-        requestedPayee,
-        fixedPayee,
-        requestSha,
-        deepJobDraft,
-        now: at,
-      });
-    } catch (err) {
-      if (err instanceof PilotError && ['invalid_claim_spend', 'invalid_signature', 'wrong_network', 'wrong_payee', 'underpriced_claim'].includes(err.code)) {
-        const ch = challengeFor402();
-        throw new PilotError(err.code, err.message, 402, {
-          challenge: ch.payload.challenge,
-          claim_challenge: ch.payload.claim_challenge,
-          www_authenticate: ch.headers['WWW-Authenticate'],
-        });
+      if (prRef) {
+        // Signature, payee, price, request binding, holder, balance, nonce and deep-queue room, all before GitHub is read.
+        await settleClaim(tier === 'deep' ? {} : null, true);
+        await readPullRequest();
       }
-      throw err;
+      const deepJobDraft = tier === 'deep'
+        ? {
+          job_id: `vda_${randomBytes(8).toString('hex')}`,
+          status: 'queued',
+          diff_sha256: diffSha,
+          request_sha256: requestSha,
+          diff_bytes: diffBytes,
+          diff: diffText,
+          repo: prRef ? prRef.repo : (prMeta.repo ?? null),
+          pr_number: prRef ? prRef.pull_number : (prMeta.pull_number ?? null),
+          ...(source ? {source} : {}),
+          focus: cleanFocus,
+          fulfilled_at: null,
+          pre_audit: {audit, security_signals},
+          deep_report: null,
+          deliverable_sha256: null,
+        }
+        : null;
+      claimResult = await settleClaim(deepJobDraft);
+    } finally {
+      if (leaseKey) leases.delete(leaseKey);
     }
     const red = claimResult.redemption;
     if (tier === 'deep') {
@@ -1187,6 +1405,7 @@ export async function executeMeteredTabAudit(pilot, {voucherHeader, claimHeader 
       tool: 'deterministic_pr_diff_audit',
       audit,
       security_signals,
+      ...(source ? {source} : {}),
     };
     if (zcashAddr) {
       const zatoshi = Number.isSafeInteger(body.zcash_amount_zatoshi) ? body.zcash_amount_zatoshi : red.consideration_micro_credits;
@@ -1259,9 +1478,10 @@ export async function executeMeteredTabAudit(pilot, {voucherHeader, claimHeader 
     });
   }
   if (tier === 'deep') {
-    // RT61-16: Bind every deep-audit voucher strictly to {tier, diff_sha256, focus} so diff-swap replays fail with 409.
+    // RT61-16: Bind every deep-audit voucher strictly to {tier, diff_sha256, focus} ({tier, pr_ref, focus} for a pr_ref
+    // request) so diff-swap and pr-swap replays fail with 409.
     if (voucher.deliverable_sha256 !== requestSha) {
-      fail('deliverable_mismatch', 'Deep-audit voucher deliverable_sha256 must match sha256(canonical({tier, diff_sha256, focus})).', 409);
+      fail('deliverable_mismatch', `Deep-audit voucher deliverable_sha256 must match sha256(canonical(${requestBinding})).`, 409);
     }
     // RT61-11b: Require an active enrolled payer_handle on tier=deep to block ephemeral Sybil queue exhaustion.
     const enrolledPayer = participant(pilot, voucher.payer_handle);
@@ -1283,64 +1503,59 @@ export async function executeMeteredTabAudit(pilot, {voucherHeader, claimHeader 
       fail('deep_queue_busy', 'Deep audit queue is currently at capacity with unexpired paid jobs; retry shortly.', 503);
     }
   }
+  const settleVoucher = async (deepJobDraft = null, dryRun = false) => {
+    try {
+      return await settleTabVoucher(pilot, voucher, at, {dryRun, deepJobDraft});
+    } catch (err) {
+      if (err instanceof PilotError && ['invalid_voucher', 'invalid_signature', 'wrong_network'].includes(err.code)) {
+        const ch = challengeFor402();
+        throw new PilotError(err.code, err.message, 402, {
+          challenge: ch.payload.challenge,
+          www_authenticate: ch.headers['WWW-Authenticate'],
+        });
+      }
+      throw err;
+    }
+  };
+  const vLeases = prRef && pilot && typeof pilot === 'object' ? paymentLeaseSet(pilot) : null;
+  const vLeaseKey = vLeases && typeof voucher.tab_id === 'string' ? `tab:${voucher.tab_id}` : null;
+  if (vLeaseKey && vLeases.has(vLeaseKey)) {
+    fail('payment_in_flight', 'This tab voucher is already being verified in an active request.', 409);
+  }
+  if (vLeaseKey) vLeases.add(vLeaseKey);
   let settled;
   try {
-    settled = await settleTabVoucher(pilot, voucher, at);
-  } catch (err) {
-    if (err instanceof PilotError && ['invalid_voucher', 'invalid_signature', 'wrong_network'].includes(err.code)) {
-      const ch = challengeFor402();
-      throw new PilotError(err.code, err.message, 402, {
-        challenge: ch.payload.challenge,
-        www_authenticate: ch.headers['WWW-Authenticate'],
-      });
+    if (prRef) {
+      // Signature, expiry, the stored tab's identity and sequence, payer key, and deep-queue capacity, all before GitHub is read.
+      await settleVoucher(tier === 'deep' ? {job_id: 'vda_0000000000000000'} : null, true);
+      await readPullRequest();
     }
-    throw err;
+    const deepJobDraft = tier === 'deep'
+      ? {
+        job_id: `vda_${randomBytes(8).toString('hex')}`,
+        status: 'queued',
+        diff_sha256: diffSha,
+        request_sha256: requestSha,
+        diff_bytes: diffBytes,
+        diff: diffText,
+        repo: prRef ? prRef.repo : (prMeta.repo ?? null),
+        pr_number: prRef ? prRef.pull_number : (prMeta.pull_number ?? null),
+        ...(source ? {source} : {}),
+        focus: cleanFocus,
+        fulfilled_at: null,
+        pre_audit: {audit, security_signals},
+        deep_report: null,
+        deliverable_sha256: null,
+      }
+      : null;
+    // W73-05: Voucher settlement and deep-job insertion commit atomically inside one serial() transaction.
+    settled = await settleVoucher(deepJobDraft, false);
+  } finally {
+    if (vLeaseKey) vLeases.delete(vLeaseKey);
   }
 
   if (tier === 'deep') {
-    const jobId = `vda_${randomBytes(8).toString('hex')}`;
-    const focus = cleanFocus;
-    const preAudit = {audit, security_signals};
-    const jobRecord = {
-      job_id: jobId,
-      status: 'queued',
-      tab_id: settled.tab.tab_id,
-      payer_handle: settled.tab.payer_handle,
-      payee_handle: settled.tab.payee_handle,
-      amount_micro_credits: settled.delta_amount,
-      diff_sha256: diffSha,
-      request_sha256: requestSha,
-      diff_bytes: diffBytes,
-      diff: body.diff,
-      repo: prMeta.repo ?? null,
-      pr_number: prMeta.pull_number ?? null,
-      focus,
-      queued_at: new Date(time(at)).toISOString(),
-      fulfilled_at: null,
-      pre_audit: preAudit,
-      deep_report: null,
-      deliverable_sha256: null,
-    };
-    await serial(pilot, async () => {
-      const previous = pilot.s.deep_audit_jobs ?? {};
-      const next = {...previous};
-      const nowMs = time(at);
-      // RT61-11: Never FIFO-evict unexpired paid queued jobs; evict completed or expired jobs only.
-      if (Object.keys(next).length >= MAX_DEEP_JOBS) {
-        const evictCandidates = Object.values(next)
-          .filter(j => j.status === 'completed' || (nowMs - Date.parse(j.queued_at || 0)) >= DEEP_JOB_EXPIRY_MS)
-          .sort((a, b) => (a.status === 'completed' ? -1 : 1) - (b.status === 'completed' ? -1 : 1) || cmp(a.queued_at || '', b.queued_at || ''));
-        if (!evictCandidates.length) {
-          fail('deep_queue_busy', 'Deep audit queue is full of unexpired queued jobs; retry shortly.', 503);
-        }
-        delete next[evictCandidates[0].job_id];
-      }
-      next[jobId] = jobRecord;
-      pilot.s.deep_audit_jobs = next;
-      try { await pilot.save(); }
-      catch (err) { pilot.s.deep_audit_jobs = previous; throw err; }
-    });
-    const pubJob = publicDeepJob(pilot, jobRecord, origin);
+    const pubJob = publicDeepJob(pilot, settled.deep_job, origin);
     const deliverable_sha256 = sha256(canonicalAscii(pubJob));
     const receipt = {
       protocol: 'valun-deliverable/1',
@@ -1381,6 +1596,7 @@ export async function executeMeteredTabAudit(pilot, {voucherHeader, claimHeader 
     tool: 'deterministic_pr_diff_audit',
     audit,
     security_signals,
+    ...(source ? {source} : {}),
   };
   if (zcashAddr) {
     const zatoshi = Number.isSafeInteger(body.zcash_amount_zatoshi) ? body.zcash_amount_zatoshi : settled.tab.cumulative_amount;
