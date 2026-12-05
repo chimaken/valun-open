@@ -45,6 +45,8 @@ import {createSpecialistsResponse} from './gitbills-specialists.mjs';
 import {createClaimResponse} from './gitbills-claim.mjs';
 import {createGateResponse} from './gitbills-gate.mjs';
 import {createCheckResponse, evaluateDiffPlayground, CHECK_JSON_HEADERS, CHECK_REQUEST_MAX_BYTES} from './gitbills-check.mjs';
+import {createTriageResponse, triagePublicGithubRepo, TRIAGE_PER_MINUTE, TRIAGE_REQUEST_MAX_BYTES, TRIAGE_RESULT_HEADERS} from './gitbills-triage.mjs';
+import {handleGithubPrGateWebhook, githubWebhookOptionsFromEnv, createGithubDeliveryCache, createGithubVouchStore} from './gitbills-app-webhook.mjs';
 import {createStudyResponse} from './gitbills-study.mjs';
 import {createPortableCoverResponse} from './gitbills-cover.mjs';
 import {createProbePreviewResponse} from './gitbills-probe-preview.mjs';
@@ -510,8 +512,12 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
   // W74-RT-07: POST /gate/evaluate runs up to ~50 ms of synchronous checks on a 320,000-byte body (a diff and a
   // VOUCHED.td list), so each address gets its own budget (ipe:) besides the read budget, as its siblings do.
   const gateEvalPerMinute = cfg.pilotGateEvalLimitPerMinute ?? 60;
+  const triageRepoPerMinute = cfg.pilotTriageRepoLimitPerMinute ?? TRIAGE_PER_MINUTE;
   const gateUrlCache = new Map();
   const gateScanCache = new Map();
+  const triageRepoCache = new Map();
+  const githubWebhookDeliveries = createGithubDeliveryCache();
+  const githubWebhookVouches = createGithubVouchStore();
   // Every budget's requests in the last minute, by key: ip:<address> (writes), ipr:<address> (reads), ipg:<address> (gate-url),
   // ips:<address> (repo scan), ipc:<address> (diff check), ipe:<address> (gate evaluate), tok:<id>:<role>:w|r.
   // A request over its budget: limited(key, max) gives how long until the key takes one again (0 within it).
@@ -596,11 +602,20 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
     const max = 256 * 1024;
     if (Number(req.headers['content-length']) > max) throw new PilotError('too_large', 'request body too large', 413);
     let size = 0; const chunks = [];
-    for await (const chunk of req.iterator({destroyOnReturn: false})) {
-      if (!Buffer.isBuffer(chunk)) throw new PilotError('invalid_field', 'invalid webhook', 400);
-      size += chunk.length;
-      if (size > max) throw new PilotError('too_large', 'request body too large', 413);
-      chunks.push(chunk);
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; try { req.destroy(); } catch {} }, 15_000);
+    timer.unref?.();
+    try {
+      for await (const chunk of req.iterator({destroyOnReturn: false})) {
+        if (timedOut) throw new PilotError('invalid_field', 'webhook read timeout', 400);
+        if (!Buffer.isBuffer(chunk)) throw new PilotError('invalid_field', 'invalid webhook', 400);
+        size += chunk.length;
+        if (size > max) throw new PilotError('too_large', 'request body too large', 413);
+        chunks.push(chunk);
+      }
+      if (timedOut) throw new PilotError('invalid_field', 'webhook read timeout', 400);
+    } finally {
+      clearTimeout(timer);
     }
     return Buffer.concat(chunks, size);
   }
@@ -627,6 +642,36 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
     return send(res, 200, {ok: true, duplicate: result.duplicate});
   }
 
+  async function githubPrWebhook(req, res, send, clientIp) {
+    if (req.method !== 'POST')
+      return send(res, 405, {error: 'method_not_allowed', message: 'Use POST.'}, undefined, {Allow: 'POST', Connection: 'close'});
+    const refused = LOCAL ? localWriteRefusal(req) : null;
+    if (refused) throw refused;
+    const rawBody = await readWebhookBody(req);
+    const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
+    let r;
+    try {
+      r = await handleGithubPrGateWebhook({
+        rawBody,
+        headers: req.headers,
+        pilot,
+        origin,
+        deliveries: githubWebhookDeliveries,
+        vouches: githubWebhookVouches,
+        fetchImpl: cfg.fetchImpl ?? globalThis.fetch,
+        ...githubWebhookOptionsFromEnv(),
+        ...(cfg.githubWebhookOptions || {}),
+      });
+    } catch (err) {
+      if (err?.name === 'PilotError' && (err.code === 'invalid_signature' || err.code === 'invalid_field')) {
+        const wait = limited(`ip:${clientIp(req)}`, ipWritesPerMinute);
+        if (wait) throw rateLimited(wait);
+      }
+      throw err;
+    }
+    return send(res, r.status, r.body, undefined, {'Cache-Control': 'no-store'});
+  }
+
   function acknowledgePaidOrder(orderId) {
     const previous = pilot.s.gitbills_paid_queue ?? [];
     const next = previous.filter(entry => entry.order_ref !== orderId);
@@ -647,6 +692,7 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
     // Provider signatures authenticate these writes, including while the tracker is bootstrapping.
     if (p === '/gitbills/webhooks/stripe') return webhook(req, res, send, clientIp, true);
     if (p === '/gitbills/webhooks/btcpay') return webhook(req, res, send, clientIp, false);
+    if (p === '/gitbills/github-webhook') return githubPrWebhook(req, res, send, clientIp);
     const G = req.method === 'GET', P = req.method === 'POST', U = req.method === 'PUT';
     // HEAD (fix inbox #142): the public reads below answer it as GET (R: a read), with the GET's status and headers and
     // no body (Node sends none to a HEAD; lib/http.mjs). Nowhere else: a HEAD is never authenticated, since
@@ -931,8 +977,8 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
         mainnet_proofs_url: `${origin}/pilot/v1/mainnet-proofs`,
         quickstart: {
           earn: openTasks[0]?.issue_url || `${origin}/tasks`,
-          endorse: `npx --yes @fitzdoud/valun@0.9.17 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
-          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.17 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
+          endorse: `npx --yes @fitzdoud/valun@0.9.18 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
+          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.18 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
         },
         tracker_mutated: false,
       }, undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
@@ -996,6 +1042,21 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
         cache: gateScanCache,
       });
       return send(res, 200, result, undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
+    }
+    if (P && p === '/gate/triage-repo') {
+      readBudget(req, clientIp);
+      const triageWait = limited(`ipt:${clientIp(req)}`, triageRepoPerMinute);
+      if (triageWait) throw rateLimited(triageWait);
+      const body = await readJson(req, TRIAGE_REQUEST_MAX_BYTES);
+      const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
+      const result = await triagePublicGithubRepo(pilot, body, {
+        origin,
+        fetchImpl: cfg.fetchImpl ?? globalThis.fetch,
+        githubToken: cfg.githubToken ?? (process.env.GITHUB_TOKEN || undefined),
+        client: CLIENT,
+        cache: triageRepoCache,
+      });
+      return send(res, 200, result, TRIAGE_RESULT_HEADERS['Content-Type'], TRIAGE_RESULT_HEADERS);
     }
     if (P && p === '/check/diff') {
       readBudget(req, clientIp);
@@ -2304,6 +2365,16 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
   handle.checkPage = async (req, res, url, send, clientIp, {isGitBillsHost = false} = {}) => {
     readBudget(req, clientIp);
     const r = createCheckResponse(url.searchParams, {
+      origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
+      isGitBillsHost,
+      client: CLIENT,
+    });
+    const isJson = r.headers['Content-Type'].includes('json');
+    return send(res, r.status, r.body, r.headers['Content-Type'], {...r.headers, ...(isJson ? {'Access-Control-Allow-Origin': '*'} : {})});
+  };
+  handle.triagePage = async (req, res, url, send, clientIp, {isGitBillsHost = false} = {}) => {
+    readBudget(req, clientIp);
+    const r = createTriageResponse(url.searchParams, {
       origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
       isGitBillsHost,
       client: CLIENT,

@@ -154,10 +154,10 @@ function parseGateQuery(query) {
   return {repo, payee, ref, pr, scan};
 }
 
-export function buildGatePayload({query, client = 'valun==0.9.17', origin, isGitBillsHost = false, actionSha = ACTION_COMMIT_SHA} = {}) {
+export function buildGatePayload({query, client = 'valun==0.9.18', origin, isGitBillsHost = false, actionSha = ACTION_COMMIT_SHA} = {}) {
   const {repo, payee, ref, pr, scan} = parseGateQuery(query);
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(client);
-  const version = versionMatch ? versionMatch[1] : '0.9.17';
+  const version = versionMatch ? versionMatch[1] : '0.9.18';
   const action = valunActionPin(version, actionSha);
   const effectiveRepo = repo ?? 'example-org/example-repo';
   const effectivePayee = payee ?? 'valun-auditor';
@@ -544,6 +544,7 @@ export function renderGatePage(payload, {isGitBillsHost = false, valunShell = fa
     : `<header class="top">
     <a class="brand" href="${home}">GitBills</a>
     <nav aria-label="Main">
+      <a href="${prefix}/triage">Triage</a> ·
       <a href="${prefix}/study">Study</a> ·
       <a href="${prefix}/check">Diff X-Ray</a> ·
       <a href="${prefix}/demo">Live Combine</a> ·
@@ -703,7 +704,7 @@ ${scorecardHtml}
 </html>`;
 }
 
-export function createGateResponse(query, {isGitBillsHost = false, valunShell = false, origin, format = 'html', client = 'valun==0.9.17', underwriterScorecard = null, actionSha = ACTION_COMMIT_SHA} = {}) {
+export function createGateResponse(query, {isGitBillsHost = false, valunShell = false, origin, format = 'html', client = 'valun==0.9.18', underwriterScorecard = null, actionSha = ACTION_COMMIT_SHA} = {}) {
   try {
     if (!['html', 'json'].includes(format)) invalidQuery();
     const payload = buildGatePayload({query, client, origin, isGitBillsHost, actionSha});

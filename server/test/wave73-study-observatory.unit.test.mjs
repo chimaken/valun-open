@@ -1,5 +1,7 @@
-// Wave 73 (Track D): the 60-PR empirical AI-slop study and maintainer funnel (lib/pilot/gitbills-study.mjs, served at
-// GET /study and GET /gitbills/study). Pure: no server, no network, no record.
+// Wave 73 (Track D), extended in Wave 75: the empirical PR-gate study and maintainer funnel (lib/pilot/gitbills-study.mjs,
+// served at GET /study and GET /gitbills/study). This file holds the page's contract (CSP, forms, nav, install, queries,
+// JSON) and the first edition's 60-PR figures, which the second edition keeps as its calibration cohort;
+// test/wave75-study-352pr.unit.test.mjs holds the second edition's two cohorts. Pure: no server, no network, no record.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {PilotError} from '../lib/pilot/core.mjs';
@@ -22,7 +24,7 @@ const HOSTS = Object.freeze([
 // W74-RT-09: valun.tech's product nav names Valun's own Zcash page; everything else on either host is held to the words.
 const checkedText = (body, h) => (h.opts.isGitBillsHost ? body : body.replace(h.nav, ''));
 const LINE_SEP = String.fromCharCode(0x2028), PARA_SEP = String.fromCharCode(0x2029);
-const HEADLINE = 'We Checked 60 Real OSS Pull Requests Across 20 Repos: Half of Rejected PRs Had Valid Syntax.';
+const HEADLINE = '352 Real Pull-Request Evaluations, 63 Open-Source Repos: 91% of Rejected PRs Passed a Diff-Only Check.';
 // The page's words as a reader sees them: the head dropped, inline tags (and keepCodeWhole's spans and <wbr>) dropped
 // in place, other tags as a space, entities decoded, whitespace collapsed.
 const words = html => html.replace(/<head>[\s\S]*?<\/head>/, ' ').replace(/<\/?(?:code|a|b|strong|em|span|wbr)\b[^>]*>/g, '')
@@ -32,8 +34,15 @@ const words = html => html.replace(/<head>[\s\S]*?<\/head>/, ' ').replace(/<\/?(
 const attr = s => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 const refused = (fn, label) => assert.throws(fn, err => err instanceof PilotError && err.code === 'invalid_query' && err.status === 400, label);
 
-test('EMPIRICAL_STUDY_DATA holds exactly the verified figures, frozen all the way down and consistent', () => {
-  assert.deepEqual(EMPIRICAL_STUDY_DATA, {
+test('EMPIRICAL_STUDY_DATA keeps the first edition\'s verified figures, frozen all the way down and consistent', () => {
+  // The second edition adds fields after these (test/wave75-study-352pr.unit.test.mjs); the first edition's keep their
+  // place, their values and their meaning, so a reader of its JSON reads the same figures.
+  assert.deepEqual(Object.keys(EMPIRICAL_STUDY_DATA).slice(0, 7),
+    ['sample', 'layer1_diff_only', 'layer2_standing', 'determinism', 'exhibits', 'simulation_comparison', 'honesty']);
+  const {sample, layer1_diff_only, layer2_standing, determinism, exhibits, simulation_comparison, honesty} = EMPIRICAL_STUDY_DATA;
+  const firstEdition = {sample, layer1_diff_only, layer2_standing, determinism,
+    exhibits: exhibits.slice(0, 2).map(ex => ({pr: ex.pr, layer: ex.layer, outcome: ex.outcome, summary: ex.summary})), simulation_comparison, honesty};
+  assert.deepEqual(firstEdition, {
     sample: {total_prs: 60, merged_prs: 30, maintainer_rejected_prs: 30, distinct_oss_repos: 20, mode: 'read_only', valid_syntax_rejected_prs: 15},
     layer1_diff_only: {llm_calls: 0, merged_flagged: 0, merged_clean: 30, rejected_caught: 7, median_latency_ms: 0.41, runtime: 'Node.js', protocol: 'valun-slop-gate/2'},
     layer2_standing: {remaining_rejected_paused: 23, decision: 'needs_endorsement_or_bond',
@@ -126,7 +135,7 @@ test('HTML on gitbills.com and valun.tech: strict CSP, no script, no inline styl
     assert.equal(keepCodeWhole(html), html);
     for (const c of ['valun-auditor', 'astral-sh/uv#23505', 'pull-requests:', 'valun-slop-gate/2']) assert.ok(html.includes(`<span class="nw">${c}</span>`), c);
     const tables = [...html.matchAll(/<table\b[\s\S]*?<\/table>/g)].map(m => m[0]);
-    assert.equal(tables.length, 4, 'findings, determinism, model, honesty');
+    assert.equal(tables.length, 9, 'scope, diff structure, Layer 1, Layer 2, calibration and holdout, live queues, determinism, model, honesty');
     for (const t of tables) {
       for (const row of t.matchAll(/<tr>([\s\S]*?)<\/tr>/g)) assert.ok([...row[1].matchAll(/<t[hd]\b/g)].length <= 3, row[1].slice(0, 80));
     }
@@ -149,7 +158,17 @@ test('the queue scanner sits above the fold; exhibits and next steps link live',
     assert.match(form, /<input name="scan" placeholder="owner\/repo" [^>]*\brequired\b/);
     for (const href of ['/gate?pr=crewAIInc%2FcrewAI%235951', '/gate?pr=astral-sh%2Fuv%2323505', '/gate?scan=fitzss%2Fvalun-open',
       'https://github.com/crewAIInc/crewAI/pull/5951', 'https://github.com/astral-sh/uv/pull/23505',
+      '/gate?pr=vitejs%2Fvite%2324292', 'https://github.com/vitejs/vite/pull/24292',
+      '/gate?pr=modelcontextprotocol%2Fservers%235795', 'https://github.com/modelcontextprotocol/servers/pull/5795',
       '/houses', '/circulate', '/tab', '/gate', '/study?format=json']) assert.ok(html.includes(`href="${href}"`), `${h.name}: ${href}`);
+    // Under the scanner: three exhibits re-run live, each named for what it shows, then the example scan.
+    const samples = /<p class="pr-samples">([\s\S]*?)<\/p>/.exec(html)?.[1] ?? '';
+    assert.deepEqual([...samples.matchAll(/<a href="([^"]+)">([^<]+)<\/a>/g)].map(m => [m[1], m[2]]), [
+      ['/gate?pr=crewAIInc%2FcrewAI%235951', 'crewAIInc/crewAI#5951 (caught by Layer 1)'],
+      ['/gate?pr=astral-sh%2Fuv%2323505', 'astral-sh/uv#23505 (clean diff, decided by standing)'],
+      ['/gate?pr=vitejs%2Fvite%2324292', 'vitejs/vite#24292 (a false flag, fixed in v0.9.17)'],
+      ['/gate?scan=fitzss%2Fvalun-open', 'Scan fitzss/valun-open'],
+    ]);
     // Each input's pattern compiles as a browser compiles it (the v flag, anchored) and agrees with the server on what it
     // accepts (/gate's ?scan= uses the same owner/repo rule as /study's ?repo=). A pattern cannot see the server's ban on
     // "." and ".." segments; the refusal test covers those.
@@ -169,16 +188,22 @@ function serverAccepts(query) {
   try { createStudyResponse(query); return true; } catch (err) { if (err instanceof PilotError) return false; throw err; }
 }
 
-test('the page states every exact figure: 60, 20, 15 of 30, 0 of 30, 0.41, 160/160, 471/471, 96.82%, 22%, SEED 2026120469, first_light', () => {
+test('the page states every exact figure: the first edition\'s 60 PRs (15, 0, 7 and 23 of 30, 0.41 ms, 160/160) as the calibration cohort, the headline figures, the model, first_light', () => {
   for (const h of HOSTS) {
     const html = createStudyResponse('', h.opts).body;
     const text = words(html);
-    for (const s of ['60 real PRs', '20 OSS repos', '15 of 30', '0 of 30', '30 of 30', '7 of 30', '23 of 30', '0.41 ms', '0 LLM calls',
-      '160/160', '60 real PRs + 100 synthetic corpus cases', 'server JS', 'npm @fitzdoud/valun', 'PyPI valun', 'gate_sha256', 'valun-slop-gate/2',
-      'reject_slop', 'needs_endorsement_or_bond', 'crewAIInc/crewAI#5951', 'astral-sh/uv#23505', 'Half of all rejections (50%)',
+    for (const s of [
+      // The first edition, kept as the calibration cohort.
+      'The first edition of this study used 60 PRs from 20 repos', 'Calibration · 60 PRs, 20 repos', '15 of 30', '0 of 30', '7 of 30', '23 of 30',
+      '0.41 ms', '160/160', '60 real PRs + 100 synthetic corpus cases', 'server JS', 'npm @fitzdoud/valun', 'PyPI valun',
+      // The second edition's headline figures (the cohorts' own figures: test/wave75-study-352pr.unit.test.mjs).
+      '352 PR evaluations · 349 distinct PRs · 63 OSS repos · read-only', '91 of 100', '0 of 156', '96 of 96', '0 of 93', '200/200', '0.35 ms',
+      '0 LLM calls', 'gate_sha256', 'valun-slop-gate/2', 'valun-gate/1',
+      'reject_slop', 'needs_endorsement_or_bond', 'crewAIInc/crewAI#5951', 'astral-sh/uv#23505', 'vitejs/vite#24292', 'modelcontextprotocol/servers#5795',
+      // The model, apart from the study.
       '1,000/1,000 (100.0%)', '767/1,000 (76.7%)', '0/1,000 (0.0%)', '27/1,000 (2.7%)', '471/471 (100.0%)', '0/471 (0.0%)', '471/471 locked out',
       '456/471 (96.82%)', '96.82%', '97.3%', '22%', 'after 25 or more judged outcomes', 'halted in epoch 1',
-      'SEED 2026120469', '2,000 SYNTHETIC PRs', 'SEPARATE FROM 60-PR LIVE STUDY', 'These are model outputs, not observations.',
+      'SEED 2026120469', '2,000 synthetic PRs · separate from the 352-evaluation study · never counted in it', 'These are model outputs, not observations.',
       'first_light=0', 'worth 0 USD', 'Read-only', 'fork-safe', 'never checks out or runs untrusted PR code',
       'zero checkout · zero API key · zero secrets', '.github/workflows/valun-gate.yml']) assert.ok(text.includes(s), `${h.name}: ${s}`);
     assert.ok(text.includes(EMPIRICAL_STUDY_DATA.layer2_standing.advisory_note));
@@ -187,7 +212,7 @@ test('the page states every exact figure: 60, 20, 15 of 30, 0 of 30, 0.41, 160/1
     assert.equal(CIRCUIT_BREAKER_POLICY.max_realized_default_bps, breaker * 100, 'the live breaker is the model\'s 22%');
     assert.ok(text.includes(`The ${breaker}% fault circuit breaker is live in the gate: after ${CIRCUIT_BREAKER_POLICY.min_resolved_for_breaker} or more judged outcomes`));
     for (const ex of EMPIRICAL_STUDY_DATA.exhibits) assert.ok(text.includes(ex.summary), ex.pr);
-    assert.ok(html.includes('<span class="tag example">SIMULATED MODEL · SEED 2026120469 (2,000 SYNTHETIC PRs — SEPARATE FROM 60-PR LIVE STUDY)</span>'));
+    assert.ok(html.includes('<span class="tag example">SIMULATED MODEL · SEED 2026120469 · NOT LIVE ACTIVITY</span>'));
     // The simulation is never reported as the study: the badge comes before the model's table, in its own section.
     const sim = html.indexOf('id="sim-head"');
     assert.ok(sim > html.indexOf('id="exhibits-head"') && html.indexOf('SIMULATED MODEL') > sim && html.indexOf('471/471') > sim);
@@ -195,9 +220,9 @@ test('the page states every exact figure: 60, 20, 15 of 30, 0 of 30, 0.41, 160/1
 });
 
 test('the install pins the client release, publishes /gate\'s own workflow, and ?repo=&payee= tailor it', () => {
-  const r = createStudyResponse('', {client: 'valun==0.9.17'});
-  const gate = buildGatePayload({query: {}, client: 'valun==0.9.17'});
-  assert.equal(r.payload.client_version, '0.9.17');
+  const r = createStudyResponse('', {client: 'valun==0.9.18'});
+  const gate = buildGatePayload({query: {}, client: 'valun==0.9.18'});
+  assert.equal(r.payload.client_version, '0.9.18');
   assert.equal(r.payload.install.workflow_yaml, gate.workflow_yaml, 'the same YAML /gate publishes');
   assert.equal(r.payload.install.init_command, gate.init_command);
   assert.equal(r.payload.install.workflow_path, '.github/workflows/valun-gate.yml');
@@ -205,20 +230,20 @@ test('the install pins the client release, publishes /gate\'s own workflow, and 
   assert.equal(r.payload.install.action_ref, `fitzss/valun-open@${ACTION_COMMIT_SHA}`);
   assert.equal(r.payload.install.customized, false);
   const text = words(r.body);
-  assert.ok(text.includes(`uses: fitzss/valun-open@${ACTION_COMMIT_SHA} # v0.9.17`));
-  assert.ok(text.includes('pinned to fitzss/valun-open v0.9.17 by its full commit SHA'));
+  assert.ok(text.includes(`uses: fitzss/valun-open@${ACTION_COMMIT_SHA} # v0.9.18`));
+  assert.ok(text.includes('pinned to fitzss/valun-open v0.9.18 by its full commit SHA'));
   assert.ok(text.includes("policy-mode: 'advisory'"));
   // W74-RT-03: no placeholder --repo; the CLI reads the repository's own git origin.
-  assert.ok(text.includes('npx --yes @fitzdoud/valun@0.9.17 gate init --maintainer valun-auditor --write'));
+  assert.ok(text.includes('npx --yes @fitzdoud/valun@0.9.18 gate init --maintainer valun-auditor --write'));
   assert.ok(!text.includes('gate init --repo example-org/example-repo'));
   assert.ok(text.includes('The snippet uses example values'));
 
   const v = createStudyResponse('', {client: 'valun==1.2.3'});
   assert.ok(v.body.includes(`fitzss/valun-open@${ACTION_COMMIT_SHA} # v1.2.3`) && v.body.includes('@fitzdoud/valun@1.2.3'));
-  for (const client of ['valun==0.9', 'valun==01.2.3', 'valun==0.9.17\n', 'pip install valun', 'valun==0.9.17"><b>x</b>', '', null, 42]) {
+  for (const client of ['valun==0.9', 'valun==01.2.3', 'valun==0.9.18\n', 'pip install valun', 'valun==0.9.18"><b>x</b>', '', null, 42]) {
     const f = createStudyResponse('', {client});
-    assert.equal(f.payload.client_version, '0.9.17', String(client));
-    assert.ok(f.body.includes(`fitzss/valun-open@${ACTION_COMMIT_SHA} # v0.9.17`), String(client));
+    assert.equal(f.payload.client_version, '0.9.18', String(client));
+    assert.ok(f.body.includes(`fitzss/valun-open@${ACTION_COMMIT_SHA} # v0.9.18`), String(client));
     assert.doesNotMatch(f.body, /<b>/);
   }
 
@@ -227,7 +252,7 @@ test('the install pins the client release, publishes /gate\'s own workflow, and 
     assert.equal(t.payload.install.customized, true);
     assert.equal(t.payload.install.repo, 'acme/widgets');
     assert.equal(t.payload.install.payee, 'alice-dev');
-    assert.equal(t.payload.install.workflow_yaml, buildGatePayload({query: {repo: 'acme/widgets', payee: 'alice-dev'}, client: 'valun==0.9.17'}).workflow_yaml);
+    assert.equal(t.payload.install.workflow_yaml, buildGatePayload({query: {repo: 'acme/widgets', payee: 'alice-dev'}, client: 'valun==0.9.18'}).workflow_yaml);
     const tt = words(t.body);
     assert.ok(tt.includes("payee: 'alice-dev'") && tt.includes('(acme/widgets)'));
     assert.ok(tt.includes('gate init --repo acme/widgets --maintainer alice-dev --write'));
@@ -269,11 +294,15 @@ test('JSON mode (option or ?format=json): exact data, XSS-safe escaping, CORS, s
       assert.equal(r.payload.study, EMPIRICAL_STUDY_DATA);
       assert.equal(j.canonical_url, `${h.opts.origin}/study`);
       assert.equal(j.json_url, `${h.opts.origin}/study?format=json`);
-      assert.deepEqual(j.derived, {rejected_valid_syntax_pct: 50, houses_zero_capital_merged_pct: 96.82, houses_slop_reduction_vs_unfiltered_pct: 97.3});
+      // The first edition's derived figures keep their names and values (the second edition's: the wave75 test).
+      const {rejected_valid_syntax_pct, houses_zero_capital_merged_pct, houses_slop_reduction_vs_unfiltered_pct} = j.derived;
+      assert.deepEqual({rejected_valid_syntax_pct, houses_zero_capital_merged_pct, houses_slop_reduction_vs_unfiltered_pct},
+        {rejected_valid_syntax_pct: 50, houses_zero_capital_merged_pct: 96.82, houses_slop_reduction_vs_unfiltered_pct: 97.3});
       assert.equal(j.study.simulation_comparison.simulated, true);
       assert.equal(j.study.simulation_comparison.separate_from_live_study, true);
       assert.deepEqual(j.study.honesty, {usd_value: 0, first_light: 0, executes_untrusted_pr_code: false, fork_safe: true});
-      assert.deepEqual(j.links.exhibits, [`${h.opts.origin}/gate?pr=crewAIInc%2FcrewAI%235951`, `${h.opts.origin}/gate?pr=astral-sh%2Fuv%2323505`]);
+      assert.deepEqual(j.links.exhibits, [`${h.opts.origin}/gate?pr=crewAIInc%2FcrewAI%235951`, `${h.opts.origin}/gate?pr=astral-sh%2Fuv%2323505`,
+        `${h.opts.origin}/gate?pr=vitejs%2Fvite%2324292`, `${h.opts.origin}/gate?pr=modelcontextprotocol%2Fservers%235795`]);
       assert.equal(j.links.houses, `${h.opts.origin}/houses`);
     }
   }
@@ -317,7 +346,7 @@ test('an origin that is not a bare https origin (or http on a loopback name) is 
 test('no forbidden word reaches any page or JSON: both hosts, both formats, example and tailored snippets, any client pin', () => {
   for (const h of HOSTS) {
     for (const q of ['', 'repo=acme/widgets&payee=alice-dev', 'payee=vp_0123456789ab', 'format=json', 'format=json&repo=acme/widgets&payee=alice-dev']) {
-      for (const client of ['valun==0.9.17', 'valun==0.9.17', 'valun==10.20.300', 'nonsense']) {
+      for (const client of ['valun==0.9.18', 'valun==0.9.18', 'valun==10.20.300', 'nonsense']) {
         const r = createStudyResponse(q, {...h.opts, client});
         const body = checkedText(r.body, h);
         const hit = FORBIDDEN_RE.exec(body);

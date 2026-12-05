@@ -21,6 +21,8 @@ import {createClaimResponse, renderClaimClientScript, CLAIM_SCRIPT_HEADERS} from
 import {createGateResponse, renderGateClientScript, GATE_SCRIPT_HEADERS, createGateBadgeResponse, createGateOgResponse} from './pilot/gitbills-gate.mjs';
 import {createScanOgResponse} from './pilot/gitbills-scan-og.mjs';
 import {createCheckResponse, renderCheckClientScript, evaluateDiffPlayground, CHECK_SCRIPT_HEADERS, CHECK_JSON_HEADERS, CHECK_DIFF_PATH, CHECK_REQUEST_MAX_BYTES} from './pilot/gitbills-check.mjs';
+import {createTriageResponse, renderTriageClientScript, TRIAGE_SCRIPT_HEADERS, TRIAGE_REPO_PATH} from './pilot/gitbills-triage.mjs';
+import {GITHUB_WEBHOOK_PATH} from './pilot/gitbills-app-webhook.mjs';
 import {createStudyResponse} from './pilot/gitbills-study.mjs';
 import {createPortableCoverResponse} from './pilot/gitbills-cover.mjs';
 import {createProbePreviewResponse} from './pilot/gitbills-probe-preview.mjs';
@@ -148,14 +150,20 @@ export function byteRange(header, size) {
 // the landing too, on any host.
 const HOME_HOSTS = new Set(['valun.tech', 'www.valun.tech']);
 export const GITBILLS_HOSTS = new Set(['gitbills.com', 'www.gitbills.com']);
-const GITBILLS_WEBHOOK_PATHS = new Set(['/pilot/v1/gitbills/webhooks/stripe', '/pilot/v1/gitbills/webhooks/btcpay']);
+const GITBILLS_WEBHOOK_PATHS = new Set(['/pilot/v1/gitbills/webhooks/stripe', '/pilot/v1/gitbills/webhooks/btcpay', GITHUB_WEBHOOK_PATH]);
 const WEBHOOK_ERRORS = Object.freeze({
   invalid_field: [400, 'Invalid webhook.'],
   bad_signature: [401, 'Webhook signature rejected.'],
+  invalid_signature: [401, 'Webhook signature rejected.'],
   not_found: [404, 'Not found.'],
+  pr_not_found: [404, 'Pull request not found.'],
   too_large: [413, 'Request body too large.'],
   webhook_not_configured: [503, 'Webhook unavailable.'],
+  webhook_unconfigured: [503, 'Webhook unavailable.'],
   rate_limited: [429, 'Too many requests.'],
+  github_rate_limited: [429, 'Too many requests.'],
+  github_fetch_failed: [502, 'Upstream GitHub request failed.'],
+  github_postback_failed: [502, 'Upstream GitHub postback failed.'],
   host_not_allowed: [403, 'Request refused.'],
   cross_origin: [403, 'Request refused.'],
   json_required: [415, 'JSON required.'],
@@ -460,6 +468,14 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
       const r = createCheckResponse(url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, client: CLIENT});
       return send(res, r.status, r.body, r.headers['Content-Type'], {...r.headers, ...(r.headers['Content-Type'].includes('json') ? {'Access-Control-Allow-Origin': '*'} : {})});
     }
+    if (GH && (p === '/triage.js' || p === '/gitbills/triage.js')) {
+      return send(res, 200, renderTriageClientScript(), TRIAGE_SCRIPT_HEADERS['Content-Type'], TRIAGE_SCRIPT_HEADERS);
+    }
+    if (GH && (p === '/triage' || p === '/gitbills/triage')) {
+      if (pilotRoutes?.triagePage) return pilotRoutes.triagePage(req, res, url, send, clientIp, {isGitBillsHost});
+      const r = createTriageResponse(url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, client: CLIENT});
+      return send(res, r.status, r.body, r.headers['Content-Type'], {...r.headers, ...(r.headers['Content-Type'].includes('json') ? {'Access-Control-Allow-Origin': '*'} : {})});
+    }
     if (GH && (p === '/gitbills/network' || (p === '/network' && isGitBillsHost))) {
       if (pilotRoutes?.gitBillsNetworkPage) return pilotRoutes.gitBillsNetworkPage(req, res, url, send, clientIp, {isGitBillsHost});
       const r = createNetworkResponse(url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, format: 'html'});
@@ -743,8 +759,8 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
     if (!pilotRoutes && GH && (p === '/pilot/v1/gitbills/repo-scan' || p === '/pilot/v1/gitbills/feed'))
       return send(res, 503, {error: 'github_unavailable', message: 'GitBills discovery is temporarily unavailable.'}, undefined,
         {'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store'});
-    // W74-RT-22: POST /pilot/v1/check/diff (served with or without the network) and POST /pilot/v1/gate/evaluate (with it).
-    if (req.method === 'OPTIONS' && (p === CHECK_DIFF_PATH || (pilotRoutes && p === '/pilot/v1/gate/evaluate'))) {
+    // W74-RT-22 / W75: POST /pilot/v1/check/diff (served with or without the network) and POST /pilot/v1/gate/evaluate + /pilot/v1/gate/triage-repo (with it).
+    if (req.method === 'OPTIONS' && (p === CHECK_DIFF_PATH || (pilotRoutes && (p === '/pilot/v1/gate/evaluate' || p === TRIAGE_REPO_PATH)))) {
       return send(res, 204, null, undefined, PUBLIC_TOOL_PREFLIGHT);
     }
     if (!pilotRoutes && req.method === 'POST' && p === CHECK_DIFF_PATH) {
@@ -825,7 +841,7 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
         || p === '/pilot/v1/tabs/settle' || p === '/pilot/v1/tabs/tools/audit' || p === '/pilot/v1/tabs/tools/deep-audit'
         || p === '/pilot/v1/endorse' || p === '/pilot/v1/endorse/outcome' || p === '/pilot/v1/zcash/verify'
         || p === '/pilot/v1/microtasks/grade' || p === '/pilot/v1/microtasks/gate'
-        || p === '/pilot/v1/gate/evaluate' || p === '/pilot/v1/gate/evaluate-url' || p === '/pilot/v1/gate/scan-repo'
+        || p === '/pilot/v1/gate/evaluate' || p === '/pilot/v1/gate/evaluate-url' || p === '/pilot/v1/gate/scan-repo' || p === TRIAGE_REPO_PATH
         || p === '/pilot/v1/check/diff'
         || p === '/pilot/v1/coop/register' || p === '/pilot/v1/coop/canary' || p === '/pilot/v1/coop/match')))
       && p.startsWith('/pilot/v1/') ? {'Access-Control-Allow-Origin': '*'} : null;

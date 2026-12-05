@@ -381,7 +381,7 @@ test('the page on gitbills.com and valun.tech: strict CSP, one external script, 
     for (const id of DEEP_STATIC_RULE_IDS) assert.ok(html.includes(`<code>${id}</code>`), id);
 
     // The 15-second install publishes /gate's own workflow, and the API example runs as documented.
-    const gate = buildGatePayload({query: {}, client: 'valun==0.9.17', origin, isGitBillsHost: h.opts.isGitBillsHost});
+    const gate = buildGatePayload({query: {}, client: 'valun==0.9.18', origin, isGitBillsHost: h.opts.isGitBillsHost});
     const pres = [...html.matchAll(/<pre class="bill-cmd"(?: aria-label="[^"]*")?><code>([\s\S]*?)<\/code><\/pre>/g)].map(m => decode(m[1]));
     assert.equal(pres.length, 3, 'the workflow, the CLI command and the API example');
     assert.equal(pres[0], gate.workflow_yaml);
@@ -455,8 +455,8 @@ test('JSON mode (option or ?format=json): the exact descriptor, every preset, 14
       assert.deepEqual(Object.keys(j.request_fields), ['diff', 'title', 'body']);
       assert.equal(j.install.workflow_path, '.github/workflows/valun-gate.yml');
       assert.equal(j.install.action_ref, `fitzss/valun-open@${ACTION_COMMIT_SHA}`);
-      assert.ok(j.install.workflow_yaml.includes(pinnedUses('0.9.17')));
-      assert.equal(j.install.workflow_yaml, buildGatePayload({query: {}, client: 'valun==0.9.17'}).workflow_yaml);
+      assert.ok(j.install.workflow_yaml.includes(pinnedUses('0.9.18')));
+      assert.equal(j.install.workflow_yaml, buildGatePayload({query: {}, client: 'valun==0.9.18'}).workflow_yaml);
       assert.deepEqual(j.links, {gate: `${h.opts.origin}/gate`, study: `${h.opts.origin}/study`});
     }
   }
@@ -466,9 +466,9 @@ test('JSON mode (option or ?format=json): the exact descriptor, every preset, 14
   assert.deepEqual(html.payload, createCheckResponse('format=json').payload);
   // The client pin reaches the install commands only as X.Y.Z.
   assert.ok(createCheckResponse('', {client: 'valun==1.2.3'}).body.includes(pinnedUses('1.2.3')));
-  for (const client of ['valun==0.9', 'pip install valun', 'valun==0.9.17"><b>x</b>', '', null, 42]) {
+  for (const client of ['valun==0.9', 'pip install valun', 'valun==0.9.18"><b>x</b>', '', null, 42]) {
     const r = createCheckResponse('', {client});
-    assert.equal(r.payload.client_version, '0.9.17', String(client));
+    assert.equal(r.payload.client_version, '0.9.18', String(client));
     assert.doesNotMatch(r.body, /<b>/);
   }
 });
@@ -529,7 +529,7 @@ test('no forbidden word, private word or raw hidden character in any page, the s
     ...CHECK_PRESETS.flatMap(p => [`preset=${p.id}`, `format=json&preset=${p.id}`])];
   for (const h of HOSTS) {
     for (const q of queries) {
-      for (const client of ['valun==0.9.17', 'valun==10.20.300', 'nonsense']) where(`${h.name} ?${q} ${client}`, checkedText(createCheckResponse(q, {...h.opts, client}).body, h));
+      for (const client of ['valun==0.9.18', 'valun==10.20.300', 'nonsense']) where(`${h.name} ?${q} ${client}`, checkedText(createCheckResponse(q, {...h.opts, client}).body, h));
     }
   }
   where('/check.js', renderCheckClientScript());

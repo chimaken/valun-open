@@ -6,7 +6,7 @@ import {REPO_RE, repoOk, billClient} from './bills.mjs';
 export const AUDIT_PROTOCOL = 'gitbills-pr-audit/1';
 export const MAX_DIFF_BYTES = 262144;
 export const MAX_PR_JSON_BYTES = 65536;
-export const AUDIT_MIN_CLIENT = 'valun==0.9.17';
+export const AUDIT_MIN_CLIENT = 'valun==0.9.18';
 const MAX_HUNK_PROBLEMS = 128, MAX_PROBLEM_PATH = 1024;
 
 const REF_NUMBER_MAX = 10_000_000;
@@ -56,7 +56,7 @@ const isUnsafeRepoPath = path => {
   if (/[\x00-\x1f\x7f]/.test(path)) return true;
   const parts = path.split('/');
   return parts.some(seg => !seg || seg === '.' || seg === '..'
-    || seg.toLowerCase().replace(/[. ]+$/, '') === '.git'
+    || /^\.git[. ]*$/i.test(seg)
     || /^git~1(?:\.|$)/i.test(seg));
 };
 const testPath = path => /test|spec/i.test(path);

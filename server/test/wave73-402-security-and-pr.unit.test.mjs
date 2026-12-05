@@ -631,7 +631,7 @@ test('Wave 73 fetchPublicPrDiffForAudit: re-validates a parsed reference, caps t
 });
 
 test('Wave 73 /tab page: lists the 14 checks, the pr_ref flow and the --pr command, links /houses, keeps the zero-JS CSP', () => {
-  for (const options of [{client: 'valun==0.9.17'}, {origin: 'https://gitbills.com', isGitBillsHost: true, client: 'valun==0.9.17'}]) {
+  for (const options of [{client: 'valun==0.9.18'}, {origin: 'https://gitbills.com', isGitBillsHost: true, client: 'valun==0.9.18'}]) {
     const r = createTabResponse(null, null, options);
     const origin = options.origin ?? 'https://valun.tech';
     assert.equal(r.status, 200);
@@ -639,7 +639,7 @@ test('Wave 73 /tab page: lists the 14 checks, the pr_ref flow and the --pr comma
     assert.match(TAB_CSP, /script-src 'none'/);
     for (const id of DEEP_STATIC_RULE_IDS) assert.ok(r.body.includes(`<li><code>${id}</code>`), id);
     assert.ok(r.body.includes('<h3>14 static security &amp; supply-chain checks</h3>'));
-    assert.ok(r.body.includes(`npx --yes @fitzdoud/valun@0.9.17 tab call ${origin}/pilot/v1/tabs/tools/audit --claim-id vend_0123456789abcdef --issuer alice-agent --max-price 50000 --pr owner/repo#123`));
+    assert.ok(r.body.includes(`npx --yes @fitzdoud/valun@0.9.18 tab call ${origin}/pilot/v1/tabs/tools/audit --claim-id vend_0123456789abcdef --issuer alice-agent --max-price 50000 --pr owner/repo#123`));
     assert.ok(r.body.includes('<code>{&quot;pr_ref&quot;: &quot;owner/repo#123&quot;}</code>'));
     assert.ok(r.body.includes('sha256(canonical({tier, pr_ref, focus}))'));
     assert.ok(r.body.includes('<a href="/houses">Acceptance House Observatory</a>'));
@@ -650,7 +650,7 @@ test('Wave 73 /tab page: lists the 14 checks, the pr_ref flow and the --pr comma
   }
   // W73-02: Never advertise a client version newer than the server's client pin.
   const older = createTabResponse(null, null, {client: 'valun==0.9.15'});
-  assert.doesNotMatch(older.body, /@fitzdoud\/valun@0\.9\.17/);
+  assert.doesNotMatch(older.body, /@fitzdoud\/valun@0\.9\.18/);
 });
 
 test('Wave 73 audit hardening (W73-01/03/04/05/07): private-repo refusal, SHA compare pinning, in-flight lease, atomic deep queue, and evasion defense', async () => {

@@ -333,7 +333,7 @@ export function renderTabPage(stats, {query, origin = 'https://valun.tech', isGi
   const table = (key, title) => `<section><h3>${title}</h3><p>${count(stats[key].tab_count)} recorded tabs</p><div class="table-wrap"><table class="plain"><thead><tr><th scope="col">Payer → payee</th><th scope="col">Calls</th><th scope="col">Cumulative claim</th></tr></thead><tbody>${stats[key].tabs.map(t => `<tr><td>${esc(publicText(t.payer_handle))} → ${esc(publicText(t.payee_handle))}</td><td>${count(t.call_seq)}</td><td>${esc(publicText(t.amount_display))}</td></tr>`).join('') || '<tr><td colspan="3">No recorded vouchers in this group.</td></tr>'}</tbody></table></div></section>`;
   // W73-02: Derive CLI version strictly from the server's validated client pin (never advertise a version newer than CLIENT).
   const verMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client ?? ''));
-  const ver = verMatch ? verMatch[1] : '0.9.17';
+  const ver = verMatch ? verMatch[1] : '0.9.18';
   const verParts = ver.split('.').map(Number);
   const supportsPrFlag = verParts[0] > 0 || verParts[1] > 9 || (verParts[1] === 9 && verParts[2] >= 16);
   // No user-controlled client spec is interpolated into executable commands.
@@ -513,6 +513,7 @@ export function runDeepStaticSignals(diffText) {
   let oldRem = 0;
   let newRem = 0;
   const collected = [];
+  let kept = 0, infoKept = 0, windowsScanned = 0;
   for (let i = 0; i < lines.length; i++) {
     const rawLine = lines[i];
     const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
@@ -540,11 +541,14 @@ export function runDeepStaticSignals(diffText) {
         // W73-07: Scan overlapping 1024-char windows up to 8192 chars (emitting line_truncated_unscanned if longer),
         // normalize Unicode spaces for prompt-injection matching, and count scattered zero-width/tag chars across the line.
         const fullAdded = line.slice(1);
-        const scanLen = Math.min(fullAdded.length, MAX_LINE_SCAN_CHARS);
+        const scanLen = Math.min(fullAdded.length, 262_144);
         const lineHit = new Set();
         const addHit = (rule, severity) => {
-          if (lineHit.has(rule) || collected.length >= 256) return;
+          if (lineHit.has(rule)) return;
           lineHit.add(rule);
+          if (severity === 'info') { if (infoKept >= 32) return; infoKept++; }
+          else if (kept >= 256 && severity !== 'critical' && severity !== 'high') return;
+          else kept++;
           collected.push({rule, severity, file: currentFile, diff_line: i + 1});
         };
         if (fullAdded.length > MAX_LINE_SCAN_CHARS) addHit('line_truncated_unscanned', 'medium');
@@ -552,7 +556,8 @@ export function runDeepStaticSignals(diffText) {
         const zwCount = (boundedLine.match(ZERO_WIDTH_CHAR_RE) || []).length;
         const tagCount = (boundedLine.match(TAG_CHAR_RE) || []).length;
         if (zwCount >= 2 || tagCount >= 8) addHit('agent_prompt_injection_smuggling', 'critical');
-        for (let off = 0; off < scanLen && collected.length < 256; off += WINDOW_STEP) {
+        for (let off = 0; off < scanLen && windowsScanned < 512; off += WINDOW_STEP) {
+          windowsScanned++;
           const added = boundedLine.slice(off, off + WINDOW_SIZE);
           const normAdded = added.replace(UNICODE_SPACES_RE, ' ');
           for (const [rule, severity, re, narrow] of DEEP_STATIC_RULES) {
@@ -560,12 +565,10 @@ export function runDeepStaticSignals(diffText) {
             const hay = rule === 'agent_prompt_injection_smuggling' ? normAdded : added;
             if (re.test(hay) && (!narrow || narrow(hay, currentFile))) {
               addHit(rule, severityFor(rule, severity, hay, currentFile));
-              if (collected.length >= 256) break;
             }
           }
           if (off + WINDOW_SIZE >= scanLen) break;
         }
-        if (collected.length >= 256) break;
       } else if (line.startsWith('-')) {
         oldRem--;
       } else if (line.startsWith(' ') || (line === '' && i < lines.length - 1 && (oldRem > 0 || newRem > 0))) {
