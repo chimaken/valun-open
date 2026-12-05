@@ -8,6 +8,8 @@ import {buildContributorPassport, listPrBonds} from './bonds.mjs';
 import {buildEndorsementStats, getUnderwriterCircuitStatus} from './endorse.mjs';
 import {CURATED_VALUN_MICROTASKS, detectMicrotaskId, gradeMicrotaskSubmission} from './microtasks.mjs';
 import {SLOP_GATE_PROTOCOL, evaluatePrSlopGate, safeMarkdownInline, cleanGateOrigin} from './slop-gate.mjs';
+import {VOUCH_TD_PROTOCOL, MAX_VOUCH_TD_BYTES, MAX_VOUCH_TD_LINES, parseVouchedTd, lookupVouchedTd} from './vouch-td.mjs';
+import {valunActionPin} from './gitbills-gate.mjs';
 
 export const GATE_EVAL_PROTOCOL = 'valun-gate/1';
 export const GATE_REPO_SCAN_PROTOCOL = 'valun-gate-repo-scan/1';
@@ -17,6 +19,22 @@ const HANDLE_RE = /^[a-z][a-z0-9_-]{2,23}$/;
 const MAINTAINER_ASSOC = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 const CLAIM_FIX_RE = /\b(?:fixes|closes|resolves|bounty)\s*#?\d+\b/i;
 const DOC_ONLY_RE = /\.(?:md|markdown|txt|rst)$/i;
+// Wave 74.5 (L2-3): repository maintenance bots that `fast_track_known_bots` passes on a clean diff. Each is a GitHub
+// App login (`<app>[bot]`), which no person can register.
+export const KNOWN_MAINTENANCE_BOTS = Object.freeze([
+  'dependabot[bot]', 'renovate[bot]', 'github-actions[bot]', 'pre-commit-ci[bot]', 'weblate[bot]', 'changeset-bot[bot]',
+  'mergify[bot]', 'allcontributors[bot]',
+]);
+const KNOWN_MAINTENANCE_BOT_SET = new Set(KNOWN_MAINTENANCE_BOTS);
+// Wave 74.5 (W74-T1): `known_ai_config_roots` bounds (the slop gate checks each introduced AI-config file against each).
+const MAX_KNOWN_AI_CONFIG_ROOTS = 256;
+const MAX_KNOWN_AI_CONFIG_ROOT_CHARS = 256;
+// W74-RT-16: with a VOUCHED.td list, the login the list is searched for must be the login the result reports
+// (`pr_author` keeps only [A-Za-z0-9_-]). A character that would be dropped silently is refused instead: a hidden or
+// control one (zero-width, bidi, tag, line break, filler), named as such, and anything else outside a GitHub login as
+// GitHub writes it (an optional leading @, letters, digits, `_` and `-`, an optional `[bot]` suffix).
+const PR_AUTHOR_HIDDEN_RE = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\p{Noncharacter_Code_Point}]/u;
+const PR_AUTHOR_LOGIN_RE = /^@?[A-Za-z0-9_-]{1,39}(?:\[bot\])?$/;
 
 const fail = (code, message, status = 400) => { throw new PilotError(code, message, status); };
 const plain = v => v !== null && typeof v === 'object' && [Object.prototype, null].includes(Object.getPrototypeOf(v));
@@ -148,6 +166,52 @@ export function evaluateUnifiedPrGate(pilot, input = {}, {origin = 'https://valu
   const prAuthor = typeof input.pr_author === 'string' ? input.pr_author.replace(/[^a-z0-9_-]/gi, '').slice(0, 39) : '';
   const assoc = typeof input.author_association === 'string' ? input.author_association.trim().toUpperCase() : 'NONE';
   const isBot = input.author_is_bot === true || /\[bot\]$/i.test(String(input.pr_author || ''));
+  // Wave 74 (valun-vouch-td/1): an optional mitchellh/vouch `VOUCHED.td` trust list, looked up by the GitHub login in
+  // `pr_author`. Absent or null, every field and gate_sha256 stay byte-identical to the gate without it.
+  let vouchTd = null;
+  if (input.vouched_td !== undefined && input.vouched_td !== null) {
+    if (typeof input.vouched_td !== 'string') {
+      fail('invalid_gate_request', 'vouched_td must be the text of a VOUCHED.td file (a string).');
+    }
+    if (input.vouched_td.length > MAX_VOUCH_TD_BYTES || Buffer.byteLength(input.vouched_td, 'utf8') > MAX_VOUCH_TD_BYTES) {
+      fail('invalid_gate_request', `vouched_td exceeds ${MAX_VOUCH_TD_BYTES} bytes.`);
+    }
+    // W74-RT-16: `mal<U+200B>lory` must never be reported as `mallory` with vouch_td_status `unlisted`.
+    if (typeof input.pr_author === 'string' && input.pr_author !== '') {
+      if (PR_AUTHOR_HIDDEN_RE.test(input.pr_author)) {
+        fail('invalid_gate_request', 'pr_author holds a hidden or control character (zero-width, bidi, tag, line break or filler): with vouched_td it is refused, never stripped.');
+      }
+      const login = input.pr_author.trim();
+      if (login && !PR_AUTHOR_LOGIN_RE.test(login)) {
+        fail('invalid_gate_request', 'With vouched_td, pr_author must be a GitHub login as GitHub writes it (letters, digits, - and _, an optional leading @ and [bot] suffix).');
+      }
+    }
+    const list = parseVouchedTd(input.vouched_td);
+    // Fail closed: never judge an author against part of a list, since a denouncement may sit past the cut.
+    if (list.truncated) fail('invalid_gate_request', `vouched_td exceeds ${MAX_VOUCH_TD_LINES} lines.`);
+    vouchTd = {list, status: lookupVouchedTd(list, input.pr_author)};
+  }
+  // Wave 74.5: opt-in Layer 2 fast tracks (L2-2, L2-3), both off unless `true`, so every call without them keeps its
+  // decision and gate_sha256. The live repo scan and the PR URL evaluator turn both on.
+  const optionalFlag = name => {
+    const v = input[name];
+    if (v === undefined || v === null) return false;
+    if (typeof v !== 'boolean') fail('invalid_gate_request', `${name} must be true or false.`);
+    return v;
+  };
+  const fastTrackContributors = optionalFlag('fast_track_contributors');
+  const fastTrackKnownBots = optionalFlag('fast_track_known_bots');
+  // W74-T1: AI-config paths the repository's default branch already tracks (`.claude/`, `CLAUDE.md`, ...): new files
+  // under them are maintenance, not AI scratch. Read by the caller from the default branch, never from the PR head.
+  let knownAiConfigRoots;
+  if (input.known_ai_config_roots !== undefined && input.known_ai_config_roots !== null) {
+    const roots = input.known_ai_config_roots;
+    if (!Array.isArray(roots) || roots.length > MAX_KNOWN_AI_CONFIG_ROOTS
+      || !roots.every(r => typeof r === 'string' && r.length >= 1 && r.length <= MAX_KNOWN_AI_CONFIG_ROOT_CHARS)) {
+      fail('invalid_gate_request', `known_ai_config_roots must be an array of at most ${MAX_KNOWN_AI_CONFIG_ROOTS} paths, each a string of 1 to ${MAX_KNOWN_AI_CONFIG_ROOT_CHARS} characters.`);
+    }
+    knownAiConfigRoots = [...roots];
+  }
   const valunHandle = typeof input.valun_handle === 'string' && HANDLE_RE.test(input.valun_handle.trim())
     ? input.valun_handle.trim()
     : null;
@@ -187,6 +251,7 @@ export function evaluateUnifiedPrGate(pilot, input = {}, {origin = 'https://valu
     issue: input.issue && plain(input.issue) ? input.issue : null,
     zero_dependency_repo: input.zero_dependency_repo,
     repo_roots: Array.isArray(input.repo_roots) ? input.repo_roots : undefined,
+    known_ai_config_roots: knownAiConfigRoots,
   });
 
   const INTEGRITY_SLOP_RE = /^(?:unsafe_path:|patch_integrity:|change_outside_hunk)/;
@@ -239,12 +304,25 @@ export function evaluateUnifiedPrGate(pilot, input = {}, {origin = 'https://valu
   let bondAction;
   let headline;
   let svgBadgeMarkdown = null;
+  // Layer 1 (valun-slop-gate/2) still runs first: a vouched author's slop, secrets or bidi are rejected all the same.
+  // A denouncement then overrides every pass, fail-closed (owners, members, collaborators, endorsements, passports,
+  // bonds, fast tracks), so a compromised account is caught too: the same rule as valun-open's JS and Python gates.
+  const vouchStatus = vouchTd?.status ?? null;
+  const denouncedAuthor = vouchStatus === 'denounced';
+  // L2-3 reads the login as GitHub gives it (`pr_author` keeps only [a-z0-9_-], which would drop the `[bot]`).
+  const authorLogin = typeof input.pr_author === 'string' ? input.pr_author.trim().toLowerCase() : '';
+  const knownMaintenanceBot = isBot && KNOWN_MAINTENANCE_BOT_SET.has(authorLogin);
 
   if (slopDetected) {
     decision = 'reject_slop';
     pass = false;
     bondAction = 'forfeit_recommended';
     headline = 'Rejected (`slop_detected`)';
+  } else if (denouncedAuthor) {
+    decision = 'reject_denounced_author';
+    pass = false;
+    bondAction = 'reject_denounced';
+    headline = 'Rejected (Author Denounced in `VOUCHED.td`)';
   } else if (resolvedTask && !grade.pass) {
     decision = 'revision_required_microtask';
     pass = false;
@@ -277,6 +355,25 @@ export function evaluateUnifiedPrGate(pilot, input = {}, {origin = 'https://valu
     pass = true;
     bondAction = 'release_on_ci_pass';
     headline = `Passed Micro-Task Pre-Flight (\`${resolvedTask.task_id}\`, ${resolvedTask.reward_credits_display})`;
+  } else if (vouchStatus === 'vouched' && !isBot) {
+    // A maintainer's vouch waives the bond only where nothing else passed: it changes no other decision.
+    decision = 'pass_vouched_td';
+    pass = true;
+    bondAction = 'waived_vouched_td';
+    headline = 'Passed (Author Vouched in `VOUCHED.td`)';
+  } else if (fastTrackContributors && assoc === 'CONTRIBUTOR' && !isBot) {
+    // L2-2: GitHub's CONTRIBUTOR (the author has commits in this repository already). After the explicit vouch, so a
+    // VOUCHED.td vouch still shows as pass_vouched_td.
+    decision = 'pass_returning_contributor';
+    pass = true;
+    bondAction = 'returning_contributor_exempt';
+    headline = 'Passed (Returning Contributor, `returning_contributor_exempt`)';
+  } else if (fastTrackKnownBots && knownMaintenanceBot) {
+    // L2-3: a well-known maintenance bot (Dependabot, Renovate, ...) with a clean diff.
+    decision = 'pass_allowlisted_bot';
+    pass = true;
+    bondAction = 'allowlisted_bot_exempt';
+    headline = 'Passed (Known Maintenance Bot, `allowlisted_bot_exempt`)';
   } else {
     decision = 'needs_endorsement_or_bond';
     pass = false;
@@ -288,14 +385,16 @@ export function evaluateUnifiedPrGate(pilot, input = {}, {origin = 'https://valu
   const endorseeHint = valunHandle || (prAuthor && HANDLE_RE.test(prAuthor.toLowerCase()) ? prAuthor.toLowerCase() : 'contributor-handle');
   const vouchCmd = `npx --yes @fitzdoud/valun endorse --to ${endorseeHint} --purpose vouch_pr --target ${targetRef} --post ${cleanOrigin}`;
   const scorecardUrl = prNumber ? `${cleanOrigin}/gate?pr=${encodeURIComponent(targetRef)}` : `${cleanOrigin}/gate?repo=${encodeURIComponent(repo)}`;
+  // /badge/gate.svg draws each decision this gate returns under its own name (gitbills-gate.mjs GATE_DECISIONS), except a
+  // denouncement (W74-RT-06): a denounced author's comment carries no gate badge, so no red shield is ever published on a
+  // contributor's own pull request, and /badge/gate.svg refuses to draw one for anyone.
   const gateBadgeUrl = `${cleanOrigin}/badge/gate.svg?decision=${encodeURIComponent(decision)}&score=${slopGate.score}&repo=${encodeURIComponent(repo)}${prNumber ? `&pr=${prNumber}` : ''}`;
 
   const lines = [
     '<!-- valun-gate -->',
     `## Valun PR Gate: ${headline}`,
     '',
-    `[![Valun PR Gate](${gateBadgeUrl})](${scorecardUrl})`,
-    '',
+    ...(decision === 'reject_denounced_author' ? [] : [`[![Valun PR Gate](${gateBadgeUrl})](${scorecardUrl})`, '']),
   ];
   if (svgBadgeMarkdown) {
     lines.push(svgBadgeMarkdown, '');
@@ -304,6 +403,12 @@ export function evaluateUnifiedPrGate(pilot, input = {}, {origin = 'https://valu
     `- **Decision:** \`${decision}\` · **Bond action:** \`${bondAction}\``,
     `- **Diff audit:** ${paths.length ? paths.map(p => safeMarkdownInline(p)).join(', ') : 'none'} (+${grade.lines_added}/-${grade.lines_removed}, ${grade.added_test_assertions} test assertion(s), sha256 \`${grade.diff_sha256.slice(0, 16)}…\`)`,
   );
+  if (vouchTd) {
+    // Counts and digests only: no text from the list (details, reasons) ever reaches the comment.
+    const v = vouchTd.list;
+    const hidden = v.unsafe_lines ? `, ${v.unsafe_lines} with hidden characters` : '';
+    lines.push(`- **VOUCHED.td:** \`${vouchTd.status}\` (\`${VOUCH_TD_PROTOCOL}\`: ${v.vouched_count} vouched, ${v.denounced_count} denounced, ${v.ignored_lines} line(s) ignored${hidden}, list sha256 \`${v.list_sha256.slice(0, 16)}…\`)`);
+  }
   if (resolvedTask) {
     lines.push(`- **Micro-task:** \`${resolvedTask.task_id}\` (${resolvedTask.reward_credits_display} ready on merge + CI green)`);
   }
@@ -324,12 +429,17 @@ export function evaluateUnifiedPrGate(pilot, input = {}, {origin = 'https://valu
       `2. **Earn a Permanent \`0\`-Bond Clean-PR Passport:** Ship a clean micro-task at ${cleanOrigin}/tasks`,
       `3. **Post a Refundable PR Bond:** 100% released on merge or good-faith close at ${cleanOrigin}/bond`,
     );
+    if (vouchTd) {
+      lines.push('4. **Get Vouched in `VOUCHED.td`:** a maintainer adds your GitHub login to this repository\'s `VOUCHED.td`');
+    }
   }
   lines.push('', `<sub>Fork-safe deterministic check (zero untrusted code execution) · [Live Scorecard](${scorecardUrl}) · [Endorse & Circulate](${cleanOrigin}/circulate) · [Install on your repo in 30s](${cleanOrigin}/gate)</sub>`);
   const prComment = lines.join('\n');
 
   // RT63-04: Canonical `core` matches `valun-open/js/src/gate.js` and `valun-open/python/src/valun/gate.py`
   // key-for-key so `gate_sha256` is 3-way byte-identical across server, JS SDK, and Python SDK.
+  // Wave 74: `vouch_td_status` and `vouch_td_sha256` join it only when `vouched_td` was supplied, so every call
+  // without a list keeps that parity.
   const core = {
     protocol: GATE_EVAL_PROTOCOL,
     repo,
@@ -355,12 +465,25 @@ export function evaluateUnifiedPrGate(pilot, input = {}, {origin = 'https://valu
     vouch_command: vouchCmd,
     svg_badge_markdown: svgBadgeMarkdown,
     tracker_mutated: false,
+    ...(vouchTd ? {vouch_td_status: vouchTd.status, vouch_td_sha256: vouchTd.list.list_sha256} : {}),
   };
   return {
     ...core,
     network: pilot?.network ?? NETWORK,
     passport: passport ? {handle: passport.handle, clean_prs: passport.clean_prs, forfeited_bonds: passport.forfeited_bonds, badge_svg_url: passport.badge_svg_url} : null,
     bond,
+    ...(vouchTd ? {
+      vouch_td: {
+        protocol: VOUCH_TD_PROTOCOL,
+        status: vouchTd.status,
+        list_sha256: vouchTd.list.list_sha256,
+        vouched_count: vouchTd.list.vouched_count,
+        denounced_count: vouchTd.list.denounced_count,
+        ignored_lines: vouchTd.list.ignored_lines,
+        other_platform_lines: vouchTd.list.other_platform_lines,
+        unsafe_lines: vouchTd.list.unsafe_lines,
+      },
+    } : {}),
     gate_sha256: sha256(canonicalAscii(core)),
     pr_comment: prComment,
   };
@@ -518,16 +641,88 @@ function sanitizePrTitle(raw) {
     .slice(0, 200);
 }
 
+// A response whose body is not wanted: release it rather than leave the connection to the garbage collector.
+async function discardBody(res) {
+  try { await res?.body?.cancel?.(); } catch { /* nothing to release */ }
+}
+
+// A default-branch name as git allows it, conservatively (ASCII letters, digits, `.`, `_`, `/`, `-`; no `..`, `//`,
+// leading `.`, `/` or `-`, trailing `.` or `/`, `/.` or `.lock` ending), at most 100 characters.
+function isSafeDefaultBranch(ref) {
+  return typeof ref === 'string' && ref.length >= 1 && ref.length <= 100 && /^[A-Za-z0-9._/-]+$/.test(ref)
+    && !/^[./-]|[./]$|\.\.|\/\/|\/\.|\.lock$/.test(ref);
+}
+
+// Wave 74.5 (L2-4): where a repository keeps its mitchellh/vouch list, in the order they are tried.
+export const VOUCHED_TD_PATHS = Object.freeze(['.github/VOUCHED.td', 'VOUCHED.td']);
+
+// The repository's own VOUCHED.td, read from its default branch through the GitHub contents API only
+// (`https://api.github.com/repos/{owner}/{repo}/contents/{path}?ref={default branch}`, redirects refused), never from a
+// pull request's head, so a pull request cannot vouch for its own author or drop a denouncement. `.github/VOUCHED.td`
+// is tried first; the root `VOUCHED.td` only when that answers 404. Returns {text, path, list_sha256}, or null for
+// anything else: an unsafe branch name, a network error, a timeout, a status other than 200, a file over 262,144 bytes
+// or 10,000 lines, or an empty file. It never throws, so a scan or an evaluation goes on without a list.
+export async function fetchDefaultBranchVouchedTd(owner, repoName, defaultBranch, {
+  fetchImpl = globalThis.fetch,
+  githubToken,
+  timeoutMs = 8000,
+  client = 'valun==0.9.17',
+} = {}) {
+  if (typeof owner !== 'string' || !OWNER_SEG_RE.test(owner) || owner === '.' || owner === '..'
+    || typeof repoName !== 'string' || !REPO_SEG_RE.test(repoName) || repoName === '.' || repoName === '..'
+    || !isSafeDefaultBranch(defaultBranch) || typeof fetchImpl !== 'function') {
+    return null;
+  }
+  const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
+  const hasToken = typeof githubToken === 'string' && githubToken.trim().length > 0;
+  const headers = {
+    'User-Agent': `valun-gate/${versionMatch ? versionMatch[1] : '0.9.17'}`,
+    'X-GitHub-Api-Version': '2022-11-28',
+    Accept: 'application/vnd.github.raw+json',
+    ...(hasToken ? {Authorization: `Bearer ${githubToken.trim()}`} : {}),
+  };
+  for (const file of VOUCHED_TD_PATHS) {
+    const url = `${GITHUB_API_ORIGIN}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}/contents/${file}?ref=${encodeURIComponent(defaultBranch)}`;
+    let res;
+    try {
+      res = await fetchImpl(url, {headers, redirect: 'error', signal: AbortSignal.timeout(timeoutMs)});
+    } catch {
+      return null;
+    }
+    if (!res || typeof res !== 'object') return null;
+    if (res.status === 404) {
+      await discardBody(res);
+      continue;
+    }
+    if (res.status !== 200) {
+      await discardBody(res);
+      return null;
+    }
+    try {
+      const read = await readBoundedResponseText(res, MAX_VOUCH_TD_BYTES, {truncateOnLimit: true});
+      if (read.truncated || !read.text.trim()) return null;
+      // The gate refuses a list past MAX_VOUCH_TD_LINES lines rather than judge an author against part of it: such a
+      // list is no list here, so it can never fail every pull request of a scan.
+      const list = parseVouchedTd(read.text);
+      if (list.truncated) return null;
+      return {text: read.text, path: file, list_sha256: list.list_sha256};
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 export async function fetchPublicGithubPr(parsed, {
   fetchImpl = globalThis.fetch,
   githubToken,
   maxDiffBytes = MAX_DIFF_BYTES,
   maxMetaBytes = MAX_PR_META_BYTES,
   timeoutMs = 8000,
-  client = 'valun==0.9.16',
+  client = 'valun==0.9.17',
 } = {}) {
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
-  const version = versionMatch ? versionMatch[1] : '0.9.16';
+  const version = versionMatch ? versionMatch[1] : '0.9.17';
   const apiUrl = `${GITHUB_API_ORIGIN}/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo_name)}/pulls/${parsed.pr_number}`;
   const hasToken = typeof githubToken === 'string' && githubToken.trim().length > 0;
   const baseHeaders = {
@@ -613,6 +808,8 @@ export async function fetchPublicGithubPr(parsed, {
     pr_title: typeof meta.title === 'string' ? meta.title : '',
     pr_body: typeof meta.body === 'string' ? meta.body : '',
     pr_created_at: typeof meta.created_at === 'string' ? meta.created_at : undefined,
+    // The base repository's default branch, as GitHub names it in the pull request itself (Wave 74.5 L2-4).
+    default_branch: typeof meta.base?.repo?.default_branch === 'string' ? meta.base.repo.default_branch : null,
     diff: diffRead.text,
     diff_bytes: diffRead.bytes,
     truncated_diff: diffRead.truncated,
@@ -624,10 +821,11 @@ export async function evaluatePublicGithubPrUrl(pilot, input = {}, {
   now,
   fetchImpl = globalThis.fetch,
   githubToken,
-  client = 'valun==0.9.16',
+  client = 'valun==0.9.17',
   cache = null,
   cacheTtlMs = 60_000,
   cacheMaxEntries = 256,
+  actionSha,   // overrides the SHA the workflow pins (tests); left out, the release's (valunActionPin)
 } = {}) {
   if (!plain(input)) fail('invalid_gate_request', 'URL gate evaluation input must be a JSON object.');
   const parsed = parseGithubPrUrl(input);
@@ -647,6 +845,12 @@ export async function evaluatePublicGithubPrUrl(pilot, input = {}, {
   }
   if (!fetched) {
     fetched = await fetchPublicGithubPr(parsed, {fetchImpl, githubToken, client});
+    // L2-4: the repository's VOUCHED.td from the default branch the pull request names (base.repo.default_branch),
+    // never from its head; cached with the pull request.
+    const vouchedTd = fetched.diff && fetched.diff.trim()
+      ? await fetchDefaultBranchVouchedTd(parsed.owner, parsed.repo_name, fetched.default_branch, {fetchImpl, githubToken, client})
+      : null;
+    fetched = {...fetched, vouched_td: vouchedTd?.text ?? null, vouched_td_path: vouchedTd?.path ?? null};
     if (cache instanceof Map && cacheTtlMs > 0) {
       cache.set(cacheKey, {at: nowMs, value: fetched});
       while (cache.size > cacheMaxEntries) {
@@ -673,10 +877,14 @@ export async function evaluatePublicGithubPrUrl(pilot, input = {}, {
     diff: fetched.diff,
     task_id: input.task_id,
     tests_passed: input.tests_passed,
+    // Wave 74.5: the same Layer 2 policy as the repo scan, so a scanned PR and its "Inspect PR" agree.
+    ...(fetched.vouched_td ? {vouched_td: fetched.vouched_td} : {}),
+    fast_track_contributors: true,
+    fast_track_known_bots: true,
   }, {origin, now});
 
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
-  const version = versionMatch ? versionMatch[1] : '0.9.16';
+  const version = versionMatch ? versionMatch[1] : '0.9.17';
   const maint = typeof input.maintainer_handle === 'string' && HANDLE_RE.test(input.maintainer_handle.trim())
     ? input.maintainer_handle.trim()
     : 'valun-auditor';
@@ -697,7 +905,7 @@ export async function evaluatePublicGithubPrUrl(pilot, input = {}, {
     '    timeout-minutes: 2',
     '    steps:',
     `      - name: Evaluate PR (${fetched.repo})`,
-    `        uses: fitzss/valun-open@v${version}`,
+    `        uses: ${valunActionPin(version, actionSha).uses}`,
     '        with:',
     "          mode: 'unified-gate'",
     `          payee: '${maint}'`,
@@ -726,6 +934,8 @@ export async function evaluatePublicGithubPrUrl(pilot, input = {}, {
       title: sanitizePrTitle(fetched.pr_title),
       diff_bytes: fetched.diff_bytes,
       truncated_diff: fetched.truncated_diff,
+      vouched_td_detected: Boolean(fetched.vouched_td),
+      vouched_td_path: fetched.vouched_td ? fetched.vouched_td_path : null,
     },
     workflow_yaml: workflowYaml,
   };
@@ -736,11 +946,12 @@ export async function scanPublicGithubRepoQueue(pilot, input = {}, {
   now,
   fetchImpl = globalThis.fetch,
   githubToken,
-  client = 'valun==0.9.16',
+  client = 'valun==0.9.17',
   timeoutMs = 8000,
   cache = null,
   cacheTtlMs = 60_000,
   cacheMaxEntries = 128,
+  actionSha,   // overrides the SHA the workflow pins (tests); left out, the release's (valunActionPin)
 } = {}) {
   if (!plain(input)) fail('invalid_gate_request', 'Repo scan input must be a JSON object.');
   const rawRepo = typeof input.repo === 'string' ? input.repo.trim() : '';
@@ -778,7 +989,7 @@ export async function scanPublicGithubRepoQueue(pilot, input = {}, {
     }
   }
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
-  const version = versionMatch ? versionMatch[1] : '0.9.16';
+  const version = versionMatch ? versionMatch[1] : '0.9.17';
   const hasToken = typeof githubToken === 'string' && githubToken.trim().length > 0;
   const baseHeaders = {
     'User-Agent': `valun-gate/${version}`,
@@ -813,7 +1024,15 @@ export async function scanPublicGithubRepoQueue(pilot, input = {}, {
   for (const pr of slice) {
     assertPublicGithubRepo(pr, {requireExplicitPublic: hasToken, code: 'repo_not_found', message: `Public repository ${repo} was not found.`});
   }
+  // Wave 74.5 (L2-4): the repository's VOUCHED.td, read once per scan from the default branch GitHub names in the list
+  // itself (base.repo.default_branch: no extra request for it), never from a pull request's head. No list, or one that
+  // cannot be read, leaves the scan as it was.
+  const vouchedTd = slice.length
+    ? await fetchDefaultBranchVouchedTd(owner, repoName, slice[0].base?.repo?.default_branch, {fetchImpl, githubToken, timeoutMs, client})
+    : null;
+  const vouchedTdText = vouchedTd?.text ?? null;
   const scored = [];
+  const skippedTooLarge = [];
   let failedPrs = 0;
   const batchSize = 4;
   for (let i = 0; i < slice.length; i += batchSize) {
@@ -831,6 +1050,19 @@ export async function scanPublicGithubRepoQueue(pilot, input = {}, {
         return {pr_number: pr.number, error: 'github_fetch_failed'};
       }
       if (diffRes.status === 403 || diffRes.status === 429) return {pr_number: pr.number, error: 'github_rate_limited'};
+      if (diffRes.status === 406) {
+        // M3: GitHub answers 406 for a diff past its limits (300 files or 20,000 lines). Report the PR, never drop it.
+        await discardBody(diffRes);
+        return {
+          pr_number: pr.number,
+          skipped: {
+            pr_number: pr.number,
+            title: sanitizePrTitle(typeof pr.title === 'string' ? pr.title : ''),
+            author: (typeof pr.user?.login === 'string' ? pr.user.login.replace(/[^a-z0-9_-]/gi, '').slice(0, 39) : '') || null,
+            reason: 'github_diff_too_large',
+          },
+        };
+      }
       if (!diffRes.ok) return {pr_number: pr.number, error: `http_${diffRes.status}`};
       try {
         const diffRead = await readBoundedResponseText(diffRes, MAX_DIFF_BYTES, {truncateOnLimit: true});
@@ -876,6 +1108,10 @@ export async function scanPublicGithubRepoQueue(pilot, input = {}, {
           pr_body: prBody,
           pr_created_at: typeof pr.created_at === 'string' ? pr.created_at : undefined,
           diff: diffRead.text,
+          // Wave 74.5: the repository's VOUCHED.td (L2-4), returning contributors (L2-2) and known bots (L2-3).
+          ...(vouchedTdText ? {vouched_td: vouchedTdText} : {}),
+          fast_track_contributors: true,
+          fast_track_known_bots: true,
         }, {origin: cleanOrigin, now});
         const scopeReasons = [...ev.scope_reasons];
         if (diffRead.truncated && !scopeReasons.includes('truncated_diff_manual_review')) {
@@ -903,7 +1139,10 @@ export async function scanPublicGithubRepoQueue(pilot, input = {}, {
           diff_sha256: ev.diff_sha256,
           gate_sha256: ev.gate_sha256,
           permalink_url: `${cleanOrigin}/gate?pr=${encodeURIComponent(`${repo}#${pr.number}`)}`,
-          badge_svg_url: `${cleanOrigin}/badge/gate.svg?decision=${encodeURIComponent(ev.decision)}&score=${ev.slop_score}&repo=${encodeURIComponent(repo)}&pr=${pr.number}`,
+          // W74-RT-06: no gate badge for a denounced author (/badge/gate.svg draws none).
+          badge_svg_url: ev.decision === 'reject_denounced_author'
+            ? null
+            : `${cleanOrigin}/badge/gate.svg?decision=${encodeURIComponent(ev.decision)}&score=${ev.slop_score}&repo=${encodeURIComponent(repo)}&pr=${pr.number}`,
         };
       } catch {
         return {pr_number: pr.number, error: 'diff_read_failed'};
@@ -914,10 +1153,11 @@ export async function scanPublicGithubRepoQueue(pilot, input = {}, {
         fail('github_rate_limited', 'GitHub API rate limit reached while fetching PR diffs; retry shortly or run valun gate scan locally.', 429);
       }
       if (item.error) failedPrs++;
+      else if (item.skipped) skippedTooLarge.push(item.skipped);
       else scored.push(item);
     }
   }
-  if (slice.length > 0 && scored.length === 0) {
+  if (slice.length > 0 && scored.length === 0 && skippedTooLarge.length === 0) {
     fail('github_fetch_failed', 'Failed to fetch pull request diffs from GitHub API.', 502);
   }
 
@@ -943,7 +1183,7 @@ export async function scanPublicGithubRepoQueue(pilot, input = {}, {
     '    timeout-minutes: 2',
     '    steps:',
     `      - name: Evaluate PR (${repo})`,
-    `        uses: fitzss/valun-open@v${version}`,
+    `        uses: ${valunActionPin(version, actionSha).uses}`,
     '        with:',
     "          mode: 'unified-gate'",
     `          payee: '${maint}'`,
@@ -966,9 +1206,14 @@ export async function scanPublicGithubRepoQueue(pilot, input = {}, {
       slop_flagged: slopFlagged,
       clean_diffs: cleanDiffs,
       avg_slop_score: avgSlopScore,
+      skipped_too_large: skippedTooLarge.length,
+      vouched_td_detected: Boolean(vouchedTdText),
+      vouched_td_path: vouchedTdText ? vouchedTd.path : null,
+      vouched_td_sha256: vouchedTdText ? vouchedTd.list_sha256 : null,
       elapsed_ms: Math.max(1, Date.now() - t0),
     },
     prs: scored,
+    skipped_too_large: skippedTooLarge,
     shareable_url: `${cleanOrigin}/gate?scan=${encodeURIComponent(repo)}`,
     workflow_yaml: workflowYaml,
     tracker_mutated: false,

@@ -492,9 +492,10 @@ def _is_ai_scratch_artifact(p: str) -> bool:
         return True
     if re.match(r'^(?:saladin_solution|[a-z0-9_-]*_solution_[0-9a-z_.-]*|task-[0-9a-z_-]*-deliverable\.md|[a-z0-9_-]+-deliverable\.md)\Z', leaf, _A):
         return True
-    # W74-T2: `patches/` holds dependency patches (pnpm/bun/yarn patchedDependencies, patch-package), not AI scratch.
+    # W74-T2 + Carbon2-T3: dependency/vendor patch directories hold build patches, not AI scratch.
+    _patch_dirs = ('patches', '.patches', 'patch', 'compat', 'third_party', 'thirdparty', 'vendor', 'ports', 'debian', 'rpm')
     if (leaf.endswith('.patch') or leaf.endswith('.diff')) and not _is_test_or_vector_path(low) and 'fixture' not in low \
-            and not any(seg in ('patches', '.patches') for seg in parts):
+            and not any(seg in _patch_dirs for seg in parts[:-1]):
         return True
     return False
 
@@ -541,7 +542,7 @@ def _is_code_file_path(p: str) -> bool:
     low = _norm_path(p)
     if low.endswith('.d.ts'):
         return False
-    return re.search(r'\.(?:js|mjs|cjs|ts|tsx|jsx|py|rs|go|java|kt|swift|c|cc|cpp|h|hpp|rb|php|cs)\Z', low, _A) is not None
+    return re.search(r'\.(?:js|mjs|cjs|ts|tsx|jsx|py|rs|go|zig|java|kt|scala|swift|c|cc|cpp|h|hpp|rb|php|cs|lua|ex|exs)\Z', low, _A) is not None
 
 
 def _strip_comments_and_docstrings(lines: list[str], ext: str) -> list[str]:
@@ -575,7 +576,9 @@ def _strip_comments_and_docstrings(lines: list[str], ext: str) -> list[str]:
                 if '*/' not in trimmed:
                     in_block = True
                 continue
-            if trimmed.startswith('//') or trimmed.startswith('*'):
+            if trimmed.startswith('//'):
+                continue
+            if trimmed == '*' or trimmed.startswith('*/') or (trimmed.startswith('* ') and '=' not in trimmed and ';' not in trimmed):
                 continue
             out.append(trimmed)
     return out
@@ -796,7 +799,25 @@ def evaluate_pr_slop_gate(inp: dict | None = None) -> dict:
     ):
         add_reason('leaked_llm_tool_call_stub', 85)
 
-    claims_issue_fix = bool(_CLOSES_ISSUE_RE.search(combined_meta) or _CODE_CLAIM_TITLE_RE.search(title))
+    def _strip_html_comments_linear(s: str) -> str:
+        out = []
+        idx = 0
+        n = len(s)
+        while idx < n:
+            start = s.find('<!--', idx)
+            if start < 0:
+                out.append(s[idx:])
+                break
+            out.append(s[idx:start])
+            out.append(' ')
+            end = s.find('-->', start + 4)
+            if end < 0:
+                break
+            idx = end + 3
+        return ''.join(out)
+
+    meta_no_html_comments = f'{title}\n{_strip_html_comments_linear(body)}'
+    claims_issue_fix = bool(_CLOSES_ISSUE_RE.search(meta_no_html_comments) or _CODE_CLAIM_TITLE_RE.search(title))
     is_hygiene_scoped = bool(_HYGIENE_TITLE_RE.search(title) and not _is_code_or_bounty_issue(issue))
     docs_issue_ok = _is_docs_issue(issue) or (
         issue is None and (
@@ -853,14 +874,14 @@ def evaluate_pr_slop_gate(inp: dict | None = None) -> dict:
         explicit_code_claim = (
             _is_code_or_bounty_issue(issue)
             or hard_spam_claim
-            or (re.search(r'^[ \t]*fix(?:\([a-z0-9_.-]+\))?[ \t]*:', title, _AI) is not None and _CLOSES_ISSUE_RE.search(combined_meta) is not None and not docs_issue_ok)
+            or (re.search(r'^[ \t]*fix(?:\([a-z0-9_.-]+\))?[ \t]*:', title, _AI) is not None and _CLOSES_ISSUE_RE.search(meta_no_html_comments) is not None and not docs_issue_ok)
         )
         if ((not _is_docs_issue(issue)) and hard_spam_claim) or ((not docs_issue_ok) and explicit_code_claim):
             add_reason('docs_only_claiming_code_bounty', 65)
 
     # R07: Cosmetic / comment-only / local-var-rename / dummy-noop churn
     if code_files and not substantive_code_files and not touches_tests and not other_substantive_files:
-        if claims_issue_fix or _is_code_or_bounty_issue(issue):
+        if (claims_issue_fix and not is_hygiene_scoped) or _is_code_or_bounty_issue(issue):
             add_reason('cosmetic_or_comment_only_bugfix_claim', 60)
         elif all_code_pure_comments and not doc_files and not config_files and lines_added <= 6:
             add_reason('trivial_comment_typo_farming', 55)

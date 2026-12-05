@@ -9,7 +9,7 @@
 // code keeps its words whole on a narrow screen (lib/code-words.mjs keepCodeWhole), and no table is wider than three
 // columns, so the page reads on a 320 px phone without sideways scrolling outside its code blocks.
 import {PilotError} from './core.mjs';
-import {productNav} from './product-nav.mjs';
+import {productNav, gitBillsNav} from './product-nav.mjs';
 import {buildGatePayload} from './gitbills-gate.mjs';
 import {keepCodeWhole} from '../code-words.mjs';
 
@@ -70,7 +70,7 @@ export const EMPIRICAL_STUDY_DATA = deepFreeze({
 const HEADLINE = 'We Checked 60 Real OSS Pull Requests Across 20 Repos: Half of Rejected PRs Had Valid Syntax.';
 const SHORT_TITLE = '60 Real OSS PRs, 20 Repos: Half of Rejected PRs Had Valid Syntax';
 const WORKFLOW_PATH = '.github/workflows/valun-gate.yml';
-const DEFAULT_VERSION = '0.9.16';
+const DEFAULT_VERSION = '0.9.17';
 const SCAN_EXAMPLE_REPO = 'fitzss/valun-open';
 // The gate's live-PR circuit breaker (lib/pilot/endorse.mjs CIRCUIT_BREAKER_POLICY: more than 2,200 bps of faults at
 // 25 or more judged outcomes); the page names the judged-outcome floor next to the model's 22% threshold. Kept here so
@@ -255,7 +255,7 @@ function renderStudyPage(p, {isGitBillsHost}) {
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<header class="top"><a class="brand" href="/">${brand}</a><nav aria-label="Main">${productNav('/study')}</nav></header>
+<header class="top"><a class="brand" href="/">${brand}</a><nav aria-label="Main">${isGitBillsHost ? gitBillsNav('/study') : productNav('/study')}</nav></header>
 <main id="main" class="bill">
 <article aria-labelledby="study-title">
 <header>
@@ -352,7 +352,7 @@ ${regimeRows}
 <section class="section" aria-labelledby="install-head">
 <p class="eyebrow">Section 4 · Install</p>
 <h2 id="install-head">15-second maintainer install (zero checkout · zero API key · zero secrets)</h2>
-<p class="measure">One workflow file, pinned to <code>${esc(install.action_ref)}</code>. It runs on <code>pull_request_target</code>, reads each PR's diff through GitHub's API, and never checks out or runs the PR's code. No API key and no secrets: it uses only the workflow's built-in GitHub permissions (<code>contents: read</code>, <code>pull-requests: write</code>). It starts in advisory mode: Layer 1 slop fails the check, each PR keeps one scorecard comment, nothing is auto-closed, and a collaborator's <code>/valun vouch</code> comment fast-tracks a clean newcomer.</p>
+<p class="measure">One workflow file, pinned to <code>fitzss/valun-open</code> <code>v${esc(p.client_version)}</code> by its full commit SHA, so a moved tag never changes the code that runs. It runs on <code>pull_request_target</code>, reads each PR's diff through GitHub's API, and never checks out or runs the PR's code. No API key and no secrets: it uses only the workflow's built-in GitHub permissions (<code>contents: read</code>, <code>pull-requests: write</code>). It starts in advisory mode: Layer 1 slop fails the check, each PR keeps one scorecard comment, nothing is auto-closed, and a collaborator's <code>/valun vouch</code> comment fast-tracks a clean newcomer.</p>
 <ol class="list">
 <li>Save the workflow below as <code>${esc(install.workflow_path)}</code>.</li>
 <li>Commit it to your default branch. <code>pull_request_target</code> workflows run from there, so a fork cannot change the gate it is checked by.</li>
@@ -396,7 +396,8 @@ ${tailoredNote}
 
 // GET /study and GET /gitbills/study. The query's format=html|json, when given, decides; else the format option. An
 // invalid query, format or origin throws PilotError invalid_query (400), as lib/http.mjs answers any PilotError.
-export function createStudyResponse(query, {origin = 'https://gitbills.com', isGitBillsHost = true, format = 'html', client = 'valun==0.9.16'} = {}) {
+// actionSha overrides the SHA the install workflow pins (tests); left out, it is the release's (buildGatePayload).
+export function createStudyResponse(query, {origin = 'https://gitbills.com', isGitBillsHost = true, format = 'html', client = 'valun==0.9.17', actionSha} = {}) {
   const q = parseStudyQuery(query);
   const fmt = q.format ?? format;
   if (!FORMATS.has(fmt)) invalidQuery();
@@ -408,6 +409,7 @@ export function createStudyResponse(query, {origin = 'https://gitbills.com', isG
     client: `valun==${version}`,
     origin: cleanOrigin,
     isGitBillsHost: gitBills,
+    actionSha,
   });
   const payload = {
     protocol: STUDY_PROTOCOL,
@@ -422,7 +424,8 @@ export function createStudyResponse(query, {origin = 'https://gitbills.com', isG
       repo: gate.repo,
       payee: gate.payee,
       workflow_path: WORKFLOW_PATH,
-      action_ref: `fitzss/valun-open@v${version}`,
+      // W74-RT-05: what the workflow's `uses:` names: the Action pinned to its release commit by full SHA.
+      action_ref: gate.action_ref,
       workflow_yaml: gate.workflow_yaml,
       init_command: gate.init_command,
     },

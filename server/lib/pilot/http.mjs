@@ -44,6 +44,7 @@ import {createProbeRequest, getProbeRequest, fulfillProbeRequest, parseProbeForm
 import {createSpecialistsResponse} from './gitbills-specialists.mjs';
 import {createClaimResponse} from './gitbills-claim.mjs';
 import {createGateResponse} from './gitbills-gate.mjs';
+import {createCheckResponse, evaluateDiffPlayground, CHECK_JSON_HEADERS, CHECK_REQUEST_MAX_BYTES} from './gitbills-check.mjs';
 import {createStudyResponse} from './gitbills-study.mjs';
 import {createPortableCoverResponse} from './gitbills-cover.mjs';
 import {createProbePreviewResponse} from './gitbills-probe-preview.mjs';
@@ -505,9 +506,14 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
   // Per-IP rate budget and bounded 60s LRU caches for outbound GitHub PR playground & queue-scan fetches (RT65-05, RT66-05).
   const gateUrlPerMinute = cfg.pilotGateUrlLimitPerMinute ?? 12;
   const gateScanPerMinute = cfg.pilotGateScanLimitPerMinute ?? 4;
+  const checkDiffPerMinute = cfg.pilotCheckDiffLimitPerMinute ?? 60;
+  // W74-RT-07: POST /gate/evaluate runs up to ~50 ms of synchronous checks on a 320,000-byte body (a diff and a
+  // VOUCHED.td list), so each address gets its own budget (ipe:) besides the read budget, as its siblings do.
+  const gateEvalPerMinute = cfg.pilotGateEvalLimitPerMinute ?? 60;
   const gateUrlCache = new Map();
   const gateScanCache = new Map();
-  // Every budget's requests in the last minute, by key: ip:<address> (writes), ipr:<address> (reads), ipg:<address> (gate-url), tok:<id>:<role>:w|r.
+  // Every budget's requests in the last minute, by key: ip:<address> (writes), ipr:<address> (reads), ipg:<address> (gate-url),
+  // ips:<address> (repo scan), ipc:<address> (diff check), ipe:<address> (gate evaluate), tok:<id>:<role>:w|r.
   // A request over its budget: limited(key, max) gives how long until the key takes one again (0 within it).
   const budgets = slidingWindow();
   const limited = (key, max = perMinute) => budgets(key, max);
@@ -925,8 +931,8 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
         mainnet_proofs_url: `${origin}/pilot/v1/mainnet-proofs`,
         quickstart: {
           earn: openTasks[0]?.issue_url || `${origin}/tasks`,
-          endorse: `npx --yes @fitzdoud/valun@0.9.16 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
-          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.16 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
+          endorse: `npx --yes @fitzdoud/valun@0.9.17 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
+          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.17 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
         },
         tracker_mutated: false,
       }, undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
@@ -954,6 +960,9 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       return send(res, 200, evaluateMicrotaskPrGate(body), undefined, {'Access-Control-Allow-Origin': '*'});
     }
     if (P && p === '/gate/evaluate') {
+      readBudget(req, clientIp);
+      const evalWait = limited(`ipe:${clientIp(req)}`, gateEvalPerMinute);
+      if (evalWait) throw rateLimited(evalWait);
       const body = await readJson(req, 320_000);
       const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
       return send(res, 200, evaluateUnifiedPrGate(pilot, body, {origin}), undefined, {'Access-Control-Allow-Origin': '*'});
@@ -987,6 +996,13 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
         cache: gateScanCache,
       });
       return send(res, 200, result, undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
+    }
+    if (P && p === '/check/diff') {
+      readBudget(req, clientIp);
+      const checkWait = limited(`ipc:${clientIp(req)}`, checkDiffPerMinute);
+      if (checkWait) throw rateLimited(checkWait);
+      const body = await readJson(req, CHECK_REQUEST_MAX_BYTES);
+      return send(res, 200, evaluateDiffPlayground(body), CHECK_JSON_HEADERS['Content-Type'], CHECK_JSON_HEADERS);
     }
     if (R && p === '/mainnet-proofs') {
       const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
@@ -2278,6 +2294,16 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
   handle.studyPage = async (req, res, url, send, clientIp, {isGitBillsHost = false} = {}) => {
     readBudget(req, clientIp);
     const r = createStudyResponse(url.searchParams, {
+      origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
+      isGitBillsHost,
+      client: CLIENT,
+    });
+    const isJson = r.headers['Content-Type'].includes('json');
+    return send(res, r.status, r.body, r.headers['Content-Type'], {...r.headers, ...(isJson ? {'Access-Control-Allow-Origin': '*'} : {})});
+  };
+  handle.checkPage = async (req, res, url, send, clientIp, {isGitBillsHost = false} = {}) => {
+    readBudget(req, clientIp);
+    const r = createCheckResponse(url.searchParams, {
       origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
       isGitBillsHost,
       client: CLIENT,

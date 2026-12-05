@@ -3,19 +3,24 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {PilotError} from '../lib/pilot/core.mjs';
-import {productNav} from '../lib/pilot/product-nav.mjs';
+import {productNav, gitBillsNav} from '../lib/pilot/product-nav.mjs';
 import {buildGatePayload} from '../lib/pilot/gitbills-gate.mjs';
+import {ACTION_COMMIT_SHA} from '../lib/a2a.mjs';
 import {keepCodeWhole} from '../lib/code-words.mjs';
 import {CIRCUIT_BREAKER_POLICY} from '../lib/pilot/endorse.mjs';
 import {
   STUDY_PROTOCOL, STUDY_CSP, STUDY_HEADERS, STUDY_JSON_HEADERS, EMPIRICAL_STUDY_DATA, createStudyResponse,
 } from '../lib/pilot/gitbills-study.mjs';
 
-const FORBIDDEN_RE = /nanoerg|terg|ergo|test\s*coins|blockchain|on-chain|bitcoin|lightning|crypto|wallet|gas fees|tokens?|mainnet|testnet|satoshis?|\bsats\b/i;
+const FORBIDDEN_RE = /nanoerg|terg|ergo|test\s*coins|blockchain|on-chain|bitcoin|lightning|crypto|wallet|gas fees|tokens?|mainnet|testnet|satoshis?|\bsats\b|zcash|zatoshi|shielded/i;
 const HOSTS = Object.freeze([
-  {name: 'gitbills.com', opts: {origin: 'https://gitbills.com', isGitBillsHost: true}, brand: 'GitBills', og: 'https://gitbills.com/gitbills-gate-og.png'},
-  {name: 'valun.tech', opts: {origin: 'https://valun.tech', isGitBillsHost: false}, brand: 'Valun', og: 'https://valun.tech/og.png'},
+  {name: 'gitbills.com', opts: {origin: 'https://gitbills.com', isGitBillsHost: true}, brand: 'GitBills', og: 'https://gitbills.com/gitbills-gate-og.png',
+    nav: `<nav aria-label="Main">${gitBillsNav('/study')}</nav>`},
+  {name: 'valun.tech', opts: {origin: 'https://valun.tech', isGitBillsHost: false}, brand: 'Valun', og: 'https://valun.tech/og.png',
+    nav: `<nav aria-label="Main">${productNav('/study')}</nav>`},
 ]);
+// W74-RT-09: valun.tech's product nav names Valun's own Zcash page; everything else on either host is held to the words.
+const checkedText = (body, h) => (h.opts.isGitBillsHost ? body : body.replace(h.nav, ''));
 const LINE_SEP = String.fromCharCode(0x2028), PARA_SEP = String.fromCharCode(0x2029);
 const HEADLINE = 'We Checked 60 Real OSS Pull Requests Across 20 Repos: Half of Rejected PRs Had Valid Syntax.';
 // The page's words as a reader sees them: the head dropped, inline tags (and keepCodeWhole's spans and <wbr>) dropped
@@ -105,7 +110,12 @@ test('HTML on gitbills.com and valun.tech: strict CSP, no script, no inline styl
     if (h.opts.isGitBillsHost) assert.doesNotMatch(html, /\/og\.png/);
     else assert.doesNotMatch(html, /gitbills-gate-og\.png/);
     assert.ok(html.includes(`<a class="brand" href="/">${h.brand}</a>`), h.name);
-    assert.ok(html.includes(`<nav aria-label="Main">${productNav('/study')}</nav>`), 'the standard product nav');
+    // W74-RT-09: GitBills' own nav on gitbills.com, Valun's product nav on valun.tech.
+    assert.ok(html.includes(h.nav), `${h.name}: its own main nav`);
+    if (h.opts.isGitBillsHost) {
+      const nav = /<nav aria-label="Main">([\s\S]*?)<\/nav>/.exec(html)?.[1] ?? '';
+      assert.doesNotMatch(nav, /zcash|href="\/(?:tab|coop|houses|circulate|tasks|bond|network|start)"/i, 'no Valun page in the GitBills nav');
+    }
 
     const forms = [...html.matchAll(/<form\b[^>]*>/g)].map(m => m[0]);
     assert.deepEqual(forms, ['<form method="get" action="/gate" class="pr-form">', '<form method="get" action="/study" class="pr-form measure">'],
@@ -185,26 +195,30 @@ test('the page states every exact figure: 60, 20, 15 of 30, 0 of 30, 0.41, 160/1
 });
 
 test('the install pins the client release, publishes /gate\'s own workflow, and ?repo=&payee= tailor it', () => {
-  const r = createStudyResponse('', {client: 'valun==0.9.16'});
-  const gate = buildGatePayload({query: {}, client: 'valun==0.9.16'});
-  assert.equal(r.payload.client_version, '0.9.16');
+  const r = createStudyResponse('', {client: 'valun==0.9.17'});
+  const gate = buildGatePayload({query: {}, client: 'valun==0.9.17'});
+  assert.equal(r.payload.client_version, '0.9.17');
   assert.equal(r.payload.install.workflow_yaml, gate.workflow_yaml, 'the same YAML /gate publishes');
   assert.equal(r.payload.install.init_command, gate.init_command);
   assert.equal(r.payload.install.workflow_path, '.github/workflows/valun-gate.yml');
-  assert.equal(r.payload.install.action_ref, 'fitzss/valun-open@v0.9.16');
+  // W74-RT-05: the Action pinned to its release commit by full SHA, the version in a comment.
+  assert.equal(r.payload.install.action_ref, `fitzss/valun-open@${ACTION_COMMIT_SHA}`);
   assert.equal(r.payload.install.customized, false);
   const text = words(r.body);
-  assert.ok(text.includes('uses: fitzss/valun-open@v0.9.16'));
+  assert.ok(text.includes(`uses: fitzss/valun-open@${ACTION_COMMIT_SHA} # v0.9.17`));
+  assert.ok(text.includes('pinned to fitzss/valun-open v0.9.17 by its full commit SHA'));
   assert.ok(text.includes("policy-mode: 'advisory'"));
-  assert.ok(text.includes('npx --yes @fitzdoud/valun@0.9.16 gate init --repo example-org/example-repo --maintainer valun-auditor --write'));
+  // W74-RT-03: no placeholder --repo; the CLI reads the repository's own git origin.
+  assert.ok(text.includes('npx --yes @fitzdoud/valun@0.9.17 gate init --maintainer valun-auditor --write'));
+  assert.ok(!text.includes('gate init --repo example-org/example-repo'));
   assert.ok(text.includes('The snippet uses example values'));
 
   const v = createStudyResponse('', {client: 'valun==1.2.3'});
-  assert.ok(v.body.includes('fitzss/valun-open@v1.2.3') && v.body.includes('@fitzdoud/valun@1.2.3'));
-  for (const client of ['valun==0.9', 'valun==01.2.3', 'valun==0.9.16\n', 'pip install valun', 'valun==0.9.16"><b>x</b>', '', null, 42]) {
+  assert.ok(v.body.includes(`fitzss/valun-open@${ACTION_COMMIT_SHA} # v1.2.3`) && v.body.includes('@fitzdoud/valun@1.2.3'));
+  for (const client of ['valun==0.9', 'valun==01.2.3', 'valun==0.9.17\n', 'pip install valun', 'valun==0.9.17"><b>x</b>', '', null, 42]) {
     const f = createStudyResponse('', {client});
-    assert.equal(f.payload.client_version, '0.9.16', String(client));
-    assert.ok(f.body.includes('fitzss/valun-open@v0.9.16'), String(client));
+    assert.equal(f.payload.client_version, '0.9.17', String(client));
+    assert.ok(f.body.includes(`fitzss/valun-open@${ACTION_COMMIT_SHA} # v0.9.17`), String(client));
     assert.doesNotMatch(f.body, /<b>/);
   }
 
@@ -213,7 +227,7 @@ test('the install pins the client release, publishes /gate\'s own workflow, and 
     assert.equal(t.payload.install.customized, true);
     assert.equal(t.payload.install.repo, 'acme/widgets');
     assert.equal(t.payload.install.payee, 'alice-dev');
-    assert.equal(t.payload.install.workflow_yaml, buildGatePayload({query: {repo: 'acme/widgets', payee: 'alice-dev'}, client: 'valun==0.9.16'}).workflow_yaml);
+    assert.equal(t.payload.install.workflow_yaml, buildGatePayload({query: {repo: 'acme/widgets', payee: 'alice-dev'}, client: 'valun==0.9.17'}).workflow_yaml);
     const tt = words(t.body);
     assert.ok(tt.includes("payee: 'alice-dev'") && tt.includes('(acme/widgets)'));
     assert.ok(tt.includes('gate init --repo acme/widgets --maintainer alice-dev --write'));
@@ -303,10 +317,11 @@ test('an origin that is not a bare https origin (or http on a loopback name) is 
 test('no forbidden word reaches any page or JSON: both hosts, both formats, example and tailored snippets, any client pin', () => {
   for (const h of HOSTS) {
     for (const q of ['', 'repo=acme/widgets&payee=alice-dev', 'payee=vp_0123456789ab', 'format=json', 'format=json&repo=acme/widgets&payee=alice-dev']) {
-      for (const client of ['valun==0.9.16', 'valun==0.9.16', 'valun==10.20.300', 'nonsense']) {
+      for (const client of ['valun==0.9.17', 'valun==0.9.17', 'valun==10.20.300', 'nonsense']) {
         const r = createStudyResponse(q, {...h.opts, client});
-        const hit = FORBIDDEN_RE.exec(r.body);
-        assert.equal(hit, null, `${h.name} ?${q} ${client}: ${hit && r.body.slice(Math.max(0, hit.index - 40), hit.index + 40)}`);
+        const body = checkedText(r.body, h);
+        const hit = FORBIDDEN_RE.exec(body);
+        assert.equal(hit, null, `${h.name} ?${q} ${client}: ${hit && body.slice(Math.max(0, hit.index - 40), hit.index + 40)}`);
       }
     }
   }

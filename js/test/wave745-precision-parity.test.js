@@ -158,3 +158,46 @@ test('Wave 74.5: the repository gate workflow lets no PR comment cancel a gate r
   assert.match(wf, /^ {4}concurrency:\n {6}group: valun-gate-\$\{\{ github\.event\.pull_request\.number \|\| github\.event\.issue\.number \}\}\n {6}cancel-in-progress: \$\{\{ github\.event_name == 'pull_request_target' && github\.event\.action == 'synchronize' \}\}$/m);
   assert.ok(!wf.includes('actions/checkout'));
 });
+
+test('Wave 74.5 200-PR multi-ecosystem parity: HTML template comments, pointer derefs, Zig/Elixir extensions, and compat patches match in JS and Python', () => {
+  const viteOld = Array.from({length: 9}, (_, i) => `-// old esbuild note ${i}`).join('\n');
+  const viteNew = Array.from({length: 9}, (_, i) => `+// new rolldown note ${i}`).join('\n');
+  const cases = [
+    {
+      repo: 'vitejs/vite',
+      title: 'chore(optimizer): update outdated esbuild references in scan comments',
+      body: '<!-- - Reference the issues it solves (e.g. `fixes #123`). -->\nUpdates stale comments.',
+      diff: `diff --git a/packages/vite/src/scan.ts b/packages/vite/src/scan.ts\n--- a/packages/vite/src/scan.ts\n+++ b/packages/vite/src/scan.ts\n@@ -1,9 +1,9 @@\n${viteOld}\n${viteNew}\n`,
+    },
+    {
+      repo: 'curl/curl',
+      title: 'fix: off-by-one output length',
+      body: 'Fixes #42',
+      diff: 'diff --git a/lib/parse.c b/lib/parse.c\n--- a/lib/parse.c\n+++ b/lib/parse.c\n@@ -1 +1 @@\n-*out_len = len;\n+*out_len = len + 1;\n',
+    },
+    {
+      repo: 'ghostty-org/ghostty',
+      title: 'fix: terminal crash on resize',
+      body: 'Fixes #99',
+      diff: 'diff --git a/src/terminal.zig b/src/terminal.zig\n--- a/src/terminal.zig\n+++ b/src/terminal.zig\n@@ -1 +1 @@\n-// old note\n+// updated note\n',
+    },
+    {
+      repo: 'ollama/ollama',
+      title: 'build: update upstream patch',
+      body: 'Syncs patch context.',
+      diff: 'diff --git a/llama/compat/001-hooks.patch b/llama/compat/001-hooks.patch\nnew file mode 100644\n--- /dev/null\n+++ b/llama/compat/001-hooks.patch\n@@ -0,0 +1 @@\n++x\n',
+    },
+  ];
+  const jsOut = cases.map(c => evaluatePrSlopGate(c));
+  assert.equal(jsOut[0].slop_detected, false);
+  assert.equal(jsOut[1].slop_detected, false);
+  assert.equal(jsOut[2].slop_detected, true);
+  assert.equal(jsOut[3].slop_detected, false);
+  const pyOut = python([
+    'import json, sys',
+    'from valun import slop_gate as sg',
+    'cases = json.loads(sys.stdin.buffer.read().decode("utf-8"))',
+    'sys.stdout.buffer.write(json.dumps([sg.evaluate_pr_slop_gate(c) for c in cases], ensure_ascii=True).encode("ascii"))',
+  ].join('\n'), JSON.stringify(cases));
+  assert.deepEqual(pyOut, jsOut);
+});

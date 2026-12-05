@@ -1,6 +1,8 @@
 // Pure 30-second "Block AI PR Slop in <1.2ms" maintainer setup & fork-safe workflow generator.
 import {PilotError} from './core.mjs';
 import {productNav} from './product-nav.mjs';
+import {renderScanShareClientHelper} from './gitbills-scan-og.mjs';
+import {ACTION_COMMIT_SHA} from '../a2a.mjs';
 
 export const GATE_PROTOCOL = 'gitbills-gate/1';
 export const GATE_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
@@ -34,22 +36,39 @@ const REPO_RE = /^[A-Za-z0-9_.-]{1,39}\/[A-Za-z0-9_.-]{1,100}$/;
 const PAYEE_RE = /^(?:vp_[0-9a-f]{12}|[a-z][a-z0-9_-]{2,23})$/;
 const HANDLE_RE = /^[a-z][a-z0-9_-]{2,23}$/;
 const KNOWN_PARAMS = new Set(['repo', 'payee', 'ref', 'pr', 'scan']);
+// The decisions /badge/gate.svg and /og/gate.svg draw. reject_denounced_author is not one (W74-RT-06): these images are
+// drawn from their query alone, so anyone could otherwise mint a red DENOUNCED shield, hosted here, for any repository
+// or pull request. A denounced author's PR comment and repo-scan row carry no gate badge (gate-eval.mjs).
 const GATE_DECISIONS = Object.freeze({
   reject_slop: {label: 'SLOP BLOCKED', color: '#dc2626', accent: '#991b1b'},
   pass_endorsed_pr: {label: 'ENDORSED PR', color: '#059669', accent: '#047857'},
   pass_maintainer_vouch: {label: 'ENDORSED PR', color: '#059669', accent: '#047857'},
+  pass_vouched_td: {label: 'VOUCHED PR', color: '#059669', accent: '#047857'},
   pass_clean_pr_passport: {label: 'CLEAN PASSPORT', color: '#059669', accent: '#047857'},
   pass_refundable_bond: {label: 'BONDED PR', color: '#0284c7', accent: '#0369a1'},
   pass_maintainer: {label: 'MAINTAINER', color: '#0284c7', accent: '#0369a1'},
   pass_microtask_clean: {label: 'CLEAN TASK', color: '#059669', accent: '#047857'},
+  pass_returning_contributor: {label: 'RETURNING DEV', color: '#059669', accent: '#047857'},
+  pass_allowlisted_bot: {label: 'KNOWN BOT', color: '#0284c7', accent: '#0369a1'},
   needs_endorsement_or_bond: {label: 'CLEAN · VOUCH/BOND', color: '#d97706', accent: '#b45309'},
   revision_required_microtask: {label: 'NEEDS REVISION', color: '#d97706', accent: '#b45309'},
 });
 const PR_SHORT_RE = /^[A-Za-z0-9_.-]{1,39}\/[A-Za-z0-9_.-]{1,100}#[1-9][0-9]{0,7}$/;
 const PR_URL_RE = /^https:\/\/github\.com\/([A-Za-z0-9_.-]{1,39})\/([A-Za-z0-9_.-]{1,100})\/pull\/([1-9][0-9]{0,7})(?:\/(?:files|commits|checks))?\/?$/;
-const FORBIDDEN = /nanoerg|terg|ergo|test\s*coins|blockchain|on-chain|bitcoin|lightning|crypto|wallet|gas fees|tokens?|mainnet|testnet|satoshis?|\bsats\b/i;
+const FORBIDDEN = /nanoerg|terg|ergo|test\s*coins|blockchain|on-chain|bitcoin|lightning|crypto|wallet|gas fees|tokens?|mainnet|testnet|satoshis?|\bsats\b|zcash|zatoshi|shielded/i;
+const ACTION_SHA_RE = /^[0-9a-f]{40}$/;
 
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+
+// W74-RT-05: the fitzss/valun-open Action as every workflow the site recommends uses it: pinned to a full 40-hex commit
+// SHA (ACTION_COMMIT_SHA, the commit of the client release's tag) with the version in a comment, never to a tag that can
+// move. `actionSha` overrides the SHA (tests); anything but 40 lowercase hex digits never reaches the YAML, the
+// release's own SHA is used instead. {sha, ref (what follows `uses:`), uses (the whole value, comment included)}.
+export function valunActionPin(version, actionSha = ACTION_COMMIT_SHA) {
+  const sha = typeof actionSha === 'string' && ACTION_SHA_RE.test(actionSha) ? actionSha : ACTION_COMMIT_SHA;
+  const ref = `fitzss/valun-open@${sha}`;
+  return {sha, ref, uses: `${ref} # v${version}`};
+}
 
 function invalidQuery() {
   throw new PilotError('invalid_query', 'Use owner/repo, a valid payee handle or participant ID, an optional referral handle, and an optional public GitHub PR reference.', 400);
@@ -135,10 +154,11 @@ function parseGateQuery(query) {
   return {repo, payee, ref, pr, scan};
 }
 
-export function buildGatePayload({query, client = 'valun==0.9.16', origin, isGitBillsHost = false} = {}) {
+export function buildGatePayload({query, client = 'valun==0.9.17', origin, isGitBillsHost = false, actionSha = ACTION_COMMIT_SHA} = {}) {
   const {repo, payee, ref, pr, scan} = parseGateQuery(query);
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(client);
-  const version = versionMatch ? versionMatch[1] : '0.9.16';
+  const version = versionMatch ? versionMatch[1] : '0.9.17';
+  const action = valunActionPin(version, actionSha);
   const effectiveRepo = repo ?? 'example-org/example-repo';
   const effectivePayee = payee ?? 'valun-auditor';
   const cleanOrigin = (typeof origin === 'string' && /^https?:\/\/[^\s/]+$/i.test(origin.trim().replace(/\/+$/, '')))
@@ -165,7 +185,7 @@ export function buildGatePayload({query, client = 'valun==0.9.16', origin, isGit
     '    runs-on: ubuntu-latest',
     '    steps:',
     `      - name: GitBills Deterministic Pre-Flight (${effectiveRepo})`,
-    `        uses: fitzss/valun-open@v${version}`,
+    `        uses: ${action.uses}`,
     '        with:',
     "          mode: 'unified-gate'",
     `          payee: '${effectivePayee}'`,
@@ -174,7 +194,10 @@ export function buildGatePayload({query, client = 'valun==0.9.16', origin, isGit
     "          post-comment: 'true'",
   ].join('\n');
 
-  const initCommand = `npx --yes @fitzdoud/valun@${version} gate init --repo ${effectiveRepo} --maintainer ${effectivePayee} --write`;
+  // W74-RT-03: --repo only when the visitor named a repository. Without one, `gate init` reads the repository's own git
+  // origin; the placeholder baked into the workflow's repository guard would skip the gate on every PR, and GitHub
+  // reports a skipped job as a success.
+  const initCommand = `npx --yes @fitzdoud/valun@${version} gate init${repo ? ` --repo ${repo}` : ''} --maintainer ${effectivePayee} --write`;
   const vouchCommand = `npx --yes @fitzdoud/valun@${version} endorse --to contributor-handle --purpose vouch_pr --target ${effectiveRepo}#1 --post ${cleanOrigin}`;
   const readmeBadgeMarkdown = `[![${brandLabel}](${cleanOrigin}/badge/gate.svg?decision=pass_clean_pr_passport&score=0&repo=${encodeURIComponent(effectiveRepo)})](${cleanOrigin}/gate?scan=${encodeURIComponent(effectiveRepo)})`;
 
@@ -187,6 +210,7 @@ export function buildGatePayload({query, client = 'valun==0.9.16', origin, isGit
     initial_pr: pr,
     initial_scan: scan,
     client_version: version,
+    action_ref: action.ref,
     fork_safe: true,
     executes_untrusted_pr_code: false,
     latency_target_ms: 50,
@@ -207,6 +231,7 @@ export function buildGatePayload({query, client = 'valun==0.9.16', origin, isGit
 export function renderGateClientScript() {
   return `'use strict';
 (function () {
+${renderScanShareClientHelper()}
   var form = document.getElementById('pr-url-form');
   var input = document.getElementById('pr-url-input');
   var btn = document.getElementById('pr-url-btn');
@@ -301,12 +326,15 @@ export function renderGateClientScript() {
         out.appendChild(document.createTextNode(' '));
         out.appendChild(vlink);
       }
-      var siteOrigin = (window.location && window.location.origin && /^https?:\/\//i.test(window.location.origin)) ? window.location.origin : 'https://valun.tech';
-      var siteBrand = /(?:^|\.)gitbills\.com$/i.test((window.location && window.location.hostname) || '') ? 'GitBills PR Gate' : 'Valun PR Gate';
-      var prBadgeMd = '[![' + siteBrand + '](' + siteOrigin + '/badge/gate.svg?decision=' + encodeURIComponent(String(data.decision || 'needs_endorsement_or_bond'))
-        + '&score=' + String(data.slop_score ?? 0) + '&repo=' + encodeURIComponent(String(src.repo)) + '&pr=' + String(src.pr_number)
-        + ')](' + siteOrigin + '/gate?pr=' + encodeURIComponent(shareSlug) + ')';
-      addCopyBlock(out, 'Embeddable PR Gate Badge Markdown', prBadgeMd);
+      var siteOrigin = (window.location && window.location.origin && /^https?:\\/\\//i.test(window.location.origin)) ? window.location.origin : 'https://valun.tech';
+      var siteBrand = /(?:^|\\.)gitbills\\.com$/i.test((window.location && window.location.hostname) || '') ? 'GitBills PR Gate' : 'Valun PR Gate';
+      // W74-RT-06: /badge/gate.svg draws no badge for a denounced author, so none is offered.
+      if (String(data.decision || '') !== 'reject_denounced_author') {
+        var prBadgeMd = '[![' + siteBrand + '](' + siteOrigin + '/badge/gate.svg?decision=' + encodeURIComponent(String(data.decision || 'needs_endorsement_or_bond'))
+          + '&score=' + String(data.slop_score ?? 0) + '&repo=' + encodeURIComponent(String(src.repo)) + '&pr=' + String(src.pr_number)
+          + ')](' + siteOrigin + '/gate?pr=' + encodeURIComponent(shareSlug) + ')';
+        addCopyBlock(out, 'Embeddable PR Gate Badge Markdown', prBadgeMd);
+      }
     }
     if (data.pr_comment) addCopyBlock(out, 'Ready-to-Post PR Scorecard Comment', data.pr_comment);
     if (data.workflow_yaml) addCopyBlock(out, 'Tailored .github/workflows/valun-gate.yml (Zero Checkout)', data.workflow_yaml);
@@ -439,11 +467,13 @@ export function renderGateClientScript() {
       scanOut.appendChild(list);
     }
     if (data.repo) {
-      var scanOrigin = (window.location && window.location.origin && /^https?:\/\//i.test(window.location.origin)) ? window.location.origin : 'https://valun.tech';
-      var scanBrand = /(?:^|\.)gitbills\.com$/i.test((window.location && window.location.hostname) || '') ? 'GitBills PR Gate' : 'Valun PR Gate';
+      var scanOrigin = (window.location && window.location.origin && /^https?:\\/\\//i.test(window.location.origin)) ? window.location.origin : 'https://valun.tech';
+      var scanBrand = /(?:^|\\.)gitbills\\.com$/i.test((window.location && window.location.hostname) || '') ? 'GitBills PR Gate' : 'Valun PR Gate';
       var shieldMd = '[![' + scanBrand + '](' + scanOrigin + '/badge/gate.svg?decision=pass_clean_pr_passport&score=0&repo='
         + encodeURIComponent(String(data.repo)) + ')](' + scanOrigin + '/gate?scan=' + encodeURIComponent(String(data.repo)) + ')';
       addCopyBlock(scanOut, 'Embeddable README.md / CONTRIBUTING.md Gate Shield', shieldMd);
+      var share = gitbillsScanShare(data, scanOrigin, scanBrand === 'GitBills PR Gate');
+      if (share) addCopyBlock(scanOut, 'Shareable Queue Scorecard (Markdown)', share.markdown_card);
     }
     if (data.workflow_yaml) addCopyBlock(scanOut, 'Tailored .github/workflows/valun-gate.yml for ' + String(data.repo || ''), data.workflow_yaml);
   }
@@ -514,6 +544,8 @@ export function renderGatePage(payload, {isGitBillsHost = false, valunShell = fa
     : `<header class="top">
     <a class="brand" href="${home}">GitBills</a>
     <nav aria-label="Main">
+      <a href="${prefix}/study">Study</a> ·
+      <a href="${prefix}/check">Diff X-Ray</a> ·
       <a href="${prefix}/demo">Live Combine</a> ·
       <a href="${prefix}/specialists">Specialists</a> ·
       <a href="${prefix}/claim">Claim Credits</a> ·
@@ -671,10 +703,10 @@ ${scorecardHtml}
 </html>`;
 }
 
-export function createGateResponse(query, {isGitBillsHost = false, valunShell = false, origin, format = 'html', client = 'valun==0.9.16', underwriterScorecard = null} = {}) {
+export function createGateResponse(query, {isGitBillsHost = false, valunShell = false, origin, format = 'html', client = 'valun==0.9.17', underwriterScorecard = null, actionSha = ACTION_COMMIT_SHA} = {}) {
   try {
     if (!['html', 'json'].includes(format)) invalidQuery();
-    const payload = buildGatePayload({query, client, origin, isGitBillsHost});
+    const payload = buildGatePayload({query, client, origin, isGitBillsHost, actionSha});
     if (underwriterScorecard) payload.underwriter_scorecard = underwriterScorecard;
     return {
       status: 200,

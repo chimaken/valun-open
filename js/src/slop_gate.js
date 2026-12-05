@@ -380,9 +380,10 @@ function isAiScratchArtifact(p) {
   if (/^(?:saladin_solution|[a-z0-9_-]*_solution_[0-9a-z_.-]*|task-[0-9a-z_-]*-deliverable\.md|[a-z0-9_-]+-deliverable\.md)$/.test(leaf)) {
     return true;
   }
-  // W74-T2: `patches/` holds dependency patches (pnpm/bun/yarn patchedDependencies, patch-package), not AI scratch.
+  // W74-T2 + Carbon2-T3: dependency/vendor patch directories hold build patches, not AI scratch.
+  const PATCH_DIRS = ['patches', '.patches', 'patch', 'compat', 'third_party', 'thirdparty', 'vendor', 'ports', 'debian', 'rpm'];
   if ((leaf.endsWith('.patch') || leaf.endsWith('.diff')) && !isTestOrVectorPath(low) && !low.includes('fixture')
-    && !parts.some(seg => seg === 'patches' || seg === '.patches')) {
+    && !parts.slice(0, -1).some(seg => PATCH_DIRS.includes(seg))) {
     return true;
   }
   return false;
@@ -414,7 +415,7 @@ function isConfigIgnoreOnlyPath(p) {
 function isCodeFilePath(p) {
   const low = normPath(p);
   if (low.endsWith('.d.ts')) return false;
-  return /\.(?:js|mjs|cjs|ts|tsx|jsx|py|rs|go|java|kt|swift|c|cc|cpp|h|hpp|rb|php|cs)$/.test(low);
+  return /\.(?:js|mjs|cjs|ts|tsx|jsx|py|rs|go|zig|java|kt|scala|swift|c|cc|cpp|h|hpp|rb|php|cs|lua|ex|exs)$/.test(low);
 }
 
 function stripCommentsAndDocstrings(lines, ext) {
@@ -446,7 +447,8 @@ function stripCommentsAndDocstrings(lines, ext) {
         if (!trimmed.includes('*/')) inBlock = true;
         continue;
       }
-      if (trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
+      if (trimmed.startsWith('//')) continue;
+      if (trimmed === '*' || trimmed.startsWith('*/') || (trimmed.startsWith('* ') && !trimmed.includes('=') && !trimmed.includes(';'))) continue;
       out.push(trimmed);
     }
   }
@@ -662,7 +664,20 @@ export function evaluatePrSlopGate(input = {}) {
     addReason('leaked_llm_tool_call_stub', 85);
   }
 
-  const claimsIssueFix = CLOSES_ISSUE_RE.test(combinedMeta) || CODE_CLAIM_TITLE_RE.test(title);
+  let metaNoHtmlComments = '';
+  {
+    let stripped = '', idx = 0;
+    while (idx < body.length) {
+      const start = body.indexOf('<!--', idx);
+      if (start < 0) { stripped += body.slice(idx); break; }
+      stripped += body.slice(idx, start) + ' ';
+      const end = body.indexOf('-->', start + 4);
+      if (end < 0) break;
+      idx = end + 3;
+    }
+    metaNoHtmlComments = `${title}\n${stripped}`;
+  }
+  const claimsIssueFix = CLOSES_ISSUE_RE.test(metaNoHtmlComments) || CODE_CLAIM_TITLE_RE.test(title);
   const isHygieneScoped = HYGIENE_TITLE_RE.test(title) && !isCodeOrBountyIssue(issue);
   const docsIssueOk = isDocsIssue(issue)
     || (issue === null && (DOC_SCOPED_TITLE_RE.test(title) || (DOC_INTENT_TITLE_RE.test(title) && !/bounty/i.test(combinedMeta))));
@@ -711,7 +726,7 @@ export function evaluatePrSlopGate(input = {}) {
     const hardSpamClaim = /bounty[ \t]*(?:bill|#)|security[ \t]+patch|updated[ \t]+`?readme\.md`?[ \t]+to[ \t]+address/i.test(combinedMeta);
     const explicitCodeClaim = isCodeOrBountyIssue(issue)
       || hardSpamClaim
-      || (/^[ \t]*fix(?:\([a-z0-9_.-]+\))?[ \t]*:/i.test(title) && CLOSES_ISSUE_RE.test(combinedMeta) && !docsIssueOk);
+      || (/^[ \t]*fix(?:\([a-z0-9_.-]+\))?[ \t]*:/i.test(title) && CLOSES_ISSUE_RE.test(metaNoHtmlComments) && !docsIssueOk);
     if ((!isDocsIssue(issue) && hardSpamClaim) || (!docsIssueOk && explicitCodeClaim)) {
       addReason('docs_only_claiming_code_bounty', 65);
     }
@@ -719,7 +734,7 @@ export function evaluatePrSlopGate(input = {}) {
 
   // R07: Comment-only / docstring-only / whitespace-only / local-var-rename / dummy-noop churn
   if (codeFiles.length > 0 && substantiveCodeFiles.length === 0 && !touchesTests && otherSubstantiveFiles.length === 0) {
-    if (claimsIssueFix || isCodeOrBountyIssue(issue)) {
+    if ((claimsIssueFix && !isHygieneScoped) || isCodeOrBountyIssue(issue)) {
       addReason('cosmetic_or_comment_only_bugfix_claim', 60);
     } else if (allCodePureComments && docFiles.length === 0 && configFiles.length === 0 && linesAdded <= 6) {
       addReason('trivial_comment_typo_farming', 55);

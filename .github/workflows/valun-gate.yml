@@ -28,7 +28,7 @@ jobs:
       cancel-in-progress: ${{ github.event_name == 'pull_request_target' && github.event.action == 'synchronize' }}
     steps:
       - name: Evaluate PR with Valun Unified Gate
-        uses: fitzss/valun-open@v0.9.15
+        uses: fitzss/valun-open@v0.9.17
         with:
           mode: 'unified-gate'
           payee: 'valun-auditor'

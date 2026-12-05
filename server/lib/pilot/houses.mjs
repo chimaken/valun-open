@@ -45,7 +45,7 @@ export const UNDERWRITER_HANDLE_RE = /^[a-z][a-z0-9_-]{2,23}$/;
 export const SIMULATION_LABEL = 'SIMULATED MODEL · SEED 2026120469 · NOT LIVE TESTNET ACTIVITY';
 export const LIVE_LABEL = `LIVE ${ON_TESTNET ? 'TESTNET' : 'NETWORK'} · ${NETWORK} · $0 REAL-MONEY VALUE`;
 // The oldest released client whose `endorse`, `endorse outcome` and `endorse scorecard` the 3-command section names.
-export const HOUSES_MIN_CLIENT = 'valun==0.9.16';
+export const HOUSES_MIN_CLIENT = 'valun==0.9.17';
 
 const BADGE_COLORS = Object.freeze({unrated: '#6b7280', suspended: '#dc2626', caution: '#b7791f', good: '#2f8f5b'});
 const GROUP_KEYS = Object.freeze(['independent', 'operator_and_team', 'unknown']);
@@ -537,7 +537,7 @@ export function parseHousesQuery(query) {
 
 // GET /houses (lib/http.mjs, lib/pilot/http.mjs housesPage). `pilot` may be null (no live record attached: every
 // table is empty). `format` is the default; the query's format=html|json, when given, decides.
-export function createHousesResponse(pilot, query, {origin = 'https://valun.tech', isGitBillsHost = false, format = 'html', client = 'valun==0.9.16'} = {}) {
+export function createHousesResponse(pilot, query, {origin = 'https://valun.tech', isGitBillsHost = false, format = 'html', client = 'valun==0.9.17'} = {}) {
   const cleanOrigin = publicOrigin(origin);
   const q = parseHousesQuery(query);
   const fmt = q.format ?? format;

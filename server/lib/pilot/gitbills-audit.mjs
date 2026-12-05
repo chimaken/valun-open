@@ -6,7 +6,7 @@ import {REPO_RE, repoOk, billClient} from './bills.mjs';
 export const AUDIT_PROTOCOL = 'gitbills-pr-audit/1';
 export const MAX_DIFF_BYTES = 262144;
 export const MAX_PR_JSON_BYTES = 65536;
-export const AUDIT_MIN_CLIENT = 'valun==0.9.16';
+export const AUDIT_MIN_CLIENT = 'valun==0.9.17';
 const MAX_HUNK_PROBLEMS = 128, MAX_PROBLEM_PATH = 1024;
 
 const REF_NUMBER_MAX = 10_000_000;
@@ -48,6 +48,8 @@ const sensitivePath = path => {
     || name.startsWith('.env.')
     || /\.(?:pem|key)$/.test(name);
 };
+// CR, U+2028 and U+2029: what `.` does not match once lines are split at LF (built from code points: no raw separators here).
+const HEADER_LINE_BREAK_RE = new RegExp(`[\r${String.fromCharCode(0x2028, 0x2029)}]`);
 const isUnsafeRepoPath = path => {
   if (typeof path !== 'string' || !path) return true;
   if (path.startsWith('/') || path.startsWith('\\') || path.includes('\\') || /^[a-z]:/i.test(path)) return true;
@@ -148,7 +150,10 @@ export function auditPrDiff(patchText, prMeta = {}) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].replace(/\r$/, ''), lineNumber = i + 1;
     if (line.startsWith('diff --git ')) {
-      const pair = /^("(?:\\.|[^"\\])*"|a\/.*?) ("(?:\\.|[^"\\])*"|b\/.*)$/.exec(line.slice(11));
+      // A raw line break in the header (git quotes such paths, so never a real header) stays malformed without a
+      // match attempt: there the pattern's `.` stops early and every ` b/` before it re-scans the line (quadratic).
+      const header = line.slice(11);
+      const pair = HEADER_LINE_BREAK_RE.test(header) ? null : /^("(?:\\.|[^"\\])*"|a\/.*?) ("(?:\\.|[^"\\])*"|b\/.*)$/.exec(header);
       newFile(null, null, lineNumber);
       if (pair) { setPath('oldPath', pair[1], lineNumber); setPath('newPath', pair[2], lineNumber); }
       else problem('malformed_file_header', lineNumber);

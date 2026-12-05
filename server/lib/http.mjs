@@ -19,6 +19,8 @@ import {renderGitBillsProbePage} from './pilot/gitbills-probe.mjs';
 import {createSpecialistsResponse} from './pilot/gitbills-specialists.mjs';
 import {createClaimResponse, renderClaimClientScript, CLAIM_SCRIPT_HEADERS} from './pilot/gitbills-claim.mjs';
 import {createGateResponse, renderGateClientScript, GATE_SCRIPT_HEADERS, createGateBadgeResponse, createGateOgResponse} from './pilot/gitbills-gate.mjs';
+import {createScanOgResponse} from './pilot/gitbills-scan-og.mjs';
+import {createCheckResponse, renderCheckClientScript, evaluateDiffPlayground, CHECK_SCRIPT_HEADERS, CHECK_JSON_HEADERS, CHECK_DIFF_PATH, CHECK_REQUEST_MAX_BYTES} from './pilot/gitbills-check.mjs';
 import {createStudyResponse} from './pilot/gitbills-study.mjs';
 import {createPortableCoverResponse} from './pilot/gitbills-cover.mjs';
 import {createProbePreviewResponse} from './pilot/gitbills-probe-preview.mjs';
@@ -160,6 +162,15 @@ const WEBHOOK_ERRORS = Object.freeze({
   method_not_allowed: [405, 'Use POST.'],
 });
 const decodeSegment = segment => { try { return decodeURIComponent(segment); } catch { return ''; } };
+// W74-RT-22: the CORS preflight of the stateless public POST tools that any origin may call: a cross-origin fetch that
+// sends Content-Type: application/json asks with OPTIONS first. No credentials are ever allowed (no
+// Access-Control-Allow-Credentials), and browsers may keep the answer ten minutes.
+const PUBLIC_TOOL_PREFLIGHT = Object.freeze({
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type',
+  'Access-Control-Max-Age': '600',
+});
 const HTML = 'text/html; charset=utf-8';
 const TYPES = {'.md': 'text/markdown; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.json': 'application/json; charset=utf-8', '.jpg': 'image/jpeg', '.vtt': 'text/vtt; charset=utf-8', '.mp4': 'video/mp4'};
 const SEC_HEADERS = {
@@ -441,6 +452,14 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
       const r = createStudyResponse(url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, client: CLIENT});
       return send(res, r.status, r.body, r.headers['Content-Type'], {...r.headers, ...(r.headers['Content-Type'].includes('json') ? {'Access-Control-Allow-Origin': '*'} : {})});
     }
+    if (GH && (p === '/check.js' || p === '/gitbills/check.js')) {
+      return send(res, 200, renderCheckClientScript(), CHECK_SCRIPT_HEADERS['Content-Type'], CHECK_SCRIPT_HEADERS);
+    }
+    if (GH && (p === '/check' || p === '/gitbills/check')) {
+      if (pilotRoutes?.checkPage) return pilotRoutes.checkPage(req, res, url, send, clientIp, {isGitBillsHost});
+      const r = createCheckResponse(url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, client: CLIENT});
+      return send(res, r.status, r.body, r.headers['Content-Type'], {...r.headers, ...(r.headers['Content-Type'].includes('json') ? {'Access-Control-Allow-Origin': '*'} : {})});
+    }
     if (GH && (p === '/gitbills/network' || (p === '/network' && isGitBillsHost))) {
       if (pilotRoutes?.gitBillsNetworkPage) return pilotRoutes.gitBillsNetworkPage(req, res, url, send, clientIp, {isGitBillsHost});
       const r = createNetworkResponse(url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, format: 'html'});
@@ -660,6 +679,10 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
       const r = createGateOgResponse(url.searchParams, {isGitBillsHost});
       return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
     }
+    if (GH && p === '/og/scan.svg') {
+      const r = createScanOgResponse(url.searchParams, {isGitBillsHost});
+      return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+    }
     if (GH && (lm = /^\/badge\/pr\/([^/]{1,39})\/([^/]{1,100})\/([1-9][0-9]{0,7})\.svg$/.exec(p))) {
       if (pilotRoutes?.prAuditBadge) return pilotRoutes.prAuditBadge(req, res, `${lm[1]}/${lm[2]}#${lm[3]}`, send, clientIp);
       return send(res, 503, prAuditErrorBadge('unavailable'), BADGE_TYPE, {...BADGE_HEADERS, 'Cache-Control': 'no-store'});
@@ -720,6 +743,29 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
     if (!pilotRoutes && GH && (p === '/pilot/v1/gitbills/repo-scan' || p === '/pilot/v1/gitbills/feed'))
       return send(res, 503, {error: 'github_unavailable', message: 'GitBills discovery is temporarily unavailable.'}, undefined,
         {'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store'});
+    // W74-RT-22: POST /pilot/v1/check/diff (served with or without the network) and POST /pilot/v1/gate/evaluate (with it).
+    if (req.method === 'OPTIONS' && (p === CHECK_DIFF_PATH || (pilotRoutes && p === '/pilot/v1/gate/evaluate'))) {
+      return send(res, 204, null, undefined, PUBLIC_TOOL_PREFLIGHT);
+    }
+    if (!pilotRoutes && req.method === 'POST' && p === CHECK_DIFF_PATH) {
+      // W74-RT-08: the handler's own per-address limit (rateLimited: 120 in 10 minutes, keyed apart from the desk's
+      // writes), checked before the body is read, as the network's route spends its budgets first. Like every
+      // rate_limited answer it says when to retry (retry_after_ms, and Retry-After in seconds).
+      if (rateLimited(`check:${clientIp(req)}`)) {
+        return send(res, 429, {error: 'rate_limited', message: 'Too many checks from this address; retry shortly.', retry_after_ms: 60_000},
+          undefined, {'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store', 'Retry-After': '60'});
+      }
+      let body;
+      try {
+        const raw = await readBody(req, CHECK_REQUEST_MAX_BYTES);
+        body = raw ? JSON.parse(raw) : {};
+      } catch (err) {
+        if (err instanceof UserError && err.code === 413)
+          return send(res, 413, {error: 'too_large', message: 'request body too large'}, undefined, {'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store'});
+        return send(res, 400, {error: 'bad_json', message: 'body must be JSON'}, undefined, {'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store'});
+      }
+      return send(res, 200, evaluateDiffPlayground(body), CHECK_JSON_HEADERS['Content-Type'], CHECK_JSON_HEADERS);
+    }
     if (pilotRoutes && p.startsWith('/pilot/v1/')) {
       const cors = publicRead(req);
       return pilotRoutes(req, res, url, cors ? (r, status, body, type, extra = {}) => send(r, status, body, type, {...cors, ...extra}) : send, clientIp);
@@ -780,6 +826,7 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
         || p === '/pilot/v1/endorse' || p === '/pilot/v1/endorse/outcome' || p === '/pilot/v1/zcash/verify'
         || p === '/pilot/v1/microtasks/grade' || p === '/pilot/v1/microtasks/gate'
         || p === '/pilot/v1/gate/evaluate' || p === '/pilot/v1/gate/evaluate-url' || p === '/pilot/v1/gate/scan-repo'
+        || p === '/pilot/v1/check/diff'
         || p === '/pilot/v1/coop/register' || p === '/pilot/v1/coop/canary' || p === '/pilot/v1/coop/match')))
       && p.startsWith('/pilot/v1/') ? {'Access-Control-Allow-Origin': '*'} : null;
   }

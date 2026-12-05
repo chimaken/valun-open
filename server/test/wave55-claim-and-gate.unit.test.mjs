@@ -181,7 +181,8 @@ test('Wave55 /gate renders fork-safe workflow and wild bot receipts with zero ch
   assert.equal(res.json.customized, true);
   assert.equal(res.json.executes_untrusted_pr_code, false);
   assert.match(res.body, /pull_request_target/);
-  assert.match(res.body, /fitzss\/valun-open@v0\.8\.33/);
+  // W74-RT-05: the Action pinned by full commit SHA, the client release named in a comment.
+  assert.match(res.body, /uses: fitzss\/valun-open@[0-9a-f]{40} # v0\.8\.33/);
   assert.match(res.body, /SALADIN_SOLUTION_15\.md/);
   assert.doesNotMatch(res.body, FORBIDDEN_RE);
 

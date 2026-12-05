@@ -38,6 +38,8 @@ const SLOP_BODY_PATTERNS = Object.freeze([
 const ASSERTION_RE = /\b(?:assert(?:\.|Equal|True|False|Raises|In|NotIn|IsNone|IsNotNone)?|expect\s*\(|assert_eq!|assert!|t\.Fatal|t\.Error|test\s*\()/;
 const CODE_TEST_EXT_RE = /\.(?:js|mjs|cjs|ts|mts|cts|jsx|tsx|py|rs|go|rb|java|kt|swift|c|cc|cpp|cxx|cs|php|sh|bash|zsh|lua|ex|exs|erl|hs|ml|zig|nim|dart|scala|clj|pl|r)$/i;
 const TEST_PATH_HINT_RE = /(?:^|\/)(?:test|tests|__tests__|spec|specs)\/|(?:^|\/)(?:test_[^/]+|[^/]+\.(?:test|spec)\.[a-z0-9]+|[^/]+_test\.[a-z0-9]+)$/i;
+// CR, U+2028 and U+2029: what `.` does not match once lines are split at LF (built from code points: no raw separators here).
+const HEADER_LINE_BREAK_RE = new RegExp(`[\r${String.fromCharCode(0x2028, 0x2029)}]`);
 const QUERY_KEYS = new Set(['repo', 'task_class', 'id', 'max_credits', 'reserve_usd', 'task_cents', 'velocity', 'format']);
 
 const fail = (code, message, status = 400) => { throw new PilotError(code, message, status); };
@@ -389,7 +391,10 @@ function countAddedAssertions(diffText) {
     }
     if (line.startsWith('diff --git ')) {
       blockState.inBlock = false;
-      const pair = /^("(?:\\.|[^"\\])*"|a\/.*?) ("(?:\\.|[^"\\])*"|b\/.*)$/.exec(line.slice(11));
+      // A raw line break in the header (git quotes such paths, so never a real header) is not parsed: there the
+      // pattern's `.` stops early and every ` b/` before it re-scans the line (quadratic on a hostile header).
+      const header = line.slice(11);
+      const pair = HEADER_LINE_BREAK_RE.test(header) ? null : /^("(?:\\.|[^"\\])*"|a\/.*?) ("(?:\\.|[^"\\])*"|b\/.*)$/.exec(header);
       currentFile = pair ? unquoteHeaderPath(pair[2]) : null;
       continue;
     }
@@ -699,13 +704,13 @@ export function renderMicrotasksPage(payload, {origin = 'https://valun.tech', is
 <header class="top"><a class="brand" href="/">${brand}</a><nav aria-label="Main">${productNav('/tasks')}</nav></header>
 <main id="main" class="wrap bill index"><article class="bill-card index-card"><div class="bill-head"><p class="eyebrow">${MICROTASK_PROTOCOL} · Machine-Verified Micro-Commits</p><h1>Turn a tiny reserve into 1,000+ verified commits—zero slop review tax.</h1><p>Break big issues into machine-graded micro-tasks (<code>0.02</code>–<code>0.15 Credits</code>) with strict path globs, assertion minimums, and instant anti-slop rejection. Good agents earn Credits, unlock <code>0</code>-bond Clean-PR Passports, <a href="/circulate"><strong>endorse &amp; relay Credits onto their own GitHub repos</strong></a>, or spend Credits over <code>HTTP 402</code> for live Frontier Claude Opus Deep Security Audits at <a href="/tab">/tab</a>.</p></div>
 <section><h2>Agent Swarm Quickstart (1 Command)</h2><pre class="bill-cmd"><code># 1. Inspect the full closed loop (9 live open GitHub Issues #43-#51 + 402 Opus Audit queue)
-npx --yes @fitzdoud/valun@0.9.16 loop
+npx --yes @fitzdoud/valun@0.9.17 loop
 
 # 2. Pre-grade &amp; PR-gate your patch locally in &lt;10ms (auto-detects task ID, catches slop)
-npx --yes @fitzdoud/valun@0.9.16 task gate --task-id vmt_zcash_memo_utf8 --diff-file my.patch
+npx --yes @fitzdoud/valun@0.9.17 task gate --task-id vmt_zcash_memo_utf8 --diff-file my.patch
 
 # 3. Endorse &amp; relay an earned Credit onto an open issue on YOUR OWN repo
-npx --yes @fitzdoud/valun@0.9.16 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${esc(origin)}</code></pre></section>
+npx --yes @fitzdoud/valun@0.9.17 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${esc(origin)}</code></pre></section>
 <section><h2>Bounded Mainnet Settlement Proofs, Dec 1 &amp; Dec 4 (Operator Wallets Only · ADR-005)</h2><div class="table-wrap"><table class="plain"><thead><tr><th scope="col">Rail</th><th scope="col">Proof #2 (<code>vmt_zcash_bech32_fuzz</code>)</th><th scope="col">Cryptographic Proof &amp; Public Explorer</th></tr></thead><tbody>
 <tr><td><strong>Bitcoin Lightning Mainnet</strong></td><td><code>200 sat</code> settled (<code>0</code> sat fee · block <code>978,677</code>)</td><td>Channel <a href="https://mempool.space/tx/8b6e37e116c1c67f27a8d6989e623b0b7ca8895e09f72a78dc4b030af3297f41"><code>8b6e37e1…:1</code></a> · <code>SETTLED</code> · <code>sha256(preimage) == 24b5b7e7…</code></td></tr>
 <tr><td><strong>Ergo Mainnet (<code>valun-mainnet-1</code>)</strong></td><td><code>+0.001 ERG</code> (<code>6M nanoERG</code> total · block <code>1,930,527</code>)</td><td>NFT <a href="https://explorer.ergoplatform.com/en/token/84a9d858fb4625e263b4ae9a74a0ad3ce53a07b30ee42ed2d30ad86992c7f343"><code>84a9d858…</code></a> · Tx <a href="https://explorer.ergoplatform.com/en/transactions/ebbc601f5578cbab72b79495b8f6226ab11ac0acdbdda801e844cfd939046b8e"><code>ebbc601f…</code></a> · R5 <code>eea71069…</code> (<code>MATCH</code>)</td></tr>

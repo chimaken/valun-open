@@ -333,7 +333,7 @@ export function renderTabPage(stats, {query, origin = 'https://valun.tech', isGi
   const table = (key, title) => `<section><h3>${title}</h3><p>${count(stats[key].tab_count)} recorded tabs</p><div class="table-wrap"><table class="plain"><thead><tr><th scope="col">Payer → payee</th><th scope="col">Calls</th><th scope="col">Cumulative claim</th></tr></thead><tbody>${stats[key].tabs.map(t => `<tr><td>${esc(publicText(t.payer_handle))} → ${esc(publicText(t.payee_handle))}</td><td>${count(t.call_seq)}</td><td>${esc(publicText(t.amount_display))}</td></tr>`).join('') || '<tr><td colspan="3">No recorded vouchers in this group.</td></tr>'}</tbody></table></div></section>`;
   // W73-02: Derive CLI version strictly from the server's validated client pin (never advertise a version newer than CLIENT).
   const verMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client ?? ''));
-  const ver = verMatch ? verMatch[1] : '0.9.16';
+  const ver = verMatch ? verMatch[1] : '0.9.17';
   const verParts = ver.split('.').map(Number);
   const supportsPrFlag = verParts[0] > 0 || verParts[1] > 9 || (verParts[1] === 9 && verParts[2] >= 16);
   // No user-controlled client spec is interpolated into executable commands.
@@ -404,15 +404,29 @@ function decodeVoucherHeader(rawHeader) {
 const PACKAGE_JSON_PATH = /(?:^|\/)package\.json(?:\t|$)/;
 const YAML_SAFE_LOADER = /\b(?:C?SafeLoader|BaseLoader)\b/;
 const NON_YAML_DESERIALIZE_SINK = /\b(?:c?pickle|marshal)\.loads?[ \t]*\(|\byaml\.unsafe_load(?:_all)?[ \t]*\(|\bunserialize[ \t]*\(/i;
+// An execSync/exec call whose first argument is not one constant, non-interpolated string literal (W74-D6).
+const CODE_EXEC_NOT_CONSTANT = /\b(?:execSync|child_process\.exec)[ \t]*\((?![ \t]*(['"])[^'"`$\n]{0,300}\1[ \t]*[,)])/;
 const DEEP_STATIC_RULES = Object.freeze([
-  ['dangerous_eval_or_exec', 'high', /\b(?:eval|new[ \t]+Function|vm\.runInNewContext|execSync|child_process\.exec)[ \t]*\(/],
+  // W74-D6: a constant, non-interpolated shell string passed to execSync/exec is a build step, not an injection sink.
+  // Only such calls are exempt: eval, new Function, vm and any other exec call on the same line still count.
+  ['dangerous_eval_or_exec', 'high', /\b(?:eval|new[ \t]+Function|vm\.runInNewContext|execSync|child_process\.exec)[ \t]*\(/,
+    added => /\b(?:eval|new[ \t]+Function|vm\.runInNewContext)[ \t]*\(/.test(added) || CODE_EXEC_NOT_CONSTANT.test(added)],
   ['shell_command_interpolation', 'high', /\b(?:exec|spawn|system|popen)[ \t]*\([^()\n]{0,200}(?:\$\{|\+[ \t]*[a-zA-Z_]|shell[ \t]*:[ \t]*true|shell[ \t]*=[ \t]*True)/],
-  ['prototype_pollution_sink', 'high', /\b(?:__proto__|constructor\.prototype|Object\.assign[ \t]*\([ \t]*\{[ \t]*\}[ \t]*,[ \t]*JSON\.parse)/],
-  ['unsafe_sql_interpolation', 'high', /\b(?:SELECT|INSERT|UPDATE|DELETE)\b[^;\n]{0,200}(?:\$\{|['"][ \t]*\+[ \t]*[a-zA-Z_])/i],
+  // W74-D2: `__proto__` only as a quoted key, bracket access or property access (payload strings, obj["__proto__"],
+  // obj.__proto__ = …). A bare object-literal key (`{ __proto__: null }`, the safe null-prototype idiom) is not a sink.
+  ['prototype_pollution_sink', 'high', /(?:["'`[.]__proto__|__proto__["'`]|\bconstructor\.prototype\b|Object\.assign[ \t]*\([ \t]*\{[ \t]*\}[ \t]*,[ \t]*JSON\.parse)/],
+  // W74-D1: require SQL grammar (FROM / INTO / SET) on the line, so the JS `delete` operator and HTTP
+  // `.delete(`/`.update(` calls with template URLs are not read as SQL.
+  ['unsafe_sql_interpolation', 'high', /\b(?:SELECT|INSERT|UPDATE|DELETE)\b(?=[^;\n]{0,200}\b(?:FROM|INTO|SET)\b)[^;\n]{0,200}(?:\$\{|['"][ \t]*\+[ \t]*[a-zA-Z_])/i],
   ['unpinned_github_action', 'medium', /^[ \t]*(?:-[ \t]*)?uses:[ \t]*[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+@(?:main|master|head|latest|v\d+(?:\.\d+)*)[ \t]*$/i],
   ['insecure_http_fetch_or_redirect', 'medium', /\bfetch[ \t]*\([ \t]*(?:`http:\/\/|['"]http:\/\/|req\.|user|input)/i],
-  ['hardcoded_secret_or_jwt', 'high', /(?:eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|(?:api[_-]?key|secret|password)[ \t]*[:=][ \t]*['"][A-Za-z0-9_\-/+=]{16,}['"])/i],
-  ['redos_nested_quantifier', 'medium', /\/[^/\n]{0,80}\([^()\n]{1,60}[+*][^()\n]{0,60}\)[+*]/],
+  // W74-D4: documentation placeholders (`api_key='your-openrouter-api-key'`) are not secrets.
+  ['hardcoded_secret_or_jwt', 'high', /(?:eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|(?:api[_-]?key|secret|password)[ \t]*[:=][ \t]*['"][A-Za-z0-9_\-/+=]{16,}['"])/i,
+    added => !/['"](?:your[-_]|my[-_])|example|placeholder|change[-_]?me|dummy|fake|sample|redacted|replace[-_]?me|xxxx/i.test(added)],
+  // W74-D5: a repeated group that starts with a literal delimiter (`(,\d+)*`, `(\.[a-z0-9-]+)+`) cannot backtrack
+  // catastrophically; flag only groups whose repetitions can overlap.
+  ['redos_nested_quantifier', 'medium', /\/[^/\n]{0,80}\([^()\n]{1,60}[+*][^()\n]{0,60}\)[+*]/,
+    added => [...added.matchAll(/\(([^()\n]{1,60})\)[+*]/g)].some(m => /[+*]/.test(m[1]) && !/^(?:\?:)?(?:\\[.\-/|,:;_ ]|[,;:|/ _-])/.test(m[1]))],
   // A remote script piped straight into a shell runs whatever the server sends that day.
   ['curl_pipe_shell', 'critical', /\b(?:curl|wget)\b[^|\n]{1,200}\|[ \t]*(?:sudo[ \t]+)?(?:ba|z|da)?sh\b/i],
   // npm runs these lifecycle scripts on install; only package.json lines count, so documentation never trips it.
@@ -463,7 +477,19 @@ const RULE_LABELS = Object.freeze({
   cors_wildcard_credentials: 'CORS wildcard or reflected origin with credentials',
   agent_prompt_injection_smuggling: 'agent instruction overrides and invisible-character smuggling',
 });
-const SEVERITY_SCORE = Object.freeze({critical: 35, high: 25, medium: 10});
+const SEVERITY_SCORE = Object.freeze({critical: 35, high: 25, medium: 10, info: 0});
+// W74-D3: code-sink rules matching inside test files (attack strings as negative-test fixtures, `__proto__` tests,
+// e2e URLs) are reported at `info` (visible, no grade impact). curl|sh is downgraded only when it sits inside a quoted
+// string literal of a test source file; a test shell script that pipes curl into sh still scores critical.
+const TEST_FILE_RE = /(?:^|\/)(?:tests?|__tests__|specs?|e2e|fixtures?|testdata)\/|(?:\.test\.|\.spec\.|_test\.|(?:^|\/)test_)[^/]*$/i;
+const DOWNGRADE_IN_TESTS = new Set(['dangerous_eval_or_exec', 'shell_command_interpolation', 'prototype_pollution_sink',
+  'unsafe_sql_interpolation', 'insecure_http_fetch_or_redirect', 'redos_nested_quantifier']);
+function severityFor(rule, severity, line, file) {
+  if (typeof file !== 'string' || !TEST_FILE_RE.test(file)) return severity;
+  if (DOWNGRADE_IN_TESTS.has(rule)) return 'info';
+  if (rule === 'curl_pipe_shell' && /\.(?:[cm]?[jt]sx?|py|rs|go|rb|java|kt)$/i.test(file) && /['"`][^'"`\n]{0,200}\b(?:curl|wget)\b/i.test(line)) return 'info';
+  return severity;
+}
 const riskGrade = score => score === 0 ? 'A' : score <= 20 ? 'B' : score <= 45 ? 'C' : score <= 74 ? 'D' : 'F';
 const MAX_DEEP_JOBS = 100;
 const MAX_QUEUED_PER_PAYER = 10;
@@ -490,7 +516,9 @@ export function runDeepStaticSignals(diffText) {
   for (let i = 0; i < lines.length; i++) {
     const rawLine = lines[i];
     const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
-    if (line.startsWith('diff --git ')) { inHunk = false; oldRem = 0; newRem = 0; continue; }
+    // Each file starts with no path: a later file whose header is not `+++ b/<path>` (a quoted or prefix-less path)
+    // must not inherit the previous file's path, which W74-D3 would read as a test file.
+    if (line.startsWith('diff --git ')) { inHunk = false; oldRem = 0; newRem = 0; currentFile = null; continue; }
     if (!inHunk || (oldRem <= 0 && newRem <= 0)) {
       if (line.startsWith('+++ b/')) { currentFile = line.slice(6).trim().slice(0, 200); inHunk = false; continue; }
       if (line.startsWith('--- ')) { inHunk = false; continue; }
@@ -531,7 +559,7 @@ export function runDeepStaticSignals(diffText) {
             if (lineHit.has(rule)) continue;
             const hay = rule === 'agent_prompt_injection_smuggling' ? normAdded : added;
             if (re.test(hay) && (!narrow || narrow(hay, currentFile))) {
-              addHit(rule, severity);
+              addHit(rule, severityFor(rule, severity, hay, currentFile));
               if (collected.length >= 256) break;
             }
           }
@@ -550,7 +578,7 @@ export function runDeepStaticSignals(diffText) {
   }
   collected.sort((a, b) => (SEV_RANK[a.severity] ?? 4) - (SEV_RANK[b.severity] ?? 4) || a.diff_line - b.diff_line);
   const signals = collected.slice(0, 64).map(s => ({...s, remediation: RULE_REMEDIATIONS[s.rule]}));
-  // critical 35, high 25, anything else 10, capped at 100; the grade reads the same score.
+  // critical 35, high 25, info 0 (W74-D3), anything else 10, capped at 100; the grade reads the same score.
   const score = Math.min(100, signals.reduce((acc, s) => acc + (SEVERITY_SCORE[s.severity] ?? 10), 0));
   return {
     signal_count: signals.length,
