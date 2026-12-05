@@ -175,7 +175,7 @@ class Wave75SecurityScanTest(unittest.TestCase):
         self.assertEqual(rules('D6 interpolated execSync'), ['dangerous_eval_or_exec:high'])
         self.assertEqual(rules('cmd /s /c template'), ['dangerous_eval_or_exec:high', 'shell_command_interpolation:high'])
         self.assertEqual(rules('a match across the first window edge'), ['dangerous_eval_or_exec:high'])
-        self.assertEqual(rules('past 8,192 units: truncated, the tail unscanned'), ['line_truncated_unscanned:medium'])
+        self.assertEqual(rules('past 8,192 units: truncated, the tail unscanned'), ['dangerous_eval_or_exec:high', 'line_truncated_unscanned:medium'])
         self.assertEqual(rules('eight tag characters smuggle'), ['agent_prompt_injection_smuggling:critical'])
         self.assertEqual(rules('seven tag characters are clean'), [])
 

@@ -1,7 +1,7 @@
 {
  "protocol": "valun-spec-vectors/wave75-security-scan",
  "generated_by": "spec/vectors/generate_wave75.mjs",
- "server_synced_from": "8133edf0a417cc08b46875f78c90257725be103b",
+ "server_synced_from": "527de2a2f242c618258c6ce8812366e46f687391",
  "note": "scan expect is the server's runDeepStaticSignals(diff) (lib/pilot/tab-clearing.mjs); check expect is the server's evaluateDiffPlayground({diff, title, body}) (lib/pilot/gitbills-check.mjs) without elapsed_ms. js/src/security_scan.js and python/src/valun/security_scan.py must give each exactly. A case holds `text`, or `parts` ([fragment, repeat] pairs, joined in order).",
  "rules": [
   "dangerous_eval_or_exec",
@@ -1124,11 +1124,18 @@
     ]
    ],
    "expect": {
-    "signal_count": 1,
-    "risk_score": 10,
-    "risk_grade": "B",
+    "signal_count": 2,
+    "risk_score": 35,
+    "risk_grade": "C",
     "rules_checked": 14,
     "signals": [
+     {
+      "rule": "dangerous_eval_or_exec",
+      "severity": "high",
+      "file": "src/min.js",
+      "diff_line": 6,
+      "remediation": "Remove dynamic code execution and parse input with a fixed, allowlisted parser instead."
+     },
      {
       "rule": "line_truncated_unscanned",
       "severity": "medium",

@@ -167,8 +167,8 @@ test('Wave 75 vectors: runDeepStaticSignals gives the server\'s own answer on ev
   // The `cmd /s /c` shell injection.
   assert.deepEqual(rules('cmd /s /c concatenation'), ['shell_command_interpolation:high']);
   assert.deepEqual(rules('cmd /s /c template'), ['dangerous_eval_or_exec:high', 'shell_command_interpolation:high']);
-  // Windows, truncation and smuggling.
-  assert.deepEqual(rules('past 8,192 units: truncated, the tail unscanned'), ['line_truncated_unscanned:medium']);
+  // Windows, truncation and smuggling (W75-RT scans up to 512 windows / ~262 KiB, catching tail payloads while still flagging >8,192).
+  assert.deepEqual(rules('past 8,192 units: truncated, the tail unscanned'), ['dangerous_eval_or_exec:high', 'line_truncated_unscanned:medium']);
   assert.deepEqual(rules('a match across the first window edge'), ['dangerous_eval_or_exec:high']);
   assert.deepEqual(rules('a match inside the last window'), ['dangerous_eval_or_exec:high']);
   assert.deepEqual(rules('a word character before eval is no match'), []);
