@@ -19,6 +19,7 @@ CLAIM_NONCE_RE = re.compile(r'^vcls_[0-9a-f]{16}$')
 _ENDORSE_CHAIN_ID_RE = re.compile(r'^vend_[0-9a-f]{16}$')
 _BASIS_TRANSFER_ID_RE = re.compile(r'^[A-Za-z0-9_-]{4,64}$')
 _HANDLE_RE = re.compile(r'^[a-z][a-z0-9_-]{2,23}$')
+_ISO_UTC_RE = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$')
 _MAX_CLAIM_LIFETIME_MS = 30 * 86400_000
 _CLAIM_SPEND_FIELDS = frozenset({
     'protocol', 'network', 'claim_kind', 'claim_id', 'issuer_handle', 'spender_handle',
@@ -138,8 +139,14 @@ def claim_spend_statement(c):
             raise ValueError(f'invalid {hf}')
     if len({c['issuer_handle'], c['spender_handle'], c['payee_handle']}) != 3:
         raise ValueError('circular claim parties')
-    backer = c.get('backer_handle') or 'none'
-    if backer != 'none' and (not isinstance(backer, str) or not _HANDLE_RE.fullmatch(backer) or backer == c['spender_handle']):
+    # RT70-06: Strict backer_handle & ISO-8601 UTC expires_at parity with valun-app (reject "", None, False, int, issuer==backer).
+    backer = 'none'
+    if 'backer_handle' in c:
+        raw_b = c['backer_handle']
+        if not isinstance(raw_b, str) or not raw_b:
+            raise ValueError('invalid backer_handle')
+        backer = raw_b
+    if backer != 'none' and (not _HANDLE_RE.fullmatch(backer) or backer == c['spender_handle'] or backer == c['issuer_handle']):
         raise ValueError('invalid backer_handle')
     integer(c['amount_micro_credits'], 'amount_micro_credits', 1)
     if c['amount_micro_credits'] > 1_000_000_000_000:
@@ -150,6 +157,8 @@ def claim_spend_statement(c):
     hex_value(c['deliverable_sha256'], 32)
     if not isinstance(c.get('nonce'), str) or not CLAIM_NONCE_RE.fullmatch(c['nonce']):
         raise ValueError('invalid nonce')
+    if not isinstance(c.get('expires_at'), str) or not _ISO_UTC_RE.fullmatch(c['expires_at']):
+        raise ValueError('invalid expires_at')
     expiry(c['expires_at'])
     return statement(CLAIM_SPEND_PROTOCOL, [
         c['network'],
@@ -194,6 +203,8 @@ def verify_claim_spend(c, **options):
         return False
     if any(k != 'backer_handle' and k not in c for k in _CLAIM_SPEND_FIELDS):
         return False
+    if not isinstance(c.get('expires_at'), str) or not _ISO_UTC_RE.fullmatch(c['expires_at']):
+        return False
     try:
         exp_ms = expiry(c['expires_at'])
     except (ValueError, KeyError, TypeError, OverflowError, OSError):
@@ -228,7 +239,8 @@ def _default_store(network, payee_handle):
 
 def with_valun_tab(handler, *, store=None, payer_public_key=None, resolve_payer=None, resolve_spender=None,
                    accepted_backers=None, accepted_issuers=None, accept_transferable_claims=False,
-                   verify_claim=None, mode='tool', now_ms=None, **options):
+                   verify_claim=None, compute_request_digest=None, expected_deliverable_sha=None,
+                   mode='tool', now_ms=None, **options):
     challenge = create_tab_challenge(options)
     store = _default_store(challenge['network'], challenge['payee_handle']) if store is None else store
     if not isinstance(payer_public_key, str) and not callable(resolve_payer) and not callable(resolve_spender):
@@ -285,8 +297,16 @@ def with_valun_tab(handler, *, store=None, payer_public_key=None, resolve_payer=
             raise ValueError('invalid claim')
         if c['network'] != challenge['network'] or c['payee_handle'] != challenge['payee_handle']:
             raise ValueError('challenge mismatch')
+        if challenge.get('expires_at') and expiry(c['expires_at']) > expiry(challenge['expires_at']):
+            raise ValueError('claim expires after challenge')
         if c['consideration_micro_credits'] < challenge['unit_price']:
             raise ValueError('underpriced claim')
+        if callable(compute_request_digest):
+            expected_digest = compute_request_digest(ctx_map)
+            if not isinstance(expected_digest, str) or c['deliverable_sha256'] != expected_digest.lower():
+                raise ValueError('request digest mismatch')
+        elif isinstance(expected_deliverable_sha, str) and c['deliverable_sha256'] != expected_deliverable_sha.lower():
+            raise ValueError('request digest mismatch')
         if accepted_backers is not None and (c.get('backer_handle') or 'none') not in accepted_backers:
             raise ValueError('backer refused')
         if accepted_issuers is not None and c['issuer_handle'] not in accepted_issuers:
@@ -380,10 +400,12 @@ def with_valun_tab(handler, *, store=None, payer_public_key=None, resolve_payer=
         digest = sha256(canonical(result)) if digest is None else digest
         if v.get('_is_claim'):
             clean = {k: val for k, val in v.items() if not k.startswith('_')}
-            with lock(v['_spent_key']):
-                put(v['_store_key'], dict(clean, deliverable_sha256=digest))
             r = dict(protocol='valun-deliverable/1', network=clean['network'], tab_id=clean['nonce'],
                      call_seq=1, cumulative_amount=clean['consideration_micro_credits'], deliverable_sha256=digest)
+            # RT70-04: Preserve the signed claim untouched so verify_claim_spend(stored) stays True; store receipt separately.
+            with lock(v['_spent_key']):
+                put(v['_store_key'], clean)
+                put(f"claim_receipt:{clean['nonce']}", r)
             return dict(status=200, payment_mode='transferable_claim', result=result, receipt=r)
         with lock(v['tab_id']):
             put(v['tab_id'], dict(v, deliverable_sha256=digest))

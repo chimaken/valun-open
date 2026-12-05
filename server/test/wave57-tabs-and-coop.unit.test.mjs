@@ -43,7 +43,7 @@ function fixture() {
   };
   function person(handle, key = KEYS[0], extra = {}) {
     const id = `vp_${(Object.keys(s.participants).length + 1).toString(16).padStart(12, '0')}`;
-    const p = {id, handle, pubkey: key.pubkeyHex, status: 'active', operator: 'Independent maintainer', ...extra};
+    const p = {id, handle, pubkey: key.pubkeyHex, status: 'active', operator: `Independent maintainer ${handle}`, ...extra};
     s.participants[id] = p;
     return p;
   }

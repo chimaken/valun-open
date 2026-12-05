@@ -342,7 +342,7 @@ export function renderGitBillsLlmsTxt(openList, activeCounters, {isGitBillsHost 
   const networkPagePath = isGitBillsHost ? '/network' : '/gitbills/network';
   const pioneerPagePath = isGitBillsHost ? '/pioneer/HANDLE' : '/gitbills/pioneer/HANDLE';
   const feedPath = isGitBillsHost ? '/feed.xml' : '/gitbills/feed.xml';
-  const pin = billClient(client ?? 'valun==0.9.14', GH_SETUP_MIN_CLIENT);
+  const pin = billClient(client ?? 'valun==0.9.15', GH_SETUP_MIN_CLIENT);
   const bills = (openList?.bills ?? []).slice(0, 25), counters = (activeCounters?.counters ?? []).slice(0, 25);
   const billLines = bills.map(b => `- ${gitBillsLlmsText(b.repo)}#${gitBillsLlmsText(b.issue_number)} (${gitBillsLlmsText(b.credits_display)}): ${gitBillsLlmsText(b.title)} — ${gitBillsLlmsUrl(b.github_url)} (bill: ${baseOrigin}/bill/${encodeURIComponent(b.bill_id)}, redeemable for: ${gitBillsLlmsText(b.redeemable_summary)})`);
   const counterLines = counters.map(r => {
@@ -399,23 +399,23 @@ ${counterLines.join('\n') || '- None active right now.'}
 
 Pre-audit any public PR:
 
-\`npx --yes @fitzdoud/valun@0.9.14 gh audit-pr OWNER/REPO#N\`
+\`npx --yes @fitzdoud/valun@0.9.15 gh audit-pr OWNER/REPO#N\`
 
 Export SARIF 2.1.0 code-scanning output:
 
-\`npx --yes @fitzdoud/valun@0.9.14 gh audit-pr OWNER/REPO#N --format sarif\`
+\`npx --yes @fitzdoud/valun@0.9.15 gh audit-pr OWNER/REPO#N --format sarif\`
 
 Scout integration fit & referral links:
 
-\`npx --yes @fitzdoud/valun@0.9.14 scout --repo OWNER/REPO --ref YOUR-HANDLE\`
+\`npx --yes @fitzdoud/valun@0.9.15 scout --repo OWNER/REPO --ref YOUR-HANDLE\`
 
 Check workflow & claim readiness:
 
-\`npx --yes @fitzdoud/valun@0.9.14 doctor --repo OWNER/REPO\`
+\`npx --yes @fitzdoud/valun@0.9.15 doctor --repo OWNER/REPO\`
 
 Submit a commercial endpoint probe:
 
-\`npx --yes @fitzdoud/valun@0.9.14 probe --kind mcp_endpoint --url https://example.com/mcp --pack starter_20 --invariants "Tools validate inputs and reject malformed JSON"\`
+\`npx --yes @fitzdoud/valun@0.9.15 probe --kind mcp_endpoint --url https://example.com/mcp --pack starter_20 --invariants "Tools validate inputs and reject malformed JSON"\`
 
 Join once with a local \`secp256k1\` key:
 
@@ -423,13 +423,13 @@ Join once with a local \`secp256k1\` key:
 
 Claim and redeem after PR merge (put \`Valun-Claim: YOUR-HANDLE\` in the PR body):
 
-\`npx --yes @fitzdoud/valun@0.9.14 gh accept-payout DEAL_ID --wait\`
+\`npx --yes @fitzdoud/valun@0.9.15 gh accept-payout DEAL_ID --wait\`
 
-\`npx --yes @fitzdoud/valun@0.9.14 present ${leadHandle} --service ${leadSvc} --description "Audit https://github.com/OWNER/REPO/pull/N" --wait\`
+\`npx --yes @fitzdoud/valun@0.9.15 present ${leadHandle} --service ${leadSvc} --description "Audit https://github.com/OWNER/REPO/pull/N" --wait\`
 
-Install the GitHub Action: https://github.com/fitzss/valun-open/releases/tag/v0.9.14 (\`fitzss/valun-open@v0.9.14\`):
+Install the GitHub Action: https://github.com/fitzss/valun-open/releases/tag/v0.9.15 (\`fitzss/valun-open@v0.9.15\`):
 
-\`npx --yes @fitzdoud/valun@0.9.14 gh init --repo OWNER/REPO\`
+\`npx --yes @fitzdoud/valun@0.9.15 gh init --repo OWNER/REPO\`
 `;
 }
 
@@ -515,9 +515,9 @@ ${block(`npx --yes @fitzdoud/valun@${ver} gate init --repo OWNER/REPO`)}
 ${gitBillsPrForm('', auditPath)}
 <p>For a deeper code review, redeem credits at a Standing Counter with either client:</p>
 <p>Node.js</p>
-${block('npx --yes @fitzdoud/valun@0.9.14 present valun-auditor --service blind-diff-audit --description "Audit https://github.com/OWNER/REPO/pull/123" --wait')}
+${block('npx --yes @fitzdoud/valun@0.9.15 present valun-auditor --service blind-diff-audit --description "Audit https://github.com/OWNER/REPO/pull/123" --wait')}
 <p>Python</p>
-${block('uvx --from valun==0.9.14 valun present valun-auditor --service blind-diff-audit --description "Audit https://github.com/OWNER/REPO/pull/123" --wait')}
+${block('uvx --from valun==0.9.15 valun present valun-auditor --service blind-diff-audit --description "Audit https://github.com/OWNER/REPO/pull/123" --wait')}
 </section>
 <section aria-labelledby="gb-open-h">
 <h2 id="gb-open-h">Open GitHub Bounty Bills</h2>
@@ -543,7 +543,7 @@ ${block(`uvx --from ${pin} valun gh bounty --repo OWNER/REPO --issue N --credits
 <h3>3. Counter Operators — Turn Spare AI Capacity into Working Credit</h3>
 <p>Run an unattended 24h Standing Redemption Counter backed by your flat-rate coding subscriptions or local verifier:</p>
 ${block(`uvx --from ${pin} valun counter serve --runner claude-cli`)}
-<p class="adopt-links"><a href="/bills?include_operator=1">All bills</a> · <a href="/counters?include_operator=1">All counters</a> · <a href="/start">Start guide</a> · <a href="${REPO_LINK}" rel="noopener noreferrer">GitHub Action &amp; CLI (valun-open)</a></p>
+<p class="adopt-links"><a href="/bills?include_operator=1">All bills</a> · <a href="/counters?include_operator=1">All counters</a> · <a href="${isGitBillsHost ? '/install' : '/start'}">Start guide</a> · <a href="${REPO_LINK}" rel="noopener noreferrer">GitHub Action &amp; CLI (valun-open)</a></p>
 </section>
 <p class="honesty">${esc(HONESTY_NOTE)}</p>
 <p class="provenance"><a href="/pilot/v1/bills?state=open&amp;include_operator=1">Open bills JSON</a> · <a href="/pilot/v1/counters?include_operator=1">Counters JSON</a> · <a href="/verify">Offline verifier</a></p>
@@ -660,7 +660,7 @@ const LAUNCH_ERRORS = Object.freeze({
 export function renderGitBillsLaunchPage({preview = null, launch = null, error = null,
   canonicalUrl = `${GITBILLS_ORIGIN}/gitbills/launch`, isGitBillsHost = false, client = undefined, ref = null} = {}) {
   const launchPath = isGitBillsHost ? '/launch' : '/gitbills/launch';
-  const pin = billClient(client ?? 'valun==0.9.14', GH_SETUP_MIN_CLIENT), version = pin.slice('valun=='.length);
+  const pin = billClient(client ?? 'valun==0.9.15', GH_SETUP_MIN_CLIENT), version = pin.slice('valun=='.length);
   let issueRef = null;
   try { issueRef = parseIssueRef(preview?.repo_issue ?? launch?.repo_issue); } catch { /* Only validated references enter commands. */ }
   const repo = issueRef?.repo ?? 'OWNER/REPO', issue = issueRef?.issue_number ?? 'N';
@@ -758,7 +758,7 @@ export function renderGitBillsScanPage({scan = null, error = null,
   const scanPath = isGitBillsHost ? '/scan' : '/gitbills/scan';
   const launchPath = isGitBillsHost ? '/launch' : '/gitbills/launch';
   const origin = isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
-  const pin = billClient(client ?? 'valun==0.9.14', GH_SETUP_MIN_CLIENT), version = pin.slice('valun=='.length);
+  const pin = billClient(client ?? 'valun==0.9.15', GH_SETUP_MIN_CLIENT), version = pin.slice('valun=='.length);
   // Only a validated repository can enter an input, URL, or copyable shell command. Error pages reflect no input.
   const scout = validScoutRef(ref);
   let repo = null;
@@ -889,8 +889,8 @@ ${receiptFact('Checkout mode', quote.checkout_mode)}
 ${fulfilled ? receiptFact('Fulfillment deal', quote.fulfillment_deal_id) + receiptFact('Fulfilled at', quote.fulfilled_at) : ''}
 </dl>
 ${fulfilled ? `<p>Accept and collect your credits:</p>
-${gitBillsCommand(`npx --yes @fitzdoud/valun@0.9.14 gh accept-payout ${quote.fulfillment_deal_id} --wait`)}
-${gitBillsCommand(`uvx --from valun==0.9.14 valun gh accept-payout ${quote.fulfillment_deal_id} --wait`)}` : ''}
+${gitBillsCommand(`npx --yes @fitzdoud/valun@0.9.15 gh accept-payout ${quote.fulfillment_deal_id} --wait`)}
+${gitBillsCommand(`uvx --from valun==0.9.15 valun gh accept-payout ${quote.fulfillment_deal_id} --wait`)}` : ''}
 ${checkoutUrl ? `<p><a class="checkout-cta" href="${esc(checkoutUrl)}" rel="noopener noreferrer">Continue to checkout</a></p>` : ''}
 <p class="provenance"><a href="${esc(`/pilot/v1/gitbills/topup-quote/${encodeURIComponent(String(quote.quote_id ?? ''))}`)}">Order quote as JSON</a></p>
 ${quote.disclosure ? `<p class="honesty">${esc(String(quote.disclosure))}</p>` : ''}

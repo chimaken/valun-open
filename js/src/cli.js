@@ -174,7 +174,28 @@ async function publicGet(server, route, fetchImpl) {
   return readBoundedJson(response);
 }
 
-const terminalText = value => String(value).replace(/[\x00-\x1f\x7f-\x9f]/g, '');
+const terminalText = value => String(value ?? '')
+  .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, ' ')
+  .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, ' ')
+  .replace(/[\x00-\x1f\x7f-\x9f]/g, ' ');
+
+function requireCleanOrigin(raw, label) {
+  const trimmed = String(raw ?? '').trim().replace(/\/+$/, '');
+  if (!trimmed || cleanGateOrigin(trimmed) !== trimmed) {
+    throw new Error(`${label} must be a valid HTTPS (or loopback HTTP) origin without credentials, path, query, or fragment`);
+  }
+  return trimmed;
+}
+
+function requireCleanEndpointUrl(raw, label) {
+  const s = String(raw ?? '').trim();
+  let u;
+  try { u = new URL(s); } catch { throw new Error(`${label} must be a valid HTTPS (or loopback HTTP) URL`); }
+  if (u.username || u.password || u.search || u.hash || cleanGateOrigin(u.origin) !== u.origin) {
+    throw new Error(`${label} must be a valid HTTPS (or loopback HTTP) URL without credentials, query, or fragment`);
+  }
+  return `${u.origin}${u.pathname}`;
+}
 
 // Match the Wave 50 public probe contract without importing the server into the CLI package.
 const PROBE_KINDS = ['openapi_url', 'mcp_endpoint', 'llms_txt', 'webhook_contract', 'parser_spec'];
@@ -452,8 +473,7 @@ export async function runCli(argv, {client, out = console.log, err = console.err
       };
       let res;
       if (opts['--post']) {
-        const postOrigin = opts['--post'].replace(/\/+$/, '');
-        if (!/^https?:\/\//.test(postOrigin)) throw new Error('--post must be an HTTP(S) URL');
+        const postOrigin = requireCleanOrigin(opts['--post'], '--post');
         const r = await fetchImpl(`${postOrigin}/pilot/v1/gate/evaluate`, {
           method: 'POST',
           headers: {'Content-Type': 'application/json', Accept: 'application/json'},
@@ -461,7 +481,7 @@ export async function runCli(argv, {client, out = console.log, err = console.err
           redirect: 'error',
         });
         if (!r.ok) throw new Error(`gate evaluate failed: HTTP ${r.status}`);
-        res = await r.json();
+        res = await readBoundedJson(r);
       } else {
         res = evaluateUnifiedPrGate(reqPayload);
       }
@@ -619,9 +639,8 @@ export async function runCli(argv, {client, out = console.log, err = console.err
     }
     if (positional[0] === 'tab' && positional[1] === 'call' && positional.length === 3) {
       errorExitCode = 2;
-      const targetUrl = positional[2];
+      const targetUrl = requireCleanEndpointUrl(positional[2], 'tab call URL');
       const parsedUrl = new URL(targetUrl);
-      if (!['http:', 'https:'].includes(parsedUrl.protocol)) throw new Error('tab call requires an HTTP(S) URL');
       const demoDiff = [
         'diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml',
         '--- a/.github/workflows/ci.yml',
@@ -913,15 +932,14 @@ export async function runCli(argv, {client, out = console.log, err = console.err
       const digest = prOutcomeDigest(outcomeObj);
       let recorded = null;
       if (opts['--post']) {
-        const postBase = new URL(opts['--post']);
-        if (!['http:', 'https:'].includes(postBase.protocol)) throw new Error('--post must be an HTTP(S) URL');
+        const postOrigin = requireCleanOrigin(opts['--post'], '--post');
         const bodyObj = {
           ...outcomeObj,
           ...(proofDiff ? {proof_diff: proofDiff} : {}),
           ...(headSha ? {head_sha: headSha} : {}),
           ...(revertCommitSha ? {revert_commit_sha: revertCommitSha} : {}),
         };
-        const r = await fetchImpl(`${postBase.href.replace(/\/+$/, '')}/pilot/v1/endorse/outcome`, {
+        const r = await fetchImpl(`${postOrigin}/pilot/v1/endorse/outcome`, {
           method: 'POST', redirect: 'error',
           headers: {'content-type': 'application/json', accept: 'application/json'},
           body: JSON.stringify(bodyObj),
@@ -984,9 +1002,8 @@ export async function runCli(argv, {client, out = console.log, err = console.err
       const digest = endorseHopDigest(hop);
       let serverRes = null;
       if (opts['--post']) {
-        const postBase = new URL(opts['--post']);
-        if (!['http:', 'https:'].includes(postBase.protocol)) throw new Error('--post must be an HTTP(S) URL');
-        const r = await fetchImpl(`${postBase.href.replace(/\/+$/, '')}/pilot/v1/endorse`, {
+        const postOrigin = requireCleanOrigin(opts['--post'], '--post');
+        const r = await fetchImpl(`${postOrigin}/pilot/v1/endorse`, {
           method: 'POST', redirect: 'error',
           headers: {'content-type': 'application/json', accept: 'application/json'},
           body: JSON.stringify(hop),
@@ -997,33 +1014,33 @@ export async function runCli(argv, {client, out = console.log, err = console.err
       const payload = {protocol: 'valun-endorse/1', key_source: keySource, hop, hop_sha256: digest, ...(serverRes ? {recorded: serverRes} : {})};
       if (opts['--json']) out(JSON.stringify(payload));
       else {
-        out(`Signed Endorsement Hop (${hop.chain_id} · hop #${hop.hop_index}):`);
-        out(`  @${hop.endorser_handle} -> @${hop.endorsee_handle} · ${hop.amount_micro_credits} micro-Credits (${hop.purpose}: ${hop.target_ref})`);
-        out(`  Hop SHA-256: ${digest}`);
+        out(terminalText(`Signed Endorsement Hop (${hop.chain_id} · hop #${hop.hop_index}):`));
+        out(terminalText(`  @${hop.endorser_handle} -> @${hop.endorsee_handle} · ${hop.amount_micro_credits} micro-Credits (${hop.purpose}: ${hop.target_ref})`));
+        out(terminalText(`  Hop SHA-256: ${digest}`));
         if (serverRes?.chain?.markdown_badge) {
-          out(`  Live Bill SVG: ${serverRes.chain.badge_url}`);
-          out(`  GitHub Embed:  ${serverRes.chain.markdown_badge}`);
+          out(terminalText(`  Live Bill SVG: ${serverRes.chain.badge_url}`));
+          out(terminalText(`  GitHub Embed:  ${serverRes.chain.markdown_badge}`));
         }
       }
       return 0;
     }
     if (positional[0] === 'loop' && positional.length === 1) {
       errorExitCode = 2;
-      const server = opts['--server'] || process.env.VALUN_SERVER || 'https://valun.tech';
+      const server = requireCleanOrigin(opts['--server'] || process.env.VALUN_SERVER || 'https://valun.tech', '--server');
       const data = await publicGet(server, '/pilot/v1/loop', fetchImpl);
       if (opts['--json']) out(JSON.stringify(data));
       else {
-        out(`Valun Closed-Loop Economy (${data.canonical_url || server + '/circulate'}):`);
-        out(`  1. EARN:      ${data.open_microtask_count ?? 0} live open GitHub Issues on fitzss/valun-open (${data.settled_microtask_count ?? 0} settled on Mainnet Proof #2)`);
+        out(terminalText(`Valun Closed-Loop Economy (${data.canonical_url || server + '/circulate'}):`));
+        out(terminalText(`  1. EARN:      ${data.open_microtask_count ?? 0} live open GitHub Issues on fitzss/valun-open (${data.settled_microtask_count ?? 0} settled on Mainnet Proof #2)`));
         const first = (data.open_microtasks || [])[0];
-        if (first) out(`                Top issue: ${first.issue_url || first.task_id} (${first.reward_credits_display})`);
+        if (first) out(terminalText(`                Top issue: ${first.issue_url || first.task_id} (${first.reward_credits_display})`));
         const ind = data.endorsements?.independent || {};
         const op = data.endorsements?.operator_and_team || {};
-        out(`  2. CIRCULATE: ${ind.chain_count ?? 0} independent / ${op.chain_count ?? 0} operator endorsement chains`);
+        out(terminalText(`  2. CIRCULATE: ${ind.chain_count ?? 0} independent / ${op.chain_count ?? 0} operator endorsement chains`));
         const da = data.deep_audits || {};
-        out(`  3. SPEND 402: Frontier Opus Deep Audit queue (${da.unit_price_display || '0.25 Credits'}) — ${da.queued_count ?? 0} queued, ${da.completed_count ?? 0} completed`);
-        if (data.quickstart?.endorse) out(`  Endorse now:  ${data.quickstart.endorse}`);
-        if (data.quickstart?.spend_deep_audit) out(`  Audit now:    ${data.quickstart.spend_deep_audit}`);
+        out(terminalText(`  3. SPEND 402: Frontier Opus Deep Audit queue (${da.unit_price_display || '0.25 Credits'}) — ${da.queued_count ?? 0} queued, ${da.completed_count ?? 0} completed`));
+        if (data.quickstart?.endorse) out(terminalText(`  Endorse now:  ${data.quickstart.endorse}`));
+        if (data.quickstart?.spend_deep_audit) out(terminalText(`  Audit now:    ${data.quickstart.spend_deep_audit}`));
       }
       return 0;
     }

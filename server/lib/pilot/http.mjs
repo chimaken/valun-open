@@ -878,9 +878,15 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       return send(res, 200, buildUnderwriterScorecard(pilot, {origin, handle}), undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
     }
     if (P && p === '/endorse/outcome') {
+      const gateWait = limited(`ipg:${clientIp(req)}`, gateUrlPerMinute);
+      if (gateWait) {
+        return send(res, 429, {error: 'rate_limited', message: `Wait ${gateWait}s before verifying another PR outcome.`},
+          undefined, {'Retry-After': String(gateWait), 'Access-Control-Allow-Origin': '*'});
+      }
       const body = await readJson(req, 320_000);
       const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
-      return send(res, 200, await recordPrOutcome(pilot, body, {origin, fetchImpl: cfg.fetchImpl ?? globalThis.fetch}), undefined, {'Access-Control-Allow-Origin': '*'});
+      const githubToken = cfg.githubToken ?? (typeof process !== 'undefined' ? (process.env.GITHUB_TOKEN || process.env.GH_TOKEN || undefined) : undefined);
+      return send(res, 200, await recordPrOutcome(pilot, body, {origin, fetchImpl: cfg.fetchImpl ?? globalThis.fetch, githubToken}), undefined, {'Access-Control-Allow-Origin': '*'});
     }
     let em;
     if (R && (em = /^\/endorse\/(vend_[0-9a-f]{16})$/.exec(p))) {
@@ -905,8 +911,8 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
         mainnet_proofs_url: `${origin}/pilot/v1/mainnet-proofs`,
         quickstart: {
           earn: openTasks[0]?.issue_url || `${origin}/tasks`,
-          endorse: `npx --yes @fitzdoud/valun@0.9.14 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
-          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.14 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
+          endorse: `npx --yes @fitzdoud/valun@0.9.15 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
+          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.15 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
         },
         tracker_mutated: false,
       }, undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});

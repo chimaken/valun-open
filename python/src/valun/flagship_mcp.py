@@ -310,8 +310,10 @@ def dispatch_flagship_mcp_tool(name, args=None, *, base_url='https://valun.tech'
                 ok = tab.verify_claim_spend(cs, **opts)
                 amt = cs.get('amount_micro_credits')
                 cons = cs.get('consideration_micro_credits')
+                # RT70-06: Only report implied_pct_of_face when verified ok and within valid [1, 1e12] bounds (cons <= amt).
                 pct = None
-                if isinstance(amt, int) and not isinstance(amt, bool) and amt > 0 and isinstance(cons, int) and not isinstance(cons, bool) and cons > 0:
+                if (ok and isinstance(amt, int) and not isinstance(amt, bool) and 1 <= amt <= 1_000_000_000_000
+                        and isinstance(cons, int) and not isinstance(cons, bool) and 1 <= cons <= amt):
                     pct = int((cons * 10000 + amt // 2) // amt) / 100.0
                     if pct == int(pct):
                         pct = int(pct)

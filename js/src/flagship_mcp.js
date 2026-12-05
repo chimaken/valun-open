@@ -297,7 +297,9 @@ export async function dispatchFlagshipMcpTool(name, args = {}, options = {}) {
         });
         const amt = a.claim_spend.amount_micro_credits;
         const cons = a.claim_spend.consideration_micro_credits;
-        const pct = (Number.isSafeInteger(amt) && amt > 0 && Number.isSafeInteger(cons) && cons > 0)
+        // RT70-06: Only report implied_pct_of_face when verified ok and within valid [1, 1e12] bounds (cons <= amt).
+        const pct = (ok && Number.isSafeInteger(amt) && amt >= 1 && amt <= 1_000_000_000_000
+          && Number.isSafeInteger(cons) && cons >= 1 && cons <= amt)
           ? Math.round((cons / amt) * 10000) / 100 : null;
         return mcpResult({
           protocol: 'valun-claim-spend/1',

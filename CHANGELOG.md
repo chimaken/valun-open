@@ -3,6 +3,19 @@
 Release notes for the two packages in this repository: `valun` (Python, PyPI) and `@fitzdoud/valun` (JavaScript, npm).
 The Hermes plugin keeps its own changelog in [hermes-plugin-valun](https://github.com/fitzss/hermes-plugin-valun).
 
+## 0.9.15 (2026-12-04)
+
+### Fixed & Hardened
+- **Wave 72 Security Hardening (`RT70-01`–`RT70-08`, `server/` sync `e51a2e9`, `skill_pin` `6ef7e0e1b1bb`):**
+  - `RT70-01` (HIGH): scopes `endorsement_chain` balance deductions per `(chain_id, hop_index)` (`endorsement_chain:${chain_id}:${hop_index}`) while retaining chain-level `DEF-04` recreation tombstones, eliminating double subtraction when partially spending at Hop `k` and endorsing the remainder onward at Hop `k+1`.
+  - `RT70-02` (HIGH): computes underwriter `merge_rate_pct`, `verified_default_rate_pct`, `realized_default_bps`, and circuit-breaker thresholds strictly over `judged = merged + verified_slop_defaults + post_merge_reverted` so neutral `closed_unmerged` PRs never dilute fault rates or pad standing tiers; requires local `proof_diff` (or GitHub verification) for self-slashed `slop_rejected`, and allows GitHub-verified outcomes to supersede unverified self-reports.
+  - `RT70-03` (HIGH): blocks retroactive wash-underwriting of historical merged PRs (`409 retroactive_vouch_refused` when `pr.merged_at <= vouchHop.recorded_at`), forwards `GITHUB_TOKEN`, and enforces per-IP `pilotGateUrlLimitPerMinute` rate limiting on `POST /pilot/v1/endorse/outcome`.
+  - `RT70-04` (MED-HIGH): preserves signed `claim.deliverable_sha256` untouched in `withValunTab` / `with_valun_tab` (`claim:<nonce>`) so offline `verifyClaimSpend(stored)` remains `true`, stores delivery receipts separately (`claim_receipt:<nonce>`), enforces `claim.expires_at <= challenge.expires_at`, and adds optional `computeRequestDigest` / `expectedDeliverableSha` input binding.
+  - `RT70-05` (MED): enforces `fixedPayee` on `/audit` for `endorsement_chain` spends, requires pairwise distinct non-placeholder operators in `groupFor` before returning `independent`, verifies guarantee expiry + `cap.amount >= claim.amount_micro_credits` + transfer backer match, and refuses direct `402` spending of `purpose === 'vouch_pr'` hops or chains from revoked origin issuers.
+  - `RT70-06` (MED): enforces strict ISO-8601 UTC `expires_at`, rejects empty/null/bool/int/issuer-equal `backer_handle` in JS & Python `verifyClaimSpend` (matching `valun-app`), and returns `implied_pct_of_face: null` whenever `!ok` or out of bounds in MCP `valun_tab_verify`.
+  - `RT70-07` (MED): enforces `cleanGateOrigin` / `clean_gate_origin` across `endorse --post`, `endorse outcome --post`, `gate check --post`, `tab call`, and `loop --server`, blocks `302` redirects + caps response reads at `1 MiB` on Python `tab call`, and strips full CSI/OSC terminal escape sequences across CLI outputs.
+  - `RT70-08` (LOW-MED): redirects `GET /start` on `gitbills.com` (`302 /install`) so `gitbills.com` never serves chain-jargon `start.html`, and uses host-aware origin/brand across `buildGatePayload`, `/gate.js`, `/badge/gate.svg`, and `/og/gate.svg`.
+
 ## 0.9.14 (2026-12-04)
 
 ### Added & Hardened

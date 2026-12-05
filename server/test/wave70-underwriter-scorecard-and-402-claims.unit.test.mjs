@@ -157,6 +157,7 @@ function mockGithubFetch(prMap) {
     return new Response(JSON.stringify({
       state: entry.state ?? 'open',
       merged: entry.merged === true,
+      merged_at: entry.merged_at ?? null,
       merge_commit_sha: entry.merge_commit_sha ?? null,
     }), {status: 200});
   };
@@ -197,7 +198,7 @@ test('Wave 70 Pillar 1 (Hardened H4/M1/M2/L2/L3): Closed-loop PR scorecard, GitH
   await recordEndorsement(pilot, hopHostile);
 
   const ghFetch = mockGithubFetch({
-    'acme/repo#10': {state: 'closed', merged: true, merge_commit_sha: 'b'.repeat(40), diff: CLEAN_DIFF},
+    'acme/repo#10': {state: 'closed', merged: true, merged_at: new Date(Date.now() + 60_000).toISOString(), merge_commit_sha: 'b'.repeat(40), diff: CLEAN_DIFF},
     'acme/repo#11': {state: 'closed', merged: false, diff: SLOP_DIFF},
     'acme/repo#12': {state: 'open', merged: false, diff: CLEAN_DIFF},
   });
@@ -443,7 +444,7 @@ test('Wave 70 Live HTTP: /pilot/v1/endorse/scorecard, /pilot/v1/endorse/outcome 
   const maintM = makeActor('http-maint', {operator: 'Http Org M'});
   const payeeC = makeActor('valun-auditor', {operator: 'Http Org C'});
   const pilot = makeMockPilot([issuerA, spenderB, maintM, payeeC]);
-  const ghFetch = mockGithubFetch({'demo/repo#7': {state: 'closed', merged: true, merge_commit_sha: 'c'.repeat(40)}});
+  const ghFetch = mockGithubFetch({'demo/repo#7': {state: 'closed', merged: true, merged_at: new Date(Date.now() + 60_000).toISOString(), merge_commit_sha: 'c'.repeat(40)}});
   const routes = createPilotRoutes({pilot, cfg: {pilotRateLimitPerMinute: 1000, publicCacheMs: PUBLIC_CACHE_MS, fetchImpl: ghFetch}});
   const srv = http.createServer(createHandler({
     service: {info: async () => ({})},
@@ -483,8 +484,25 @@ test('Wave 70 Live HTTP: /pilot/v1/endorse/scorecard, /pilot/v1/endorse/outcome 
     assert.equal(body402.transferable_claim_header, 'X-Valun-Claim');
 
     const reqSha = sha256(canonicalAscii({tier: 'fast', diff_sha256: sha256(CLEAN_DIFF), focus: ''}));
-    const claim = signClaim(spenderB, {
+    // RT70-05: PR vouch hops (vouch_pr) cannot be spent directly on HTTP 402 tools (409 vouch_hop_not_spendable).
+    const badVouchClaim = signClaim(spenderB, {
       claim_kind: 'endorsement_chain', claim_id: hop.chain_id,
+      issuer_handle: issuerA.handle, payee_handle: 'valun-auditor',
+      amount_micro_credits: 50_000, deliverable_sha256: reqSha,
+    });
+    const rVouch409 = await fetch(`${base}/pilot/v1/tabs/tools/audit`, {
+      method: 'POST',
+      headers: {'content-type': 'application/json', 'X-Valun-Claim': encodeB64UrlJson(badVouchClaim)},
+      body: JSON.stringify({diff: CLEAN_DIFF}),
+    });
+    assert.equal(rVouch409.status, 409);
+
+    const payHop = signHop(issuerA, {endorsee_handle: spenderB.handle, purpose: 'redeem_compute', origin_ref: 'demo/repo#8', target_ref: 'demo/repo#8', amount_micro_credits: 100_000});
+    const rPayEndorse = await fetch(`${base}/pilot/v1/endorse`, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(payHop)});
+    assert.equal(rPayEndorse.status, 200);
+
+    const claim = signClaim(spenderB, {
+      claim_kind: 'endorsement_chain', claim_id: payHop.chain_id,
       issuer_handle: issuerA.handle, payee_handle: 'valun-auditor',
       amount_micro_credits: 50_000, deliverable_sha256: reqSha,
     });

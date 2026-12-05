@@ -146,7 +146,7 @@ test('Wave 71 (ADR-034): head_sha pinning + 14-day post_merge_reverted recourse 
       return new Response(JSON.stringify({
         state: 'closed',
         merged: true,
-        merged_at: '2026-12-04T12:00:00.000Z',
+        merged_at: new Date(clock + 10_000).toISOString(),
         head: {sha: goodHeadSha},
         base: {ref: 'main'},
         merge_commit_sha: mergeSha,
@@ -543,12 +543,16 @@ test('Wave 71 (ADR-034): binomial-safe circuit breaker enforces suspension on ne
   assert.equal(toyRow.vouch_capacity_multiplier, 1);
   assert.notEqual(toyRow.advisory_underwriting_tier, 'high_standing');
 
-  // Veteran house: 20 merged across 4 repos + 5 neutral closed_unmerged + 0 faults -> veteran 1.5x, 0 bps!
-  for (let i = 1; i <= 25; i++) {
-    const out = i <= 20 ? 'merged' : 'closed_unmerged';
+  // Veteran house: 25 judged merged across 4 repos + 5 neutral closed_unmerged + 0 faults -> veteran 1.5x, 0 bps!
+  // (RT70-02: neutral closed_unmerged is excluded from judged counts so it never dilutes faults or pads veteran threshold.)
+  for (let i = 1; i <= 30; i++) {
+    const out = i <= 25 ? 'merged' : 'closed_unmerged';
     await addChainAndOutcome(vetHouse, i, `org${i % 4}/real-repo`, out, clock + i * 1000);
   }
   const vetRow = buildUnderwriterScorecard(pilot, {handle: vetHouse.handle, now: clock + 100_000}).independent.underwriters[0];
+  assert.equal(vetRow.outcomes.judged, 25);
+  assert.equal(vetRow.outcomes.resolved, 30);
+  assert.equal(vetRow.outcomes.closed_unmerged, 5);
   assert.equal(vetRow.distinct_repos, 4);
   assert.equal(vetRow.realized_default_bps, 0, 'Neutral closed_unmerged must carry 0 default penalty');
   assert.equal(vetRow.circuit_breaker_status, 'veteran');

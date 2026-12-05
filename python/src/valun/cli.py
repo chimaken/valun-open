@@ -3917,13 +3917,18 @@ def cmd_tab(args):
         print(json.dumps(c))
         return 0
     if words[0] == 'call' and len(words) == 2:
+        import urllib.parse
         import urllib.request
         import urllib.error
         from . import tab as vt, basis as vb, _engine_common as ec
-        target_url = words[1]
-        if not target_url.startswith(('http://', 'https://')):
-            print('valun tab call requires an HTTP(S) URL', file=sys.stderr)
+        from .slop_gate import clean_gate_origin
+        raw_target_url = words[1].strip()
+        parsed_u = urllib.parse.urlsplit(raw_target_url)
+        target_origin = f'{parsed_u.scheme}://{parsed_u.netloc}'.rstrip('/') if parsed_u.scheme and parsed_u.netloc else ''
+        if not target_origin or parsed_u.username or parsed_u.password or parsed_u.query or parsed_u.fragment or clean_gate_origin(target_origin) != target_origin:
+            print('valun tab call requires a valid HTTPS (or loopback HTTP) URL without credentials, query, or fragment', file=sys.stderr)
             return 2
+        target_url = f'{target_origin}{parsed_u.path or "/"}'
         demo_diff = '\n'.join([
             'diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml',
             '--- a/.github/workflows/ci.yml',
@@ -3954,17 +3959,24 @@ def cmd_tab(args):
         if args.zcash_address:
             payload['zcash_address'] = args.zcash_address
         body_bytes = json.dumps(payload).encode('utf-8')
+        class _NoRedir1(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                raise urllib.error.HTTPError(req.full_url, code, 'Redirect blocked', headers, fp)
         req1 = urllib.request.Request(target_url, data=body_bytes, method='POST',
                                       headers={'Content-Type': 'application/json', 'Accept': 'application/json'})
         try:
-            with urllib.request.urlopen(req1, timeout=15) as r1:
+            with urllib.request.build_opener(_NoRedir1()).open(req1, timeout=15) as r1:
                 print(f'expected HTTP 402 challenge, got HTTP {r1.status}', file=sys.stderr)
                 return 1
         except urllib.error.HTTPError as e:
             if e.code != 402:
                 print(f'expected HTTP 402 challenge, got HTTP {e.code}', file=sys.stderr)
                 return 1
-            ch_body = json.loads(e.read().decode('utf-8'))
+            raw_ch = e.read(1_048_577)
+            if len(raw_ch) > 1_048_576:
+                print('valun tab call: 402 challenge exceeded 1 MiB limit', file=sys.stderr)
+                return 1
+            ch_body = json.loads(raw_ch.decode('utf-8'))
         ch = ch_body.get('challenge', ch_body)
         using_claim = bool(getattr(args, 'claim_id', None))
         has_explicit_key = bool(getattr(args, 'secret_key', None) or getattr(args, 'profile_dir', None))
@@ -8786,8 +8798,9 @@ def cmd_endorse(args):
             digest = ve.pr_outcome_digest(outcome_obj)
             recorded = None
             if args.post:
-                if not args.post.startswith(('http://', 'https://')):
-                    print('valun endorse outcome: --post must be an HTTP(S) URL', file=sys.stderr)
+                raw_post = args.post.strip().rstrip('/')
+                if not raw_post or clean_gate_origin(raw_post) != raw_post:
+                    print('valun endorse outcome: --post must be a valid HTTPS (or loopback HTTP) origin', file=sys.stderr)
                     return 2
                 class _NoRedir(urllib.request.HTTPRedirectHandler):
                     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -8800,7 +8813,7 @@ def cmd_endorse(args):
                 if revert_commit_sha:
                     post_body['revert_commit_sha'] = revert_commit_sha
                 req = urllib.request.Request(
-                    args.post.rstrip('/') + '/pilot/v1/endorse/outcome',
+                    raw_post + '/pilot/v1/endorse/outcome',
                     data=json.dumps(post_body).encode('utf-8'),
                     method='POST',
                     headers={'Content-Type': 'application/json', 'Accept': 'application/json'},
@@ -8836,14 +8849,15 @@ def cmd_endorse(args):
         digest = ve.endorse_hop_digest(hop)
         recorded = None
         if args.post:
-            if not args.post.startswith(('http://', 'https://')):
-                print('valun endorse: --post must be an HTTP(S) URL', file=sys.stderr)
+            raw_post = args.post.strip().rstrip('/')
+            if not raw_post or clean_gate_origin(raw_post) != raw_post:
+                print('valun endorse: --post must be a valid HTTPS (or loopback HTTP) origin', file=sys.stderr)
                 return 2
             class _NoRedir(urllib.request.HTTPRedirectHandler):
                 def redirect_request(self, req, fp, code, msg, headers, newurl):
                     raise urllib.error.HTTPError(req.full_url, code, 'Redirect blocked', headers, fp)
             req = urllib.request.Request(
-                args.post.rstrip('/') + '/pilot/v1/endorse',
+                raw_post + '/pilot/v1/endorse',
                 data=json.dumps(hop).encode('utf-8'),
                 method='POST',
                 headers={'Content-Type': 'application/json', 'Accept': 'application/json'},
@@ -8856,12 +8870,12 @@ def cmd_endorse(args):
         if args.json:
             print(json.dumps(payload))
         else:
-            print(f"Signed Endorsement Hop ({hop['chain_id']} · hop #{hop['hop_index']}):")
-            print(f"  @{hop['endorser_handle']} -> @{hop['endorsee_handle']} · {hop['amount_micro_credits']} micro-Credits ({hop['purpose']}: {hop['target_ref']})")
-            print(f"  Hop SHA-256: {digest}")
+            print(_safe_term(f"Signed Endorsement Hop ({hop['chain_id']} · hop #{hop['hop_index']}):"))
+            print(_safe_term(f"  @{hop['endorser_handle']} -> @{hop['endorsee_handle']} · {hop['amount_micro_credits']} micro-Credits ({hop['purpose']}: {hop['target_ref']})"))
+            print(_safe_term(f"  Hop SHA-256: {digest}"))
             if recorded and (recorded.get('chain') or {}).get('markdown_badge'):
-                print(f"  Live Bill SVG: {recorded['chain']['badge_url']}")
-                print(f"  GitHub Embed:  {recorded['chain']['markdown_badge']}")
+                print(_safe_term(f"  Live Bill SVG: {recorded['chain'].get('badge_url', '')}"))
+                print(_safe_term(f"  GitHub Embed:  {recorded['chain'].get('markdown_badge', '')}"))
         return 0
     except Exception as e:
         print(f'valun endorse: {e}', file=sys.stderr)
@@ -8932,17 +8946,21 @@ def cmd_gate(args):
                 'task_id': args.task_id,
             }
             if args.post:
-                if not args.post.startswith(('http://', 'https://')):
-                    print('valun gate check: --post must be an HTTP(S) URL', file=sys.stderr)
+                raw_post = args.post.strip().rstrip('/')
+                if not raw_post or clean_gate_origin(raw_post) != raw_post:
+                    print('valun gate check: --post must be a valid HTTPS (or loopback HTTP) origin', file=sys.stderr)
                     return 2
+                class _NoRedirGate(urllib.request.HTTPRedirectHandler):
+                    def redirect_request(self, req, fp, code, msg, headers, newurl):
+                        raise urllib.error.HTTPError(req.full_url, code, 'Redirect blocked', headers, fp)
                 req = urllib.request.Request(
-                    args.post.rstrip('/') + '/pilot/v1/gate/evaluate',
+                    raw_post + '/pilot/v1/gate/evaluate',
                     data=json.dumps(payload).encode('utf-8'),
                     method='POST',
                     headers={'Content-Type': 'application/json', 'Accept': 'application/json'},
                 )
-                with urllib.request.urlopen(req, timeout=15) as r:
-                    res = json.loads(r.read().decode('utf-8'))
+                with urllib.request.build_opener(_NoRedirGate()).open(req, timeout=15) as r:
+                    res = json.loads(r.read(1_048_576).decode('utf-8'))
             else:
                 res = vg.evaluate_pr_gate(**payload)
             if args.json:
@@ -9022,30 +9040,31 @@ def cmd_loop(args):
     """Inspect the live Valun closed-loop economy (GET /pilot/v1/loop)."""
     import urllib.error
     import urllib.request
-    server = args.server or os.environ.get('VALUN_SERVER') or 'https://valun.tech'
-    if not server.startswith(('http://', 'https://')):
-        print('valun loop: --server must be an HTTP(S) URL', file=sys.stderr)
+    from .slop_gate import clean_gate_origin
+    raw_server = (args.server or os.environ.get('VALUN_SERVER') or 'https://valun.tech').strip().rstrip('/')
+    if not raw_server or clean_gate_origin(raw_server) != raw_server:
+        print('valun loop: --server must be a valid HTTPS (or loopback HTTP) origin', file=sys.stderr)
         return 2
     class _NoRedir(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, req, fp, code, msg, headers, newurl):
             raise urllib.error.HTTPError(req.full_url, code, 'Redirect blocked', headers, fp)
-    req = urllib.request.Request(server.rstrip('/') + '/pilot/v1/loop', headers={'Accept': 'application/json'})
+    req = urllib.request.Request(raw_server + '/pilot/v1/loop', headers={'Accept': 'application/json'})
     with urllib.request.build_opener(_NoRedir()).open(req, timeout=15) as r:
         data = json.loads(r.read(2_097_152).decode('utf-8'))
     if args.json:
         print(json.dumps(data))
     else:
-        print(f"Valun Closed-Loop Economy ({data.get('canonical_url', server + '/circulate')}):")
-        print(f"  1. EARN:      {data.get('open_microtask_count', 0)} live open GitHub Issues on fitzss/valun-open ({data.get('settled_microtask_count', 0)} settled on Mainnet Proof #2)")
+        print(_safe_term(f"Valun Closed-Loop Economy ({data.get('canonical_url', raw_server + '/circulate')}):"))
+        print(_safe_term(f"  1. EARN:      {data.get('open_microtask_count', 0)} live open GitHub Issues on fitzss/valun-open ({data.get('settled_microtask_count', 0)} settled on Mainnet Proof #2)"))
         open_tasks = data.get('open_microtasks') or []
         if open_tasks:
             t0 = open_tasks[0]
-            print(f"                Top issue: {t0.get('issue_url') or t0.get('task_id')} ({t0.get('reward_credits_display')})")
+            print(_safe_term(f"                Top issue: {t0.get('issue_url') or t0.get('task_id')} ({t0.get('reward_credits_display')})"))
         ind = (data.get('endorsements') or {}).get('independent') or {}
         op = (data.get('endorsements') or {}).get('operator_and_team') or {}
-        print(f"  2. CIRCULATE: {ind.get('chain_count', 0)} independent / {op.get('chain_count', 0)} operator endorsement chains")
+        print(_safe_term(f"  2. CIRCULATE: {ind.get('chain_count', 0)} independent / {op.get('chain_count', 0)} operator endorsement chains"))
         da = data.get('deep_audits') or {}
-        print(f"  3. SPEND 402: Frontier Opus Deep Audit queue ({da.get('unit_price_display', '0.25 Credits')}) — {da.get('queued_count', 0)} queued, {da.get('completed_count', 0)} completed")
+        print(_safe_term(f"  3. SPEND 402: Frontier Opus Deep Audit queue ({da.get('unit_price_display', '0.25 Credits')}) — {da.get('queued_count', 0)} queued, {da.get('completed_count', 0)} completed"))
     return 0
 
 

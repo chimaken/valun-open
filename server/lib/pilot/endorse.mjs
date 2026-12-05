@@ -204,32 +204,73 @@ export function verifyEndorsementHop(hop, {network = NETWORK, now = Date.now()} 
   };
 }
 
+const PLACEHOLDER_OP_RE = /^(?:self[- ]?serve\b|sandbox\b|canary\b|test(?:er|ing)?\b|demo\b|example\b|default\b|unknown\b|anonymous\b|n\/a$|none$|placeholder\b)/i;
+
 function groupFor(pilot, handles) {
   const uniq = [...new Set(handles.filter(Boolean))];
+  const normOps = [];
   const roles = uniq.map(h => {
     const p = participant(pilot, h);
     let role;
     try { role = authorWhoRuns(pilot, p); } catch { return 'unknown'; }
-    if (role === 'other' && (!publicText(p?.operator) || publicText(p.operator).includes('[REDACTED]'))) return 'unknown';
+    const rawOp = publicText(p?.operator);
+    const norm = normalizeOperator(rawOp);
+    if (role === 'other' && (!rawOp || rawOp.includes('[REDACTED]') || !norm || PLACEHOLDER_OP_RE.test(norm) || /\bcanary\b/i.test(norm))) {
+      return 'unknown';
+    }
+    if (role === 'other') normOps.push(norm);
     return role;
   });
   if (roles.some(r => ['operator', 'team', 'house', 'practice'].includes(r))) return 'operator_and_team';
-  return roles.every(r => r === 'other') ? 'independent' : 'unknown';
+  if (!roles.length || !roles.every(r => r === 'other')) return 'unknown';
+  // RT70-05: Require pairwise distinct normalized operators when 2+ handles participate.
+  if (uniq.length >= 2 && new Set(normOps).size < uniq.length) return 'unknown';
+  return 'independent';
 }
 
-function spentOnChainBig(pilot, chainId) {
-  let sumBig = 0n;
+function hasAnySpendOnChain(pilot, chainId) {
   for (const r of Object.values(pilot?.s?.claim_redemptions ?? {})) {
     if (plain(r) && r.claim_kind === 'endorsement_chain' && r.claim_id === chainId
       && Number.isSafeInteger(r.amount_micro_credits) && r.amount_micro_credits > 0) {
-      sumBig += BigInt(r.amount_micro_credits);
+      return true;
     }
   }
   const tombKey = `endorsement_chain:${chainId}`;
   const rawTomb = pilot?.s?.claim_spent_totals?.[tombKey];
-  let tombBig = 0n;
   if (typeof rawTomb === 'string' && /^[0-9]+$/.test(rawTomb)) {
-    try { tombBig = BigInt(rawTomb); } catch { tombBig = 0n; }
+    try { if (BigInt(rawTomb) > 0n) return true; } catch { /* ignore */ }
+  }
+  const hopPrefix = `${tombKey}:`;
+  for (const [k, v] of Object.entries(pilot?.s?.claim_spent_totals ?? {})) {
+    if (k.startsWith(hopPrefix) && typeof v === 'string' && /^[0-9]+$/.test(v)) {
+      try { if (BigInt(v) > 0n) return true; } catch { /* ignore */ }
+    }
+  }
+  return false;
+}
+
+// RT70-01: Scope spend deduction strictly to the current hop_index so partial spend at Hop k
+// followed by onward endorsement of the remainder at Hop k+1 never double-subtracts Hop k's spend.
+function spentOnHopBig(pilot, chainId, hopIndex) {
+  let sumBig = 0n;
+  for (const r of Object.values(pilot?.s?.claim_redemptions ?? {})) {
+    if (plain(r) && r.claim_kind === 'endorsement_chain' && r.claim_id === chainId
+      && (r.hop_index ?? 1) === hopIndex
+      && Number.isSafeInteger(r.amount_micro_credits) && r.amount_micro_credits > 0) {
+      sumBig += BigInt(r.amount_micro_credits);
+    }
+  }
+  const hopTombKey = `endorsement_chain:${chainId}:${hopIndex}`;
+  const rawHopTomb = pilot?.s?.claim_spent_totals?.[hopTombKey];
+  let tombBig = 0n;
+  if (typeof rawHopTomb === 'string' && /^[0-9]+$/.test(rawHopTomb)) {
+    try { tombBig = BigInt(rawHopTomb); } catch { tombBig = 0n; }
+  } else if (hopIndex === 1) {
+    // Legacy Wave 70/71 Hop-1 tombstones written before per-hop keying.
+    const rawLegacy = pilot?.s?.claim_spent_totals?.[`endorsement_chain:${chainId}`];
+    if (typeof rawLegacy === 'string' && /^[0-9]+$/.test(rawLegacy)) {
+      try { tombBig = BigInt(rawLegacy); } catch { tombBig = 0n; }
+    }
   }
   return tombBig > sumBig ? tombBig : sumBig;
 }
@@ -245,7 +286,7 @@ function summarizeChain(pilot, chain, origin = 'https://valun.tech') {
   const totalEndorsedBig = hops.reduce((a, h) => a + BigInt(h.amount_micro_credits), 0n);
   const faceBig = BigInt(first.amount_micro_credits);
   const lastBig = BigInt(last.amount_micro_credits);
-  const spentBig = spentOnChainBig(pilot, chain.chain_id);
+  const spentBig = spentOnHopBig(pilot, chain.chain_id, last.hop_index);
   const remBig = lastBig > spentBig ? (lastBig - spentBig) : 0n;
   const spentSafe = spentBig <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(spentBig) : Number.MAX_SAFE_INTEGER;
   const remSafe = remBig <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(remBig) : Number.MAX_SAFE_INTEGER;
@@ -332,8 +373,8 @@ export async function recordEndorsement(pilot, body, {origin = 'https://valun.te
     let nextChain;
     if (!existing) {
       if (verified.hop_index !== 1) fail('missing_origin_hop', 'New endorsement chain must start at hop_index 1.', 409);
-      // H2: Refuse recreating any chain_id that already has spent redemption history or canonical PR outcomes.
-      if (spentOnChainBig(pilot, verified.chain_id) > 0n) {
+      // H2 + RT70-01: Refuse recreating any chain_id that already has spent redemption history or canonical PR outcomes.
+      if (hasAnySpendOnChain(pilot, verified.chain_id)) {
         fail('chain_id_already_spent', 'Cannot recreate an endorsement chain that already has spent redemption history.', 409);
       }
       const outcomePrefix = `${verified.chain_id}:`;
@@ -393,8 +434,8 @@ export async function recordEndorsement(pilot, body, {origin = 'https://valun.te
       if (verified.amount_micro_credits > last.amount_micro_credits) {
         fail('amount_inflation_refused', 'Endorsed amount cannot exceed the previous hop amount.', 409);
       }
-      // H1: Spent transferable claim balance cannot be endorsed onward (conserves face value across hops + 402 spends).
-      const spentBig = spentOnChainBig(pilot, verified.chain_id);
+      // H1 + RT70-01: Spent transferable claim balance on the current hop cannot be endorsed onward.
+      const spentBig = spentOnHopBig(pilot, verified.chain_id, last.hop_index);
       const remainingBig = BigInt(last.amount_micro_credits) - spentBig;
       if (remainingBig <= 0n || BigInt(verified.amount_micro_credits) > remainingBig) {
         fail('insufficient_claim_balance', `Cannot endorse ${verified.amount_micro_credits} micro-Credits; only ${remainingBig > 0n ? remainingBig.toString() : '0'} micro-Credits remain unspent on ${verified.chain_id}.`, 409);
@@ -577,14 +618,16 @@ function checkGhVerifyBudget(attesterHandle, nowMs) {
   }
 }
 
-async function verifyOutcomeAgainstGithub(targetRef, outcome, proofDiff, {fetchImpl, headSha = null, revertCommitSha = null, priorMergeSha = null}) {
+async function verifyOutcomeAgainstGithub(targetRef, outcome, proofDiff, {fetchImpl, githubToken = null, vouchRecordedAtMs = null, headSha = null, revertCommitSha = null, priorMergeSha = null}) {
   const m = PR_TARGET_RE.exec(targetRef);
   if (!m || m[1] === '.' || m[1] === '..' || m[2] === '.' || m[2] === '..' || typeof fetchImpl !== 'function') {
     return {verified: false, reason: 'no_github_verifier'};
   }
   const [, owner, repo, prNum] = m;
   const prUrl = `https://api.github.com/repos/${owner}/${repo}/pulls/${prNum}`;
-  const ghTok = typeof process !== 'undefined' ? (process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '') : '';
+  const ghTok = (typeof githubToken === 'string' && githubToken.trim())
+    ? githubToken.trim()
+    : (typeof process !== 'undefined' ? (process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '') : '');
   const commonHeaders = {
     'User-Agent': 'valun-outcome-verifier/1',
     'X-GitHub-Api-Version': '2022-11-28',
@@ -682,12 +725,20 @@ async function verifyOutcomeAgainstGithub(targetRef, outcome, proofDiff, {fetchI
     if (pr?.merged !== true) {
       fail('github_state_mismatch', `GitHub reports ${targetRef} is not merged (state=${String(pr?.state || 'unknown')}).`, 409);
     }
+    const mergedAtIso = typeof pr.merged_at === 'string' && Number.isFinite(utcTime(pr.merged_at)) ? pr.merged_at : null;
+    const mergedAtMs = mergedAtIso ? utcTime(mergedAtIso) : NaN;
+    // RT70-03: Block retroactive wash-underwriting of PRs that merged before (or at) the vouch hop was recorded.
+    if (Number.isFinite(vouchRecordedAtMs)) {
+      if (!Number.isFinite(mergedAtMs) || mergedAtMs <= vouchRecordedAtMs) {
+        fail('retroactive_vouch_refused', 'Vouch hop was recorded after the pull request had already merged.', 409);
+      }
+    }
     return {
       verified: true,
       kind: 'github_verified_merge',
       head_sha: typeof pr?.head?.sha === 'string' ? pr.head.sha.toLowerCase() : null,
       merge_commit_sha: typeof pr.merge_commit_sha === 'string' ? pr.merge_commit_sha.toLowerCase() : null,
-      pr_merged_at: typeof pr.merged_at === 'string' && Number.isFinite(utcTime(pr.merged_at)) ? pr.merged_at : null,
+      pr_merged_at: mergedAtIso,
       pr_author_login: typeof pr?.user?.login === 'string' ? pr.user.login.toLowerCase() : null,
       repo_owner_login: typeof pr?.base?.repo?.owner?.login === 'string' ? pr.base.repo.owner.login.toLowerCase() : null,
       merged_by_login: typeof pr?.merged_by?.login === 'string' ? pr.merged_by.login.toLowerCase() : null,
@@ -744,7 +795,7 @@ async function verifyOutcomeAgainstGithub(targetRef, outcome, proofDiff, {fetchI
   };
 }
 
-export async function recordPrOutcome(pilot, body, {origin = 'https://valun.tech', now, fetchImpl = null} = {}) {
+export async function recordPrOutcome(pilot, body, {origin = 'https://valun.tech', now, fetchImpl = null, githubToken = null} = {}) {
   const cleanOrigin = originOf(origin);
   if (!plain(body)) fail('invalid_outcome', 'Provide a JSON valun-pr-outcome/1 payload.');
   const allowedKeys = new Set([...OUTCOME_FIELDS, 'proof_diff', 'head_sha', 'revert_commit_sha']);
@@ -809,18 +860,29 @@ export async function recordPrOutcome(pilot, body, {origin = 'https://valun.tech
     ? pilot.s.endorse_chains[verified.chain_id] : null;
   const preHop = Array.isArray(preChain?.hops) ? preChain.hops.find(h => h.hop_index === verified.hop_index) : null;
   const preIsEndorserSelf = Boolean(preHop && verified.attester_handle === preHop.endorser_handle);
-  const preIsSelfHarm = preIsEndorserSelf && (verified.outcome === 'slop_rejected' || verified.outcome === 'post_merge_reverted');
+  const preIsEndorseeSelf = Boolean(preHop && verified.attester_handle === preHop.endorsee_handle);
+  if (preHop && preHop.purpose === 'vouch_pr' && preHop.target_ref === verified.target_ref
+    && verified.outcome === 'merged' && (preIsEndorserSelf || preIsEndorseeSelf)) {
+    fail('self_attestation_refused', 'Neither the underwriter nor the PR endorsee may self-attest a merged outcome.', 403);
+  }
+  // RT70-02: Require a verified local proof_diff for slop_rejected self-slash (otherwise verify against GitHub).
+  const preIsSelfHarm = preIsEndorserSelf && (
+    (verified.outcome === 'slop_rejected' && localProofGate !== null)
+    || verified.outcome === 'post_merge_reverted'
+  );
   const preSlot = `${verified.chain_id}:${verified.hop_index}`;
   const preExisting = Object.hasOwn(pilot.s.endorse_outcomes ?? {}, preSlot) ? pilot.s.endorse_outcomes[preSlot] : null;
   if (preHop && preHop.purpose === 'vouch_pr' && preHop.target_ref === verified.target_ref && preExisting) {
-    const preCanSlop = preExisting.outcome === 'closed_unmerged' && verified.outcome === 'slop_rejected' && preExisting.underwriter_handle === preHop.endorser_handle;
-    const preCanRevert = preExisting.outcome === 'merged' && verified.outcome === 'post_merge_reverted' && preExisting.underwriter_handle === preHop.endorser_handle;
-    if (!preCanSlop && !preCanRevert) {
+    const preSameUw = preExisting.underwriter_handle === preHop.endorser_handle;
+    const preCanSlop = preSameUw && preExisting.outcome === 'closed_unmerged' && verified.outcome === 'slop_rejected';
+    const preCanRevert = preSameUw && preExisting.outcome === 'merged' && verified.outcome === 'post_merge_reverted';
+    const preCanSupersedeUnverified = preSameUw && !preExisting.github_verified && typeof fetchImpl === 'function';
+    if (!preCanSlop && !preCanRevert && !preCanSupersedeUnverified) {
       fail('outcome_already_recorded', `A canonical PR outcome (${preExisting.outcome}) is already recorded for ${preSlot}.`, 409);
     }
   }
   let ghCheck = {verified: false, reason: 'skipped'};
-  // H3: Only self-harming faults (slop_rejected / post_merge_reverted by endorser self) may skip GitHub verification.
+  // H3 + RT70-02 + RT70-03: Only self-harming faults with local proof may skip GitHub verification.
   // closed_unmerged ALWAYS requires GitHub verification so underwriters cannot dilute fault rate via fake self-closes.
   if (preHop && preHop.purpose === 'vouch_pr' && preHop.target_ref === verified.target_ref
     && (!preIsSelfHarm || Boolean(headSha))) {
@@ -829,6 +891,8 @@ export async function recordPrOutcome(pilot, body, {origin = 'https://valun.tech
     }
     ghCheck = await verifyOutcomeAgainstGithub(verified.target_ref, verified.outcome, proofDiff, {
       fetchImpl,
+      githubToken,
+      vouchRecordedAtMs: preHop.recorded_at ? utcTime(preHop.recorded_at) : null,
       headSha: headSha ?? null,
       revertCommitSha: revertCommitSha ?? null,
       priorMergeSha: preExisting?.merge_commit_sha ?? null,
@@ -856,8 +920,12 @@ export async function recordPrOutcome(pilot, body, {origin = 'https://valun.tech
       fail('self_attestation_refused', 'Neither the underwriter nor the PR endorsee may self-attest a merged outcome.', 403);
     }
     const sameOp = sameDeclaredOperator(pilot, verified.attester_handle, vouchHop.endorser_handle);
-    const isSelfSlash = (verified.outcome === 'slop_rejected' || verified.outcome === 'post_merge_reverted') && isEndorserSelf;
     const isGithubVerified = ghCheck.verified === true;
+    // RT70-02: Require local proof_diff (or GitHub verification) for slop_rejected self-slash.
+    const isSelfSlash = isEndorserSelf && (
+      (verified.outcome === 'slop_rejected' && (localProofGate !== null || isGithubVerified))
+      || verified.outcome === 'post_merge_reverted'
+    );
     const slotKey = `${verified.chain_id}:${verified.hop_index}`;
     const activeChainIds = new Set(Object.keys(pilot.s.endorse_chains ?? {}));
 
@@ -973,7 +1041,9 @@ export async function recordPrOutcome(pilot, body, {origin = 'https://valun.tech
       const sameUw = existing.underwriter_handle === vouchHop.endorser_handle;
       const canSupersedeSlop = sameUw && existing.outcome === 'closed_unmerged' && verified.outcome === 'slop_rejected' && isGithubVerified;
       const canSupersedeRevert = sameUw && existing.outcome === 'merged' && verified.outcome === 'post_merge_reverted';
-      if (!canSupersedeSlop && !canSupersedeRevert) {
+      // RT70-02: Allow a GitHub-verified outcome to supersede any legacy/unverified self-report.
+      const canSupersedeUnverified = sameUw && !existing.github_verified && isGithubVerified && !(verified.outcome === 'merged' && sameOp);
+      if (!canSupersedeSlop && !canSupersedeRevert && !canSupersedeUnverified) {
         fail('outcome_already_recorded', `A canonical PR outcome (${existing.outcome}) is already recorded for ${slotKey}.`, 409);
       }
     } else {
@@ -1131,8 +1201,8 @@ export function buildUnderwriterScorecard(pilot, {origin = 'https://valun.tech',
           if (rm && !selfMergedRepo) u.merged_repos.add(`${rm[1]}/${rm[2]}`.toLowerCase());
           u.canonical_events.push({ts: recTs, fault: false});
         } else if (out.outcome === 'closed_unmerged') {
+          // RT70-02: closed_unmerged is strictly neutral (counted in resolved, excluded from judged fault/merge denominators).
           u.closed_unmerged++;
-          u.canonical_events.push({ts: recTs, fault: false});
         } else if (out.outcome === 'slop_rejected') {
           u.verified_slop_defaults++;
           u.canonical_events.push({ts: recTs, fault: true});
@@ -1167,8 +1237,8 @@ export function buildUnderwriterScorecard(pilot, {origin = 'https://valun.tech',
       if (rm && !selfMergedRepo) u.merged_repos.add(`${rm[1]}/${rm[2]}`.toLowerCase());
       u.canonical_events.push({ts: recTs, fault: false});
     } else if (out.outcome === 'closed_unmerged') {
+      // RT70-02: closed_unmerged is strictly neutral (excluded from judged fault/merge denominators).
       u.closed_unmerged++;
-      u.canonical_events.push({ts: recTs, fault: false});
     } else if (out.outcome === 'slop_rejected') {
       u.verified_slop_defaults++;
       u.canonical_events.push({ts: recTs, fault: true});
@@ -1180,41 +1250,44 @@ export function buildUnderwriterScorecard(pilot, {origin = 'https://valun.tech',
 
   const rows = [...byUnderwriter.values()].map(u => {
     const faultCount = u.verified_slop_defaults + u.post_merge_reverted;
-    const resolved = u.merged + u.closed_unmerged + faultCount;
-    const mergeRate = roundPct(u.merged, resolved);
-    const defaultRate = roundPct(faultCount, resolved);
-    const realizedDefaultBps = resolved > 0 ? Number((BigInt(faultCount) * 10000n) / BigInt(resolved)) : 0;
+    const judged = u.merged + faultCount;
+    const resolved = judged + u.closed_unmerged;
+    // RT70-02: Compute merge/fault rates and circuit-breaker thresholds strictly over judged outcomes (merged + faults)
+    // so neutral closed_unmerged PRs can never dilute realized_default_bps or pad standing tiers.
+    const mergeRate = roundPct(u.merged, judged);
+    const defaultRate = roundPct(faultCount, judged);
+    const realizedDefaultBps = judged > 0 ? Number((BigInt(faultCount) * 10000n) / BigInt(judged)) : 0;
     const distinctRepos = u.merged_repos.size;
     const activeSafe = u.active_vouch_big <= BigInt(Number.MAX_SAFE_INTEGER)
       ? Number(u.active_vouch_big) : Number.MAX_SAFE_INTEGER;
     const guarantees = activeGuaranteeExposure(pilot, u.underwriter_handle);
     const par = underwriterParPricing(pilot, u.underwriter_handle);
 
-    // Wave 71 (ADR-034): Binomial-safe automatic circuit breaker state machine + trip timestamp
+    // Wave 71 (ADR-034) + RT70-02: Binomial-safe automatic circuit breaker state machine + trip timestamp
     // so pre-suspension in-flight vouches are never rug-pulled while new vouches after suspension are rejected.
     let circuitStatus = 'active';
     let multBps = 10_000;
     let suspendedAt = null;
-    if (resolved >= CIRCUIT_BREAKER_POLICY.min_resolved_for_breaker
+    if (judged >= CIRCUIT_BREAKER_POLICY.min_resolved_for_breaker
       && realizedDefaultBps > CIRCUIT_BREAKER_POLICY.max_realized_default_bps) {
       circuitStatus = 'suspended_circuit_breaker';
       multBps = 0;
       const ordered = [...u.canonical_events].sort((a, b) => cmp(a.ts, b.ts));
-      let seenRes = 0, seenFault = 0;
+      let seenJudged = 0, seenFault = 0;
       for (const ev of ordered) {
-        seenRes++;
+        seenJudged++;
         if (ev.fault) seenFault++;
-        if (seenRes >= CIRCUIT_BREAKER_POLICY.min_resolved_for_breaker
-          && Number((BigInt(seenFault) * 10000n) / BigInt(seenRes)) > CIRCUIT_BREAKER_POLICY.max_realized_default_bps) {
+        if (seenJudged >= CIRCUIT_BREAKER_POLICY.min_resolved_for_breaker
+          && Number((BigInt(seenFault) * 10000n) / BigInt(seenJudged)) > CIRCUIT_BREAKER_POLICY.max_realized_default_bps) {
           suspendedAt = ev.ts || null;
           break;
         }
       }
-    } else if (resolved >= CIRCUIT_BREAKER_POLICY.caution_min_resolved
+    } else if (judged >= CIRCUIT_BREAKER_POLICY.caution_min_resolved
       && realizedDefaultBps > CIRCUIT_BREAKER_POLICY.caution_default_bps) {
       circuitStatus = 'caution_throttled';
       multBps = 5_000;
-    } else if (resolved >= CIRCUIT_BREAKER_POLICY.veteran_min_resolved
+    } else if (judged >= CIRCUIT_BREAKER_POLICY.veteran_min_resolved
       && realizedDefaultBps <= CIRCUIT_BREAKER_POLICY.veteran_max_default_bps
       && distinctRepos >= CIRCUIT_BREAKER_POLICY.veteran_min_distinct_repos) {
       circuitStatus = 'veteran';
@@ -1222,10 +1295,10 @@ export function buildUnderwriterScorecard(pilot, {origin = 'https://valun.tech',
     }
 
     let tier = 'unrated';
-    if (resolved > 0) {
+    if (judged > 0) {
       if (circuitStatus === 'suspended_circuit_breaker' || defaultRate > 20) tier = 'restricted';
       else if (circuitStatus === 'caution_throttled' || defaultRate > 0) tier = 'watch';
-      else if (mergeRate >= 80 && (resolved >= 3 ? distinctRepos >= 2 : true)) tier = 'high_standing';
+      else if (mergeRate >= 80 && (judged >= 3 ? distinctRepos >= 2 : true)) tier = 'high_standing';
       else tier = 'developing';
     }
     return {
@@ -1247,6 +1320,7 @@ export function buildUnderwriterScorecard(pilot, {origin = 'https://valun.tech',
         verified_slop_defaults: u.verified_slop_defaults,
         post_merge_reverted: u.post_merge_reverted,
         fault_count: faultCount,
+        judged,
         unverified_slop_reports: u.unverified_slop_reports,
         pending: u.pending,
         resolved,
@@ -1407,7 +1481,7 @@ export function renderCirculatePage({stats, scorecard = null, tasks = [], deepAu
   const allChains = [...(stats.independent.chains || []), ...(stats.operator_and_team.chains || []), ...(stats.unknown.chains || [])];
   const featured = selectedChainId ? allChains.find(c => c.chain_id === selectedChainId) : allChains[0] || null;
 
-  const cliCmd = `npx --yes @fitzdoud/valun@0.9.14 endorse --to ${toHandle} --purpose ${purpose} --target ${targetRef} --amount ${amountMicro} --post ${cleanOrigin}`;
+  const cliCmd = `npx --yes @fitzdoud/valun@0.9.15 endorse --to ${toHandle} --purpose ${purpose} --target ${targetRef} --amount ${amountMicro} --post ${cleanOrigin}`;
   const openTasks = tasks.filter(t => t.status !== 'settled_mainnet_proof2');
 
   const renderGroup = (label, grp) => `<section><h3>${esc(label)} (${grp.chain_count} chains · ${grp.total_hops} hops · ${grp.velocity_multiplier}x velocity · ${grp.closed_loops} closed loops)</h3>
@@ -1431,7 +1505,7 @@ export function renderCirculatePage({stats, scorecard = null, tasks = [], deepAu
 ${renderScorecardTable('Independent Underwriters', scorecard.independent)}
 ${renderScorecardTable('Operator &amp; Team Lab Underwriters', scorecard.operator_and_team)}
 ${renderScorecardTable('Unclassified Underwriters', scorecard.unknown)}
-<pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.14 endorse outcome --chain vend_0123456789abcdef --target ${esc(targetRef)} --outcome merged --post ${esc(cleanOrigin)}</code></pre>
+<pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.15 endorse outcome --chain vend_0123456789abcdef --target ${esc(targetRef)} --outcome merged --post ${esc(cleanOrigin)}</code></pre>
 <p class="honesty">${esc(scorecard.evidence_honesty_notice)}</p>
 </section>` : '';
 
@@ -1450,11 +1524,11 @@ ${featured ? `<section><h2>Featured Circulating Bill (${esc(featured.chain_id)})
 <li><strong>Spend Inside, or Exit a Net Residual:</strong> Spend <code>0.05</code>–<code>0.25 Credits</code> over <code>HTTP 402</code> for instant deterministic or Frontier Claude Opus Deep Security Audits at <a href="/tab">/tab</a>. Exits so far are the operator's own bounded mainnet trials on Lightning and Ergo (<a href="/pilot/v1/mainnet-proofs">Dec 1 &amp; Dec 4 proofs</a>: operator test wallets only, no third-party deposits); <a href="/zcash">Zcash Orchard</a> requests can be built and verified, with no Zcash payment recorded yet.</li>
 </ol>
 ${deepSummary}
-<pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.14 loop
-npx --yes @fitzdoud/valun@0.9.14 tab call ${esc(cleanOrigin)}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait</code></pre>
+<pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.15 loop
+npx --yes @fitzdoud/valun@0.9.15 tab call ${esc(cleanOrigin)}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait</code></pre>
 </section>
 
-${isPreFilledVouch ? `<section><h2>Fast-Track Clean PR (<code>vouch_pr</code> for <code>${esc(targetRef)}</code>)</h2><p>Two zero-cash ways to vouch this pull request immediately:</p><ol><li><strong>Native GitHub Comment (Zero CLI):</strong> If the repo runs <code>fitzss/valun-open@v0.9.14</code>+ with <code>issue_comment</code> enabled, any collaborator comments <code>/valun vouch</code> on the PR to bind a commit-pinned fast-track pass.</li><li><strong>Portable Cross-Repo Bill of Exchange (<code>valun-endorse/1</code>):</strong> Run the signed endorsement command below so the contributor's vouch travels with a live SVG bill card:</li></ol><pre class="bill-cmd"><code>${esc(cliCmd)}</code></pre></section>` : ''}
+${isPreFilledVouch ? `<section><h2>Fast-Track Clean PR (<code>vouch_pr</code> for <code>${esc(targetRef)}</code>)</h2><p>Two zero-cash ways to vouch this pull request immediately:</p><ol><li><strong>Native GitHub Comment (Zero CLI):</strong> If the repo runs <code>fitzss/valun-open@v0.9.15</code>+ with <code>issue_comment</code> enabled, any collaborator comments <code>/valun vouch</code> on the PR to bind a commit-pinned fast-track pass.</li><li><strong>Portable Cross-Repo Bill of Exchange (<code>valun-endorse/1</code>):</strong> Run the signed endorsement command below so the contributor's vouch travels with a live SVG bill card:</li></ol><pre class="bill-cmd"><code>${esc(cliCmd)}</code></pre></section>` : ''}
 
 <section><h2>Endorse &amp; Relay Builder (Generate Your Signed Hop Command)</h2>
 <form method="get" action="/circulate">

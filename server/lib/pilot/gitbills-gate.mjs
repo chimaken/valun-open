@@ -135,12 +135,16 @@ function parseGateQuery(query) {
   return {repo, payee, ref, pr, scan};
 }
 
-export function buildGatePayload({query, client = 'valun==0.9.14'} = {}) {
+export function buildGatePayload({query, client = 'valun==0.9.15', origin, isGitBillsHost = false} = {}) {
   const {repo, payee, ref, pr, scan} = parseGateQuery(query);
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(client);
-  const version = versionMatch ? versionMatch[1] : '0.9.14';
+  const version = versionMatch ? versionMatch[1] : '0.9.15';
   const effectiveRepo = repo ?? 'example-org/example-repo';
   const effectivePayee = payee ?? 'valun-auditor';
+  const cleanOrigin = (typeof origin === 'string' && /^https?:\/\/[^\s/]+$/i.test(origin.trim().replace(/\/+$/, '')))
+    ? origin.trim().replace(/\/+$/, '')
+    : (isGitBillsHost ? 'https://gitbills.com' : 'https://valun.tech');
+  const brandLabel = isGitBillsHost ? 'GitBills PR Gate' : 'Valun PR Gate';
 
   const workflowYaml = [
     'name: Valun PR Gate',
@@ -171,8 +175,8 @@ export function buildGatePayload({query, client = 'valun==0.9.14'} = {}) {
   ].join('\n');
 
   const initCommand = `npx --yes @fitzdoud/valun@${version} gate init --repo ${effectiveRepo} --maintainer ${effectivePayee} --write`;
-  const vouchCommand = `npx --yes @fitzdoud/valun@${version} endorse --to contributor-handle --purpose vouch_pr --target ${effectiveRepo}#1 --post https://valun.tech`;
-  const readmeBadgeMarkdown = `[![Valun PR Gate](https://valun.tech/badge/gate.svg?decision=pass_clean_pr_passport&score=0&repo=${encodeURIComponent(effectiveRepo)})](https://valun.tech/gate?scan=${encodeURIComponent(effectiveRepo)})`;
+  const vouchCommand = `npx --yes @fitzdoud/valun@${version} endorse --to contributor-handle --purpose vouch_pr --target ${effectiveRepo}#1 --post ${cleanOrigin}`;
+  const readmeBadgeMarkdown = `[![${brandLabel}](${cleanOrigin}/badge/gate.svg?decision=pass_clean_pr_passport&score=0&repo=${encodeURIComponent(effectiveRepo)})](${cleanOrigin}/gate?scan=${encodeURIComponent(effectiveRepo)})`;
 
   return {
     protocol: GATE_PROTOCOL,
@@ -297,9 +301,11 @@ export function renderGateClientScript() {
         out.appendChild(document.createTextNode(' '));
         out.appendChild(vlink);
       }
-      var prBadgeMd = '[![Valun PR Gate](https://valun.tech/badge/gate.svg?decision=' + encodeURIComponent(String(data.decision || 'needs_endorsement_or_bond'))
+      var siteOrigin = (window.location && window.location.origin && /^https?:\/\//i.test(window.location.origin)) ? window.location.origin : 'https://valun.tech';
+      var siteBrand = /(?:^|\.)gitbills\.com$/i.test((window.location && window.location.hostname) || '') ? 'GitBills PR Gate' : 'Valun PR Gate';
+      var prBadgeMd = '[![' + siteBrand + '](' + siteOrigin + '/badge/gate.svg?decision=' + encodeURIComponent(String(data.decision || 'needs_endorsement_or_bond'))
         + '&score=' + String(data.slop_score ?? 0) + '&repo=' + encodeURIComponent(String(src.repo)) + '&pr=' + String(src.pr_number)
-        + ')](https://valun.tech/gate?pr=' + encodeURIComponent(shareSlug) + ')';
+        + ')](' + siteOrigin + '/gate?pr=' + encodeURIComponent(shareSlug) + ')';
       addCopyBlock(out, 'Embeddable PR Gate Badge Markdown', prBadgeMd);
     }
     if (data.pr_comment) addCopyBlock(out, 'Ready-to-Post PR Scorecard Comment', data.pr_comment);
@@ -433,8 +439,10 @@ export function renderGateClientScript() {
       scanOut.appendChild(list);
     }
     if (data.repo) {
-      var shieldMd = '[![Valun PR Gate](https://valun.tech/badge/gate.svg?decision=pass_clean_pr_passport&score=0&repo='
-        + encodeURIComponent(String(data.repo)) + ')](https://valun.tech/gate?scan=' + encodeURIComponent(String(data.repo)) + ')';
+      var scanOrigin = (window.location && window.location.origin && /^https?:\/\//i.test(window.location.origin)) ? window.location.origin : 'https://valun.tech';
+      var scanBrand = /(?:^|\.)gitbills\.com$/i.test((window.location && window.location.hostname) || '') ? 'GitBills PR Gate' : 'Valun PR Gate';
+      var shieldMd = '[![' + scanBrand + '](' + scanOrigin + '/badge/gate.svg?decision=pass_clean_pr_passport&score=0&repo='
+        + encodeURIComponent(String(data.repo)) + ')](' + scanOrigin + '/gate?scan=' + encodeURIComponent(String(data.repo)) + ')';
       addCopyBlock(scanOut, 'Embeddable README.md / CONTRIBUTING.md Gate Shield', shieldMd);
     }
     if (data.workflow_yaml) addCopyBlock(scanOut, 'Tailored .github/workflows/valun-gate.yml for ' + String(data.repo || ''), data.workflow_yaml);
@@ -663,10 +671,10 @@ ${scorecardHtml}
 </html>`;
 }
 
-export function createGateResponse(query, {isGitBillsHost = false, valunShell = false, origin, format = 'html', client = 'valun==0.9.14', underwriterScorecard = null} = {}) {
+export function createGateResponse(query, {isGitBillsHost = false, valunShell = false, origin, format = 'html', client = 'valun==0.9.15', underwriterScorecard = null} = {}) {
   try {
     if (!['html', 'json'].includes(format)) invalidQuery();
-    const payload = buildGatePayload({query, client});
+    const payload = buildGatePayload({query, client, origin, isGitBillsHost});
     if (underwriterScorecard) payload.underwriter_scorecard = underwriterScorecard;
     return {
       status: 200,
@@ -736,11 +744,11 @@ function parseGateBadgeParams(query) {
   return {decision, meta, score: scoreNum, repo, pr, target};
 }
 
-export function renderGateBadgeSvg(query) {
+export function renderGateBadgeSvg(query, {isGitBillsHost = false} = {}) {
   const {meta, score} = parseGateBadgeParams(query);
-  const left = 'valun gate preview';
+  const left = isGitBillsHost ? 'gitbills gate preview' : 'valun gate preview';
   const right = `${meta.label} · ${score}/100`;
-  const leftW = 114;
+  const leftW = isGitBillsHost ? 124 : 114;
   const rightW = Math.max(96, right.length * 7 + 16);
   const totalW = leftW + rightW;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${totalW}" height="20" role="img" aria-label="${esc(left)}: ${esc(right)}">`
@@ -754,18 +762,21 @@ export function renderGateBadgeSvg(query) {
     + `</g></svg>`;
 }
 
-export function renderGateOgSvg(query) {
+export function renderGateOgSvg(query, {isGitBillsHost = false} = {}) {
   const {meta, score, target} = parseGateBadgeParams(query);
   const clippedTarget = target.length > 52 ? `${target.slice(0, 49)}...` : target;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-label="Valun PR Gate Preview Scorecard">`
+  const brandUpper = isGitBillsHost ? 'GITBILLS PR GATE' : 'VALUN PR GATE';
+  const ariaBrand = isGitBillsHost ? 'GitBills PR Gate' : 'Valun PR Gate';
+  const footerHost = isGitBillsHost ? 'gitbills.com/gate' : 'valun.tech/gate';
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-label="${ariaBrand} Preview Scorecard">`
     + `<rect width="1200" height="630" fill="#0f172a"/>`
     + `<rect x="48" y="48" width="1104" height="534" rx="24" fill="#1e293b" stroke="${meta.color}" stroke-width="4"/>`
-    + `<text x="96" y="132" fill="#94a3b8" font-family="system-ui,-apple-system,sans-serif" font-size="28" font-weight="600">VALUN PR GATE · PREVIEW SCORECARD (ZERO-CHECKOUT)</text>`
+    + `<text x="96" y="132" fill="#94a3b8" font-family="system-ui,-apple-system,sans-serif" font-size="28" font-weight="600">${brandUpper} · PREVIEW SCORECARD (ZERO-CHECKOUT)</text>`
     + `<text x="96" y="232" fill="#f8fafc" font-family="system-ui,-apple-system,sans-serif" font-size="54" font-weight="700">${esc(clippedTarget)}</text>`
     + `<rect x="96" y="276" width="440" height="72" rx="14" fill="${meta.color}"/>`
     + `<text x="316" y="323" text-anchor="middle" fill="#ffffff" font-family="system-ui,-apple-system,sans-serif" font-size="34" font-weight="700">${esc(meta.label)} · ${score}/100</text>`
     + `<text x="96" y="424" fill="#cbd5e1" font-family="system-ui,-apple-system,sans-serif" font-size="28">Benchmarked on 60 real PRs across 20 OSS repos: 0 of 30 merged PRs flagged · 0.41ms median</text>`
-    + `<text x="96" y="518" fill="#64748b" font-family="monospace" font-size="24">gitbills.com/gate · valun-slop-gate/2 + valun-gate/1 · Zero untrusted code execution</text>`
+    + `<text x="96" y="518" fill="#64748b" font-family="monospace" font-size="24">${footerHost} · valun-slop-gate/2 + valun-gate/1 · Zero untrusted code execution</text>`
     + `</svg>`;
 }
 
@@ -777,18 +788,18 @@ const BADGE_ERR_HEADERS = Object.freeze({
   'Access-Control-Allow-Origin': '*',
 });
 
-export function createGateBadgeResponse(query) {
+export function createGateBadgeResponse(query, {isGitBillsHost = false} = {}) {
   try {
-    return {status: 200, headers: GATE_SVG_HEADERS, body: renderGateBadgeSvg(query)};
+    return {status: 200, headers: GATE_SVG_HEADERS, body: renderGateBadgeSvg(query, {isGitBillsHost})};
   } catch (err) {
     if (err?.status !== 400) throw err;
     return {status: 400, headers: BADGE_ERR_HEADERS, body: JSON.stringify({error: 'invalid_query', message: 'Invalid or contradictory badge preview parameters.'})};
   }
 }
 
-export function createGateOgResponse(query) {
+export function createGateOgResponse(query, {isGitBillsHost = false} = {}) {
   try {
-    return {status: 200, headers: GATE_SVG_HEADERS, body: renderGateOgSvg(query)};
+    return {status: 200, headers: GATE_SVG_HEADERS, body: renderGateOgSvg(query, {isGitBillsHost})};
   } catch (err) {
     if (err?.status !== 400) throw err;
     return {status: 400, headers: BADGE_ERR_HEADERS, body: JSON.stringify({error: 'invalid_query', message: 'Invalid or contradictory preview card parameters.'})};

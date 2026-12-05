@@ -12,6 +12,7 @@ export const CLAIM_NONCE_RE = /^vcls_[0-9a-f]{16}$/;
 const ENDORSE_CHAIN_ID_RE = /^vend_[0-9a-f]{16}$/;
 const BASIS_TRANSFER_ID_RE = /^[A-Za-z0-9_-]{4,64}$/;
 const HANDLE_RE = /^[a-z][a-z0-9_-]{2,23}$/;
+const ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 const MAX_CLAIM_LIFETIME_MS = 30 * 86400_000;
 const CLAIM_SPEND_FIELDS = new Set([
   'protocol', 'network', 'claim_kind', 'claim_id', 'issuer_handle', 'spender_handle',
@@ -142,8 +143,13 @@ export function claimSpendStatement(c) {
   if (c.issuer_handle === c.spender_handle || c.spender_handle === c.payee_handle || c.issuer_handle === c.payee_handle) {
     throw new Error('circular claim parties');
   }
-  const backer = c.backer_handle || 'none';
-  if (backer !== 'none' && (typeof backer !== 'string' || !HANDLE_RE.test(backer) || backer === c.spender_handle)) {
+  // RT70-06: Strict backer_handle & ISO-8601 UTC expires_at parity with valun-app (reject "", null, bool, int, issuer==backer).
+  let backer = 'none';
+  if (Object.hasOwn(c, 'backer_handle') && c.backer_handle !== undefined) {
+    if (typeof c.backer_handle !== 'string' || !c.backer_handle) throw new Error('invalid backer_handle');
+    backer = c.backer_handle;
+  }
+  if (backer !== 'none' && (!HANDLE_RE.test(backer) || backer === c.spender_handle || backer === c.issuer_handle)) {
     throw new Error('invalid backer_handle');
   }
   integer(c.amount_micro_credits, 'amount_micro_credits', 1);
@@ -152,6 +158,7 @@ export function claimSpendStatement(c) {
   if (c.consideration_micro_credits > c.amount_micro_credits) throw new Error('consideration exceeds amount');
   hex(c.deliverable_sha256, 32);
   if (typeof c.nonce !== 'string' || !CLAIM_NONCE_RE.test(c.nonce)) throw new Error('invalid nonce');
+  if (typeof c.expires_at !== 'string' || !ISO_UTC_RE.test(c.expires_at)) throw new Error('invalid expires_at');
   expiry(c.expires_at);
   return statement(CLAIM_SPEND_PROTOCOL, [
     c.network,
@@ -200,6 +207,7 @@ export function verifyClaimSpend(c, options = {}) {
   for (const k of CLAIM_SPEND_FIELDS) {
     if (k !== 'backer_handle' && !Object.hasOwn(c, k)) return false;
   }
+  if (typeof c.expires_at !== 'string' || !ISO_UTC_RE.test(c.expires_at)) return false;
   let expMs;
   try { expMs = expiry(c.expires_at); } catch { return false; }
   const nowMs = options.nowMs ?? Date.now();
@@ -259,7 +267,16 @@ export function withValunTab(handler, options = {}) {
         const nowMs = options.nowMs?.() ?? Date.now();
         if (!key || !verifyClaimSpend(claim, {publicKey: key, nowMs})) throw new Error('invalid claim');
         if (claim.network !== challenge.network || claim.payee_handle !== challenge.payee_handle) throw new Error('challenge mismatch');
+        if (challenge.expires_at && expiry(claim.expires_at) > expiry(challenge.expires_at)) throw new Error('claim expires after challenge');
         if (claim.consideration_micro_credits < challenge.unit_price) throw new Error('underpriced claim');
+        if (typeof options.computeRequestDigest === 'function') {
+          const expectedDigest = await options.computeRequestDigest(ctx);
+          if (typeof expectedDigest !== 'string' || claim.deliverable_sha256 !== expectedDigest.toLowerCase()) {
+            throw new Error('request digest mismatch');
+          }
+        } else if (typeof options.expectedDeliverableSha === 'string' && claim.deliverable_sha256 !== options.expectedDeliverableSha.toLowerCase()) {
+          throw new Error('request digest mismatch');
+        }
         if (options.acceptedBackers && !options.acceptedBackers.includes(claim.backer_handle || 'none')) throw new Error('backer refused');
         if (options.acceptedIssuers && !options.acceptedIssuers.includes(claim.issuer_handle)) throw new Error('issuer refused');
         const decision = await options.verifyClaim(claim);
@@ -289,7 +306,9 @@ export function withValunTab(handler, options = {}) {
             protocol: 'valun-deliverable/1', network: claim.network, tab_id: claim.nonce,
             call_seq: 1, cumulative_amount: claim.consideration_micro_credits, deliverable_sha256: digest,
           };
-          await store.set(storeKey, {...claim, deliverable_sha256: digest});
+          // RT70-04: Preserve the signed claim untouched so offline verifyClaimSpend(stored) stays true; store receipt separately.
+          await store.set(storeKey, {...claim});
+          await store.set(`claim_receipt:${claim.nonce}`, r);
           return {status: 200, payment_mode: 'transferable_claim', result, receipt: r};
         } catch (err) {
           if (typeof store.delete === 'function') await store.delete(storeKey);

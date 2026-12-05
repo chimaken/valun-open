@@ -624,12 +624,15 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
         return send(res, 400, notFoundBadge('pioneer'), BADGE_TYPE, {...BADGE_HEADERS, 'Cache-Control': 'no-store'});
       }
     }
+    if (GH && isGitBillsHost && (p === '/start' || p === '/start/')) {
+      return send(res, 302, '', HTML, {Location: '/install'});
+    }
     if (GH && p === '/badge/gate.svg') {
-      const r = createGateBadgeResponse(url.searchParams);
+      const r = createGateBadgeResponse(url.searchParams, {isGitBillsHost});
       return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
     }
     if (GH && p === '/og/gate.svg') {
-      const r = createGateOgResponse(url.searchParams);
+      const r = createGateOgResponse(url.searchParams, {isGitBillsHost});
       return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
     }
     if (GH && (lm = /^\/badge\/pr\/([^/]{1,39})\/([^/]{1,100})\/([1-9][0-9]{0,7})\.svg$/.exec(p))) {
