@@ -83,10 +83,14 @@ const TRIVIAL_NOOP_CODE_RE = /^(?:pass|;|return[ \t]*;?|export[ \t]+const[ \t]+_
 // Built from code points so this file stays free of raw line separators.
 const GIT_HEADER_LINE_BREAK_RE = new RegExp(`[${String.fromCharCode(0x0d, 0x2028, 0x2029)}]`);
 
-// Cross-runtime identical ASCII trim (avoids Python \x85 / \x1c-\x1f strip divergence!)
-const ASCII_TRIM_RE = /^[\x09-\x0d \u00a0\ufeff]+|[\x09-\x0d \u00a0\ufeff]+$/g;
+// Cross-runtime identical linear ASCII trim (avoids Python \x85 / \x1c-\x1f strip divergence and /\s+$/ ReDoS)
+const ASCII_TRIM_SET = new Set(['\t', '\n', '\v', '\f', '\r', ' ', '\u00a0', '\ufeff']);
 export function asciiTrim(s) {
-  return String(s ?? '').replace(ASCII_TRIM_RE, '');
+  const t = String(s ?? '');
+  let a = 0, b = t.length;
+  while (a < b && ASCII_TRIM_SET.has(t[a])) a++;
+  while (b > a && ASCII_TRIM_SET.has(t[b - 1])) b--;
+  return t.slice(a, b);
 }
 
 export function foldForMatch(s) {

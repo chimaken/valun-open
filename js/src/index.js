@@ -235,3 +235,22 @@ export {VOUCH_TD_PROTOCOL, parseVouchedTd, lookupVouchedTd, renderUnifiedGateAct
 // Wave 63: Deterministic Anti-Slop Scoring Engine (valun-slop-gate/2)
 export * as slopGate from './slop_gate.js';
 export {SLOP_GATE_PROTOCOL, SLOP_SCORE_THRESHOLD, evaluatePrSlopGate, parseUnifiedDiff} from './slop_gate.js';
+// Wave 75: the standalone 14-rule static security scan (the server's runDeepStaticSignals, byte for byte), the local
+// Diff X-Ray (/check run offline) and the GitHub PR queue triage (valun-triage/1, `valun triage`, MCP valun_triage_repo)
+export * as securityScan from './security_scan.js';
+export {
+  DEEP_STATIC_RULE_IDS, DEEP_STATIC_RULE_SEVERITIES, DEEP_STATIC_RULE_REMEDIATIONS, DEEP_STATIC_SEVERITY_SCORE,
+  runDeepStaticSignals, CHECK_PROTOCOL, CHECK_VERDICTS, checkDiffLocal, formatDiffCheckTerminal,
+} from './security_scan.js';
+export * as triage from './triage.js';
+export {
+  TRIAGE_PROTOCOL, TRIAGE_BUCKETS, TRIAGE_DEFAULT_LIMIT, TRIAGE_MAX_LIMIT, TRIAGE_MCP_MAX_LIMIT, TriageError,
+  triageGithubRepo, formatTriageTerminal, formatTriageMarkdown, parseCodeownersLogins, triageDisplayText, resolveGithubToken,
+} from './triage.js';
+export {triageRepoMcpTool} from './flagship_mcp.js';
+export * as quickstart from './quickstart.js';
+export {
+  QUICKSTART_PROTOCOL, QUICKSTART_DEFAULT_SERVER, QUICKSTART_ALLOWED_ORIGINS, QUICKSTART_DEFAULT_PR,
+  QUICKSTART_SPECIMENS, QuickstartError, quickstartServerOrigin, runQuickstart, quickstartJson,
+  formatQuickstartText, runQuickstartCli,
+} from './quickstart.js';

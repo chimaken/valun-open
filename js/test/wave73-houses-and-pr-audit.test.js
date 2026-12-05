@@ -437,10 +437,11 @@ test('Wave 73 CLI: valun tab call --pr pays for {pr_ref} with a claim or voucher
 });
 
 test('Wave 73 MCP: valun_houses_scorecard schema, gate toolset, and execution (local server)', async () => {
-  assert.deepEqual([...GATE_TOOL_NAMES], ['valun_pr_gate_evaluate', 'valun_endorse_verify', 'valun_bond_check', 'gitbills_audit_pr', 'valun_houses_scorecard']);
+  // Wave 75: valun_triage_repo follows it as the sixth gate tool.
+  assert.deepEqual([...GATE_TOOL_NAMES], ['valun_pr_gate_evaluate', 'valun_endorse_verify', 'valun_bond_check', 'gitbills_audit_pr', 'valun_houses_scorecard', 'valun_triage_repo']);
   assert.deepEqual(gateMcpTools().map(t => t.name), [...GATE_TOOL_NAMES]);
   const tool = housesScorecardMcpTool();
-  assert.deepEqual(gateMcpTools().at(-1), tool);
+  assert.deepEqual(gateMcpTools().at(-2), tool);
   assert.equal(tool.name, 'valun_houses_scorecard');
   assert.deepEqual(tool.annotations, {readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true});
   assert.deepEqual(Object.keys(tool.inputSchema.properties), ['handle', 'server']);

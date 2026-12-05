@@ -380,7 +380,12 @@ function stampCuts(name) {
 }
 
 /** harness._segment: ASCII lower case, without HFS+-ignored characters and the trailing dots and spaces Windows drops. */
-const segment = seg => lower(seg).replace(HFS_IGNORABLE_RE, '').replace(/[. ]+$/, '');
+const segment = seg => {
+  const s = lower(seg).replace(HFS_IGNORABLE_RE, '');
+  let e = s.length;
+  while (e > 0 && (s[e - 1] === '.' || s[e - 1] === ' ')) e--;
+  return s.slice(0, e);
+};
 
 function stripPrefix(token) {
   const i = token.indexOf('/');

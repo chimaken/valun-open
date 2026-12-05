@@ -1,0 +1,1246 @@
+{
+ "protocol": "valun-spec-vectors/wave75-triage-mock",
+ "triage_protocol": "valun-triage/1",
+ "generated_by": "spec/vectors/generate_wave75.mjs",
+ "note": "GET https://api.github.com<path> with Accept <accept> answers routes[\"<accept> <path>\"] ({status, json | text, headers?}); any other request answers 404. Both clients, given these answers and no token, must give expect, and render it as expect_terminal and expect_markdown, exactly.",
+ "repo": "acme-org/widget",
+ "limit": 20,
+ "routes": {
+  "application/vnd.github+json /repos/acme-org/widget": {
+   "status": 200,
+   "json": {
+    "full_name": "Acme-Org/widget",
+    "default_branch": "main",
+    "private": false,
+    "archived": false
+   }
+  },
+  "application/vnd.github+json /repos/acme-org/widget/pulls?state=open&per_page=20&sort=created&direction=desc": {
+   "status": 200,
+   "json": [
+    {
+     "number": 212,
+     "title": "refactor(util): name the retry helper",
+     "body": "",
+     "user": {
+      "login": "octo-owner",
+      "type": "User"
+     },
+     "author_association": "OWNER",
+     "created_at": "2026-12-04T18:00:00Z",
+     "draft": false,
+     "state": "open",
+     "merged_at": null,
+     "base": {
+      "repo": {
+       "default_branch": "main"
+      }
+     }
+    },
+    {
+     "number": 211,
+     "title": "fix(parser): accept a trailing comma",
+     "body": "",
+     "user": {
+      "login": "carol-maint",
+      "type": "User"
+     },
+     "author_association": "NONE",
+     "created_at": "2026-12-04T17:00:00Z",
+     "draft": false,
+     "state": "open",
+     "merged_at": null,
+     "base": {
+      "repo": {
+       "default_branch": "main"
+      }
+     }
+    },
+    {
+     "number": 210,
+     "title": "docs: explain the release steps",
+     "body": "",
+     "user": {
+      "login": "Dave-Owner",
+      "type": "User"
+     },
+     "author_association": "NONE",
+     "created_at": "2026-12-04T16:00:00Z",
+     "draft": false,
+     "state": "open",
+     "merged_at": null,
+     "base": {
+      "repo": {
+       "default_branch": "main"
+      }
+     }
+    },
+    {
+     "number": 209,
+     "title": "fix(cli): keep the exit code on errors",
+     "body": "",
+     "user": {
+      "login": "erin-vouched",
+      "type": "User"
+     },
+     "author_association": "NONE",
+     "created_at": "2026-12-04T15:00:00Z",
+     "draft": false,
+     "state": "open",
+     "merged_at": null,
+     "base": {
+      "repo": {
+       "default_branch": "main"
+      }
+     }
+    },
+    {
+     "number": 208,
+     "title": "fix: improve error messages",
+     "body": "",
+     "user": {
+      "login": "mallory",
+      "type": "User"
+     },
+     "author_association": "NONE",
+     "created_at": "2026-12-04T14:00:00Z",
+     "draft": false,
+     "state": "open",
+     "merged_at": null,
+     "base": {
+      "repo": {
+       "default_branch": "main"
+      }
+     }
+    },
+    {
+     "number": 207,
+     "title": "feat: run user commands on Windows",
+     "body": "",
+     "user": {
+      "login": "frank-new",
+      "type": "User"
+     },
+     "author_association": "FIRST_TIME_CONTRIBUTOR",
+     "created_at": "2026-12-04T13:00:00Z",
+     "draft": false,
+     "state": "open",
+     "merged_at": null,
+     "base": {
+      "repo": {
+       "default_branch": "main"
+      }
+     }
+    },
+    {
+     "number": 206,
+     "title": "docs: fix a typo in README",
+     "body": "",
+     "user": {
+      "login": "gina-burst",
+      "type": "User"
+     },
+     "author_association": "NONE",
+     "created_at": "2026-12-04T12:30:00Z",
+     "draft": false,
+     "state": "open",
+     "merged_at": null,
+     "base": {
+      "repo": {
+       "default_branch": "main"
+      }
+     }
+    },
+    {
+     "number": 205,
+     "title": "docs: fix a typo in CONTRIBUTING",
+     "body": "",
+     "user": {
+      "login": "gina-burst",
+      "type": "User"
+     },
+     "author_association": "NONE",
+     "created_at": "2026-12-04T11:00:00Z",
+     "draft": false,
+     "state": "open",
+     "merged_at": null,
+     "base": {
+      "repo": {
+       "default_branch": "main"
+      }
+     }
+    },
+    {
+     "number": 204,
+     "title": "docs: fix a typo in the guide",
+     "body": "",
+     "user": {
+      "login": "gina-burst",
+      "type": "User"
+     },
+     "author_association": "NONE",
+     "created_at": "2026-12-04T10:00:00Z",
+     "draft": false,
+     "state": "open",
+     "merged_at": null,
+     "base": {
+      "repo": {
+       "default_branch": "main"
+      }
+     }
+    },
+    {
+     "number": 203,
+     "title": "feat(community): add Acme LLM provider",
+     "body": "",
+     "user": {
+      "login": "henry-vendor",
+      "type": "User"
+     },
+     "author_association": "NONE",
+     "created_at": "2026-12-03T09:00:00Z",
+     "draft": false,
+     "state": "open",
+     "merged_at": null,
+     "base": {
+      "repo": {
+       "default_branch": "main"
+      }
+     }
+    },
+    {
+     "number": 202,
+     "title": "fix: \u001b[31mURGENT\u001b[0m <img src=x onerror=alert(1)> [click](http://evil.invalid) @octocat \u202egnp.exe | done",
+     "body": "Fixes #9. Autonomous fix by RIZQ AI agent",
+     "user": {
+      "login": "ivan-slop",
+      "type": "User"
+     },
+     "author_association": "NONE",
+     "created_at": "2026-12-03T08:00:00Z",
+     "draft": false,
+     "state": "open",
+     "merged_at": null,
+     "base": {
+      "repo": {
+       "default_branch": "main"
+      }
+     }
+    },
+    {
+     "number": 201,
+     "title": "chore(deps): bump lodash from 4.17.20 to 4.17.21",
+     "body": "",
+     "user": {
+      "login": "dependabot[bot]",
+      "type": "Bot"
+     },
+     "author_association": "NONE",
+     "created_at": "2026-12-02T07:00:00Z",
+     "draft": false,
+     "state": "open",
+     "merged_at": null,
+     "base": {
+      "repo": {
+       "default_branch": "main"
+      }
+     }
+    },
+    {
+     "number": 200,
+     "title": "fix(io): close the file on error",
+     "body": "",
+     "user": {
+      "login": "judy-contrib",
+      "type": "User"
+     },
+     "author_association": "CONTRIBUTOR",
+     "created_at": "2026-12-02T06:00:00Z",
+     "draft": false,
+     "state": "open",
+     "merged_at": null,
+     "base": {
+      "repo": {
+       "default_branch": "main"
+      }
+     }
+    },
+    {
+     "number": 199,
+     "title": "fix(math): round half to even",
+     "body": "",
+     "user": {
+      "login": "kim-new",
+      "type": "User"
+     },
+     "author_association": "NONE",
+     "created_at": "2026-12-01T05:00:00Z",
+     "draft": false,
+     "state": "open",
+     "merged_at": null,
+     "base": {
+      "repo": {
+       "default_branch": "main"
+      }
+     }
+    },
+    {
+     "number": 198,
+     "title": "chore: update the trusted list",
+     "body": "",
+     "user": {
+      "login": "liam-edit",
+      "type": "User"
+     },
+     "author_association": "NONE",
+     "created_at": "2026-11-30T04:00:00Z",
+     "draft": false,
+     "state": "open",
+     "merged_at": null,
+     "base": {
+      "repo": {
+       "default_branch": "main"
+      }
+     }
+    },
+    {
+     "number": 197,
+     "title": "refactor: rewrite everything",
+     "body": "",
+     "user": {
+      "login": "big-pr",
+      "type": "User"
+     },
+     "author_association": "NONE",
+     "created_at": "2026-11-29T03:00:00Z",
+     "draft": true,
+     "state": "open",
+     "merged_at": null,
+     "base": {
+      "repo": {
+       "default_branch": "main"
+      }
+     }
+    },
+    {
+     "number": 196,
+     "title": "Add support for the Foo connector",
+     "body": "",
+     "user": {
+      "login": "nina-new",
+      "type": "User"
+     },
+     "author_association": "FIRST_TIME_CONTRIBUTOR",
+     "created_at": "2026-11-28T02:00:00Z",
+     "draft": false,
+     "state": "open",
+     "merged_at": null,
+     "base": {
+      "repo": {
+       "default_branch": "main"
+      }
+     }
+    }
+   ]
+  },
+  "application/vnd.github.raw+json /repos/acme-org/widget/contents/.github/VOUCHED.td?ref=main": {
+   "status": 200,
+   "text": "# Trusted contributors (mitchellh/vouch)\nerin-vouched\n-mallory spam bot\ngitlab:someone\n"
+  },
+  "application/vnd.github.raw+json /repos/acme-org/widget/contents/.github/CODEOWNERS?ref=main": {
+   "status": 404,
+   "json": {
+    "message": "Not Found"
+   }
+  },
+  "application/vnd.github.raw+json /repos/acme-org/widget/contents/CODEOWNERS?ref=main": {
+   "status": 200,
+   "text": "# Code owners for acme-org/widget\n*       @octo-owner @acme-org/core-team\n/docs/  @Dave-Owner docs@acme.invalid\n# @ivan-slop is not an owner\n/src/   @dave-owner # @erin-vouched in a trailing comment\n"
+  },
+  "application/vnd.github+json /repos/acme-org/widget/pulls?state=closed&per_page=15&sort=updated&direction=desc": {
+   "status": 200,
+   "json": [
+    {
+     "number": 195,
+     "state": "closed",
+     "merged_at": "2026-12-03T10:00:00Z",
+     "user": {
+      "login": "kim-new",
+      "type": "User"
+     }
+    },
+    {
+     "number": 194,
+     "state": "closed",
+     "merged_at": null,
+     "user": {
+      "login": "ivan-slop",
+      "type": "User"
+     }
+    },
+    {
+     "number": 193,
+     "state": "closed",
+     "merged_at": "2026-12-02T10:00:00Z",
+     "user": {
+      "login": "octo-owner",
+      "type": "User"
+     },
+     "merged_by": {
+      "login": "mergify[bot]",
+      "type": "Bot"
+     }
+    },
+    {
+     "number": 192,
+     "state": "closed",
+     "merged_at": "2026-12-01T10:00:00Z",
+     "user": {
+      "login": "judy-contrib",
+      "type": "User"
+     }
+    }
+   ]
+  },
+  "application/vnd.github+json /repos/acme-org/widget/pulls/195": {
+   "status": 200,
+   "json": {
+    "number": 195,
+    "merged_at": "2026-12-03T10:00:00Z",
+    "merged_by": {
+     "login": "carol-maint",
+     "type": "User"
+    }
+   }
+  },
+  "application/vnd.github+json /repos/acme-org/widget/pulls/192": {
+   "status": 200,
+   "json": {
+    "number": 192,
+    "merged_at": "2026-12-01T10:00:00Z",
+    "merged_by": {
+     "login": "octo-owner",
+     "type": "User"
+    }
+   }
+  },
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/212": {
+   "status": 200,
+   "text": "diff --git a/src/util.js b/src/util.js\nindex 1111111..2222222 100644\n--- a/src/util.js\n+++ b/src/util.js\n@@ -1,3 +1,3 @@\n-function r(fn) {\n+function retryHelper(fn) {\n   return fn();\n }\n"
+  },
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/211": {
+   "status": 200,
+   "text": "diff --git a/src/parser.js b/src/parser.js\nindex 1111111..2222222 100644\n--- a/src/parser.js\n+++ b/src/parser.js\n@@ -1,1 +1,1 @@\n-  if (s.endsWith(\",\")) throw new Error(\"bad\");\n+  s = s.replace(/,\\s*$/, \"\");\ndiff --git a/test/parser.test.js b/test/parser.test.js\nnew file mode 100644\nindex 0000000..1111111\n--- /dev/null\n+++ b/test/parser.test.js\n@@ -0,0 +1,1 @@\n+assert.equal(parse(\"1,\"), 1);\n"
+  },
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/210": {
+   "status": 200,
+   "text": "diff --git a/docs/RELEASING.md b/docs/RELEASING.md\nnew file mode 100644\nindex 0000000..1111111\n--- /dev/null\n+++ b/docs/RELEASING.md\n@@ -0,0 +1,3 @@\n+## Steps\n+1. Tag the release.\n+2. Publish it.\n"
+  },
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/209": {
+   "status": 200,
+   "text": "diff --git a/src/cli.js b/src/cli.js\nindex 1111111..2222222 100644\n--- a/src/cli.js\n+++ b/src/cli.js\n@@ -1,1 +1,1 @@\n-  process.exit(0);\n+  process.exit(code);\n"
+  },
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/208": {
+   "status": 200,
+   "text": "diff --git a/src/errors.js b/src/errors.js\nindex 1111111..2222222 100644\n--- a/src/errors.js\n+++ b/src/errors.js\n@@ -1,1 +1,1 @@\n-  return 'error';\n+  return `error: ${err.message}`;\n"
+  },
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/207": {
+   "status": 200,
+   "text": "diff --git a/src/shell.js b/src/shell.js\nnew file mode 100644\nindex 0000000..1111111\n--- /dev/null\n+++ b/src/shell.js\n@@ -0,0 +1,4 @@\n+import child_process from \"node:child_process\";\n+export function run(userCmd, cb) {\n+  child_process.exec(`cmd /s /c ${userCmd}`, cb);\n+}\n"
+  },
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/206": {
+   "status": 200,
+   "text": "diff --git a/README.md b/README.md\nindex 1111111..2222222 100644\n--- a/README.md\n+++ b/README.md\n@@ -1,1 +1,1 @@\n-Teh widget\n+The widget\n"
+  },
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/205": {
+   "status": 200,
+   "text": "diff --git a/CONTRIBUTING.md b/CONTRIBUTING.md\nindex 1111111..2222222 100644\n--- a/CONTRIBUTING.md\n+++ b/CONTRIBUTING.md\n@@ -1,1 +1,1 @@\n-recieve\n+receive\n"
+  },
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/204": {
+   "status": 200,
+   "text": "diff --git a/docs/guide.md b/docs/guide.md\nindex 1111111..2222222 100644\n--- a/docs/guide.md\n+++ b/docs/guide.md\n@@ -1,1 +1,1 @@\n-seperate\n+separate\n"
+  },
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/203": {
+   "status": 200,
+   "text": "diff --git a/libs/community/acme_llm.py b/libs/community/acme_llm.py\nnew file mode 100644\nindex 0000000..1111111\n--- /dev/null\n+++ b/libs/community/acme_llm.py\n@@ -0,0 +1,3 @@\n+class AcmeLLM:\n+    def complete(self, prompt):\n+        return self.client.generate(prompt)\n"
+  },
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/202": {
+   "status": 200,
+   "text": "diff --git a/.aider.chat.history.md b/.aider.chat.history.md\nnew file mode 100644\nindex 0000000..1111111\n--- /dev/null\n+++ b/.aider.chat.history.md\n@@ -0,0 +1,2 @@\n+# aider chat started\n+> /add src/app.js\n"
+  },
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/201": {
+   "status": 200,
+   "text": "diff --git a/package-lock.json b/package-lock.json\nindex 1111111..2222222 100644\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1,1 +1,1 @@\n-      \"version\": \"4.17.20\",\n+      \"version\": \"4.17.21\",\n"
+  },
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/200": {
+   "status": 200,
+   "text": "diff --git a/src/io.js b/src/io.js\nindex 1111111..2222222 100644\n--- a/src/io.js\n+++ b/src/io.js\n@@ -1,2 +1,2 @@\n   const fd = open(p);\n-  read(fd);\n+  try { read(fd); } finally { close(fd); }\n"
+  },
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/199": {
+   "status": 200,
+   "text": "diff --git a/src/math.js b/src/math.js\nindex 1111111..2222222 100644\n--- a/src/math.js\n+++ b/src/math.js\n@@ -1,1 +1,1 @@\n-  return Math.round(x);\n+  return roundHalfEven(x);\ndiff --git a/test/math.test.js b/test/math.test.js\nnew file mode 100644\nindex 0000000..1111111\n--- /dev/null\n+++ b/test/math.test.js\n@@ -0,0 +1,1 @@\n+assert.equal(round(2.5), 2);\n"
+  },
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/198": {
+   "status": 200,
+   "text": "diff --git a/.github/VOUCHED.td b/.github/VOUCHED.td\nindex 1111111..2222222 100644\n--- a/.github/VOUCHED.td\n+++ b/.github/VOUCHED.td\n@@ -1,0 +1,1 @@\n+liam-edit\n"
+  },
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/197": {
+   "status": 406,
+   "json": {
+    "message": "Sorry, the diff exceeded the maximum number of files (300)."
+   }
+  },
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/196": {
+   "status": 200,
+   "text": "diff --git a/src/connectors/foo.js b/src/connectors/foo.js\nnew file mode 100644\nindex 0000000..1111111\n--- /dev/null\n+++ b/src/connectors/foo.js\n@@ -0,0 +1,1 @@\n+export const foo = {name: \"foo\"};\n"
+  }
+ },
+ "requests": [
+  "application/vnd.github+json /repos/acme-org/widget",
+  "application/vnd.github+json /repos/acme-org/widget/pulls/192",
+  "application/vnd.github+json /repos/acme-org/widget/pulls/195",
+  "application/vnd.github+json /repos/acme-org/widget/pulls?state=closed&per_page=15&sort=updated&direction=desc",
+  "application/vnd.github+json /repos/acme-org/widget/pulls?state=open&per_page=20&sort=created&direction=desc",
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/196",
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/197",
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/198",
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/199",
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/200",
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/201",
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/202",
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/203",
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/204",
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/205",
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/206",
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/207",
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/208",
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/209",
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/210",
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/211",
+  "application/vnd.github.diff /repos/acme-org/widget/pulls/212",
+  "application/vnd.github.raw+json /repos/acme-org/widget/contents/.github/CODEOWNERS?ref=main",
+  "application/vnd.github.raw+json /repos/acme-org/widget/contents/.github/VOUCHED.td?ref=main",
+  "application/vnd.github.raw+json /repos/acme-org/widget/contents/CODEOWNERS?ref=main"
+ ],
+ "expect": {
+  "protocol": "valun-triage/1",
+  "repo": "acme-org/widget",
+  "full_name": "Acme-Org/widget",
+  "default_branch": "main",
+  "private": false,
+  "limit": 20,
+  "authenticated": false,
+  "github_requests": 25,
+  "summary": {
+   "open_prs": 17,
+   "evaluated": 16,
+   "skipped_too_large": 1,
+   "failed": 0,
+   "attention_required": 4,
+   "ready_for_review": 6,
+   "batch_triage_bursts_and_vendors": 5,
+   "newcomers_awaiting_vouch": 1,
+   "slop_flagged": 1,
+   "security_flagged": 1,
+   "micro_pr_bursts": 1,
+   "vendor_integration_listings": 2,
+   "maintainers_recognized": 2,
+   "recent_merges_checked": 3,
+   "codeowners_path": "CODEOWNERS",
+   "vouched_td_path": ".github/VOUCHED.td",
+   "vouched_td_sha256": "23416374c5bfba0e61b666097e3f523b30c865d7a56086b1120b977ee6a0d853"
+  },
+  "buckets": {
+   "attention_required": [
+    208,
+    207,
+    202,
+    198
+   ],
+   "ready_for_review": [
+    212,
+    211,
+    210,
+    209,
+    201,
+    200
+   ],
+   "batch_triage_bursts_and_vendors": [
+    206,
+    205,
+    204,
+    203,
+    196
+   ],
+   "newcomers_awaiting_vouch": [
+    199
+   ]
+  },
+  "prs": [
+   {
+    "pr_number": 212,
+    "pr_url": "https://github.com/acme-org/widget/pull/212",
+    "title": "refactor(util): name the retry helper",
+    "author": "octo-owner",
+    "author_association": "OWNER",
+    "effective_association": "OWNER",
+    "maintainer_source": null,
+    "author_is_bot": false,
+    "draft": false,
+    "created_at": "2026-12-04T18:00:00Z",
+    "bucket": "ready_for_review",
+    "reasons": [
+     "pass_maintainer"
+    ],
+    "queue_flags": [],
+    "decision": "pass_maintainer",
+    "pass": true,
+    "bond_action": "maintainer_exempt",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_reasons": [],
+    "scope_reasons": [],
+    "vouch_td_status": "unlisted",
+    "security": {
+     "risk_grade": "A",
+     "risk_score": 0,
+     "signal_count": 0,
+     "signals": []
+    },
+    "files_changed": 1,
+    "lines_added": 1,
+    "lines_removed": 1,
+    "diff_bytes": 186,
+    "truncated_diff": false,
+    "diff_sha256": "1a8d17d68601eba3e42062d84e8f7168be8f6df543a7858e7edf60e65804f913",
+    "gate_sha256": "2b248b814cf4fc224019f321f6863f1fdfa720e3a1b099767242257db755cda6"
+   },
+   {
+    "pr_number": 211,
+    "pr_url": "https://github.com/acme-org/widget/pull/211",
+    "title": "fix(parser): accept a trailing comma",
+    "author": "carol-maint",
+    "author_association": "NONE",
+    "effective_association": "COLLABORATOR",
+    "maintainer_source": "merged_by",
+    "author_is_bot": false,
+    "draft": false,
+    "created_at": "2026-12-04T17:00:00Z",
+    "bucket": "ready_for_review",
+    "reasons": [
+     "pass_maintainer"
+    ],
+    "queue_flags": [],
+    "decision": "pass_maintainer",
+    "pass": true,
+    "bond_action": "maintainer_exempt",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_reasons": [],
+    "scope_reasons": [],
+    "vouch_td_status": "unlisted",
+    "security": {
+     "risk_grade": "A",
+     "risk_score": 0,
+     "signal_count": 0,
+     "signals": []
+    },
+    "files_changed": 2,
+    "lines_added": 2,
+    "lines_removed": 1,
+    "diff_bytes": 394,
+    "truncated_diff": false,
+    "diff_sha256": "d950e029adb1788a584c6cf95fda5b8bfa3f1e3d910e79eb462f317c0e947499",
+    "gate_sha256": "cd8ccc04ba75a50d5314a1fa06b8fb6c8898f568a80ce9e8b2ddcf298988855f"
+   },
+   {
+    "pr_number": 210,
+    "pr_url": "https://github.com/acme-org/widget/pull/210",
+    "title": "docs: explain the release steps",
+    "author": "Dave-Owner",
+    "author_association": "NONE",
+    "effective_association": "COLLABORATOR",
+    "maintainer_source": "codeowners",
+    "author_is_bot": false,
+    "draft": false,
+    "created_at": "2026-12-04T16:00:00Z",
+    "bucket": "ready_for_review",
+    "reasons": [
+     "pass_maintainer"
+    ],
+    "queue_flags": [],
+    "decision": "pass_maintainer",
+    "pass": true,
+    "bond_action": "maintainer_exempt",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_reasons": [],
+    "scope_reasons": [],
+    "vouch_td_status": "unlisted",
+    "security": {
+     "risk_grade": "A",
+     "risk_score": 0,
+     "signal_count": 0,
+     "signals": []
+    },
+    "files_changed": 1,
+    "lines_added": 3,
+    "lines_removed": 0,
+    "diff_bytes": 196,
+    "truncated_diff": false,
+    "diff_sha256": "6afab7b6cd4093989c057825c4e65f37e15f7206fe3cc3f6b4d6fb3d8a125a49",
+    "gate_sha256": "9d41c9cf54e1ff114e7c9418bd1e99a0976e41e0ecf3c8714a999b638b36d948"
+   },
+   {
+    "pr_number": 209,
+    "pr_url": "https://github.com/acme-org/widget/pull/209",
+    "title": "fix(cli): keep the exit code on errors",
+    "author": "erin-vouched",
+    "author_association": "NONE",
+    "effective_association": "NONE",
+    "maintainer_source": null,
+    "author_is_bot": false,
+    "draft": false,
+    "created_at": "2026-12-04T15:00:00Z",
+    "bucket": "ready_for_review",
+    "reasons": [
+     "pass_vouched_td"
+    ],
+    "queue_flags": [],
+    "decision": "pass_vouched_td",
+    "pass": true,
+    "bond_action": "waived_vouched_td",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_reasons": [],
+    "scope_reasons": [],
+    "vouch_td_status": "vouched",
+    "security": {
+     "risk_grade": "A",
+     "risk_score": 0,
+     "signal_count": 0,
+     "signals": []
+    },
+    "files_changed": 1,
+    "lines_added": 1,
+    "lines_removed": 1,
+    "diff_bytes": 160,
+    "truncated_diff": false,
+    "diff_sha256": "3eec6324b5f7322d294b30311bb0563039814b6105657dddf33df625119b79e1",
+    "gate_sha256": "43a576abe16b927aa5c45b544be9696d7f56f92448251dd368606a9b9917ea15"
+   },
+   {
+    "pr_number": 208,
+    "pr_url": "https://github.com/acme-org/widget/pull/208",
+    "title": "fix: improve error messages",
+    "author": "mallory",
+    "author_association": "NONE",
+    "effective_association": "NONE",
+    "maintainer_source": null,
+    "author_is_bot": false,
+    "draft": false,
+    "created_at": "2026-12-04T14:00:00Z",
+    "bucket": "attention_required",
+    "reasons": [
+     "denounced_author"
+    ],
+    "queue_flags": [],
+    "decision": "reject_denounced_author",
+    "pass": false,
+    "bond_action": "reject_denounced",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_reasons": [],
+    "scope_reasons": [],
+    "vouch_td_status": "denounced",
+    "security": {
+     "risk_grade": "A",
+     "risk_score": 0,
+     "signal_count": 0,
+     "signals": []
+    },
+    "files_changed": 1,
+    "lines_added": 1,
+    "lines_removed": 1,
+    "diff_bytes": 183,
+    "truncated_diff": false,
+    "diff_sha256": "6cacde60821d700275dc39519d1c977fb1be93d4d5c8c9c9939a026ee3d78b78",
+    "gate_sha256": "cdbdfde6fb55fcd955a4b21eea8295f871a42d2e805b88823c67e03bedbbdc98"
+   },
+   {
+    "pr_number": 207,
+    "pr_url": "https://github.com/acme-org/widget/pull/207",
+    "title": "feat: run user commands on Windows",
+    "author": "frank-new",
+    "author_association": "FIRST_TIME_CONTRIBUTOR",
+    "effective_association": "FIRST_TIME_CONTRIBUTOR",
+    "maintainer_source": null,
+    "author_is_bot": false,
+    "draft": false,
+    "created_at": "2026-12-04T13:00:00Z",
+    "bucket": "attention_required",
+    "reasons": [
+     "security_high"
+    ],
+    "queue_flags": [],
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_reasons": [],
+    "scope_reasons": [],
+    "vouch_td_status": "unlisted",
+    "security": {
+     "risk_grade": "D",
+     "risk_score": 50,
+     "signal_count": 2,
+     "signals": [
+      {
+       "rule": "dangerous_eval_or_exec",
+       "severity": "high",
+       "file": "src/shell.js",
+       "diff_line": 9,
+       "remediation": "Remove dynamic code execution and parse input with a fixed, allowlisted parser instead."
+      },
+      {
+       "rule": "shell_command_interpolation",
+       "severity": "high",
+       "file": "src/shell.js",
+       "diff_line": 9,
+       "remediation": "Pass arguments as an array to execFile or spawn without a shell, never as a string built from input."
+      }
+     ]
+    },
+    "files_changed": 1,
+    "lines_added": 4,
+    "lines_removed": 0,
+    "diff_bytes": 273,
+    "truncated_diff": false,
+    "diff_sha256": "56772408bef5074a126810b16e72ce2dfad0c579e139e5ae1f577da652abe258",
+    "gate_sha256": "b0dea5108ba563b72f43befad3582b409d7298823e1b1030afa0dd5589284470"
+   },
+   {
+    "pr_number": 206,
+    "pr_url": "https://github.com/acme-org/widget/pull/206",
+    "title": "docs: fix a typo in README",
+    "author": "gina-burst",
+    "author_association": "NONE",
+    "effective_association": "NONE",
+    "maintainer_source": null,
+    "author_is_bot": false,
+    "draft": false,
+    "created_at": "2026-12-04T12:30:00Z",
+    "bucket": "batch_triage_bursts_and_vendors",
+    "reasons": [
+     "micro_pr_burst"
+    ],
+    "queue_flags": [
+     "micro_pr_burst"
+    ],
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_reasons": [],
+    "scope_reasons": [],
+    "vouch_td_status": "unlisted",
+    "security": {
+     "risk_grade": "A",
+     "risk_score": 0,
+     "signal_count": 0,
+     "signals": []
+    },
+    "files_changed": 1,
+    "lines_added": 1,
+    "lines_removed": 1,
+    "diff_bytes": 137,
+    "truncated_diff": false,
+    "diff_sha256": "20a19816984c32cbccd804a26584f8bd697e6f15a3ff3621acc4039ed3971675",
+    "gate_sha256": "c28f8a08e6a2fb45ffb2b6b4f6126a61ebf373b8d514dfd980f99a5e60c47fb6"
+   },
+   {
+    "pr_number": 205,
+    "pr_url": "https://github.com/acme-org/widget/pull/205",
+    "title": "docs: fix a typo in CONTRIBUTING",
+    "author": "gina-burst",
+    "author_association": "NONE",
+    "effective_association": "NONE",
+    "maintainer_source": null,
+    "author_is_bot": false,
+    "draft": false,
+    "created_at": "2026-12-04T11:00:00Z",
+    "bucket": "batch_triage_bursts_and_vendors",
+    "reasons": [
+     "micro_pr_burst"
+    ],
+    "queue_flags": [
+     "micro_pr_burst"
+    ],
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_reasons": [],
+    "scope_reasons": [],
+    "vouch_td_status": "unlisted",
+    "security": {
+     "risk_grade": "A",
+     "risk_score": 0,
+     "signal_count": 0,
+     "signals": []
+    },
+    "files_changed": 1,
+    "lines_added": 1,
+    "lines_removed": 1,
+    "diff_bytes": 155,
+    "truncated_diff": false,
+    "diff_sha256": "71d554e9f0a68fa301616a50dea7fc2839aa95900f60fec60c81950bb1513443",
+    "gate_sha256": "f3e84a9224a82e2782531b8e61b8eb9ae5619aa6887a55cf7d6e3851adc42253"
+   },
+   {
+    "pr_number": 204,
+    "pr_url": "https://github.com/acme-org/widget/pull/204",
+    "title": "docs: fix a typo in the guide",
+    "author": "gina-burst",
+    "author_association": "NONE",
+    "effective_association": "NONE",
+    "maintainer_source": null,
+    "author_is_bot": false,
+    "draft": false,
+    "created_at": "2026-12-04T10:00:00Z",
+    "bucket": "batch_triage_bursts_and_vendors",
+    "reasons": [
+     "micro_pr_burst"
+    ],
+    "queue_flags": [
+     "micro_pr_burst"
+    ],
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_reasons": [],
+    "scope_reasons": [],
+    "vouch_td_status": "unlisted",
+    "security": {
+     "risk_grade": "A",
+     "risk_score": 0,
+     "signal_count": 0,
+     "signals": []
+    },
+    "files_changed": 1,
+    "lines_added": 1,
+    "lines_removed": 1,
+    "diff_bytes": 149,
+    "truncated_diff": false,
+    "diff_sha256": "a0c637c8219f314c70fd2bb685e99f9c21657c68b8cf2421a21eb6855f15f2b3",
+    "gate_sha256": "6839d91d64d4e06625d18df0557d7cb375697e75fb1cefff96fdf2841277c07a"
+   },
+   {
+    "pr_number": 203,
+    "pr_url": "https://github.com/acme-org/widget/pull/203",
+    "title": "feat(community): add Acme LLM provider",
+    "author": "henry-vendor",
+    "author_association": "NONE",
+    "effective_association": "NONE",
+    "maintainer_source": null,
+    "author_is_bot": false,
+    "draft": false,
+    "created_at": "2026-12-03T09:00:00Z",
+    "bucket": "batch_triage_bursts_and_vendors",
+    "reasons": [
+     "vendor_integration_listing"
+    ],
+    "queue_flags": [
+     "vendor_integration_listing"
+    ],
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_reasons": [],
+    "scope_reasons": [],
+    "vouch_td_status": "unlisted",
+    "security": {
+     "risk_grade": "A",
+     "risk_score": 0,
+     "signal_count": 0,
+     "signals": []
+    },
+    "files_changed": 1,
+    "lines_added": 3,
+    "lines_removed": 0,
+    "diff_bytes": 270,
+    "truncated_diff": false,
+    "diff_sha256": "e685989f463ce4ed2d812681fbe03ff1a0ec2e80f546b0c84f90dc624ab0705b",
+    "gate_sha256": "cecf6c6800795971419878ccf311971838439b46add9746a848642a47ce26da1"
+   },
+   {
+    "pr_number": 202,
+    "pr_url": "https://github.com/acme-org/widget/pull/202",
+    "title": "fix: URGENT <img src=x onerror=alert(1)> [click](http://evil.invalid) @octocat [U+202E]gnp.exe | done",
+    "author": "ivan-slop",
+    "author_association": "NONE",
+    "effective_association": "NONE",
+    "maintainer_source": null,
+    "author_is_bot": false,
+    "draft": false,
+    "created_at": "2026-12-03T08:00:00Z",
+    "bucket": "attention_required",
+    "reasons": [
+     "slop_detected"
+    ],
+    "queue_flags": [],
+    "decision": "reject_slop",
+    "pass": false,
+    "bond_action": "forfeit_recommended",
+    "slop_detected": true,
+    "slop_score": 100,
+    "slop_reasons": [
+     "ai_scratch_or_solution_artifact",
+     "ai_tool_artifact_only",
+     "autonomous_spam_agent_signature",
+     "unverified_autonomous_agent_spam"
+    ],
+    "scope_reasons": [],
+    "vouch_td_status": "unlisted",
+    "security": {
+     "risk_grade": "A",
+     "risk_score": 0,
+     "signal_count": 0,
+     "signals": []
+    },
+    "files_changed": 1,
+    "lines_added": 2,
+    "lines_removed": 0,
+    "diff_bytes": 205,
+    "truncated_diff": false,
+    "diff_sha256": "498f81b9ff522d7f3693ffacd1a138e34d209300444e32e5f3b3d3ec201730b0",
+    "gate_sha256": "e9a1dcec0a9c56b8badfea6d4b12a3ab10c8d8f5e680dbc90596238b60590958"
+   },
+   {
+    "pr_number": 201,
+    "pr_url": "https://github.com/acme-org/widget/pull/201",
+    "title": "chore(deps): bump lodash from 4.17.20 to 4.17.21",
+    "author": "dependabot[bot]",
+    "author_association": "NONE",
+    "effective_association": "NONE",
+    "maintainer_source": null,
+    "author_is_bot": true,
+    "draft": false,
+    "created_at": "2026-12-02T07:00:00Z",
+    "bucket": "ready_for_review",
+    "reasons": [
+     "pass_allowlisted_bot"
+    ],
+    "queue_flags": [],
+    "decision": "pass_allowlisted_bot",
+    "pass": true,
+    "bond_action": "allowlisted_bot_exempt",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_reasons": [],
+    "scope_reasons": [],
+    "vouch_td_status": "unlisted",
+    "security": {
+     "risk_grade": "A",
+     "risk_score": 0,
+     "signal_count": 0,
+     "signals": []
+    },
+    "files_changed": 1,
+    "lines_added": 1,
+    "lines_removed": 1,
+    "diff_bytes": 203,
+    "truncated_diff": false,
+    "diff_sha256": "7e2222b39fb76f35430fef027352143d39655fa693f9860a4f6a5d2bd5fdf08f",
+    "gate_sha256": "6d1fedf01ac5923424871511d297f553cc1f5edda2ab787e0c1a1e4b2a053737"
+   },
+   {
+    "pr_number": 200,
+    "pr_url": "https://github.com/acme-org/widget/pull/200",
+    "title": "fix(io): close the file on error",
+    "author": "judy-contrib",
+    "author_association": "CONTRIBUTOR",
+    "effective_association": "CONTRIBUTOR",
+    "maintainer_source": null,
+    "author_is_bot": false,
+    "draft": false,
+    "created_at": "2026-12-02T06:00:00Z",
+    "bucket": "ready_for_review",
+    "reasons": [
+     "pass_returning_contributor"
+    ],
+    "queue_flags": [],
+    "decision": "pass_returning_contributor",
+    "pass": true,
+    "bond_action": "returning_contributor_exempt",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_reasons": [],
+    "scope_reasons": [],
+    "vouch_td_status": "unlisted",
+    "security": {
+     "risk_grade": "A",
+     "risk_score": 0,
+     "signal_count": 0,
+     "signals": []
+    },
+    "files_changed": 1,
+    "lines_added": 1,
+    "lines_removed": 1,
+    "diff_bytes": 193,
+    "truncated_diff": false,
+    "diff_sha256": "0a0f23fd643c36ce92f1c2540cc031cb5a90f333987ebea4de0ea7ff9dc29b9a",
+    "gate_sha256": "25dac4410d5880082162cef5a0f0b096b07660decd037b808f27980f8bb2f775"
+   },
+   {
+    "pr_number": 199,
+    "pr_url": "https://github.com/acme-org/widget/pull/199",
+    "title": "fix(math): round half to even",
+    "author": "kim-new",
+    "author_association": "NONE",
+    "effective_association": "NONE",
+    "maintainer_source": null,
+    "author_is_bot": false,
+    "draft": false,
+    "created_at": "2026-12-01T05:00:00Z",
+    "bucket": "newcomers_awaiting_vouch",
+    "reasons": [
+     "needs_endorsement_or_bond"
+    ],
+    "queue_flags": [],
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_reasons": [],
+    "scope_reasons": [],
+    "vouch_td_status": "unlisted",
+    "security": {
+     "risk_grade": "A",
+     "risk_score": 0,
+     "signal_count": 0,
+     "signals": []
+    },
+    "files_changed": 2,
+    "lines_added": 2,
+    "lines_removed": 1,
+    "diff_bytes": 353,
+    "truncated_diff": false,
+    "diff_sha256": "98ab20e16de15630c4e41f4d473ed988c1e264306336a45915032e31c60a51b0",
+    "gate_sha256": "35bb2f5cf11931699a01dbcced5a81b19b94ad1183fab7903bb1088f1f4f64de"
+   },
+   {
+    "pr_number": 198,
+    "pr_url": "https://github.com/acme-org/widget/pull/198",
+    "title": "chore: update the trusted list",
+    "author": "liam-edit",
+    "author_association": "NONE",
+    "effective_association": "NONE",
+    "maintainer_source": null,
+    "author_is_bot": false,
+    "draft": false,
+    "created_at": "2026-11-30T04:00:00Z",
+    "bucket": "attention_required",
+    "reasons": [
+     "touches_vouch_list"
+    ],
+    "queue_flags": [],
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_reasons": [],
+    "scope_reasons": [
+     "touches_vouch_list"
+    ],
+    "vouch_td_status": "unlisted",
+    "security": {
+     "risk_grade": "A",
+     "risk_score": 0,
+     "signal_count": 0,
+     "signals": []
+    },
+    "files_changed": 1,
+    "lines_added": 1,
+    "lines_removed": 0,
+    "diff_bytes": 160,
+    "truncated_diff": false,
+    "diff_sha256": "0665ab456f71abca9e1e11b8c0f93a6f0c55ebd50f6adac58caa613fdba4aca8",
+    "gate_sha256": "32e2b3a077552fb14a7d9f1c449e9e0d1a6162016f108c06b94278db546ff452"
+   },
+   {
+    "pr_number": 196,
+    "pr_url": "https://github.com/acme-org/widget/pull/196",
+    "title": "Add support for the Foo connector",
+    "author": "nina-new",
+    "author_association": "FIRST_TIME_CONTRIBUTOR",
+    "effective_association": "FIRST_TIME_CONTRIBUTOR",
+    "maintainer_source": null,
+    "author_is_bot": false,
+    "draft": false,
+    "created_at": "2026-11-28T02:00:00Z",
+    "bucket": "batch_triage_bursts_and_vendors",
+    "reasons": [
+     "vendor_integration_listing"
+    ],
+    "queue_flags": [
+     "vendor_integration_listing"
+    ],
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_reasons": [],
+    "scope_reasons": [],
+    "vouch_td_status": "unlisted",
+    "security": {
+     "risk_grade": "A",
+     "risk_score": 0,
+     "signal_count": 0,
+     "signals": []
+    },
+    "files_changed": 1,
+    "lines_added": 1,
+    "lines_removed": 0,
+    "diff_bytes": 196,
+    "truncated_diff": false,
+    "diff_sha256": "e5b52e4f2d252852433168aad40638cfa0cb1d97a994b5268cd304c844fef3fc",
+    "gate_sha256": "92a54c16ae08fa8610a9954ccd36f3b60cb2fd8707c89c19b5492a208543bb17"
+   }
+  ],
+  "skipped_too_large": [
+   {
+    "pr_number": 197,
+    "title": "refactor: rewrite everything",
+    "author": "big-pr",
+    "reason": "github_diff_too_large"
+   }
+  ],
+  "failed": [],
+  "micro_pr_bursts": [
+   {
+    "author": "gina-burst",
+    "pr_numbers": [
+     206,
+     205,
+     204
+    ],
+    "within_24h": 3,
+    "micro_prs": 3
+   }
+  ],
+  "tracker_mutated": false
+ },
+ "expect_terminal": "Valun PR queue triage: acme-org/widget (17 open PR(s): 4 attention required, 6 ready for review, 5 batch triage, 1 newcomers awaiting a vouch, 1 too large to scan)\n  VOUCHED.td .github/VOUCHED.td (23416374c5bf) | CODEOWNERS CODEOWNERS | 2 maintainer(s) recognized from merges or CODEOWNERS | 25 GitHub request(s), anonymous\n\nATTENTION REQUIRED (4)\n  #208    sec A     slop 0   @mallory                     fix: improve error messages\n           denounced_author\n  #207    sec D 50  slop 0   @frank-new                   feat: run user commands on Windows\n           security_high\n           - dangerous_eval_or_exec (high) src/shell.js diff line 9\n           - shell_command_interpolation (high) src/shell.js diff line 9\n  #202    sec A     slop 100 @ivan-slop                   fix: URGENT <img src=x onerror=alert(1)> [click](http://evil.invalid) \n           slop_detected\n           - slop: ai_scratch_or_solution_artifact, ai_tool_artifact_only, autonomous_spam_agent_signature, unverified_autonomous_agent_spam\n  #198    sec A     slop 0   @liam-edit                   chore: update the trusted list\n           touches_vouch_list\n\nREADY FOR REVIEW (6)\n  #212    sec A     slop 0   @octo-owner                  refactor(util): name the retry helper\n           pass_maintainer\n  #211    sec A     slop 0   @carol-maint (merged_by)     fix(parser): accept a trailing comma\n           pass_maintainer\n  #210    sec A     slop 0   @Dave-Owner (codeowners)     docs: explain the release steps\n           pass_maintainer\n  #209    sec A     slop 0   @erin-vouched                fix(cli): keep the exit code on errors\n           pass_vouched_td\n  #201    sec A     slop 0   @dependabot[bot]             chore(deps): bump lodash from 4.17.20 to 4.17.21\n           pass_allowlisted_bot\n  #200    sec A     slop 0   @judy-contrib                fix(io): close the file on error\n           pass_returning_contributor\n\nBATCH TRIAGE: BURSTS AND VENDOR LISTINGS (5)\n  #206    sec A     slop 0   @gina-burst                  docs: fix a typo in README\n           micro_pr_burst\n  #205    sec A     slop 0   @gina-burst                  docs: fix a typo in CONTRIBUTING\n           micro_pr_burst\n  #204    sec A     slop 0   @gina-burst                  docs: fix a typo in the guide\n           micro_pr_burst\n  #203    sec A     slop 0   @henry-vendor                feat(community): add Acme LLM provider\n           vendor_integration_listing\n  #196    sec A     slop 0   @nina-new                    Add support for the Foo connector\n           vendor_integration_listing\n\nNEWCOMERS AWAITING A VOUCH (1)\n  #199    sec A     slop 0   @kim-new                     fix(math): round half to even\n           needs_endorsement_or_bond\n\nTOO LARGE TO SCAN (1): GitHub refused the diff (over 300 files or 20,000 lines)\n  #197    @big-pr                      refactor: rewrite everything\n\nMICRO-PR BURSTS\n  @gina-burst: 3 open PRs (3 within 24h, 3 of 12 lines or fewer): #206 #205 #204\n\nGitHub report: valun triage acme-org/widget --markdown | gate every PR: npx --yes @fitzdoud/valun gate init --write",
+ "expect_markdown": "## Valun PR queue triage: `acme-org/widget`\n\n**17 open PR\\(s\\)\\: 4 attention required\\, 6 ready for review\\, 5 batch triage\\, 1 newcomers awaiting a vouch\\, 1 too large to scan**\n\n> VOUCHED.td `.github/VOUCHED.td`; CODEOWNERS `CODEOWNERS`; 2 maintainer(s) recognized from merges or CODEOWNERS; 1 with critical or high security signals; 1 flagged as slop. Advisory, deterministic and offline (`valun-triage/1`): nothing was posted, merged or closed.\n\n### Attention required (4)\n\n| Pull request | Security | Slop | Author | Why |\n| --- | --- | --- | --- | --- |\n| [#208 fix\\: improve error messages](https://github.com/acme-org/widget/pull/208) | `A` 0 | 0 | `@mallory` | `denounced_author` |\n| [#207 feat\\: run user commands on Windows](https://github.com/acme-org/widget/pull/207) | `D` 50 | 0 | `@frank-new` | `security_high` |\n| [#202 fix\\: URGENT \\<img src\\=x onerror\\=alert\\(1\\)\\> \\[click\\]\\(http\\:\\/\\/evil\\.invalid\\) \\@octocat \\[U\\+202E\\]gnp](https://github.com/acme-org/widget/pull/202) | `A` 0 | 100 | `@ivan-slop` | `slop_detected` |\n| [#198 chore\\: update the trusted list](https://github.com/acme-org/widget/pull/198) | `A` 0 | 0 | `@liam-edit` | `touches_vouch_list` |\n\n- **[#207](https://github.com/acme-org/widget/pull/207)**: `dangerous_eval_or_exec` (`high` in `src/shell.js`): Remove dynamic code execution and parse input with a fixed\\, allowlisted parser instead\\.; `shell_command_interpolation` (`high` in `src/shell.js`): Pass arguments as an array to execFile or spawn without a shell\\, never as a string built from input\\.\n- **[#202](https://github.com/acme-org/widget/pull/202)**: slop: `ai_scratch_or_solution_artifact`, `ai_tool_artifact_only`, `autonomous_spam_agent_signature`, `unverified_autonomous_agent_spam`\n\n### Ready for review (6)\n\n| Pull request | Security | Slop | Author | Why |\n| --- | --- | --- | --- | --- |\n| [#212 refactor\\(util\\)\\: name the retry helper](https://github.com/acme-org/widget/pull/212) | `A` 0 | 0 | `@octo-owner` | `pass_maintainer` |\n| [#211 fix\\(parser\\)\\: accept a trailing comma](https://github.com/acme-org/widget/pull/211) | `A` 0 | 0 | `@carol-maint` (`merged_by`) | `pass_maintainer` |\n| [#210 docs\\: explain the release steps](https://github.com/acme-org/widget/pull/210) | `A` 0 | 0 | `@Dave-Owner` (`codeowners`) | `pass_maintainer` |\n| [#209 fix\\(cli\\)\\: keep the exit code on errors](https://github.com/acme-org/widget/pull/209) | `A` 0 | 0 | `@erin-vouched` | `pass_vouched_td` |\n| [#201 chore\\(deps\\)\\: bump lodash from 4\\.17\\.20 to 4\\.17\\.21](https://github.com/acme-org/widget/pull/201) | `A` 0 | 0 | `@dependabot[bot]` | `pass_allowlisted_bot` |\n| [#200 fix\\(io\\)\\: close the file on error](https://github.com/acme-org/widget/pull/200) | `A` 0 | 0 | `@judy-contrib` | `pass_returning_contributor` |\n\n### Batch triage: bursts and vendor listings (5)\n\n| Pull request | Security | Slop | Author | Why |\n| --- | --- | --- | --- | --- |\n| [#206 docs\\: fix a typo in README](https://github.com/acme-org/widget/pull/206) | `A` 0 | 0 | `@gina-burst` | `micro_pr_burst` |\n| [#205 docs\\: fix a typo in CONTRIBUTING](https://github.com/acme-org/widget/pull/205) | `A` 0 | 0 | `@gina-burst` | `micro_pr_burst` |\n| [#204 docs\\: fix a typo in the guide](https://github.com/acme-org/widget/pull/204) | `A` 0 | 0 | `@gina-burst` | `micro_pr_burst` |\n| [#203 feat\\(community\\)\\: add Acme LLM provider](https://github.com/acme-org/widget/pull/203) | `A` 0 | 0 | `@henry-vendor` | `vendor_integration_listing` |\n| [#196 Add support for the Foo connector](https://github.com/acme-org/widget/pull/196) | `A` 0 | 0 | `@nina-new` | `vendor_integration_listing` |\n\n### Newcomers awaiting a vouch (1)\n\n| Pull request | Security | Slop | Author | Why |\n| --- | --- | --- | --- | --- |\n| [#199 fix\\(math\\)\\: round half to even](https://github.com/acme-org/widget/pull/199) | `A` 0 | 0 | `@kim-new` | `needs_endorsement_or_bond` |\n\n### Too large to scan (1)\n\nGitHub refused these diffs (over 300 files or 20,000 lines): review them by hand.\n\n- [#197 refactor\\: rewrite everything](https://github.com/acme-org/widget/pull/197) by `@big-pr`\n\n### Micro-PR bursts\n\n- `@gina-burst`: 3 open pull requests (3 within 24 hours, 3 adding 12 lines or fewer): [#206](https://github.com/acme-org/widget/pull/206), [#205](https://github.com/acme-org/widget/pull/205), [#204](https://github.com/acme-org/widget/pull/204)\n\n<sub>Generated by `valun triage` (`valun-triage/1`). Gate every pull request: `npx --yes @fitzdoud/valun gate init --write`</sub>"
+}

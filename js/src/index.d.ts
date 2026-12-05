@@ -4287,6 +4287,7 @@ export namespace flagshipMcp {
   }
   function fetchHousesScorecard(options?: HousesScorecardFetchOptions): Promise<Record<string, any>>;
   function housesScorecardMcpTool(): Record<string, any>;
+  function triageRepoMcpTool(): Record<string, any>;
 }
 export const FLAGSHIP_TOOL_NAMES: readonly string[];
 export const GATE_TOOL_NAMES: readonly string[];
@@ -4527,3 +4528,108 @@ export const SLOP_GATE_PROTOCOL: 'valun-slop-gate/2';
 export const SLOP_SCORE_THRESHOLD: 50;
 export function evaluatePrSlopGate(input?: Record<string, any>): Record<string, any>;
 export function parseUnifiedDiff(diffText: string): Record<string, any>;
+
+// Wave 75: the standalone 14-rule static security scan, the local Diff X-Ray and the GitHub PR queue triage.
+export type {
+  DeepStaticRuleId, DeepStaticSeverity, DeepStaticSignal, DeepStaticResult, DiffCheckVerdict, DiffCheckResult,
+} from './security_scan.js';
+export type {TriageBucket, TriageErrorCode, TriageOptions, TriagePr, TriageResult} from './triage.js';
+export namespace securityScan {
+  const DEEP_STATIC_RULE_IDS: readonly import('./security_scan.js').DeepStaticRuleId[];
+  const DEEP_STATIC_RULE_SEVERITIES: Readonly<Record<import('./security_scan.js').DeepStaticRuleId, 'critical' | 'high' | 'medium'>>;
+  const DEEP_STATIC_RULE_REMEDIATIONS: Readonly<Record<string, string>>;
+  const DEEP_STATIC_SEVERITY_SCORE: Readonly<{critical: 35; high: 25; medium: 10; info: 0}>;
+  const AUDIT_PROTOCOL: 'gitbills-pr-audit/1';
+  const CHECK_PROTOCOL: 'gitbills-diff-check/1';
+  const CHECK_VERDICTS: readonly ['blocked_security', 'blocked_slop', 'clean'];
+  const CHECK_LOCAL_MAX_DIFF_BYTES: 262144;
+  const CHECK_LOCAL_MAX_TITLE_CHARS: 1000;
+  const CHECK_LOCAL_MAX_BODY_CHARS: 65536;
+  function runDeepStaticSignals(diffText: string | null | undefined): import('./security_scan.js').DeepStaticResult;
+  function checkDiffLocal(input: {diff: string; title?: string | null; body?: string | null}): import('./security_scan.js').DiffCheckResult;
+  function formatDiffCheckTerminal(check: import('./security_scan.js').DiffCheckResult): string;
+}
+export const DEEP_STATIC_RULE_IDS: readonly import('./security_scan.js').DeepStaticRuleId[];
+export const DEEP_STATIC_RULE_SEVERITIES: Readonly<Record<import('./security_scan.js').DeepStaticRuleId, 'critical' | 'high' | 'medium'>>;
+export const DEEP_STATIC_RULE_REMEDIATIONS: Readonly<Record<string, string>>;
+export const DEEP_STATIC_SEVERITY_SCORE: Readonly<{critical: 35; high: 25; medium: 10; info: 0}>;
+/** The server's runDeepStaticSignals (lib/pilot/tab-clearing.mjs), byte for byte. Never throws. */
+export function runDeepStaticSignals(diffText: string | null | undefined): import('./security_scan.js').DeepStaticResult;
+export const CHECK_PROTOCOL: 'gitbills-diff-check/1';
+export const CHECK_VERDICTS: readonly ['blocked_security', 'blocked_slop', 'clean'];
+/** The server's /check (gitbills-diff-check/1) run locally; throws an Error with code invalid_field, invalid_diff or diff_too_large. */
+export function checkDiffLocal(input: {diff: string; title?: string | null; body?: string | null}): import('./security_scan.js').DiffCheckResult;
+export function formatDiffCheckTerminal(check: import('./security_scan.js').DiffCheckResult): string;
+export namespace triage {
+  const TRIAGE_PROTOCOL: 'valun-triage/1';
+  const TRIAGE_GITHUB_API: 'https://api.github.com';
+  const TRIAGE_DEFAULT_LIMIT: 15;
+  const TRIAGE_MAX_LIMIT: 50;
+  const TRIAGE_MCP_MAX_LIMIT: 20;
+  const TRIAGE_MAX_DIFF_BYTES: 262144;
+  const TRIAGE_RECENT_CLOSED: 15;
+  const TRIAGE_BUCKETS: readonly import('./triage.js').TriageBucket[];
+  const VOUCHED_TD_PATHS: readonly ['.github/VOUCHED.td', 'VOUCHED.td'];
+  const CODEOWNERS_PATHS: readonly ['.github/CODEOWNERS', 'CODEOWNERS', 'docs/CODEOWNERS'];
+  const VENDOR_DIRECTORIES: readonly string[];
+  class TriageError extends Error {
+    code: import('./triage.js').TriageErrorCode;
+    constructor(code: import('./triage.js').TriageErrorCode, message?: string);
+  }
+  function triageGithubRepo(options: import('./triage.js').TriageOptions): Promise<import('./triage.js').TriageResult>;
+  function formatTriageTerminal(result: import('./triage.js').TriageResult): string;
+  function formatTriageMarkdown(result: import('./triage.js').TriageResult): string;
+  function parseCodeownersLogins(text: string): string[];
+  function triageDisplayText(value: unknown, max?: number): string;
+  function resolveGithubToken(token?: string | null, env?: Record<string, string | undefined>): string | null;
+}
+export const TRIAGE_PROTOCOL: 'valun-triage/1';
+export const TRIAGE_BUCKETS: readonly import('./triage.js').TriageBucket[];
+export const TRIAGE_DEFAULT_LIMIT: 15;
+export const TRIAGE_MAX_LIMIT: 50;
+export const TRIAGE_MCP_MAX_LIMIT: 20;
+export class TriageError extends Error {
+  code: import('./triage.js').TriageErrorCode;
+  constructor(code: import('./triage.js').TriageErrorCode, message?: string);
+}
+/** Triage a GitHub repository's open pull requests (valun-triage/1): reads https://api.github.com only. */
+export function triageGithubRepo(options: import('./triage.js').TriageOptions): Promise<import('./triage.js').TriageResult>;
+export function formatTriageTerminal(result: import('./triage.js').TriageResult): string;
+export function formatTriageMarkdown(result: import('./triage.js').TriageResult): string;
+export function parseCodeownersLogins(text: string): string[];
+export function triageDisplayText(value: unknown, max?: number): string;
+export function resolveGithubToken(token?: string | null, env?: Record<string, string | undefined>): string | null;
+/** MCP valun_triage_repo ({repo, limit?}; limit at most 20; public repositories only), in the gate toolset. */
+export function triageRepoMcpTool(): Record<string, any>;
+export namespace quickstart {
+  const QUICKSTART_PROTOCOL: 'valun-quickstart/1';
+  const QUICKSTART_DEFAULT_SERVER: 'https://gitbills.com';
+  const QUICKSTART_ALLOWED_ORIGINS: readonly ['https://gitbills.com', 'https://valun.tech'];
+  const QUICKSTART_DEFAULT_PR: 'crewAIInc/crewAI#5951';
+  const QUICKSTART_SPECIMENS: readonly [import('./quickstart.js').QuickstartSpecimen, import('./quickstart.js').QuickstartSpecimen];
+  class QuickstartError extends Error {
+    code: string;
+    message: string;
+    constructor(code: string, message?: string);
+  }
+  function quickstartServerOrigin(server?: string): string;
+  function runQuickstart(options?: import('./quickstart.js').QuickstartOptions): Promise<import('./quickstart.js').QuickstartReport>;
+  function quickstartJson(report: import('./quickstart.js').QuickstartReport): string;
+  function formatQuickstartText(report: unknown): string;
+  function runQuickstartCli(argv?: string[], io?: Record<string, unknown>): Promise<number>;
+}
+export const QUICKSTART_PROTOCOL: 'valun-quickstart/1';
+export const QUICKSTART_DEFAULT_SERVER: 'https://gitbills.com';
+export const QUICKSTART_ALLOWED_ORIGINS: readonly ['https://gitbills.com', 'https://valun.tech'];
+export const QUICKSTART_DEFAULT_PR: 'crewAIInc/crewAI#5951';
+export const QUICKSTART_SPECIMENS: readonly [import('./quickstart.js').QuickstartSpecimen, import('./quickstart.js').QuickstartSpecimen];
+export class QuickstartError extends Error {
+  code: string;
+  message: string;
+  constructor(code: string, message?: string);
+}
+export function quickstartServerOrigin(server?: string): string;
+export function runQuickstart(options?: import('./quickstart.js').QuickstartOptions): Promise<import('./quickstart.js').QuickstartReport>;
+export function quickstartJson(report: import('./quickstart.js').QuickstartReport): string;
+export function formatQuickstartText(report: unknown): string;
+export function runQuickstartCli(argv?: string[], io?: Record<string, unknown>): Promise<number>;

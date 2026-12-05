@@ -341,7 +341,8 @@ def _unquote_header_path(raw: str, strip_prefix: bool = True):
                 continue
             oct_m = re.match(r'^[0-7]{1,3}', s[i + 1:i + 4])
             if oct_m:
-                buf.append(int(oct_m.group(0), 8))
+                # A byte as JavaScript's Uint8Array keeps it: `\777` (511) is 255, never a ValueError (Wave 75).
+                buf.append(int(oct_m.group(0), 8) & 0xFF)
                 i += 1 + len(oct_m.group(0))
             else:
                 i += 1
@@ -439,8 +440,11 @@ def _scan_diff_details(diff_text: str) -> dict:
         if line.startswith('@@'):
             m = re.match(r'^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@', line)
             if m:
-                hunk_old_rem = 1 if m.group(2) is None else int(m.group(2))
-                hunk_new_rem = 1 if m.group(4) is None else int(m.group(4))
+                def _mt_num(s):
+                    t = s.lstrip('0')
+                    return float(int(t or '0')) if len(t) <= 20 else float('inf')
+                hunk_old_rem = 1 if m.group(2) is None else _mt_num(m.group(2))
+                hunk_new_rem = 1 if m.group(4) is None else _mt_num(m.group(4))
                 in_hunk = True
                 block_state['in_block'] = False
             continue

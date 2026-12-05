@@ -913,8 +913,11 @@ def _parse_patch(text):
                 problems.append(f'bad_hunk_header at line {at}')
                 after_hunk, i = False, i + 1
                 continue
-            hunk, i, broken = _read_hunk(lines, i, int(m.group(1)), int(m.group(2) or '1'), int(m.group(3)),
-                                         int(m.group(4) or '1'))
+            def _hk_num(s: str) -> int:
+                t = s.lstrip('0')
+                return int(t or '0') if len(t) <= 20 else 10**20
+            hunk, i, broken = _read_hunk(lines, i, _hk_num(m.group(1)), _hk_num(m.group(2) or '1'), _hk_num(m.group(3)),
+                                         _hk_num(m.group(4) or '1'))
             if broken:
                 problems.append(f'hunk_count_mismatch at line {at}')
             if cur is None or not cur['headers']:
