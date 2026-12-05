@@ -751,8 +751,8 @@ function assertPublicPage(response, csp) {
   const nav = response.body.match(/<nav\b[^>]*>([\s\S]*?)<\/nav>/i)?.[1];
   assert.ok(nav);
   const links = [...nav.matchAll(/<a\b[^>]*href="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map(m => [m[1], m[2]]);
-  // The product nav as Wave 73 (/study) and Wave 74 (/check) left it.
-  assert.deepEqual(links, [['/', 'Home'], ['/gate', 'PR Gate'], ['/study', 'Study'], ['/check', 'Diff X-Ray'], ['/circulate', 'Circulate'],
+  // The product nav as Wave 73 (/study), Wave 74 (/check) and Wave 75 (/triage) left it.
+  assert.deepEqual(links, [['/', 'Home'], ['/gate', 'PR Gate'], ['/triage', 'Triage'], ['/study', 'Study'], ['/check', 'Diff X-Ray'], ['/circulate', 'Circulate'],
     ['/houses', 'Houses'], ['/tasks', 'Micro-Tasks'], ['/bond', 'Bonded PRs'], ['/tab', 'Agent Tabs'], ['/coop', 'Compute Co-op'], ['/zcash', 'Zcash'],
     ['/network', 'Network'], ['/start', 'Start']]);
   const tags = (response.body.match(/<[^>]*>/g) ?? []).map(tag => tag.replace(/="[^"]*"/g, '=""')).join('\n');

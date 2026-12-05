@@ -1,8 +1,9 @@
-// GET /study and GET /gitbills/study (gitbills-study/1): the two-cohort empirical study of a two-layer PR gate on real
+// GET /study and GET /gitbills/study (gitbills-study/1): the three-cohort empirical study of a two-layer PR gate on real
 // pull requests, a page for open-source maintainers and the same evidence as JSON (?format=json). Every figure comes from
-// EMPIRICAL_STUDY_DATA, frozen here: 352 read-only evaluations of 349 distinct public pull requests in 63 OSS repos, in
-// two cohorts (a balanced benchmark of 200 PRs in 51 repos and 7 languages, and 152 PRs from 20 live maintainer queues),
-// and, kept apart from all of it, the seeded 2,000-PR model of intake regimes (simulated: true). The first edition's
+// EMPIRICAL_STUDY_DATA, frozen here: 452 read-only evaluations of 449 distinct public pull requests in 88 OSS repos, in
+// three cohorts (a balanced benchmark of 200 PRs in 51 repos and 7 languages; 152 PRs from 20 live maintainer queues; and
+// a blind holdout of 100 PRs from 25 repos neither of those touched, scored once on v0.9.18 with no rule changes), and,
+// kept apart from all of it, the seeded 2,000-PR model of intake regimes (simulated: true). The first edition's
 // fields (sample, layer1_diff_only, layer2_standing, determinism) keep describing its 60 PRs, the calibration cohort
 // inside Cohort 1, so a reader of that edition's JSON reads the same values. No request reads or writes a record. The
 // page has no script at all (STUDY_CSP script-src 'none'; /site.css and /bill.css style it), no inline style and no
@@ -45,9 +46,14 @@ const deepFreeze = o => {
 //   exhibits: four public PRs, each with the study's decision and today's live decision (v0.9.17, live-scan settings).
 //   simulation_comparison: a separate seeded model of 2,000 synthetic PRs, never part of the study's counts.
 //   honesty: what the records are worth and what the gate never does.
-//   scope: both cohorts together: 352 evaluations of 349 distinct PRs (3 merged PRs were drawn by both) in 63 repos.
+//   scope: all three cohorts: 452 evaluations of 449 distinct PRs in 88 repos. Cohorts 1 and 2, which the gate was tuned
+//     on, hold 352 evaluations of 349 distinct PRs (3 merged PRs were drawn by both) in 63 repos; the *_in_both_cohorts
+//     fields name that overlap. Cohort 3 shares no PR and no repo with them.
 //   cohort1_balanced_benchmark: 100 merged and 100 maintainer-rejected PRs in 51 repos, 7 languages; v0.9.16 and v0.9.17.
 //   cohort2_live_queues: 93 open and 59 recently merged PRs from 20 live queues; v0.9.16 at scan time and v0.9.17.
+//   cohort3_blind_holdout: 50 merged and 50 maintainer-rejected PRs from 25 repos that no earlier edition used, chosen by
+//     a rule fixed (and its record hashed) before any of them was fetched, then scored once on v0.9.18, whose detection
+//     rules are v0.9.17's: the server and both clients at the release tag, 100/100 identical digests.
 // A PR's author association is GitHub's as read at fetch time, and merging a PR makes its author a contributor: the data
 // never compares merged and rejected PRs by it, and measures the returning-contributor fast track on rejected and open
 // PRs only.
@@ -92,18 +98,21 @@ export const EMPIRICAL_STUDY_DATA = deepFreeze({
   },
   honesty: {usd_value: 0, first_light: 0, executes_untrusted_pr_code: false, fork_safe: true},
   scope: {
-    pr_evaluations: 352,
-    distinct_prs: 349,
+    pr_evaluations: 452,
+    distinct_prs: 449,
     prs_in_both_cohorts: ['continuedev/continue#13004', 'oven-sh/bun#50049', 'oven-sh/bun#49976'],
     merged_prs_in_both_cohorts: 3,
-    distinct_oss_repos: 63,
+    distinct_oss_repos: 88,
     repos_in_both_cohorts: ['astral-sh/uv', 'biomejs/biome', 'continuedev/continue', 'crewAIInc/crewAI', 'fastapi/fastapi',
       'ghostty-org/ghostty', 'oven-sh/bun', 'pydantic/pydantic-ai'],
-    cohorts: 2,
+    cohorts: 3,
+    tuned_cohorts: {cohorts: ['cohort1_balanced_benchmark', 'cohort2_live_queues'], pr_evaluations: 352, distinct_prs: 349, distinct_oss_repos: 63},
+    blind_holdout: {cohort: 'cohort3_blind_holdout', pr_evaluations: 100, distinct_prs: 100, distinct_oss_repos: 25,
+      prs_shared_with_tuned_cohorts: 0, repos_shared_with_tuned_cohorts: 0},
     mode: 'read_only',
     github_writes: 0,
     llm_calls: 0,
-    gate_versions: ['0.9.16', '0.9.17'],
+    gate_versions: ['0.9.16', '0.9.17', '0.9.18'],
     first_edition_fields: ['sample', 'layer1_diff_only', 'layer2_standing', 'determinism'],
     measured_by: 'the team that builds the gate',
   },
@@ -213,12 +222,75 @@ export const EMPIRICAL_STUDY_DATA = deepFreeze({
     lessons: ['tracked_ai_config_is_maintenance', 'conditional_test_skips', 'fake_fixture_keys', 'vouched_td_live_scan',
       'returning_contributor_and_bot_fast_tracks', 'static_review_hint', 'micro_pr_burst', 'oversized_prs_listed'],
   },
+  cohort3_blind_holdout: {
+    total_prs: 100,
+    merged_prs: 50,
+    maintainer_rejected_prs: 50,
+    distinct_oss_repos: 25,
+    gate_version: '0.9.18',
+    rule_changes: 0,
+    detection_rules_as_of: '0.9.17',
+    scored_once: true,
+    selection_fixed_before_fetch: true,
+    registered_in_public: false,
+    shared_with_tuned_cohorts: {prs: 0, repos: 0},
+    languages: [
+      {language: 'Rust', repos: 4, merged_prs: 8, rejected_prs: 8},
+      {language: 'Python', repos: 3, merged_prs: 6, rejected_prs: 6},
+      {language: 'TypeScript', repos: 3, merged_prs: 6, rejected_prs: 6},
+      {language: 'Go', repos: 3, merged_prs: 6, rejected_prs: 6},
+      {language: 'C/C++', repos: 3, merged_prs: 6, rejected_prs: 6},
+      {language: 'Ruby', repos: 2, merged_prs: 4, rejected_prs: 4},
+      {language: 'Java', repos: 2, merged_prs: 4, rejected_prs: 4},
+      {language: 'Elixir', repos: 2, merged_prs: 4, rejected_prs: 4},
+      {language: 'PHP', repos: 1, merged_prs: 2, rejected_prs: 2},
+      {language: 'Zig', repos: 1, merged_prs: 2, rejected_prs: 2},
+      {language: 'C#', repos: 1, merged_prs: 2, rejected_prs: 2},
+    ],
+    repos: ['sharkdp/bat', 'BurntSushi/ripgrep', 'juspay/hyperswitch', 'gleam-lang/gleam', 'PrefectHQ/prefect', 'encode/httpx',
+      'Textualize/rich', 'trpc/trpc', 'TanStack/query', 'excalidraw/excalidraw', 'junegunn/fzf', 'gohugoio/hugo', 'go-gitea/gitea',
+      'neovim/neovim', 'redis/redis', 'raysan5/raylib', 'rails/rails', 'Homebrew/brew', 'mockito/mockito', 'jenkinsci/jenkins',
+      'elixir-lang/elixir', 'phoenixframework/phoenix', 'laravel/framework', 'zigtools/zls', 'jellyfin/jellyfin'],
+    replaced_repos: [{repo: 'netty/netty', replaced_by: 'mockito/mockito', reason: 'only one qualifying rejected PR among its 500 newest closed PRs'}],
+    selection: 'Fixed before any of its PRs was fetched: per repo, the 2 newest merged and the 2 newest rejected PRs created from 2025-12-01 to 2026-11-30 and closed before 2026-12-05, by authors outside the repo\'s owners and members (GitHub\'s author association), no bots, no drafts, diffs under 250,000 bytes; a repo that could not supply 2 + 2 among its 500 newest closed PRs was replaced by a named alternate of its language before scoring.',
+    ground_truth: {
+      merged: 'merged by a maintainer',
+      rejected: 'closed without a merge by a person other than its author, as GitHub records who closed it, and not by a commit; a label or a bot close alone does not count',
+    },
+    diff_structure: {
+      median_method: 'nearest_rank_p50',
+      passed_diff_check: {merged: 50, rejected: 50},
+      median_diff_bytes: {merged: 2580, rejected: 3142},
+      median_lines_added: {merged: 21, rejected: 35},
+      median_files_changed: {merged: 2, rejected: 2},
+      prs_adding_real_test_assertions: {merged: 17, rejected: 24},
+    },
+    rejected_author_association: {NONE: 34, CONTRIBUTOR: 16, COLLABORATOR: 0},
+    layer1: {protocol: 'valun-slop-gate/2', version: '0.9.18', llm_calls: 0, merged_flagged: 0, rejected_caught: 0, prs_with_any_rule_signal: 0},
+    layer2: {
+      protocol: 'valun-gate/1',
+      version: '0.9.18',
+      replay: 'cold: no vouches, endorsements, passports or bonds on file',
+      non_collaborator_rejected_prs: 50,
+      non_collaborator_merged_prs: 40,
+      default_settings: {rejected_blocked: 0, rejected_paused: 50, rejected_collaborators_passed: 0, merged_paused: 40, merged_collaborators_passed: 10},
+      live_scan_settings: {rejected_blocked: 0, rejected_paused: 34, rejected_returning_contributors_passed: 16, rejected_collaborators_passed: 0,
+        merged_note: 'Not measurable on merged PRs after the fact: a merge makes its author a contributor.'},
+    },
+    determinism: {
+      digest_fields: ['gate_sha256', 'slop_gate_sha256'],
+      matching: 100,
+      total: 100,
+      runtimes: ['server JS', 'JS client at the v0.9.18 tag', 'Python client at the v0.9.18 tag'],
+      settings: ['default', 'live_scan'],
+    },
+  },
 });
 
-const HEADLINE = '352 Real Pull-Request Evaluations, 63 Open-Source Repos: 91% of Rejected PRs Passed a Diff-Only Check.';
-const SHORT_TITLE = '352 PR Evaluations, 63 OSS Repos: 91% of Rejected PRs Passed a Diff-Only Check';
+const HEADLINE = '452 Real Pull-Request Evaluations, 88 Open-Source Repos: 91% of Rejected PRs Passed a Diff-Only Check, and 50 of 50 in a Blind Holdout.';
+const SHORT_TITLE = '452 PR Evaluations, 88 OSS Repos: Rejected PRs Passed a Diff-Only Check, 50 of 50 in a Blind Holdout';
 const WORKFLOW_PATH = '.github/workflows/valun-gate.yml';
-const DEFAULT_VERSION = '0.9.18';
+const DEFAULT_VERSION = '0.9.19';
 const SCAN_EXAMPLE_REPO = 'fitzss/valun-open';
 // The gate's live-PR circuit breaker (lib/pilot/endorse.mjs CIRCUIT_BREAKER_POLICY: more than 2,200 bps of faults at
 // 25 or more judged outcomes); the page names the judged-outcome floor next to the model's 22% threshold. Kept here so
@@ -342,26 +414,30 @@ const REGIMES = Object.freeze([
   ['competitive_acceptance_houses', 'Competitive acceptance houses', `Reviewers vouch for PRs and are scored on every outcome; a ${EMPIRICAL_STUDY_DATA.simulation_comparison.competitive_acceptance_houses.breaker_threshold_pct}% fault circuit breaker halts careless houses.`],
 ]);
 
-// Every figure the page computes rather than states: the first edition's three, then the two cohorts' rates, each with
-// its 95% Wilson interval where the count is small.
+// Every figure the page computes rather than states: the first edition's three, then the three cohorts' rates, each with
+// its 95% Wilson interval where the count is small. A layer that flags nothing has no precision (null), not 0 or 100%.
 function derivedFigures() {
-  const {sample: s, simulation_comparison: sim, scope, cohort1_balanced_benchmark: c1, cohort2_live_queues: c2} = EMPIRICAL_STUDY_DATA;
+  const {sample: s, simulation_comparison: sim, scope, cohort1_balanced_benchmark: c1, cohort2_live_queues: c2, cohort3_blind_holdout: c3} = EMPIRICAL_STUDY_DATA;
   const houses = sim.competitive_acceptance_houses;
-  const layer1 = release => {
-    const r = c1.layer1[release];
-    const flags = r.rejected_caught + r.merged_flagged;
-    const clean = c1.merged_prs - r.merged_flagged;
+  const layer1Rates = (mergedFlagged, merged, rejectedCaught, rejected) => {
+    const flags = rejectedCaught + mergedFlagged;
+    const clean = merged - mergedFlagged;
     return {
-      false_flag_rate_ci95_pct: wilson(r.merged_flagged, c1.merged_prs),
-      specificity_pct: pct1(clean, c1.merged_prs),
-      specificity_ci95_pct: wilson(clean, c1.merged_prs),
-      precision_pct: pct1(r.rejected_caught, flags),
-      precision_ci95_pct: wilson(r.rejected_caught, flags),
-      recall_pct: pct1(r.rejected_caught, c1.maintainer_rejected_prs),
-      recall_ci95_pct: wilson(r.rejected_caught, c1.maintainer_rejected_prs),
+      false_flag_rate_ci95_pct: wilson(mergedFlagged, merged),
+      specificity_pct: pct1(clean, merged),
+      specificity_ci95_pct: wilson(clean, merged),
+      precision_pct: flags ? pct1(rejectedCaught, flags) : null,
+      precision_ci95_pct: flags ? wilson(rejectedCaught, flags) : null,
+      recall_pct: pct1(rejectedCaught, rejected),
+      recall_ci95_pct: wilson(rejectedCaught, rejected),
     };
   };
+  const layer1 = release => {
+    const r = c1.layer1[release];
+    return layer1Rates(r.merged_flagged, c1.merged_prs, r.rejected_caught, c1.maintainer_rejected_prs);
+  };
   const l2 = c1.layer2;
+  const c3l2 = c3.layer2, c3d = c3l2.default_settings, c3live = c3l2.live_scan_settings;
   const distinctMerged = c1.merged_prs + c2.merged_prs - scope.merged_prs_in_both_cohorts;
   const mergedFlagged = c1.layer1.v0917.merged_flagged + c2.layer1.v0917.merged_rejected;
   return {
@@ -377,6 +453,13 @@ function derivedFigures() {
     cohort1_layer2_default_coverage_pct: pct1(l2.default_settings.rejected_blocked + l2.default_settings.rejected_paused, l2.non_collaborator_rejected_prs),
     cohort1_layer2_live_scan_coverage_pct: pct1(l2.live_scan_settings.rejected_blocked + l2.live_scan_settings.rejected_paused, l2.non_collaborator_rejected_prs),
     cohort2_open_paused_pct_v0917: pct1(c2.layer2_open.v0917.paused, c2.open_prs),
+    cohort3_layer1_v0918: layer1Rates(c3.layer1.merged_flagged, c3.merged_prs, c3.layer1.rejected_caught, c3.maintainer_rejected_prs),
+    cohort3_rejected_passed_diff_check_pct: pct1(c3.diff_structure.passed_diff_check.rejected, c3.maintainer_rejected_prs),
+    cohort3_layer2_default_coverage_pct: pct1(c3d.rejected_blocked + c3d.rejected_paused, c3l2.non_collaborator_rejected_prs),
+    cohort3_layer2_default_coverage_ci95_pct: wilson(c3d.rejected_blocked + c3d.rejected_paused, c3l2.non_collaborator_rejected_prs),
+    cohort3_layer2_default_merged_paused_ci95_pct: wilson(c3d.merged_paused, c3l2.non_collaborator_merged_prs),
+    cohort3_layer2_live_scan_coverage_pct: pct1(c3live.rejected_blocked + c3live.rejected_paused, c3l2.non_collaborator_rejected_prs),
+    cohort3_layer2_live_scan_coverage_ci95_pct: wilson(c3live.rejected_blocked + c3live.rejected_paused, c3l2.non_collaborator_rejected_prs),
   };
 }
 
@@ -387,7 +470,8 @@ const listWords = (items, conj) => (items.length < 2 ? items.join('') : `${items
 function renderStudyPage(p, {isGitBillsHost}) {
   const d = EMPIRICAL_STUDY_DATA;
   const {sample: s, layer1_diff_only: l1, layer2_standing: l2, determinism: det, simulation_comparison: sim, honesty: hon} = d;
-  const {scope, cohort1_balanced_benchmark: c1, cohort2_live_queues: c2} = d;
+  const {scope, cohort1_balanced_benchmark: c1, cohort2_live_queues: c2, cohort3_blind_holdout: c3} = d;
+  const tuned = scope.tuned_cohorts;
   const houses = sim.competitive_acceptance_houses, cash = sim.upfront_cash_bond_only;
   const fig = p.derived;
   const install = p.install;
@@ -414,10 +498,20 @@ function renderStudyPage(p, {isGitBillsHost}) {
   const mergedPrsDistinct = fig.distinct_merged_prs;
   const languages = c1.languages.map((l, i) => `${esc(l.language)} (${l.repos}${i === 0 ? ' repos' : ''})`);
   const nameList = slugs => listWords(slugs.map(slug => esc(repoName(slug))), 'and');
+  // Cohort 3, the blind holdout: v0.9.18, scored once.
+  const c3l1 = c3.layer1, c3l2 = c3.layer2, c3d = c3l2.default_settings, c3live = c3l2.live_scan_settings, c3ds = c3.diff_structure;
+  const f3 = fig.cohort3_layer1_v0918;
+  const c3Covered = c3d.rejected_blocked + c3d.rejected_paused, c3LiveCovered = c3live.rejected_blocked + c3live.rejected_paused;
+  const c3Languages = c3.languages.map((l, i) => `${esc(l.language)} (${l.repos}${i === 0 ? ' repos' : ''})`);
+  const c3Replaced = c3.replaced_repos[0];
+  const det3 = c3.determinism;
+  const calCaught = l1.rejected_caught;
+  const prReach = (k, n) => (k === 0 ? `none of ${commas(n)}` : of(k, n));
 
   const description = `A two-layer PR gate replayed read-only on ${scope.pr_evaluations} evaluations of ${scope.distinct_prs} real PRs in ${scope.distinct_oss_repos} OSS repos. `
     + `${of(passedRejected16, c1.maintainer_rejected_prs)} maintainer-rejected PRs passed its diff-only check, which flagged ${of(fig.merged_flagged_v0917_both_cohorts, mergedPrsDistinct)} merged PRs on v0.9.17; `
-    + `standing blocked or paused ${of(defaultCovered, c1l2.non_collaborator_rejected_prs)} rejected PRs from outside each repo's team, at a cost the study reports.`;
+    + `standing blocked or paused ${of(defaultCovered, c1l2.non_collaborator_rejected_prs)} rejected PRs from outside each repo's team, at a cost the study reports. `
+    + `In a blind holdout of ${c3.total_prs} PRs from ${c3.distinct_oss_repos} unseen repos, v${esc(c3l1.version)} flagged ${of(c3l1.merged_flagged, c3.merged_prs)} merged PRs and caught ${of(c3l1.rejected_caught, c3.maintainer_rejected_prs)} rejected ones.`;
   const scanHref = `/gate?scan=${encodeURIComponent(SCAN_EXAMPLE_REPO)}`;
   const sampleLinks = d.exhibits.slice(0, SAMPLE_NOTES.length)
     .map((ex, i) => `<a href="${esc(exhibitLinks(ex.pr).gate)}">${esc(ex.pr)} (${esc(SAMPLE_NOTES[i])})</a>`).join(' ');
@@ -483,8 +577,8 @@ function renderStudyPage(p, {isGitBillsHost}) {
 <header>
 <p class="eyebrow">${STUDY_PROTOCOL} · Empirical PR-review study · ${scope.pr_evaluations} PR evaluations · ${scope.distinct_prs} distinct PRs · ${scope.distinct_oss_repos} OSS repos · read-only</p>
 <h1 id="study-title">${esc(HEADLINE)}</h1>
-<p class="lede">We replayed two cohorts of public GitHub pull requests through a two-layer PR gate, read-only. Cohort 1 is a balanced benchmark: ${c1.merged_prs} PRs that maintainers merged and ${c1.maintainer_rejected_prs} they closed without merging, from ${c1.distinct_oss_repos} repos in ${c1.languages.length} languages. Cohort 2 is the live queues of ${c2.distinct_oss_repos} busy repos: ${c2.open_prs} open and ${c2.merged_prs} recently merged PRs. Rejected PRs looked like merged ones: <strong>${of(passedRejected16, c1.maintainer_rejected_prs)}</strong> passed a diff-only check, with a similar median diff size and the same median file count. On v0.9.17 that check flagged <strong>${of(fig.merged_flagged_v0917_both_cohorts, mergedPrsDistinct)}</strong> merged PRs and caught <strong>${of(v17.rejected_caught, c1.maintainer_rejected_prs)}</strong> rejected ones. A second layer, standing, blocked or paused <strong>${of(defaultCovered, c1l2.non_collaborator_rejected_prs)}</strong> rejected PRs from authors outside each repo's team, and, with no vouches on file, paused every merged PR from outside the team as well. Here is all of it, including what we got wrong.</p>
-<p class="small">Data collected December 2026 · gate releases v0.9.16 and v0.9.17 · Layer 1 <code>${esc(l1.protocol)}</code> · Layer 2 <code>${esc(c1l2.protocol)}</code> · <a href="/study?format=json">this study as JSON</a></p>
+<p class="lede">We replayed three cohorts of public GitHub pull requests through a two-layer PR gate, read-only. Cohort 1 is a balanced benchmark: ${c1.merged_prs} PRs that maintainers merged and ${c1.maintainer_rejected_prs} they closed without merging, from ${c1.distinct_oss_repos} repos in ${c1.languages.length} languages. Cohort 2 is the live queues of ${c2.distinct_oss_repos} busy repos: ${c2.open_prs} open and ${c2.merged_prs} recently merged PRs. Rejected PRs looked like merged ones: <strong>${of(passedRejected16, c1.maintainer_rejected_prs)}</strong> passed a diff-only check, with a similar median diff size and the same median file count. On v0.9.17 that check flagged <strong>${of(fig.merged_flagged_v0917_both_cohorts, mergedPrsDistinct)}</strong> merged PRs and caught <strong>${of(v17.rejected_caught, c1.maintainer_rejected_prs)}</strong> rejected ones. A second layer, standing, blocked or paused <strong>${of(defaultCovered, c1l2.non_collaborator_rejected_prs)}</strong> rejected PRs from authors outside each repo's team, and, with no vouches on file, paused every merged PR from outside the team as well. We tuned the gate on those two cohorts, so Cohort 3 is a blind holdout: ${c3.total_prs} PRs from ${c3.distinct_oss_repos} repos it had never seen, picked by a rule fixed before any was fetched and scored once on v${esc(c3l1.version)}. There the diff-only check flagged <strong>${of(c3l1.merged_flagged, c3.merged_prs)}</strong> merged PRs and caught <strong>${of(c3l1.rejected_caught, c3.maintainer_rejected_prs)}</strong> rejected ones, and standing paused all ${c3d.rejected_paused} rejected PRs. Here is all of it, including what we got wrong.</p>
+<p class="small">Data collected December 2026 · gate releases v0.9.16, v0.9.17 and v0.9.18 · Layer 1 <code>${esc(l1.protocol)}</code> · Layer 2 <code>${esc(c1l2.protocol)}</code> · <a href="/study?format=json">this study as JSON</a></p>
 </header>
 
 <section class="launch-cta measure" aria-labelledby="scan-head">
@@ -500,18 +594,20 @@ function renderStudyPage(p, {isGitBillsHost}) {
 
 <section class="section" aria-labelledby="findings-head">
 <p class="eyebrow">Section 1 · Findings</p>
-<h2 id="findings-head">Six findings from ${scope.pr_evaluations} evaluations of real pull requests</h2>
+<h2 id="findings-head">Seven findings from ${scope.pr_evaluations} evaluations of real pull requests</h2>
 <ol class="list">
 <li><strong>Rejected PRs look like merged ones.</strong> ${of(passedRejected16, c1.maintainer_rejected_prs)} rejected PRs passed the v0.9.16 diff-only check (${of(passedRejected17, c1.maintainer_rejected_prs)} on v0.9.17). Their medians were close to the merged PRs' (${commas(ds.median_diff_bytes.rejected)} vs. ${commas(ds.median_diff_bytes.merged)} bytes of diff, +${ds.median_lines_added.rejected} vs. +${ds.median_lines_added.merged} lines, ${ds.median_files_changed.rejected} vs. ${ds.median_files_changed.merged} files), and ${of(ds.prs_adding_real_test_assertions.rejected, c1.maintainer_rejected_prs)} added real test assertions, against ${of(ds.prs_adding_real_test_assertions.merged, c1.merged_prs)} merged ones.</li>
-<li><strong>A diff check can be precise, not broad.</strong> On v0.9.17, Layer 1 flagged ${of(fig.merged_flagged_v0917_both_cohorts, mergedPrsDistinct)} distinct merged PRs across both cohorts, and all ${v17.rejected_caught} of its flags in Cohort 1 were rejected PRs. But it catches only what is visibly wrong in a diff: ${of(v17.rejected_caught, c1.maintainer_rejected_prs)} rejected PRs. Its one false flag on v0.9.16, <code>${esc(v16.false_flag)}</code>, is disclosed below and fixed.</li>
+<li><strong>A diff check can be precise, not broad.</strong> On v0.9.17, Layer 1 flagged ${of(fig.merged_flagged_v0917_both_cohorts, mergedPrsDistinct)} distinct merged PRs across Cohorts 1 and 2, and all ${v17.rejected_caught} of its flags in Cohort 1 were rejected PRs. But it catches only what is visibly wrong in a diff: ${of(v17.rejected_caught, c1.maintainer_rejected_prs)} rejected PRs. Its one false flag on v0.9.16, <code>${esc(v16.false_flag)}</code>, is disclosed below and fixed.</li>
+<li><strong>A blind holdout kept the precision and showed the limit.</strong> On ${c3.total_prs} PRs from ${c3.distinct_oss_repos} repos the gate had never seen, chosen by a rule fixed before any was fetched and scored once on v${esc(c3l1.version)} with no rule changes, Layer 1 flagged ${of(c3l1.merged_flagged, c3.merged_prs)} merged PRs (95% upper bound ${pctWords(f3.false_flag_rate_ci95_pct[1])}%) and caught ${of(c3l1.rejected_caught, c3.maintainer_rejected_prs)} rejected ones. ${calCaught} of its ${v17.rejected_caught} Cohort 1 catches came from the ${cal.prs} PRs its rules were tuned on. Standing paused all ${c3d.rejected_paused} rejected PRs, and all ${c3d.merged_paused} merged PRs from outside the team.</li>
 <li><strong>Standing covers the rest, and we report its cost.</strong> With default settings, Layer 2 blocked or paused all ${commas(defaultCovered)} rejected PRs from authors outside the repo's team (${of(defaultCovered, c1l2.non_collaborator_rejected_prs)}); the other ${dflt.rejected_collaborators_passed} were stale branches by collaborators of ${nameList(c1l2.collaborator_rejected_repos)}. With no vouches on file, the same replay also paused every merged PR from outside the team (${of(dflt.merged_paused, c1l2.non_collaborator_merged_prs)}). In advisory mode a pause is a note on the PR, not a failed check, and one vouch clears it.</li>
 <li><strong>Most rejected PRs came from people new to the repo.</strong> ${of(c1.rejected_author_association.NONE, c1.maintainer_rejected_prs)} rejected PRs came from accounts with no commits or role in the repo. In the ${c2.distinct_oss_repos} live queues, v0.9.17's live-scan settings pause ${of(o17.paused, c2.open_prs)} open PRs: ${o17.paused_first_time_authors} from first-time authors and ${o17.paused_bots} from repo bots outside the allowlist. One more first-time author passes because ghostty's <code>VOUCHED.td</code> vouches for them.</li>
 <li><strong>Live queues found mistakes the benchmark missed.</strong> At scan time, v0.9.16 rejected ${of(c2.layer1.v0916.merged_rejected, c2.merged_prs)} merged PRs (two security fixes in one repo) and ${of(c2.layer1.v0916.open_rejected, c2.open_prs)} open PRs, all wrongly. v0.9.17 rejects ${of(c2.layer1.v0917.merged_rejected, c2.merged_prs)} and ${of(c2.layer1.v0917.open_rejected, c2.open_prs)}. We tuned it on that same sample, so this shows known errors fixed, not new evidence.</li>
-<li><strong>One answer in three runtimes.</strong> All ${det16.total} Cohort 1 PRs got the same <code>${esc(c1.determinism.digest_field)}</code> from the live server, the npm client and the PyPI client on v0.9.16 (${over(det16.matching, det16.total)}), and again from v0.9.17's server and both clients at the release tag (${over(det17.matching, det17.total)}).</li>
+<li><strong>One answer in three runtimes.</strong> All ${det16.total} Cohort 1 PRs got the same <code>${esc(c1.determinism.digest_field)}</code> from the live server, the npm client and the PyPI client on v0.9.16 (${over(det16.matching, det16.total)}), and again from v0.9.17's server and both clients at the release tag (${over(det17.matching, det17.total)}). All ${det3.total} blind-holdout PRs got the same <code>gate_sha256</code> and <code>slop_gate_sha256</code> from v0.9.18's server and both clients (${over(det3.matching, det3.total)}).</li>
 </ol>
 <div class="measure">
 <ul class="badges">
-<li class="badge"><span class="label">Merged PRs flagged by Layer 1</span><span class="index-amount">${of(fig.merged_flagged_v0917_both_cohorts, mergedPrsDistinct)}</span><span class="small">v0.9.17 · both cohorts · 95% upper bound ${pctWords(fig.merged_flagged_v0917_ci95_pct[1])}%</span></li>
+<li class="badge"><span class="label">Merged PRs flagged by Layer 1</span><span class="index-amount">${of(fig.merged_flagged_v0917_both_cohorts, mergedPrsDistinct)}</span><span class="small">v0.9.17 · Cohorts 1 and 2 · in-sample · 95% upper bound ${pctWords(fig.merged_flagged_v0917_ci95_pct[1])}%</span></li>
+<li class="badge"><span class="label">Merged PRs flagged in the blind holdout</span><span class="index-amount">${of(c3l1.merged_flagged, c3.merged_prs)}</span><span class="small">v${esc(c3l1.version)} · ${c3.distinct_oss_repos} unseen repos · 95% upper bound ${pctWords(f3.false_flag_rate_ci95_pct[1])}% · ${of(c3l1.rejected_caught, c3.maintainer_rejected_prs)} rejected caught</span></li>
 <li class="badge"><span class="label">Rejected PRs that passed the diff check</span><span class="index-amount">${of(passedRejected16, c1.maintainer_rejected_prs)}</span><span class="small">v0.9.16 · ${of(passedRejected17, c1.maintainer_rejected_prs)} on v0.9.17</span></li>
 <li class="badge"><span class="label">Rejected PRs from outside the team, blocked or paused</span><span class="index-amount">${of(defaultCovered, c1l2.non_collaborator_rejected_prs)}</span><span class="small">default settings · ${dflt.rejected_blocked} blocked · ${dflt.rejected_paused} paused · none closed</span></li>
 <li class="badge"><span class="label">Open PRs rejected by Layer 1</span><span class="index-amount">${of(c2.layer1.v0917.open_rejected, c2.open_prs)}</span><span class="small">v0.9.17 · ${c2.distinct_oss_repos} live queues · v0.9.16 rejected ${c2.layer1.v0916.open_rejected}, all wrongly</span></li>
@@ -520,19 +616,21 @@ function renderStudyPage(p, {isGitBillsHost}) {
 </ul>
 </div>
 <div class="table-wrap"><table class="plain">
-<caption>Study scope · two cohorts · read-only</caption>
+<caption>Study scope · three cohorts · read-only</caption>
 <thead><tr><th scope="col">Cohort</th><th scope="col">What it is</th><th scope="col" class="num">PRs</th></tr></thead>
 <tbody>
 ${tr('Cohort 1 · balanced benchmark', [`${c1.merged_prs} merged and ${c1.maintainer_rejected_prs} maintainer-rejected PRs in ${c1.distinct_oss_repos} repos, ${c1.languages.length} languages`, commas(c1.total_prs)], [1])}
 ${tr('Cohort 1 · calibration', [`The first edition's ${cal.prs} PRs in ${cal.repos} repos; the gate's rules were tuned on these`, commas(cal.prs)], [1])}
 ${tr('Cohort 1 · holdout', [`${hold.prs} PRs in ${hold.repos} more repos, never seen by v${esc(hold.unseen_by_version)}`, commas(hold.prs)], [1])}
 ${tr('Cohort 2 · live queues', [`${c2.open_prs} open and ${c2.merged_prs} recently merged PRs in ${c2.distinct_oss_repos} busy repos`, commas(c2.total_prs)], [1])}
-${tr('Both cohorts', [`${commas(scope.distinct_prs)} distinct PRs (${scope.merged_prs_in_both_cohorts} merged PRs were drawn by both cohorts) in ${scope.distinct_oss_repos} distinct repos (${scope.repos_in_both_cohorts.length} in both)`, commas(scope.pr_evaluations)], [1])}
+${tr('Cohorts 1 and 2', [`${commas(tuned.distinct_prs)} distinct PRs (${scope.merged_prs_in_both_cohorts} merged PRs were drawn by both cohorts) in ${tuned.distinct_oss_repos} distinct repos (${scope.repos_in_both_cohorts.length} in both); the gate was tuned on them`, commas(tuned.pr_evaluations)], [1])}
+${tr('Cohort 3 · blind holdout', [`${c3.merged_prs} merged and ${c3.maintainer_rejected_prs} maintainer-rejected PRs in ${c3.distinct_oss_repos} new repos, ${c3.languages.length} languages, scored once on v${esc(c3l1.version)}`, commas(c3.total_prs)], [1])}
+${tr('All three cohorts', [`${commas(scope.distinct_prs)} distinct PRs in ${scope.distinct_oss_repos} distinct repos; Cohort 3 shares no PR and no repo with the other two`, commas(scope.pr_evaluations)], [1])}
 </tbody>
 </table></div>
 <div class="note">
 <span class="label">Plain-English honesty box</span>
-<p><strong>Why Layer 1 stops at ${of(v17.rejected_caught, c1.maintainer_rejected_prs)}.</strong> Layer 1 reads only the diff: changed paths, added lines, and known AI-tool artifacts such as a newly committed root CLAUDE md instruction file. It decided each PR in a ${lat.js_p50} ms median on ${esc(l1.runtime)} with ${c1l1.llm_calls} LLM calls, and on v0.9.17 it flagged ${of(fig.merged_flagged_v0917_both_cohorts, mergedPrsDistinct)} merged PRs. That precision has a price: ${of(passedRejected16, c1.maintainer_rejected_prs)} rejected PRs passed it, so a rule strict enough to reject them from the diff alone would start rejecting good PRs too.</p>
+<p><strong>Why Layer 1 stops at ${of(v17.rejected_caught, c1.maintainer_rejected_prs)}.</strong> Layer 1 reads only the diff: changed paths, added lines, and known AI-tool artifacts such as a newly committed root CLAUDE md instruction file. It decided each PR in a ${lat.js_p50} ms median on ${esc(l1.runtime)} with ${c1l1.llm_calls} LLM calls, and on v0.9.17 it flagged ${of(fig.merged_flagged_v0917_both_cohorts, mergedPrsDistinct)} merged PRs. That precision has a price: ${of(passedRejected16, c1.maintainer_rejected_prs)} rejected PRs passed it, so a rule strict enough to reject them from the diff alone would start rejecting good PRs too. Outside the ${cal.prs} calibration PRs it catches even less: ${of(h17.rejected_caught, hold.rejected_prs)} rejected PRs in Cohort 1's holdout, and ${prReach(c3l1.rejected_caught, c3.maintainer_rejected_prs)} in the blind holdout.</p>
 <p><strong>Why Layer 2 pauses instead of closing.</strong> What Layer 1 lets through is decided by standing, not by guessing: a maintainer's own PR, a collaborator's <code>/valun vouch</code> pinned to the PR's commit, a listing in the repo's <code>VOUCHED.td</code>, a peer endorsement or a Clean-PR Passport passes with no bond, and anything else gets <code>${esc(l2.decision)}</code>. ${esc(l2.advisory_note)} One vouch moves a good newcomer on.</p>
 </div>
 </section>
@@ -633,28 +731,59 @@ ${tr('PRs too large to read', [`${c2.too_large_not_evaluated}, dropped silently`
 <p class="measure">Read the v0.9.17 column as in-sample too: every fix above was written from this cohort. Re-run on v0.9.17, the ${cal.prs} calibration PRs give the first edition's results again (${of(l1.merged_flagged, s.merged_prs)} merged flagged, ${of(l1.rejected_caught, s.maintainer_rejected_prs)} rejected caught).</p>
 </section>
 
+<section class="section" aria-labelledby="holdout-head">
+<p class="eyebrow">Section 4 · Cohort 3</p>
+<h2 id="holdout-head">Cohort 3: a blind holdout of ${c3.total_prs} PRs from ${c3.distinct_oss_repos} repos the gate had never seen, scored once</h2>
+<p class="measure">Every fix in v0.9.17 was written from Cohorts 1 and 2, so its results there are in-sample. For this edition we fixed ${c3.distinct_oss_repos} new repos and a sampling rule before fetching a single PR from them, and recorded both by hash. None of the ${tuned.distinct_oss_repos} earlier repos is among them, and they span ${listWords(c3Languages, 'and')}: ${listWords(c3.repos.map(esc), 'and')}. From each we took the 2 newest merged PRs and the 2 newest rejected ones created from December 2025 through November 2026, by authors outside the repo's owners and members, skipping bots, drafts and diffs of 250,000 bytes or more. <strong>Rejected</strong> is stricter here than in Cohort 1: GitHub's record shows that a person other than the author closed the PR without merging it, and not by a commit; a label or a bot close alone does not count. ${esc(c3Replaced.repo)} had ${esc(c3Replaced.reason)}, so the rule replaced it with ${esc(c3Replaced.replaced_by)} before anything was scored. Then we ran v${esc(c3l1.version)} once, in three runtimes. Its detection rules are v${esc(c3.detection_rules_as_of)}'s, and no rule was changed after scoring.</p>
+<div class="table-wrap"><table class="plain">
+<caption>Blind holdout · v${esc(c3l1.version)} · scored once · 95% Wilson intervals</caption>
+<thead><tr><th scope="col">Measure</th><th scope="col" class="num">Result</th><th scope="col" class="num">95% interval</th></tr></thead>
+<tbody>
+${tr('Merged PRs flagged by Layer 1 (false flags)', [of(c3l1.merged_flagged, c3.merged_prs), interval(f3.false_flag_rate_ci95_pct)], [0, 1])}
+${tr('Rejected PRs caught by Layer 1 (recall)', [of(c3l1.rejected_caught, c3.maintainer_rejected_prs), interval(f3.recall_ci95_pct)], [0, 1])}
+${tr('Rejected PRs from outside the team, blocked or paused (default settings)', [`${of(c3Covered, c3l2.non_collaborator_rejected_prs)} (${c3d.rejected_blocked} blocked, ${c3d.rejected_paused} paused)`, interval(fig.cohort3_layer2_default_coverage_ci95_pct)], [0, 1])}
+${tr('Merged PRs from outside the team, paused for a vouch (default settings)', [of(c3d.merged_paused, c3l2.non_collaborator_merged_prs), interval(fig.cohort3_layer2_default_merged_paused_ci95_pct)], [0, 1])}
+${tr('Rejected PRs still paused with the live scan\'s fast tracks on', [of(c3LiveCovered, c3l2.non_collaborator_rejected_prs), interval(fig.cohort3_layer2_live_scan_coverage_ci95_pct)], [0, 1])}
+</tbody>
+</table></div>
+<p class="measure">The precision held: Layer 1 flagged no merged PR in ${c3.distinct_oss_repos} code bases it had never seen, though ${commas(c3.merged_prs)} PRs still allow a true false-flag rate up to ${pctWords(f3.false_flag_rate_ci95_pct[1])}%. The catches did not: no rule fired on any of the ${commas(c3.total_prs)} PRs, not even below the threshold. In their diffs, the rejected PRs looked like the merged ones. All ${c3ds.passed_diff_check.rejected} passed the diff-only check, with a median of ${commas(c3ds.median_diff_bytes.rejected)} bytes of diff against ${commas(c3ds.median_diff_bytes.merged)} for merged PRs, +${c3ds.median_lines_added.rejected} against +${c3ds.median_lines_added.merged} lines, ${c3ds.median_files_changed.rejected} against ${c3ds.median_files_changed.merged} files, and ${of(c3ds.prs_adding_real_test_assertions.rejected, c3.maintainer_rejected_prs)} adding real test assertions against ${of(c3ds.prs_adding_real_test_assertions.merged, c3.merged_prs)} merged ones.</p>
+<div class="table-wrap"><table class="plain">
+<caption>Layer 1 in and out of sample · what the rules were tuned on, and what they had never seen</caption>
+<thead><tr><th scope="col">Sample</th><th scope="col" class="num">Merged PRs flagged</th><th scope="col" class="num">Rejected PRs caught</th></tr></thead>
+<tbody>
+${tr(`Calibration · the first edition's ${cal.prs} PRs, which the rules were tuned on`, [of(l1.merged_flagged, s.merged_prs), of(l1.rejected_caught, s.maintainer_rejected_prs)], [0, 1])}
+${tr('Cohort 1 holdout · v0.9.16, before it was seen', [of(h16.merged_flagged, hold.merged_prs), of(h16.rejected_caught, hold.rejected_prs)], [0, 1])}
+${tr('Cohort 1 holdout · v0.9.17, after one fix written from it', [of(h17.merged_flagged, hold.merged_prs), of(h17.rejected_caught, hold.rejected_prs)], [0, 1])}
+${tr(`Cohort 3 · blind holdout · v${esc(c3l1.version)}, scored once`, [of(c3l1.merged_flagged, c3.merged_prs), of(c3l1.rejected_caught, c3.maintainer_rejected_prs)], [0, 1])}
+</tbody>
+</table></div>
+<p class="measure">Standing did in Cohort 3 what it does in any cold replay. With no vouches on file it paused all ${c3d.rejected_paused} rejected PRs, every one from outside the team (${c3.rejected_author_association.NONE} from accounts with no commits or role in the repo, ${c3.rejected_author_association.CONTRIBUTOR} from returning contributors), and it paused all ${c3d.merged_paused} merged PRs from outside the team as well; the ${c3d.merged_collaborators_passed} merged PRs by collaborators passed. With the live scan's fast tracks on, the ${c3live.rejected_returning_contributors_passed} rejected PRs from returning contributors would pass. On repos the gate has never seen, its protection is the pause, and so is its cost: a good newcomer waits for one vouch.</p>
+<p class="measure">The server and the JS and Python clients at the v${esc(c3l1.version)} tag returned the same <code>gate_sha256</code> and <code>slop_gate_sha256</code> for all ${det3.total} PRs, with the live scan's fast tracks off and on (${over(det3.matching, det3.total)}).</p>
+</section>
+
 <section class="section" aria-labelledby="exhibits-head">
-<p class="eyebrow">Section 4 · Exhibits and parity</p>
+<p class="eyebrow">Section 5 · Exhibits and parity</p>
 <h2 id="exhibits-head">Verifiable exhibits and ${over(det16.matching, det16.total)} cross-language parity</h2>
 <p class="measure">Four public PRs: a Layer 1 catch, a Layer 2 decision, and two merged PRs an earlier release got wrong. Each live link re-runs today's gate on the public PR with the live-scan settings, so you can compare its decision with the study's; every live result also prints its <code>${esc(det.digest_field)}</code>.</p>
 <ol class="index-list" aria-label="Exhibits">
 ${exhibitItems}
 </ol>
 <h3>${over(det16.matching, det16.total)}: the same digest in three runtimes</h3>
-<p class="measure">All ${det16.total} Cohort 1 PRs produced the same <code>${esc(c1.determinism.digest_field)}</code> on the ${esc(listWords(det16.runtimes, 'and'))}: <strong>${over(det16.matching, det16.total)}</strong> matching. On v0.9.17 the server and the JS and Python clients at the release tag agree on all ${det17.total} again (${over(det17.matching, det17.total)}), with the live scan's fast tracks off and on. The first edition's check covered ${det.total_cases} cases (the ${det.real_prs} real PRs plus a ${det.synthetic_corpus}-case synthetic corpus) in ${esc(listWords(det.runtimes, 'and'))}: ${over(det.matching_cases, det.total_cases)}. A gate decision can be re-derived with either client and checked against the server's.</p>
+<p class="measure">All ${det16.total} Cohort 1 PRs produced the same <code>${esc(c1.determinism.digest_field)}</code> on the ${esc(listWords(det16.runtimes, 'and'))}: <strong>${over(det16.matching, det16.total)}</strong> matching. On v0.9.17 the server and the JS and Python clients at the release tag agree on all ${det17.total} again (${over(det17.matching, det17.total)}), with the live scan's fast tracks off and on. On v0.9.18 they agree on all ${det3.total} blind-holdout PRs, for both <code>gate_sha256</code> and <code>slop_gate_sha256</code> (${over(det3.matching, det3.total)}). The first edition's check covered ${det.total_cases} cases (the ${det.real_prs} real PRs plus a ${det.synthetic_corpus}-case synthetic corpus) in ${esc(listWords(det.runtimes, 'and'))}: ${over(det.matching_cases, det.total_cases)}. A gate decision can be re-derived with either client and checked against the server's.</p>
 <div class="table-wrap"><table class="plain">
 <caption>Determinism check · digest field ${esc(det.digest_field)}</caption>
 <thead><tr><th scope="col">Run</th><th scope="col">Runtimes</th><th scope="col" class="num">Matching</th></tr></thead>
 <tbody>
 ${tr('Cohort 1 · v0.9.16', [det16.runtimes.map(esc).join(' · '), over(det16.matching, det16.total)], [1])}
 ${tr('Cohort 1 · v0.9.17', [det17.runtimes.map(esc).join(' · '), over(det17.matching, det17.total)], [1])}
+${tr('Cohort 3 · v0.9.18', [`${det3.runtimes.map(esc).join(' · ')} · also <code>slop_gate_sha256</code>`, over(det3.matching, det3.total)], [1])}
 ${tr('First edition', [`${det.real_prs} real PRs + ${det.synthetic_corpus} synthetic corpus cases · ${det.runtimes.map(esc).join(' · ')}`, over(det.matching_cases, det.total_cases)], [1])}
 </tbody>
 </table></div>
 </section>
 
 <section class="section" aria-labelledby="sim-head">
-<p class="eyebrow">Section 5 · Model</p>
+<p class="eyebrow">Section 6 · Model</p>
 <h2 id="sim-head">Why upfront cash bonds fail, and how /valun vouch and acceptance houses solve it</h2>
 <p><span class="tag example">SIMULATED MODEL · SEED ${sim.seed} · NOT LIVE ACTIVITY</span></p>
 <p class="small">${commas(sim.total_synthetic_prs)} synthetic PRs · separate from the ${scope.pr_evaluations}-evaluation study · never counted in it</p>
@@ -675,7 +804,7 @@ ${regimeRows}
 </section>
 
 <section class="section" aria-labelledby="install-head">
-<p class="eyebrow">Section 6 · Install</p>
+<p class="eyebrow">Section 7 · Install</p>
 <h2 id="install-head">15-second maintainer install (zero checkout · zero API key · zero secrets)</h2>
 <p class="measure">One workflow file, pinned to <code>fitzss/valun-open</code> <code>v${esc(p.client_version)}</code> by its full commit SHA, so a moved tag never changes the code that runs. It runs on <code>pull_request_target</code>, reads each PR's diff through GitHub's API, and never checks out or runs the PR's code. No API key and no secrets: it uses only the workflow's built-in GitHub permissions (<code>contents: read</code>, <code>pull-requests: write</code>). It starts in advisory mode: Layer 1 slop fails the check, each PR keeps one scorecard comment, nothing is auto-closed, and a collaborator's <code>/valun vouch</code> comment fast-tracks a clean newcomer. Its Layer 2 uses the default settings measured in Cohort 1.</p>
 <ol class="list">
@@ -703,14 +832,15 @@ ${tailoredNote}
 <div class="table-wrap"><table class="plain">
 <caption>Scope and limits</caption>
 <tbody>
-${tr('Who measured', [`The team that builds this gate ran both cohorts. Every PR is public, the gate's code is open source (<code>fitzss/valun-open</code>), and any decision can be re-run live on <a href="/gate">/gate</a>.`])}
+${tr('Who measured', [`The team that builds this gate ran all three cohorts. Every PR is public, the gate's code is open source (<code>fitzss/valun-open</code>), and any decision can be re-run live on <a href="/gate">/gate</a>.`])}
 ${tr('Study scope', [`Read-only: the study only read public data of ${scope.pr_evaluations} evaluations of ${commas(scope.distinct_prs)} distinct pull requests in ${scope.distinct_oss_repos} OSS repos, wrote nothing to any of them (no comments, issues or PRs) and made ${scope.llm_calls} LLM calls.`])}
-${tr('Ground truth', ['Merged means a maintainer merged it. Rejected means it was closed without a merge commit by someone other than its author, or labelled as rejected: stale branches, unsolicited features and policy closes count, not only slop. Open PRs have no ground truth yet.'])}
-${tr('Sample design', [`Cohort 1 is half merged and half rejected by design, and its fetch took labelled rejections first. Real queues have other mixes, so expect lower precision there. PRs cluster by repo: about ${Math.round(c1.total_prs / c1.distinct_oss_repos)} per repo in Cohort 1.`])}
-${tr('In-sample tuning', [`v0.9.17's fixes were written after we saw the false flags in both cohorts, so its zero-false-flag results are in-sample. The out-of-sample result is v0.9.16 on the ${hold.prs}-PR holdout: ${of(h16.merged_flagged, hold.merged_prs)} merged PRs flagged.`])}
-${tr('Small numbers', [`95% Wilson intervals: ${of(v17.merged_flagged, c1.merged_prs)} false flags still allows a true rate up to ${pctWords(f17.false_flag_rate_ci95_pct[1])}%, and ${of(v17.rejected_caught, v17.rejected_caught + v17.merged_flagged)} right flags a precision as low as ${pctWords(f17.precision_ci95_pct[0])}%.`])}
+${tr('Ground truth', ['Merged means a maintainer merged it. Rejected means it was closed without a merge commit by someone other than its author, or labelled as rejected: stale branches, unsolicited features and policy closes count, not only slop. In Cohort 3 a label or a bot close alone does not count: a person other than the author must have closed it. Open PRs have no ground truth yet.'])}
+${tr('Sample design', [`Cohort 1 is half merged and half rejected by design, and its fetch took labelled rejections first. Real queues have other mixes, so expect lower precision there. PRs cluster by repo: about ${Math.round(c1.total_prs / c1.distinct_oss_repos)} per repo in Cohort 1, and exactly ${Math.round(c3.total_prs / c3.distinct_oss_repos)} in Cohort 3, which took each repo's newest qualifying PRs: a recent sample, not a random one.`])}
+${tr('In-sample tuning', [`v0.9.17's fixes were written after we saw the false flags in Cohorts 1 and 2, so its zero-false-flag results there are in-sample. The out-of-sample results are v0.9.16 on the ${hold.prs}-PR holdout (${of(h16.merged_flagged, hold.merged_prs)} merged PRs flagged) and v${esc(c3l1.version)}, with v${esc(c3.detection_rules_as_of)}'s rules, on the blind holdout (${of(c3l1.merged_flagged, c3.merged_prs)}).`])}
+${tr('Blind holdout', [`Its ${c3.distinct_oss_repos} repos, its sampling rule and its scoring were fixed, and recorded by hash, before any of its PRs was fetched. That record is our own, not a public registration. One repo (${esc(repoName(c3Replaced.repo))}) was replaced under the rule before scoring. Nothing was rescored or removed afterwards.`])}
+${tr('Small numbers', [`95% Wilson intervals: ${of(v17.merged_flagged, c1.merged_prs)} false flags still allows a true rate up to ${pctWords(f17.false_flag_rate_ci95_pct[1])}%, and ${of(v17.rejected_caught, v17.rejected_caught + v17.merged_flagged)} right flags a precision as low as ${pctWords(f17.precision_ci95_pct[0])}%. In the blind holdout, ${of(c3l1.merged_flagged, c3.merged_prs)} allows up to ${pctWords(f3.false_flag_rate_ci95_pct[1])}%, and with no flags at all there is no precision to report.`])}
 ${tr('Standing data', ['GitHub reports an author\'s standing as it is today, and from public org membership only. A merge turns its author into a contributor, so merged PRs cannot show how a fast track would have treated them on the day they were opened.'])}
-${tr('Overlap', [`${scope.merged_prs_in_both_cohorts} merged PRs (one in continue, two in bun) and ${scope.repos_in_both_cohorts.length} repos are in both cohorts: the ${scope.pr_evaluations} evaluations cover ${commas(scope.distinct_prs)} distinct PRs in ${scope.distinct_oss_repos} repos.`])}
+${tr('Overlap', [`${scope.merged_prs_in_both_cohorts} merged PRs (one in continue, two in bun) and ${scope.repos_in_both_cohorts.length} repos are in both Cohorts 1 and 2, and Cohort 3 shares none with them: the ${scope.pr_evaluations} evaluations cover ${commas(scope.distinct_prs)} distinct PRs in ${scope.distinct_oss_repos} repos.`])}
 ${tr('Gate mode', [`Advisory: <code>${esc(l2.decision)}</code> is a note on the PR's scorecard that asks for a vouch, not a failed check; only Layer 1 slop or a <code>VOUCHED.td</code> denouncement fails it. Nothing is auto-closed.`])}
 ${tr('Record value', [`Advisory scorecards, standing and credit claims are worth ${hon.usd_value} USD. Nothing here is money.`])}
 ${tr('Outside adoption', [`<code>first_light=${hon.first_light}</code> at the time of this study: no independent outside party had yet accepted a credit claim second-hand.`])}
@@ -729,7 +859,7 @@ ${tr('Model vs. study', [`The ${commas(sim.total_synthetic_prs)}-PR comparison (
 // GET /study and GET /gitbills/study. The query's format=html|json, when given, decides; else the format option. An
 // invalid query, format or origin throws PilotError invalid_query (400), as lib/http.mjs answers any PilotError.
 // actionSha overrides the SHA the install workflow pins (tests); left out, it is the release's (buildGatePayload).
-export function createStudyResponse(query, {origin = 'https://gitbills.com', isGitBillsHost = true, format = 'html', client = 'valun==0.9.18', actionSha} = {}) {
+export function createStudyResponse(query, {origin = 'https://gitbills.com', isGitBillsHost = true, format = 'html', client = 'valun==0.9.19', actionSha} = {}) {
   const q = parseStudyQuery(query);
   const fmt = q.format ?? format;
   if (!FORMATS.has(fmt)) invalidQuery();

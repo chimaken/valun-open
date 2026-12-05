@@ -47,6 +47,7 @@ import {createGateResponse} from './gitbills-gate.mjs';
 import {createCheckResponse, evaluateDiffPlayground, CHECK_JSON_HEADERS, CHECK_REQUEST_MAX_BYTES} from './gitbills-check.mjs';
 import {createTriageResponse, triagePublicGithubRepo, TRIAGE_PER_MINUTE, TRIAGE_REQUEST_MAX_BYTES, TRIAGE_RESULT_HEADERS} from './gitbills-triage.mjs';
 import {handleGithubPrGateWebhook, githubWebhookOptionsFromEnv, createGithubDeliveryCache, createGithubVouchStore} from './gitbills-app-webhook.mjs';
+import {createAppInfoResponse, createAppInstallResponse, createTriageBadgeCache, triageBadgeResponse, githubAppOptionsFromEnv, githubAppStatus} from './gitbills-app-install.mjs';
 import {createStudyResponse} from './gitbills-study.mjs';
 import {createPortableCoverResponse} from './gitbills-cover.mjs';
 import {createProbePreviewResponse} from './gitbills-probe-preview.mjs';
@@ -513,11 +514,19 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
   // VOUCHED.td list), so each address gets its own budget (ipe:) besides the read budget, as its siblings do.
   const gateEvalPerMinute = cfg.pilotGateEvalLimitPerMinute ?? 60;
   const triageRepoPerMinute = cfg.pilotTriageRepoLimitPerMinute ?? TRIAGE_PER_MINUTE;
+  const badgeTriagesPerMinute = cfg.pilotBadgeTriagesPerMinute ?? 20;
   const gateUrlCache = new Map();
   const gateScanCache = new Map();
   const triageRepoCache = new Map();
   const githubWebhookDeliveries = createGithubDeliveryCache();
   const githubWebhookVouches = createGithubVouchStore();
+  // W76: the README triage shield's one outcome cache (GET /badge/triage/{owner}/{repo}.svg), shared by every address and
+  // both hosts: 10 minutes for counts and a missing repository, a minute for GitHub's rate limit and failures.
+  const triageBadgeCache = createTriageBadgeCache({clock: () => (typeof pilot?.now === 'function' ? pilot.now() : Date.now())});
+  // W76: the GitHub App's settings as the webhook route reads them (with cfg.githubWebhookOptions over the environment,
+  // as githubPrWebhook merges them) and its public slug (cfg.githubAppOptions: tests). Read per request, so a change to
+  // the environment applies at once; only githubAppStatus's boolean, slug and link ever leave this process.
+  const githubAppOptions = () => ({...githubAppOptionsFromEnv(), ...(cfg.githubWebhookOptions || {}), ...(cfg.githubAppOptions || {})});
   // Every budget's requests in the last minute, by key: ip:<address> (writes), ipr:<address> (reads), ipg:<address> (gate-url),
   // ips:<address> (repo scan), ipc:<address> (diff check), ipe:<address> (gate evaluate), tok:<id>:<role>:w|r.
   // A request over its budget: limited(key, max) gives how long until the key takes one again (0 within it).
@@ -797,6 +806,13 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       return send(res, 200, buildGitHubAppManifest({origin: gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN}),
         undefined, {'Cache-Control': 'public, max-age=60', 'Access-Control-Allow-Origin': '*'});
     }
+    // W76: the GitHub App's public descriptor (gitbills-app-info/1): configured as one boolean, never a setting's value.
+    if (R && p === '/gitbills/app-info') {
+      readBudget(req, clientIp);
+      const gHost = gitBillsHost(req);
+      const r = createAppInfoResponse({origin: gHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost: gHost, app: githubAppOptions(), client: CLIENT});
+      return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+    }
     const ip = clientIp(req);
     if (!R && (wait = limited(`ip:${ip}`, ipWritesPerMinute))) throw rateLimited(wait, {kind: 'writes', per: 'address', max: ipWritesPerMinute});
     // Every read counts against a per-IP read budget, whatever Authorization header it carries: public routes are
@@ -977,8 +993,8 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
         mainnet_proofs_url: `${origin}/pilot/v1/mainnet-proofs`,
         quickstart: {
           earn: openTasks[0]?.issue_url || `${origin}/tasks`,
-          endorse: `npx --yes @fitzdoud/valun@0.9.18 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
-          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.18 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
+          endorse: `npx --yes @fitzdoud/valun@0.9.19 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
+          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.19 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
         },
         tracker_mutated: false,
       }, undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
@@ -2378,9 +2394,51 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
       isGitBillsHost,
       client: CLIENT,
+      githubApp: githubAppStatus(githubAppOptions()),
     });
     const isJson = r.headers['Content-Type'].includes('json');
     return send(res, r.status, r.body, r.headers['Content-Type'], {...r.headers, ...(isJson ? {'Access-Control-Allow-Origin': '*'} : {})});
+  };
+  // W76: the install hub (GET /app, /gitbills/app; lib/pilot/gitbills-app-install.mjs): the three adoption paths, as HTML
+  // or (?format=json) JSON with CORS. Counted against the per-address read budget; reads nothing from GitHub.
+  handle.appPage = async (req, res, url, send, clientIp, {isGitBillsHost = false} = {}) => {
+    readBudget(req, clientIp);
+    const r = createAppInstallResponse(url.searchParams, {
+      origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
+      isGitBillsHost,
+      client: CLIENT,
+      app: githubAppOptions(),
+    });
+    return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+  };
+  // W76: the README triage shield (GET /badge/triage/{owner}/{repo}.svg). A fresh outcome in triageBadgeCache is served
+  // before any budget is charged (README images come through GitHub's camo proxy from a few addresses, as the other
+  // badges note). A miss spends the per-address read budget and the gate-url budget (ipg:, pilotGateUrlLimitPerMinute,
+  // shared with POST /gate/evaluate-url), then runs one triage of the 10 most recently updated open pull requests, with
+  // the server's GitHub credential when it has one. An invalid name spends the read budget only.
+  handle.triageBadge = async (req, res, repoInput, send, clientIp, {isGitBillsHost = gitBillsHost(req)} = {}) => {
+    const r = await triageBadgeResponse(repoInput, {
+      cache: triageBadgeCache,
+      isGitBillsHost,
+      admit: ({invalid}) => {
+        const ip = clientIp(req);
+        readBudget(req, clientIp);
+        if (invalid) return;
+        const gateWait = limited(`ipg:${ip}`, gateUrlPerMinute);
+        if (gateWait) throw rateLimited(gateWait);
+        const triageWait = limited(`ipt:${ip}`, triageRepoPerMinute);
+        if (triageWait) throw rateLimited(triageWait);
+        const globalWait = limited('badge:global', badgeTriagesPerMinute);
+        if (globalWait) throw rateLimited(globalWait);
+      },
+      triage: body => triagePublicGithubRepo(pilot, body, {
+        origin: GITBILLS_ORIGIN,
+        fetchImpl: cfg.fetchImpl ?? globalThis.fetch,
+        githubToken: cfg.githubToken ?? (process.env.GITHUB_TOKEN || undefined),
+        client: CLIENT,
+      }),
+    });
+    return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
   };
   // An Acceptance House's badge (GET /badge/underwriter/<handle>.svg): its live scorecard row through renderBadge, with
   // BADGE_HEADERS. Only a 200 is cached (keyed by host brand and handle; a save moves the generation and drops it); any

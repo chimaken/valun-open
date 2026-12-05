@@ -178,12 +178,14 @@ test('Wave 75 HTTP integration: /triage, /triage.js, POST /pilot/v1/gate/triage-
     assert.equal(t3.json?.error, 'rate_limited');
     assert.equal(t3.headers['access-control-allow-origin'], '*');
 
-    // 3. GET /study second edition (352 evaluations / 349 distinct PRs / 63 repos)
+    // 3. GET /study third edition (452 evaluations / 449 distinct PRs / 88 repos; Cohorts 1 and 2: 352 / 349 / 63)
     const studyJson = await req(port, 'GET', '/study?format=json', {host: 'gitbills.com'});
     assert.equal(studyJson.status, 200);
-    assert.equal(studyJson.json?.study?.scope?.pr_evaluations, 352);
-    assert.equal(studyJson.json?.study?.scope?.distinct_prs, 349);
-    assert.equal(studyJson.json?.study?.scope?.distinct_oss_repos, 63);
+    assert.equal(studyJson.json?.study?.scope?.pr_evaluations, 452);
+    assert.equal(studyJson.json?.study?.scope?.distinct_prs, 449);
+    assert.equal(studyJson.json?.study?.scope?.distinct_oss_repos, 88);
+    assert.deepEqual(studyJson.json?.study?.scope?.tuned_cohorts?.distinct_prs, 349);
+    assert.equal(studyJson.json?.study?.cohort3_blind_holdout?.total_prs, 100);
 
     // 4. POST /pilot/v1/gitbills/github-webhook method check, bad sig, signed ping + replay dedup, signed PR eval
     const whGet = await req(port, 'GET', '/pilot/v1/gitbills/github-webhook', {host: 'gitbills.com'});

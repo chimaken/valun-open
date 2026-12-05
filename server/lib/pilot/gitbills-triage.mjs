@@ -198,7 +198,7 @@ const MAX_SIGNALS_SHOWN = 12;
 const MAX_PATHS_SHOWN = 12;
 const MAX_LOGINS_SHOWN = 100;
 const DIFF_CONCURRENCY = 6;
-const DEFAULT_VERSION = '0.9.18';
+const DEFAULT_VERSION = '0.9.19';
 const CLIENT_RE = /^valun==((?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,3}))$/;
 const OWNER_SEG_RE = /^[A-Za-z0-9_.-]{1,39}$/;
 const REPO_SEG_RE = /^[A-Za-z0-9_.-]{1,100}$/;
@@ -238,6 +238,17 @@ const safeJson = v => JSON.stringify(v).replace(/[<>&]|[^\x00-\x7e]/g, c => `\\u
 const clientVersion = client => (typeof client === 'string' && CLIENT_RE.exec(client)?.[1]) || DEFAULT_VERSION;
 const initCommand = version => `npx --yes @fitzdoud/valun@${version} gate init --write`;
 const WORKFLOW_PATH = '.github/workflows/valun-gate.yml';
+// W76: the GitBills GitHub App's install link (gitbills-app-install.mjs githubAppStatus), taken only in its exact shape
+// and only when its slug holds none of the gate's words, so the page and its JSON keep to them whatever the caller gave.
+const APP_INSTALL_URL_RE = /^https:\/\/github\.com\/apps\/([a-z0-9][a-z0-9-]{0,99})\/installations\/new$/;
+const APP_SLUG_WORDS_RE = /nanoerg|terg|ergo|test\s*coins|blockchain|on-chain|bitcoin|lightning|crypto|wallet|gas fees|tokens?|mainnet|testnet|satoshis?|\bsats\b|zcash|zatoshi|shielded/i;
+function appInstallUrl(app) {
+  if (!plain(app)) return null;
+  const d = Object.getOwnPropertyDescriptor(app, 'install_url');
+  const url = d && Object.hasOwn(d, 'value') ? d.value : null;
+  const m = typeof url === 'string' ? APP_INSTALL_URL_RE.exec(url) : null;
+  return m && !APP_SLUG_WORDS_RE.test(m[1]) ? url : null;
+}
 
 // A pull request title as a result shows it: escape sequences, controls and every character that hides or reorders
 // text become spaces; at most 200 characters.
@@ -263,7 +274,7 @@ function isSafeDefaultBranch(ref) {
     && !/^[./-]|[./]$|\.\.|\/\/|\/\.|\.lock$/.test(ref);
 }
 const validOwnerRepo = (owner, name) => typeof owner === 'string' && OWNER_SEG_RE.test(owner) && owner !== '.' && owner !== '..'
-  && typeof name === 'string' && REPO_SEG_RE.test(name) && name !== '.' && name !== '..';
+  && !owner.startsWith('-') && typeof name === 'string' && REPO_SEG_RE.test(name) && name !== '.' && name !== '..' && !name.startsWith('-');
 
 // owner/repo, or https://github.com/owner/repo with at most one trailing slash: {owner, name, repo (lowercase),
 // display (as written)}, or null.
@@ -966,7 +977,7 @@ export async function triagePublicGithubRepo(pilot, body, {
   now,
   fetchImpl = globalThis.fetch,
   githubToken,
-  client = 'valun==0.9.18',
+  client = 'valun==0.9.19',
   actionSha,
   cache = null,
   cacheTtlMs = 60_000,
@@ -1745,7 +1756,7 @@ ${bucketItems}
 <p class="measure">Run this in your repository's checkout. It writes <code>${WORKFLOW_PATH}</code>, pinned to the Action's release commit (<code>${esc(p.install.action_ref)}</code>): it runs on <code>pull_request_target</code>, reads each diff through GitHub's API, never checks out or runs pull request code, needs no secrets, and starts in advisory mode. A maintainer's <code>/valun vouch</code> comment then fast-tracks a clean newcomer.</p>
 <pre class="bill-cmd"><code>${esc(p.install.init_command)}</code></pre>
 <p class="cta"><button class="btn" type="button" data-copy="${esc(p.install.init_command)}">Copy setup command</button> <a class="btn" href="/gate">Open the PR Gate</a> <a class="btn" href="/check">Open Diff X-Ray</a></p>
-</section>
+${p.github_app ? `<p class="note" id="triage-app"><span class="label">Zero YAML</span><strong>Or skip the workflow file:</strong> install the GitBills GitHub App on the repositories you choose, and every new pull request gets the same gate as one sticky comment and a check. <a href="${esc(p.github_app.install_url)}">Install GitHub App</a> &middot; <a href="${esc(p.github_app.hub_path)}">All three install paths</a></p>\n` : ''}</section>
 
 <section class="section" aria-labelledby="api-head">
 <p class="eyebrow">API</p>
@@ -1766,7 +1777,10 @@ ${bucketItems}
 // limit= its count; link-tracking parameters are ignored. Nothing is read from GitHub here. A query the page cannot
 // take answers 400 with fixed text, nothing of it echoed: a page under the page's own headers, or JSON when it asked
 // for JSON. Returns {status, headers, body, payload} (payload null on a 400, with error {code, message}).
-export function createTriageResponse(query, {origin, isGitBillsHost = true, format = 'html', client = 'valun==0.9.18', actionSha} = {}) {
+// githubApp (W76): gitbills-app-install.mjs githubAppStatus's answer. With an install link the descriptor's github_app
+// names it and the install section offers it beside the workflow; without one (the default) github_app is null and the
+// page is as before.
+export function createTriageResponse(query, {origin, isGitBillsHost = true, format = 'html', client = 'valun==0.9.19', actionSha, githubApp = null} = {}) {
   const gitBills = isGitBillsHost === true;
   const fallbackFormat = FORMATS.has(format) ? format : 'html';
   let q;
@@ -1817,9 +1831,12 @@ export function createTriageResponse(query, {origin, isGitBillsHost = true, form
       action_ref: valunActionPin(version, actionSha).ref,
     },
     links: {gate: `${cleanOrigin}/gate`, check: `${cleanOrigin}/check`, study: `${cleanOrigin}/study`},
+    github_app: null,
     persisted: false,
     tracker_mutated: false,
   };
+  const installUrl = appInstallUrl(githubApp);
+  if (installUrl) payload.github_app = {install_url: installUrl, hub_path: '/app', hub_url: `${cleanOrigin}/app`};
   if (fmt === 'json') return {status: 200, headers: TRIAGE_JSON_HEADERS, body: safeJson(payload), payload};
   return {status: 200, headers: TRIAGE_HEADERS, body: keepCodeWhole(renderTriagePage(payload, {isGitBillsHost: gitBills})), payload};
 }

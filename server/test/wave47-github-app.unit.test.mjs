@@ -9,7 +9,7 @@ import {
 const ORIGIN = 'https://gitbills.example';
 const T0 = Date.parse('2026-12-02T20:00:00.000Z'), TS = T0 / 1000, ISO = new Date(T0).toISOString();
 const SECRET = 'wave47-test-webhook-secret', SHA = 'a'.repeat(40);
-const PERMISSIONS = {metadata: 'read', pull_requests: 'write', checks: 'write', issues: 'read'};
+const PERMISSIONS = {metadata: 'read', contents: 'read', pull_requests: 'write', checks: 'write', issues: 'read'};
 const {privateKey, publicKey} = generateKeyPairSync('rsa', {modulusLength: 2048});
 const PEM = privateKey.export({type: 'pkcs8', format: 'pem'});
 const invalid = error => error instanceof TypeError && error.code === 'invalid_field' && error.status === 400;
@@ -46,8 +46,8 @@ test('Wave 47 manifest: exact least-privilege permissions, events and onboarding
   const manifest = buildGitHubAppManifest({origin: ORIGIN});
   assert.equal(manifest.name, 'GitBills'); assert.equal(manifest.url, ORIGIN);
   assert.deepEqual(manifest.default_permissions, PERMISSIONS);
-  assert.deepEqual(manifest.default_events, ['pull_request', 'issues']);
-  assert.deepEqual(manifest.hook_attributes, {url: ORIGIN + '/pilot/v1/github/webhook', active: true});
+  assert.deepEqual(manifest.default_events, ['pull_request', 'issue_comment', 'issues']);
+  assert.deepEqual(manifest.hook_attributes, {url: ORIGIN + '/pilot/v1/gitbills/github-webhook', active: true});
   assert.equal(manifest.redirect_url, ORIGIN + '/install/callback');
   assert.equal(manifest.setup_url, ORIGIN + '/install');
   assert.equal(manifest.public, true); assert.equal(manifest.request_oauth_on_install, false);
@@ -68,7 +68,7 @@ test('Wave 47 manifest: HTTP loopback origins support local development', () => 
   for (const origin of ['http://localhost:3000', 'http://127.0.0.1:3000', 'http://[::1]:3000']) {
     const manifest = buildGitHubAppManifest({origin});
     assert.equal(manifest.url, origin);
-    assert.equal(manifest.hook_attributes.url, origin + '/pilot/v1/github/webhook');
+    assert.equal(manifest.hook_attributes.url, origin + '/pilot/v1/gitbills/github-webhook');
   }
 });
 
@@ -94,7 +94,7 @@ test('Wave 47 manifest: caller mutation cannot broaden future permissions or eve
   catch (error) { assert.ok(error instanceof TypeError); }
   const second = buildGitHubAppManifest({origin: ORIGIN});
   assert.deepEqual(second.default_permissions, PERMISSIONS);
-  assert.deepEqual(second.default_events, ['pull_request', 'issues']);
+  assert.deepEqual(second.default_events, ['pull_request', 'issue_comment', 'issues']);
   assert.notEqual(first, second);
 });
 

@@ -5,9 +5,12 @@
 // them against the live server and both published clients). This file holds the data to those figures, their arithmetic
 // to itself, the page's words to the data, its statements of what the evidence cannot show, its anonymity (no author of
 // any PR is named), the separation of the seeded model, and the gate behaviour the page describes to the gate that ships.
-// The page's contract (CSP, forms, nav, install, queries) and the first edition's 60-PR figures stay in
-// test/wave73-study-observatory.unit.test.mjs. Pure: no server, no network, no record. Every special character here is
-// built from its code point, and every private word from pieces, so this file is plain ASCII and holds neither.
+// The third edition (Wave 76) adds Cohort 3, a blind holdout of 100 PRs in 25 new repos, and makes the scope's totals
+// those of all three cohorts; Cohorts 1 and 2 keep every figure, and scope.tuned_cohorts keeps their totals. Cohort 3 and
+// the three-cohort totals are held by test/wave76-study-blind-holdout.unit.test.mjs. The page's contract (CSP, forms, nav,
+// install, queries) and the first edition's 60-PR figures stay in test/wave73-study-observatory.unit.test.mjs. Pure: no
+// server, no network, no record. Every special character here is built from its code point, and every private word from
+// pieces, so this file is plain ASCII and holds neither.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {productNav} from '../lib/pilot/product-nav.mjs';
@@ -39,24 +42,26 @@ const D = EMPIRICAL_STUDY_DATA;
 // The data
 // ======================================================================================================================
 test('the second edition holds exactly the verified figures of both cohorts and the four exhibits', () => {
+  // Cohort 3 (the third edition's blind holdout) comes after both, so this edition's fields keep their place.
   assert.deepEqual(Object.keys(D), ['sample', 'layer1_diff_only', 'layer2_standing', 'determinism', 'exhibits', 'simulation_comparison',
-    'honesty', 'scope', 'cohort1_balanced_benchmark', 'cohort2_live_queues']);
-  assert.deepEqual(D.scope, {
-    pr_evaluations: 352,
-    distinct_prs: 349,
+    'honesty', 'scope', 'cohort1_balanced_benchmark', 'cohort2_live_queues', 'cohort3_blind_holdout']);
+  // The scope of Cohorts 1 and 2: their overlap fields, and their totals in scope.tuned_cohorts.
+  const {prs_in_both_cohorts, merged_prs_in_both_cohorts, repos_in_both_cohorts, tuned_cohorts, mode, github_writes, llm_calls,
+    first_edition_fields, measured_by} = D.scope;
+  assert.deepEqual({prs_in_both_cohorts, merged_prs_in_both_cohorts, repos_in_both_cohorts, tuned_cohorts, mode, github_writes, llm_calls,
+    first_edition_fields, measured_by}, {
     prs_in_both_cohorts: ['continuedev/continue#13004', 'oven-sh/bun#50049', 'oven-sh/bun#49976'],
     merged_prs_in_both_cohorts: 3,
-    distinct_oss_repos: 63,
     repos_in_both_cohorts: ['astral-sh/uv', 'biomejs/biome', 'continuedev/continue', 'crewAIInc/crewAI', 'fastapi/fastapi',
       'ghostty-org/ghostty', 'oven-sh/bun', 'pydantic/pydantic-ai'],
-    cohorts: 2,
+    tuned_cohorts: {cohorts: ['cohort1_balanced_benchmark', 'cohort2_live_queues'], pr_evaluations: 352, distinct_prs: 349, distinct_oss_repos: 63},
     mode: 'read_only',
     github_writes: 0,
     llm_calls: 0,
-    gate_versions: ['0.9.16', '0.9.17'],
     first_edition_fields: ['sample', 'layer1_diff_only', 'layer2_standing', 'determinism'],
     measured_by: 'the team that builds the gate',
   });
+  assert.deepEqual(D.scope.gate_versions.slice(0, 2), ['0.9.16', '0.9.17']);
   assert.deepEqual(D.cohort1_balanced_benchmark, {
     total_prs: 200,
     merged_prs: 100,
@@ -183,23 +188,25 @@ test('the second edition holds exactly the verified figures of both cohorts and 
   const deepFrozen = o => Object.isFrozen(o) && Object.values(o).every(v => v === null || typeof v !== 'object' || deepFrozen(v));
   assert.ok(deepFrozen(D));
   assert.throws(() => { D.scope.pr_evaluations = 353; }, TypeError);
+  assert.throws(() => { D.scope.tuned_cohorts.pr_evaluations = 353; }, TypeError);
   assert.throws(() => { D.cohort2_live_queues.repos.push('x/y'); }, TypeError);
 });
 
 test('the cohorts add up: 200 + 152 = 352 evaluations of 349 PRs, 51 + 20 - 8 = 63 repos, and every layer partitions its PRs', () => {
   const {scope, cohort1_balanced_benchmark: c1, cohort2_live_queues: c2, sample: s, layer1_diff_only: l1, layer2_standing: l2} = D;
+  const tuned = scope.tuned_cohorts;
   const sum = (xs, f) => xs.reduce((a, x) => a + f(x), 0);
-  // Scope: the overlap is named, merged in both cohorts, and subtracted once.
-  assert.equal(scope.pr_evaluations, c1.total_prs + c2.total_prs);
+  // Scope of Cohorts 1 and 2: the overlap is named, merged in both cohorts, and subtracted once.
+  assert.equal(tuned.pr_evaluations, c1.total_prs + c2.total_prs);
   assert.equal(scope.merged_prs_in_both_cohorts, scope.prs_in_both_cohorts.length);
-  assert.equal(scope.distinct_prs, scope.pr_evaluations - scope.prs_in_both_cohorts.length);
+  assert.equal(tuned.distinct_prs, tuned.pr_evaluations - scope.prs_in_both_cohorts.length);
   assert.equal(new Set(scope.repos_in_both_cohorts).size, scope.repos_in_both_cohorts.length);
-  assert.equal(scope.distinct_oss_repos, c1.distinct_oss_repos + c2.distinct_oss_repos - scope.repos_in_both_cohorts.length);
+  assert.equal(tuned.distinct_oss_repos, c1.distinct_oss_repos + c2.distinct_oss_repos - scope.repos_in_both_cohorts.length);
   for (const repo of scope.repos_in_both_cohorts) assert.ok(c2.repos.includes(repo), repo);
   for (const pr of scope.prs_in_both_cohorts) assert.ok(scope.repos_in_both_cohorts.includes(pr.split('#')[0]), pr);
   assert.equal(c2.repos.length, c2.distinct_oss_repos);
   assert.equal(new Set(c2.repos).size, c2.repos.length);
-  assert.equal(scope.cohorts, 2);
+  assert.deepEqual(tuned.cohorts, ['cohort1_balanced_benchmark', 'cohort2_live_queues']);
 
   // Cohort 1: languages, splits, and the first edition as its calibration split.
   assert.equal(c1.merged_prs + c1.maintainer_rejected_prs, c1.total_prs);
@@ -271,7 +278,11 @@ test('the cohorts add up: 200 + 152 = 352 evaluations of 349 PRs, 51 + 20 - 8 = 
 
 test('derived rates and 95% Wilson intervals come from the counts, and an independent formula agrees', () => {
   const r = createStudyResponse('format=json');
-  assert.deepEqual(r.payload.derived, {
+  // The second edition's derived figures keep their names and values; Cohort 3's (cohort3_*) follow them and are held by
+  // test/wave76-study-blind-holdout.unit.test.mjs.
+  const secondEdition = Object.fromEntries(Object.entries(r.payload.derived).filter(([k]) => !k.startsWith('cohort3_')));
+  assert.ok(Object.keys(r.payload.derived).slice(0, Object.keys(secondEdition).length).every(k => !k.startsWith('cohort3_')), 'cohort3_* come last');
+  assert.deepEqual(secondEdition, {
     rejected_valid_syntax_pct: 50,
     houses_zero_capital_merged_pct: 96.82,
     houses_slop_reduction_vs_unfiltered_pct: 97.3,
@@ -312,25 +323,26 @@ test('the page states the second edition\'s figures on both hosts, in the order 
   for (const h of HOSTS) {
     const html = page(h);
     const text = words(html);
-    assert.ok(html.includes('<h1 id="study-title">352 Real Pull-Request Evaluations, 63 Open-Source Repos: 91% of Rejected PRs Passed a Diff-Only Check.</h1>'), h.name);
-    assert.ok(html.includes('<title>352 PR Evaluations, 63 OSS Repos: 91% of Rejected PRs Passed a Diff-Only Check'), h.name);
+    // The third edition's headline keeps the second edition's figure (91%) and adds the blind holdout's.
+    assert.ok(html.includes('<h1 id="study-title">452 Real Pull-Request Evaluations, 88 Open-Source Repos: 91% of Rejected PRs Passed a Diff-Only Check, and 50 of 50 in a Blind Holdout.</h1>'), h.name);
+    assert.ok(html.includes('<title>452 PR Evaluations, 88 OSS Repos: Rejected PRs Passed a Diff-Only Check, 50 of 50 in a Blind Holdout'), h.name);
     for (const s of [
-      `352 PR evaluations ${MID} 349 distinct PRs ${MID} 63 OSS repos ${MID} read-only`,
+      `452 PR evaluations ${MID} 449 distinct PRs ${MID} 88 OSS repos ${MID} read-only`,
       '91 of 100 passed a diff-only check, with a similar median diff size and the same median file count',
       'On v0.9.17 that check flagged 0 of 156 merged PRs and caught 8 of 100 rejected ones',
       'blocked or paused 96 of 96 rejected PRs from authors outside each repo\'s team',
       // Section 1
-      'Six findings from 352 evaluations of real pull requests',
+      'Seven findings from 452 evaluations of real pull requests',
       '91 of 100 rejected PRs passed the v0.9.16 diff-only check (92 of 100 on v0.9.17)',
       '(3,377 vs. 4,031 bytes of diff, +35 vs. +27 lines, 2 vs. 2 files), and 26 of 100 added real test assertions, against 35 of 100 merged ones',
-      'Layer 1 flagged 0 of 156 distinct merged PRs across both cohorts, and all 8 of its flags in Cohort 1 were rejected PRs',
+      'Layer 1 flagged 0 of 156 distinct merged PRs across Cohorts 1 and 2, and all 8 of its flags in Cohort 1 were rejected PRs',
       'the other 4 were stale branches by collaborators of tigerbeetle and turso',
       'also paused every merged PR from outside the team (98 of 98)',
       '73 of 100 rejected PRs came from accounts with no commits or role in the repo',
       'v0.9.17\'s live-scan settings pause 29 of 93 open PRs: 25 from first-time authors and 4 from repo bots outside the allowlist',
       'v0.9.16 rejected 2 of 59 merged PRs (two security fixes in one repo) and 5 of 93 open PRs, all wrongly. v0.9.17 rejects 0 of 59 and 0 of 93.',
       `95% upper bound 2.4%`, `JS median (v0.9.16) ${MID} 1.22 ms Python ${MID} 0 LLM calls`,
-      `Both cohorts 349 distinct PRs (3 merged PRs were drawn by both cohorts) in 63 distinct repos (8 in both) 352`,
+      `Cohorts 1 and 2 349 distinct PRs (3 merged PRs were drawn by both cohorts) in 63 distinct repos (8 in both); the gate was tuned on them 352`,
       // Section 2 . Cohort 1
       `Rust (10 repos), Python (11), TypeScript (8), C/C++ (7), Go (6), Java (5) and Zig (4)`,
       'three that keep a VOUCHED.td contributor list (ghostty, atuin and Hyprland)',
@@ -376,9 +388,10 @@ test('the page states the second edition\'s figures on both hosts, in the order 
       assert.ok(text.includes(ex.summary), ex.pr);
       assert.ok(text.includes(`In the study: ${ex.outcome}. Today, on the v0.9.17 live check: ${ex.live_outcome_v0917}. ${ex.live_note}`), ex.pr);
     }
-    // Sections in reading order: findings, the two cohorts, exhibits, then the model, the install and the limits.
+    // Sections in reading order: findings, the cohorts (the blind holdout after the two it was kept apart from),
+    // exhibits, then the model, the install and the limits.
     const at = id => html.indexOf(`id="${id}"`);
-    const order = ['findings-head', 'cohort1-head', 'cohort2-head', 'exhibits-head', 'sim-head', 'install-head', 'honesty-head'].map(at);
+    const order = ['findings-head', 'cohort1-head', 'cohort2-head', 'holdout-head', 'exhibits-head', 'sim-head', 'install-head', 'honesty-head'].map(at);
     assert.ok(order.every((v, i) => v > 0 && (i === 0 || v > order[i - 1])), `${h.name}: ${order}`);
   }
 });
@@ -396,12 +409,13 @@ test('the page says what the evidence cannot show: in-sample tuning, read-after-
       'We tuned it on that same sample, so this shows known errors fixed, not new evidence.',
       'GitHub reports an author\'s standing as it is today, and merging a PR is itself what makes its author a contributor.',
       'Their benefit cannot be measured on merged PRs after the fact, because a merge makes its author a contributor',
-      'The team that builds this gate ran both cohorts.',
-      'stale branches, unsolicited features and policy closes count, not only slop. Open PRs have no ground truth yet.',
+      'The team that builds this gate ran all three cohorts.',
+      'stale branches, unsolicited features and policy closes count, not only slop.', 'Open PRs have no ground truth yet.',
       'its fetch took labelled rejections first. Real queues have other mixes, so expect lower precision there.',
-      'The out-of-sample result is v0.9.16 on the 140-PR holdout: 1 of 70 merged PRs flagged.',
+      'The out-of-sample results are v0.9.16 on the 140-PR holdout (1 of 70 merged PRs flagged)',
       '0 of 100 false flags still allows a true rate up to 3.7%, and 8 of 8 right flags a precision as low as 67.6%.',
-      '3 merged PRs (one in continue, two in bun) and 8 repos are in both cohorts: the 352 evaluations cover 349 distinct PRs in 63 repos.',
+      '3 merged PRs (one in continue, two in bun) and 8 repos are in both Cohorts 1 and 2, and Cohort 3 shares none with them: '
+        + 'the 452 evaluations cover 449 distinct PRs in 88 repos.',
       'is a note on the PR\'s scorecard that asks for a vouch, not a failed check; only Layer 1 slop or a VOUCHED.td denouncement fails it.',
       'In advisory mode a pause is a note on the PR, not a failed check, and one vouch clears it.',
       'We do not name these accounts: the pattern matters, not the people.',
@@ -533,7 +547,7 @@ test('Layer 2 (v0.9.17) behaves as the page says: fast tracks off by default, on
 
   // The installed Action: pinned by full SHA, advisory, and no fast-track input (its Layer 2 is the default).
   const yaml = createStudyResponse('format=json').payload.install.workflow_yaml;
-  assert.ok(yaml.includes(`uses: fitzss/valun-open@${ACTION_COMMIT_SHA} # v0.9.18`));
+  assert.ok(yaml.includes(`uses: fitzss/valun-open@${ACTION_COMMIT_SHA} # v0.9.19`));
   const withBlock = yaml.slice(yaml.indexOf('with:') + 'with:'.length).split('\n').map(l => l.trim()).filter(Boolean).map(l => l.split(':')[0]);
   assert.deepEqual(withBlock, ['mode', 'payee', 'policy-mode', 'fail-on-slop', 'post-comment']);
   assert.match(yaml, /policy-mode: 'advisory'/);

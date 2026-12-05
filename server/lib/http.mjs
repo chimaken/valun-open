@@ -22,7 +22,8 @@ import {createGateResponse, renderGateClientScript, GATE_SCRIPT_HEADERS, createG
 import {createScanOgResponse} from './pilot/gitbills-scan-og.mjs';
 import {createCheckResponse, renderCheckClientScript, evaluateDiffPlayground, CHECK_SCRIPT_HEADERS, CHECK_JSON_HEADERS, CHECK_DIFF_PATH, CHECK_REQUEST_MAX_BYTES} from './pilot/gitbills-check.mjs';
 import {createTriageResponse, renderTriageClientScript, TRIAGE_SCRIPT_HEADERS, TRIAGE_REPO_PATH} from './pilot/gitbills-triage.mjs';
-import {GITHUB_WEBHOOK_PATH} from './pilot/gitbills-app-webhook.mjs';
+import {GITHUB_WEBHOOK_PATH, githubWebhookOptionsFromEnv} from './pilot/gitbills-app-webhook.mjs';
+import {APP_INFO_PATH, createAppInfoResponse, createAppInstallResponse, githubAppOptionsFromEnv, githubAppStatus, triageBadgeOfflineResponse} from './pilot/gitbills-app-install.mjs';
 import {createStudyResponse} from './pilot/gitbills-study.mjs';
 import {createPortableCoverResponse} from './pilot/gitbills-cover.mjs';
 import {createProbePreviewResponse} from './pilot/gitbills-probe-preview.mjs';
@@ -473,8 +474,17 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
     }
     if (GH && (p === '/triage' || p === '/gitbills/triage')) {
       if (pilotRoutes?.triagePage) return pilotRoutes.triagePage(req, res, url, send, clientIp, {isGitBillsHost});
-      const r = createTriageResponse(url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, client: CLIENT});
+      const r = createTriageResponse(url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, client: CLIENT,
+        githubApp: githubAppStatus({...githubWebhookOptionsFromEnv(), ...githubAppOptionsFromEnv()})});
       return send(res, r.status, r.body, r.headers['Content-Type'], {...r.headers, ...(r.headers['Content-Type'].includes('json') ? {'Access-Control-Allow-Origin': '*'} : {})});
+    }
+    // W76: the install hub (lib/pilot/gitbills-app-install.mjs): the GitHub App, the read-only Action and instant triage,
+    // as HTML or (?format=json) JSON. It reads nothing from GitHub, so it is served without the network too.
+    if (GH && (p === '/app' || p === '/gitbills/app')) {
+      if (pilotRoutes?.appPage) return pilotRoutes.appPage(req, res, url, send, clientIp, {isGitBillsHost});
+      const r = createAppInstallResponse(url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, client: CLIENT,
+        app: {...githubWebhookOptionsFromEnv(), ...githubAppOptionsFromEnv()}});
+      return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
     }
     if (GH && (p === '/gitbills/network' || (p === '/network' && isGitBillsHost))) {
       if (pilotRoutes?.gitBillsNetworkPage) return pilotRoutes.gitBillsNetworkPage(req, res, url, send, clientIp, {isGitBillsHost});
@@ -673,6 +683,14 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
       if (pilotRoutes?.xrayBadge) return pilotRoutes.xrayBadge(req, res, decodeSegment(lm[1]), send, clientIp);
       return send(res, 503, repoErrorBadge(), BADGE_TYPE, {...BADGE_HEADERS, 'Cache-Control': 'no-store'});
     }
+    // W76: a repository's live triage shield (lib/pilot/gitbills-app-install.mjs): counts only, from the network's shared
+    // cache; each segment decoded on its own, so an encoded slash never makes a third one.
+    if (GH && (lm = /^\/badge\/triage\/([^/]+)\/([^/]+)\.svg$/.exec(p))) {
+      const repoInput = `${decodeSegment(lm[1])}/${decodeSegment(lm[2])}`;
+      if (pilotRoutes?.triageBadge) return pilotRoutes.triageBadge(req, res, repoInput, send, clientIp, {isGitBillsHost});
+      const r = triageBadgeOfflineResponse(repoInput, {isGitBillsHost});
+      return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+    }
     if (GH && (lm = /^\/badge\/pioneer\/([^/]{1,64})\.svg$/.exec(p))) {
       let handle = '';
       try { handle = decodeURIComponent(lm[1]); } catch { /* Malformed handles receive a 400 badge. */ }
@@ -756,6 +774,10 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
     if (!pilotRoutes && GH && p === '/pilot/v1/gitbills/github-app-manifest')
       return send(res, 200, buildGitHubAppManifest({origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN}),
         undefined, {'Cache-Control': 'public, max-age=60', 'Access-Control-Allow-Origin': '*'});
+    if (!pilotRoutes && GH && p === APP_INFO_PATH) {
+      const r = createAppInfoResponse({origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, app: {...githubWebhookOptionsFromEnv(), ...githubAppOptionsFromEnv()}, client: CLIENT});
+      return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+    }
     if (!pilotRoutes && GH && (p === '/pilot/v1/gitbills/repo-scan' || p === '/pilot/v1/gitbills/feed'))
       return send(res, 503, {error: 'github_unavailable', message: 'GitBills discovery is temporarily unavailable.'}, undefined,
         {'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store'});
@@ -822,7 +844,7 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
       && (!req.headers.authorization || p === '/pilot/v1/gitbills/leaderboard' || p === '/pilot/v1/gitbills/audit-pr' || p.startsWith('/pilot/v1/gitbills/topup-quote/')
         || p === '/pilot/v1/gitbills/launch-issue' || p.startsWith('/pilot/v1/gitbills/launch-request/')
         || p === '/pilot/v1/gitbills/repo-scan' || p === '/pilot/v1/gitbills/feed'
-        || p === '/pilot/v1/gitbills/cases' || p === '/pilot/v1/gitbills/github-app-manifest'
+        || p === '/pilot/v1/gitbills/cases' || p === '/pilot/v1/gitbills/github-app-manifest' || p === APP_INFO_PATH
         || p === '/pilot/v1/gitbills/demo' || p === '/pilot/v1/gitbills/specialists'
         || p === '/pilot/v1/gitbills/claim-lookup' || p === '/pilot/v1/gitbills/gate'
         || p === '/pilot/v1/gitbills/cover' || p === '/pilot/v1/gitbills/probe-preview'

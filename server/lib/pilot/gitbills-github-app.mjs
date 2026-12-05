@@ -39,7 +39,7 @@ export function buildGitHubAppManifest(options = {}) {
   const appName = options.appName ?? 'GitBills';
   if (typeof appName !== 'string' || !appName.trim() || appName.length > 100
       || /[\u0000-\u001f\u007f]/.test(appName)) invalid('appName must be 1 to 100 printable characters');
-  const webhook = appUrl(options.webhookUrl ?? `${origin.origin}/pilot/v1/github/webhook`, 'webhookUrl');
+  const webhook = appUrl(options.webhookUrl ?? `${origin.origin}/pilot/v1/gitbills/github-webhook`, 'webhookUrl');
   const callback = appUrl(options.callbackUrl ?? `${origin.origin}/install/callback`, 'callbackUrl');
   return {
     name: appName,
@@ -50,8 +50,8 @@ export function buildGitHubAppManifest(options = {}) {
     redirect_url: callback.href,
     setup_url: `${origin.origin}/install`,
     request_oauth_on_install: false,
-    default_permissions: {metadata: 'read', pull_requests: 'write', checks: 'write', issues: 'read'},
-    default_events: ['pull_request', 'issues'],
+    default_permissions: {metadata: 'read', contents: 'read', pull_requests: 'write', checks: 'write', issues: 'read'},
+    default_events: ['pull_request', 'issue_comment', 'issues'],
   };
 }
 

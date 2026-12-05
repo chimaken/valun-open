@@ -174,13 +174,13 @@ for (const noPilot of [false, true]) {
         } else {
           const origin = /^(?:www\.)?gitbills\.com$/.test(host) ? 'https://gitbills.com' : 'https://valun.tech';
           assert.equal(payload.url, origin);
-          assert.equal(payload.hook_attributes.url, `${origin}/pilot/v1/github/webhook`);
+          assert.equal(payload.hook_attributes.url, `${origin}/pilot/v1/gitbills/github-webhook`);
           assert.equal(payload.redirect_url, `${origin}/install/callback`);
           assert.equal(payload.setup_url, `${origin}/install`);
           assert.equal(payload.public, true);
           assert.equal(payload.request_oauth_on_install, false);
-          assert.deepEqual(payload.default_permissions, {metadata: 'read', pull_requests: 'write', checks: 'write', issues: 'read'});
-          assert.deepEqual(payload.default_events, ['pull_request', 'issues']);
+          assert.deepEqual(payload.default_permissions, {metadata: 'read', contents: 'read', pull_requests: 'write', checks: 'write', issues: 'read'});
+          assert.deepEqual(payload.default_events, ['pull_request', 'issue_comment', 'issues']);
         }
       }
     }
