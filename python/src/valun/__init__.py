@@ -35,10 +35,14 @@ from .tab import (  # noqa: E402,F401
     create_tab_challenge, sign_tab_voucher, verify_tab_voucher, with_valun_tab, TabClient,
     CLAIM_SPEND_PROTOCOL, CLAIM_KINDS, CLAIM_NONCE_RE, create_claim_nonce, claim_spend_statement,
     sign_claim_spend, verify_claim_spend, encode_claim_header, decode_claim_header,
+    # Wave 73: the metered audit request commitment (diff or pr_ref mode)
+    TAB_AUDIT_TIERS, TAB_AUDIT_FOCUS_MAX, normalize_pr_ref, clean_tab_audit_focus, tab_audit_request_sha256,
 )
 from .bond import sign_pr_bond, verify_pr_bond, evaluate_bond_gate, render_bond_workflow_yaml  # noqa: E402,F401
 from .coop import COOP_CAPABILITIES, OFF_PEAK_WINDOWS, sign_coop_registration, verify_coop_registration, match_coop_cycles  # noqa: E402,F401
 from .flagship_mcp import FLAGSHIP_TOOL_NAMES, GATE_TOOL_NAMES, flagship_mcp_tools, gate_mcp_tools, pr_gate_mcp_tool, endorse_verify_mcp_tool, dispatch_flagship_mcp_tool  # noqa: E402,F401
+# Wave 73: the Acceptance House observatory read (valun houses, MCP valun_houses_scorecard)
+from .flagship_mcp import HOUSES_SCORECARD_MAX_BYTES, HousesScorecardError, fetch_houses_scorecard, houses_scorecard_mcp_tool  # noqa: E402,F401
 from . import zcash  # noqa: E402,F401
 from .zcash import (  # noqa: E402,F401
     ZCASH_PROTOCOL, ZCASH_VERIFY_PROTOCOL, ZCASH_VERIFY_PROTOCOL_V3, CHAIN_WITNESS_PROTOCOL, ZCASH_MEMO_PROTOCOL, ZCASH_RAIL_MAINNET, ZCASH_RAIL_TESTNET, ZCASH_MEMO_MAX_BYTES,
@@ -59,6 +63,9 @@ from .endorse import (  # noqa: E402,F401
     ENDORSE_PROTOCOL, PR_OUTCOME_PROTOCOL, ENDORSE_PURPOSES, PR_OUTCOMES, ENDORSE_ID_RE,
     create_endorse_chain_id, endorse_statement, sign_endorsement_hop, verify_endorsement_hop, endorse_hop_digest, verify_endorsement_chain,
     pr_outcome_statement, sign_pr_outcome, verify_pr_outcome, pr_outcome_digest,
+    # Wave 73: Acceptance House observatory helpers (pure; no network)
+    HOUSES_DEFAULT_SERVER, SCORECARD_PROTOCOL, SCORECARD_GROUPS, houses_server_origin, houses_scorecard_url,
+    underwriter_badge_markdown, format_scorecard_summary,
 )
 from . import gate  # noqa: E402,F401
 from .gate import (  # noqa: E402,F401

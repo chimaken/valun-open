@@ -4,6 +4,7 @@ Offline secp256k1 Basis Schnorr Bill-of-Exchange endorsement chains with exact
 byte parity against `js/src/endorse.js` and `valun-app/lib/pilot/endorse.mjs`.
 """
 import datetime
+import math
 import re
 import secrets
 import time
@@ -296,3 +297,138 @@ def pr_outcome_digest(o):
     if not isinstance(sig, str) or not _SIG_RE.fullmatch(sig):
         raise ValueError('invalid signature')
     return sha256(f'{stmt}\n{sig.lower()}')
+
+
+# Wave 73: the Acceptance House observatory (`valun houses`, MCP valun_houses_scorecard). Pure URL and formatting
+# helpers; the network read lives in flagship_mcp.py. JavaScript twin: js/src/endorse.js.
+HOUSES_DEFAULT_SERVER = 'https://gitbills.com'
+SCORECARD_PROTOCOL = 'valun-underwriter-scorecard/1'
+SCORECARD_GROUPS = ('independent', 'operator_and_team', 'unknown')
+_SCORECARD_ROW_LIMIT = 50
+_HOST_LABEL = r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+_HOUSES_ORIGIN_RE = re.compile(r'(?:https://(' + _HOST_LABEL + r'(?:\.' + _HOST_LABEL + r')*)'
+                               r'|http://(localhost|127\.0\.0\.1|\[::1\]))(?::([1-9][0-9]{0,4}))?')
+_IPV4_RE = re.compile(r'(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])')
+_PRINTABLE_RE = re.compile(r'[\x21-\x7e]+')
+_NOT_PRINTABLE_RE = re.compile(r'[^\x20-\x7e]')
+_HOUSES_SERVER_ERROR = ('server must be a lowercase https:// origin (http:// only for localhost, 127.0.0.1 or [::1]) '
+                        'without credentials, path, query or fragment')
+_HOUSES_HANDLE_ERROR = 'handle must be 3 to 24 lowercase letters, digits, underscores or hyphens, starting with a letter'
+
+
+def houses_server_origin(server=HOUSES_DEFAULT_SERVER):
+    """The scorecard server's origin, trailing slashes removed. https:// for any host (a dotted-quad IPv4 when the last
+    label starts with a digit); http:// only for localhost, 127.0.0.1 and [::1]; nothing but scheme, host and port."""
+    if not isinstance(server, str) or len(server) > 300 or not _PRINTABLE_RE.fullmatch(server):
+        raise ValueError(_HOUSES_SERVER_ERROR)
+    s = server.rstrip('/')
+    m = _HOUSES_ORIGIN_RE.fullmatch(s)
+    if not m:
+        raise ValueError(_HOUSES_SERVER_ERROR)
+    host = m.group(1)
+    if host is not None:
+        last = host[host.rfind('.') + 1:]
+        if len(host) > 253 or (last[:1].isdigit() and not _IPV4_RE.fullmatch(host)):
+            raise ValueError(_HOUSES_SERVER_ERROR)
+    if m.group(3) is not None and int(m.group(3)) > 65535:
+        raise ValueError(_HOUSES_SERVER_ERROR)
+    return s
+
+
+def _underwriter_handle(handle):
+    if not isinstance(handle, str) or not _HANDLE_RE.fullmatch(handle):
+        raise ValueError(_HOUSES_HANDLE_ERROR)
+    return handle
+
+
+def houses_scorecard_url(*, server=HOUSES_DEFAULT_SERVER, handle=None):
+    """GET URL of the live scorecard: {origin}/pilot/v1/endorse/scorecard, with ?handle= for one underwriter."""
+    origin = houses_server_origin(server)
+    if handle is None:
+        return f'{origin}/pilot/v1/endorse/scorecard'
+    return f'{origin}/pilot/v1/endorse/scorecard?handle={_underwriter_handle(handle)}'
+
+
+def underwriter_badge_markdown(handle, *, server=HOUSES_DEFAULT_SERVER):
+    """Ready-to-paste README badge Markdown for one underwriter (Acceptance House)."""
+    h = _underwriter_handle(handle)
+    origin = houses_server_origin(server)
+    return f'[![GitBills Underwriter]({origin}/badge/underwriter/{h}.svg)]({origin}/houses?handle={h})'
+
+
+def _finite_number(v):
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return False
+    try:
+        return math.isfinite(float(v))
+    except OverflowError:
+        return False
+
+
+def _js_number(v):
+    from .protocol import _number   # ECMAScript Number#toString spelling, so both CLIs print the same digits
+    return _number(v)
+
+
+def _cell_text(v, limit):
+    # Server text is shown as printable ASCII only (any other code point becomes '?'), so no escape sequence reaches a
+    # terminal.
+    return _NOT_PRINTABLE_RE.sub('?', v)[:limit] if isinstance(v, str) and v else '?'
+
+
+def _number_text(v, missing):
+    if v is None:
+        return missing
+    return _js_number(v) if _finite_number(v) else '?'
+
+
+def format_scorecard_summary(scorecard):
+    """The concise Acceptance House table `valun houses` prints for a valun-underwriter-scorecard/1 body: group, house,
+    vouches, merge %, realized fault bps, circuit breaker, vouch capacity multiplier and #250 par (% of face)."""
+    sc = scorecard if isinstance(scorecard, dict) else {}
+    s = sc.get('summary') if isinstance(sc.get('summary'), dict) else {}
+    fh = sc.get('filter_handle')
+    filt = f' for @{_cell_text(fh, 24)}' if isinstance(fh, str) and fh else ''
+    lines = [f"Acceptance Houses{filt}: {_number_text(s.get('underwriter_count'), '0')} underwriters, "
+             f"{_number_text(s.get('total_vouches'), '0')} vouches, {_number_text(s.get('total_merged'), '0')}/"
+             f"{_number_text(s.get('total_resolved'), '0')} merged, "
+             f"{_number_text(s.get('total_verified_slop_defaults'), '0')} verified slop defaults, "
+             f"{_number_text(s.get('suspended_underwriters'), '0')} suspended"]
+    rows = []
+    for group in SCORECARD_GROUPS:
+        bucket = sc.get(group) if isinstance(sc.get(group), dict) else {}
+        underwriters = bucket.get('underwriters') if isinstance(bucket.get('underwriters'), list) else []
+        for u in underwriters:
+            if not isinstance(u, dict):
+                continue
+            mr = u.get('merge_rate_pct')
+            merge_pct = 'unrated' if mr is None else (f'{_js_number(mr)}%' if _finite_number(mr) else '?')
+            cb = u.get('circuit_breaker_status')
+            breaker = 'active' if cb is None else _cell_text(cb, 25)
+            pp = u.get('par_pricing') if isinstance(u.get('par_pricing'), dict) else {}
+            if _finite_number(pp.get('implied_pct_of_face')):
+                pct = pp['implied_pct_of_face']
+            elif _finite_number(pp.get('face_weighted_pct_of_face')):
+                pct = pp['face_weighted_pct_of_face']
+            else:
+                pct = None
+            status = 'priced' if pp.get('par_status') is None else _cell_text(pp['par_status'], 16)
+            rows.append([
+                group, '@' + _cell_text(u.get('underwriter_handle'), 24), _number_text(u.get('vouch_count'), '0'),
+                merge_pct, _number_text(u.get('realized_default_bps'), '0'), breaker,
+                _number_text(u.get('vouch_capacity_multiplier'), '1') + 'x',
+                'unpriced' if pct is None else f'{_js_number(pct)}% of face ({status})',
+            ])
+    if not rows:
+        lines.append('  (no underwriters yet)')
+        return '\n'.join(lines)
+    shown = rows[:_SCORECARD_ROW_LIMIT]
+    table = [['GROUP', 'HOUSE', 'VOUCHES', 'MERGE%', 'FAULT_BPS', 'BREAKER', 'CAPACITY', 'PAR_250']] + shown
+    right = (False, False, True, True, True, False, True, False)
+    widths = [max(len(r[i]) for r in table) for i in range(len(table[0]))]
+    for r in table:
+        lines.append('  ' + '  '.join(c if i == len(r) - 1 else (c.rjust(widths[i]) if right[i] else c.ljust(widths[i]))
+                                      for i, c in enumerate(r)))
+    if len(rows) > len(shown):
+        lines.append(f'  ... and {len(rows) - len(shown)} more (--json lists every house)')
+    return '\n'.join(lines)

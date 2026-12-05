@@ -251,3 +251,101 @@ export function prOutcomeDigest(o) {
   if (typeof o.signature !== 'string' || !SIG_RE.test(o.signature)) throw new Error('invalid signature');
   return sha256(`${stmt}\n${o.signature.toLowerCase()}`);
 }
+
+// Wave 73: the Acceptance House observatory (`valun houses`, MCP valun_houses_scorecard). Pure URL and formatting
+// helpers; the network read lives in flagship_mcp.js. Python twin: python/src/valun/endorse.py.
+export const HOUSES_DEFAULT_SERVER = 'https://gitbills.com';
+export const SCORECARD_PROTOCOL = 'valun-underwriter-scorecard/1';
+export const SCORECARD_GROUPS = Object.freeze(['independent', 'operator_and_team', 'unknown']);
+const SCORECARD_ROW_LIMIT = 50;
+const HOST_LABEL = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
+const HOUSES_ORIGIN_RE = new RegExp(`^(?:https://(${HOST_LABEL}(?:\\.${HOST_LABEL})*)|http://(localhost|127\\.0\\.0\\.1|\\[::1\\]))(?::([1-9][0-9]{0,4}))?$`);
+const IPV4_RE = /^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$/;
+const HOUSES_SERVER_ERROR = 'server must be a lowercase https:// origin (http:// only for localhost, 127.0.0.1 or [::1]) without credentials, path, query or fragment';
+const HOUSES_HANDLE_ERROR = 'handle must be 3 to 24 lowercase letters, digits, underscores or hyphens, starting with a letter';
+
+/** The scorecard server's origin, trailing slashes removed. https:// for any host (a dotted-quad IPv4 when the last
+ * label starts with a digit); http:// only for localhost, 127.0.0.1 and [::1]; nothing but scheme, host and port. */
+export function housesServerOrigin(server = HOUSES_DEFAULT_SERVER) {
+  const bad = () => { throw new Error(HOUSES_SERVER_ERROR); };
+  if (typeof server !== 'string' || server.length > 300 || !/^[\x21-\x7e]+$/.test(server)) bad();
+  const s = server.replace(/\/+$/, '');
+  const m = HOUSES_ORIGIN_RE.exec(s);
+  if (!m) bad();
+  if (m[1] !== undefined) {
+    const last = m[1].slice(m[1].lastIndexOf('.') + 1);
+    if (m[1].length > 253 || (/^[0-9]/.test(last) && !IPV4_RE.test(m[1]))) bad();
+  }
+  if (m[3] !== undefined && Number(m[3]) > 65535) bad();
+  return s;
+}
+
+function underwriterHandle(handle) {
+  if (typeof handle !== 'string' || !HANDLE_RE.test(handle)) throw new Error(HOUSES_HANDLE_ERROR);
+  return handle;
+}
+
+/** GET URL of the live scorecard: {origin}/pilot/v1/endorse/scorecard, with ?handle= for one underwriter. */
+export function housesScorecardUrl({server = HOUSES_DEFAULT_SERVER, handle = null} = {}) {
+  const origin = housesServerOrigin(server);
+  return handle === null || handle === undefined
+    ? `${origin}/pilot/v1/endorse/scorecard`
+    : `${origin}/pilot/v1/endorse/scorecard?handle=${underwriterHandle(handle)}`;
+}
+
+/** Ready-to-paste README badge Markdown for one underwriter (Acceptance House). */
+export function underwriterBadgeMarkdown(handle, {server = HOUSES_DEFAULT_SERVER} = {}) {
+  const h = underwriterHandle(handle);
+  const origin = housesServerOrigin(server);
+  return `[![GitBills Underwriter](${origin}/badge/underwriter/${h}.svg)](${origin}/houses?handle=${h})`;
+}
+
+const plainObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const finiteNumber = v => typeof v === 'number' && Number.isFinite(v);
+// Server text is shown as printable ASCII only (any other code point becomes '?'), so no escape sequence reaches a terminal.
+const cellText = (v, max) => (typeof v === 'string' && v ? v.replace(/[^\x20-\x7e]/gu, '?').slice(0, max) : '?');
+const numberText = (v, missing) => (v === undefined || v === null ? missing : finiteNumber(v) ? String(v) : '?');
+
+/** The concise Acceptance House table `valun houses` prints for a valun-underwriter-scorecard/1 body: group, house,
+ * vouches, merge %, realized fault bps, circuit breaker, vouch capacity multiplier and #250 par (% of face). */
+export function formatScorecardSummary(scorecard) {
+  const sc = plainObject(scorecard) ? scorecard : {};
+  const s = plainObject(sc.summary) ? sc.summary : {};
+  const filter = typeof sc.filter_handle === 'string' && sc.filter_handle ? ` for @${cellText(sc.filter_handle, 24)}` : '';
+  const lines = [`Acceptance Houses${filter}: ${numberText(s.underwriter_count, '0')} underwriters, `
+    + `${numberText(s.total_vouches, '0')} vouches, ${numberText(s.total_merged, '0')}/${numberText(s.total_resolved, '0')} merged, `
+    + `${numberText(s.total_verified_slop_defaults, '0')} verified slop defaults, ${numberText(s.suspended_underwriters, '0')} suspended`];
+  const rows = [];
+  for (const group of SCORECARD_GROUPS) {
+    const bucket = plainObject(sc[group]) ? sc[group] : {};
+    for (const u of Array.isArray(bucket.underwriters) ? bucket.underwriters : []) {
+      if (!plainObject(u)) continue;
+      const mergePct = u.merge_rate_pct === undefined || u.merge_rate_pct === null ? 'unrated'
+        : finiteNumber(u.merge_rate_pct) ? `${String(u.merge_rate_pct)}%` : '?';
+      const breaker = u.circuit_breaker_status === undefined || u.circuit_breaker_status === null ? 'active'
+        : cellText(u.circuit_breaker_status, 25);
+      const pp = plainObject(u.par_pricing) ? u.par_pricing : {};
+      const pct = finiteNumber(pp.implied_pct_of_face) ? pp.implied_pct_of_face
+        : finiteNumber(pp.face_weighted_pct_of_face) ? pp.face_weighted_pct_of_face : null;
+      const status = pp.par_status === undefined || pp.par_status === null ? 'priced' : cellText(pp.par_status, 16);
+      rows.push([
+        group, `@${cellText(u.underwriter_handle, 24)}`, numberText(u.vouch_count, '0'), mergePct,
+        numberText(u.realized_default_bps, '0'), breaker, `${numberText(u.vouch_capacity_multiplier, '1')}x`,
+        pct === null ? 'unpriced' : `${String(pct)}% of face (${status})`,
+      ]);
+    }
+  }
+  if (!rows.length) {
+    lines.push('  (no underwriters yet)');
+    return lines.join('\n');
+  }
+  const shown = rows.slice(0, SCORECARD_ROW_LIMIT);
+  const table = [['GROUP', 'HOUSE', 'VOUCHES', 'MERGE%', 'FAULT_BPS', 'BREAKER', 'CAPACITY', 'PAR_250'], ...shown];
+  const right = [false, false, true, true, true, false, true, false];
+  const widths = table[0].map((_, i) => Math.max(...table.map(r => r[i].length)));
+  for (const r of table) {
+    lines.push('  ' + r.map((c, i) => (i === r.length - 1 ? c : right[i] ? c.padStart(widths[i]) : c.padEnd(widths[i]))).join('  '));
+  }
+  if (rows.length > shown.length) lines.push(`  ... and ${rows.length - shown.length} more (--json lists every house)`);
+  return lines.join('\n');
+}

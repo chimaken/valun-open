@@ -17,12 +17,12 @@ import {analyzeStackXray, detectManifestKind, DEFAULT_XRAY_ORIGIN, MAX_MANIFEST_
 import {dispatchGitbillsMcpTool} from './gitbills_mcp.js';
 import {generateSecret, publicKey} from './basis.js';
 import {renderBondWorkflowYaml, evaluateBondGate} from './bond.js';
-import {createTabChallenge, withValunTab, TabClient, signTabVoucher, encodeTabHeader, signClaimSpend, encodeClaimHeader} from './tab.js';
+import {createTabChallenge, withValunTab, TabClient, signTabVoucher, encodeTabHeader, signClaimSpend, encodeClaimHeader, normalizePrRef, cleanTabAuditFocus, tabAuditRequestSha256} from './tab.js';
 import {COOP_CAPABILITIES, OFF_PEAK_WINDOWS, matchCoopCycles} from './coop.js';
-import {dispatchFlagshipMcpTool} from './flagship_mcp.js';
+import {dispatchFlagshipMcpTool, fetchHousesScorecard, HousesScorecardError} from './flagship_mcp.js';
 import {buildZcashZip321Uri, parseZcashZip321Uri, verifyZcashShieldedSettlement} from './zcash.js';
 import {CURATED_VALUN_MICROTASKS, evaluateReputationTier, simulateMicrotaskEconomy, gradeMicrotaskSubmission, evaluateMicrotaskPrGate, renderMicrotaskGateWorkflow, buildRepoMicrotaskStarter} from './microtask.js';
-import {signEndorsementHop, endorseHopDigest, signPrOutcome, prOutcomeDigest} from './endorse.js';
+import {signEndorsementHop, endorseHopDigest, signPrOutcome, prOutcomeDigest, HOUSES_DEFAULT_SERVER, housesServerOrigin, underwriterBadgeMarkdown, formatScorecardSummary} from './endorse.js';
 import {evaluateUnifiedPrGate, renderUnifiedGateWorkflow} from './gate.js';
 import {cleanGateOrigin} from './slop_gate.js';
 import {canonical, sha256} from './engine_common.js';
@@ -37,10 +37,12 @@ Public / offline commands (no local profile required):
   bond gate --input FILE [--min-bond N]
   tab demo [--json]    (live zero-network 3-call Zero-Card Agent Tab + mandate-cap demo)
   tab challenge --payee HANDLE [--price N] [--cap N]
-  tab call <URL> [--diff-file FILE | --demo-diff] [--deep] [--wait] [--poll-seconds N] [--payee H] [--focus TEXT] [--handle H] [--claim-id ID --issuer A [--claim-kind K] [--backer G] [--amount N] [--consideration N]] [--zcash-address ADDR] [--json]
+  tab call <URL> (--diff-file FILE | --demo-diff | --pr OWNER/REPO#N) [--deep] [--wait] [--poll-seconds N] [--payee H] [--focus TEXT] [--handle H] [--claim-id ID --issuer A [--claim-kind K] [--backer G] [--amount N] [--consideration N]] [--zcash-address ADDR] [--json]
+    --pr: audit a public GitHub pull request (owner/repo#N or https://github.com/owner/repo/pull/N) instead of a local diff
   endorse --to HANDLE --target REF [--from HANDLE] [--purpose relay_bounty|vouch_pr|pay_peer|redeem_compute] [--origin-ref REF] [--amount N] [--chain-id ID] [--hop N] [--prev-hash HEX] [--post URL] [--json]
   endorse outcome --chain ID --target REF --outcome merged|closed_unmerged|slop_rejected|post_merge_reverted [--from HANDLE] [--hop N] [--evidence-sha HEX] [--head-sha HEX40] [--revert-commit-sha HEX40] [--diff-file FILE] [--post URL] [--json]
-  endorse scorecard [--handle HANDLE] [--server URL] [--json]
+  houses [--handle HANDLE [--badge]] [--server URL] [--json]  (Acceptance House observatory: live underwriter scorecards; default server https://gitbills.com)
+  endorse scorecard [--handle HANDLE [--badge]] [--server URL] [--json]  (same as houses)
   loop [--server URL] [--json]  (inspect the live closed-loop economy: open GitHub micro-tasks, endorsement chains, & 402 Opus audits)
   zcash uri --address ADDR --zatoshi N --ref-id ID --commitment HEX [--kind K] [--label TEXT] [--json]
   zcash decode <URI> [--json]
@@ -84,12 +86,39 @@ Profile commands:
   --help, -h       Print this help
 Pilot Credits are test ledger units with no real-money value.`;
 
-function profileClient() {
+function profileFile() {
   const profile = (process.env.VALUN_PROFILE || 'default').toLowerCase();
   if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(profile)) throw new Error('invalid profile');
   const home = process.env.VALUN_HOME || (process.platform === 'win32' ? path.join(process.env.APPDATA || os.homedir(), 'valun') : process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support', 'valun') : path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'valun'));
-  const store = new FileStore(path.join(home, 'profiles', `${profile}.json`));
+  return path.join(home, 'profiles', `${profile}.json`);
+}
+
+function profileClient() {
+  const store = new FileStore(profileFile());
   return new Client({store, server: store.state.server || process.env.VALUN_SERVER || 'https://valun.tech'});
+}
+
+// The server this profile's file names, read without making its folder, locking it or reading a keychain (null if none).
+function peekProfileServer() {
+  try {
+    const file = profileFile();
+    const st = fs.lstatSync(file, {throwIfNoEntry: false});
+    if (!st || !st.isFile() || st.size > 1_048_576) return null;
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) && typeof parsed.server === 'string' && parsed.server
+      ? parsed.server : null;
+  } catch {
+    return null;
+  }
+}
+
+// valun houses (and endorse scorecard): --server, else this profile's own server, else VALUN_SERVER, else gitbills.com.
+function housesServerSetting(opts) {
+  if (opts['--server'] !== undefined) return ['--server', opts['--server']];
+  const own = peekProfileServer();
+  if (own) return ["this profile's server", own];
+  if (process.env.VALUN_SERVER) return ['VALUN_SERVER', process.env.VALUN_SERVER];
+  return ['the default server', HOUSES_DEFAULT_SERVER];
 }
 
 function writeInitFiles(dir, files, force) {
@@ -173,6 +202,10 @@ async function publicGet(server, route, fetchImpl) {
   if (!response.ok) throw new Error(`public request failed (HTTP ${response.status})`);
   return readBoundedJson(response);
 }
+
+// JSON with every character above U+007E as a \u escape (as Python's json.dumps writes it): no C1 control or other raw
+// server text reaches the terminal, and both CLIs print the same bytes.
+const asciiJson = value => JSON.stringify(value).replace(/[^\x00-\x7e]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
 
 const terminalText = value => String(value ?? '')
   .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, ' ')
@@ -316,8 +349,8 @@ export async function runCli(argv, {client, out = console.log, err = console.err
   let errorExitCode;
   try {
     const args = [...argv], positional = [], opts = {};
-    const flags = new Set(['--wait', '--deep', '--ephemeral', '--json', '--markdown', '--allow-late', '--force', '--include-operator', '--exclude-operator', '--preview', '--write', '--demo-diff', '--demo-slop', '--demo-clean', '--passport', '--fail-on-slop', '--version', '-V', '--help', '-h']);
-    const values = new Set(['--timeout', '--output', '-o', '--service', '--description', '--description-file', '--origin-deal', '--issuer', '--credits', '--repo', '--payee', '--counter-handle', '--min-bond', '--min-credits', '--limit', '--dir', '--state', '--issue', '--server', '--claimant', '--github-author', '--now-ms', '--diff-file', '--format', '--ref', '--base-url', '--kind', '--url', '--pack', '--invariants', '--handle', '--id', '--spec-file', '--manifest-file', '--maintainer', '--input', '--price', '--cap', '--offer', '--want', '--members-file', '--address', '--zatoshi', '--ref-id', '--commitment', '--label', '--zcash-address', '--task-id', '--class', '--pr-title', '--pr-body', '--pr-author', '--pr-number', '--reserve-usd', '--verified', '--forfeits', '--rail', '--txid', '--viewing-key', '--memo', '--disclosure', '--network', '--min-confirmations', '--rpc-url', '--rpc-user', '--rpc-pass', '--to', '--from', '--purpose', '--target', '--origin-ref', '--amount', '--chain-id', '--chain', '--hop', '--prev-hash', '--post', '--poll-seconds', '--focus', '--valun-handle', '--author-assoc', '--secret-key', '--profile-dir', '--outcome', '--evidence-sha', '--head-sha', '--revert-commit-sha', '--claim-id', '--claim-kind', '--backer', '--consideration', '--max-price']);
+    const flags = new Set(['--wait', '--deep', '--ephemeral', '--json', '--markdown', '--allow-late', '--force', '--include-operator', '--exclude-operator', '--preview', '--write', '--demo-diff', '--demo-slop', '--demo-clean', '--passport', '--fail-on-slop', '--badge', '--version', '-V', '--help', '-h']);
+    const values = new Set(['--timeout', '--output', '-o', '--service', '--description', '--description-file', '--origin-deal', '--issuer', '--credits', '--repo', '--payee', '--counter-handle', '--min-bond', '--min-credits', '--limit', '--dir', '--state', '--issue', '--server', '--claimant', '--github-author', '--now-ms', '--diff-file', '--format', '--ref', '--base-url', '--kind', '--url', '--pack', '--invariants', '--handle', '--id', '--spec-file', '--manifest-file', '--maintainer', '--input', '--price', '--cap', '--offer', '--want', '--members-file', '--address', '--zatoshi', '--ref-id', '--commitment', '--label', '--zcash-address', '--task-id', '--class', '--pr-title', '--pr-body', '--pr-author', '--pr-number', '--reserve-usd', '--verified', '--forfeits', '--rail', '--txid', '--viewing-key', '--memo', '--disclosure', '--network', '--min-confirmations', '--rpc-url', '--rpc-user', '--rpc-pass', '--to', '--from', '--purpose', '--target', '--origin-ref', '--amount', '--chain-id', '--chain', '--hop', '--prev-hash', '--post', '--poll-seconds', '--focus', '--valun-handle', '--author-assoc', '--secret-key', '--profile-dir', '--outcome', '--evidence-sha', '--head-sha', '--revert-commit-sha', '--claim-id', '--claim-kind', '--backer', '--consideration', '--max-price', '--pr']);
     while (args.length) {
       const a = args.shift();
       if (flags.has(a)) opts[a] = true;
@@ -650,21 +683,27 @@ export async function runCli(argv, {client, out = console.log, err = console.err
         '+env:',
         '+  DEMO_KEY: AKIA1234567890ABCDEF',
       ].join('\n');
-      let diffText;
-      if (opts['--diff-file']) {
+      // Wave 73: --pr sends {pr_ref} for the server to read the pull request itself; it never travels with a diff.
+      if (opts['--pr'] !== undefined && (opts['--diff-file'] !== undefined || opts['--demo-diff'])) {
+        throw new Error('tab call --pr cannot be combined with --diff-file or --demo-diff');
+      }
+      let diffText = null, prRef = null;
+      if (opts['--pr'] !== undefined) {
+        try { prRef = normalizePrRef(opts['--pr']); } catch {
+          throw new Error('--pr must be owner/repo#N or https://github.com/owner/repo/pull/N (N from 1 to 10000000)');
+        }
+      } else if (opts['--diff-file']) {
         const st = fs.lstatSync(path.resolve(cwd, opts['--diff-file']));
         if (st.isSymbolicLink() || !st.isFile() || st.size > 65_536) throw new Error('--diff-file must be a regular file <= 65536 bytes');
         diffText = fs.readFileSync(path.resolve(cwd, opts['--diff-file']), 'utf8');
       } else if (opts['--demo-diff']) {
         diffText = demoDiff;
       } else {
-        throw new Error('tab call requires --diff-file FILE or --demo-diff');
+        throw new Error('tab call requires --diff-file FILE, --demo-diff, or --pr OWNER/REPO#N');
       }
-      const cleanFocus = typeof opts['--focus'] === 'string'
-        ? opts['--focus'].replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/\b[0-9a-f]{64}\b/gi, '[REDACTED]').slice(0, 200)
-        : '';
+      const cleanFocus = cleanTabAuditFocus(opts['--focus']);
       const reqBody = {
-        diff: diffText,
+        ...(prRef !== null ? {pr_ref: prRef} : {diff: diffText}),
         ...(opts['--deep'] ? {tier: 'deep'} : {}),
         ...(opts['--payee'] ? {payee_handle: opts['--payee']} : {}),
         ...(cleanFocus ? {focus: cleanFocus} : {}),
@@ -717,12 +756,12 @@ export async function runCli(argv, {client, out = console.log, err = console.err
       if (typeof secret === 'string' && !/^[0-9a-f]{64}$/i.test(secret.trim())) {
         throw new Error('--secret-key must be 64 hex characters.');
       }
-      if (!secret) secret = generateSecret();
-      const requestCommitment = sha256(canonical({
+      secret = typeof secret === 'string' ? secret.trim().toLowerCase() : generateSecret();
+      const requestCommitment = tabAuditRequestSha256({
         tier: opts['--deep'] ? 'deep' : 'fast',
-        diff_sha256: sha256(diffText),
         focus: cleanFocus,
-      }));
+        ...(prRef !== null ? {pr_ref: prRef} : {diff: diffText}),
+      });
       const payHeaders = {'content-type': 'application/json', accept: 'application/json'};
       if (usingClaim) {
         if (!opts['--issuer']) throw new Error('tab call --claim-id requires --issuer HANDLE');
@@ -793,6 +832,7 @@ export async function runCli(argv, {client, out = console.log, err = console.err
           call_status: 202,
           tab_id: challenge.tab_id,
           unit_price: challenge.unit_price,
+          ...(prRef !== null ? {pr_ref: prRef} : {}),
           job_id: jobId,
           status: job.status,
           poll_url: safePollUrl,
@@ -803,7 +843,7 @@ export async function runCli(argv, {client, out = console.log, err = console.err
         };
         if (opts['--json']) out(JSON.stringify(deepSummary));
         else {
-          out(terminalText(`Live 402 Frontier Deep Audit (${jobId} · tab ${challenge.tab_id}):`));
+          out(terminalText(`Live 402 Frontier Deep Audit (${jobId} · tab ${challenge.tab_id}${prRef !== null ? ` · ${prRef}` : ''}):`));
           out(terminalText(`  1. Initial POST -> HTTP 402 (${challenge.payee_handle}, ${challenge.unit_price} micro-Credits)`));
           out(terminalText(`  2. Signed offline Schnorr payment -> HTTP 202 (${job.status})`));
           out(terminalText(`  3. Pre-audit static risk score: ${deepSummary.pre_audit_risk_score}/100`));
@@ -824,6 +864,7 @@ export async function runCli(argv, {client, out = console.log, err = console.err
         call_status: 200,
         tab_id: challenge.tab_id,
         unit_price: challenge.unit_price,
+        ...(prRef !== null ? {pr_ref: prRef} : {}),
         receipt_verified: receiptVerified,
         deliverable_sha256: okBody.receipt?.deliverable_sha256 ?? null,
         verdict: okBody.result?.audit?.verdict ?? null,
@@ -835,7 +876,7 @@ export async function runCli(argv, {client, out = console.log, err = console.err
       };
       if (opts['--json']) out(JSON.stringify(summary));
       else {
-        out(terminalText(`Live 402 Agent Tab Call (${challenge.tab_id}):`));
+        out(terminalText(`Live 402 Agent Tab Call (${challenge.tab_id}${prRef !== null ? ` · ${prRef}` : ''}):`));
         out(terminalText(`  1. Initial POST -> HTTP 402 (${challenge.payee_handle}, ${challenge.unit_price} micro-Credits)`));
         out(terminalText(`  2. Signed offline Schnorr payment -> HTTP 200 (receipt verified: ${receiptVerified})`));
         out(terminalText(`  3. Audit verdict: ${summary.verdict} (secrets: ${summary.secret_findings.join(', ') || 'none'}; sensitive paths: ${summary.sensitive_paths.join(', ') || 'none'})`));
@@ -844,29 +885,38 @@ export async function runCli(argv, {client, out = console.log, err = console.err
       }
       return receiptVerified ? 0 : 1;
     }
-    if (positional[0] === 'endorse' && positional[1] === 'scorecard' && positional.length === 2) {
+    // Wave 73: the Acceptance House observatory; `endorse scorecard` is the same command. Python twin: cmd_houses.
+    if ((positional[0] === 'houses' && positional.length === 1)
+        || (positional[0] === 'endorse' && positional[1] === 'scorecard' && positional.length === 2)) {
       errorExitCode = 2;
-      const rawServer = opts['--server'] ?? 'https://valun.tech';
-      const srv = cleanGateOrigin(rawServer);
-      if (srv !== rawServer.trim().replace(/\/+$/, '')) throw new Error(`Invalid --server URL: ${rawServer}`);
-      const qs = opts['--handle'] ? `?handle=${encodeURIComponent(opts['--handle'])}` : '';
-      const r = await fetchImpl(`${srv}/pilot/v1/endorse/scorecard${qs}`, {
-        method: 'GET', redirect: 'error', headers: {accept: 'application/json'},
-      });
-      if (!r.ok) throw new Error(`scorecard request failed (HTTP ${r.status})`);
-      const data = await readBoundedJson(r);
-      if (opts['--json']) out(JSON.stringify(data));
+      const label = positional[0] === 'houses' ? 'houses' : 'endorse scorecard';
+      const handle = opts['--handle'] ?? null;
+      if (handle !== null && !/^[a-z][a-z0-9_-]{2,23}$/.test(handle)) {
+        throw new Error(`${label}: --handle must be 3 to 24 lowercase letters, digits, underscores or hyphens, starting with a letter`);
+      }
+      if (opts['--badge'] && handle === null) throw new Error(`${label}: --badge needs --handle HANDLE (the underwriter whose badge to print)`);
+      const [setting, rawServer] = housesServerSetting(opts);
+      let origin;
+      try { origin = housesServerOrigin(rawServer); } catch {
+        throw new Error(`${label}: ${setting} must be a lowercase https:// origin (http:// only for localhost, 127.0.0.1 or [::1]) without credentials, path, query or fragment`);
+      }
+      let data;
+      try {
+        data = await fetchHousesScorecard({server: origin, handle, fetchImpl});
+      } catch (e) {
+        if (e instanceof HousesScorecardError) {
+          errorExitCode = 1;
+          throw new Error(`${label}: ${e.message}`);
+        }
+        throw e;
+      }
+      const badge = opts['--badge'] ? underwriterBadgeMarkdown(handle, {server: origin}) : null;
+      if (opts['--json']) out(asciiJson(badge === null ? data : {...data, badge_markdown: badge}));
       else {
-        const s = data.summary || {};
-        out(terminalText(`Underwriter Scorecards (${s.underwriter_count ?? 0} underwriters · ${s.total_vouches ?? 0} vouches · ${s.total_merged ?? 0}/${s.total_resolved ?? 0} merged · ${s.total_verified_slop_defaults ?? 0} verified slop defaults):`));
-        for (const grp of ['independent', 'operator_and_team', 'unknown']) {
-          for (const u of (data[grp]?.underwriters || [])) {
-            const mr = u.merge_rate_pct === null || u.merge_rate_pct === undefined ? 'unrated' : `${u.merge_rate_pct}%`;
-            const dr = u.verified_default_rate_pct === null || u.verified_default_rate_pct === undefined ? 'unrated' : `${u.verified_default_rate_pct}% (${u.realized_default_bps ?? 0} bps)`;
-            const cb = `${u.circuit_breaker_status ?? 'active'} (${u.vouch_capacity_multiplier ?? 1}x)`;
-            const par = u.par_pricing?.face_weighted_pct_display ? `${u.par_pricing.face_weighted_pct_display} (${u.par_pricing.par_status})` : 'unpriced';
-            out(terminalText(`  [${grp}] @${u.underwriter_handle} · vouches=${u.vouch_count} · repos=${u.distinct_repos ?? 0} · merge=${mr} · default=${dr} · breaker=${cb} · par=${par} · tier=${u.advisory_underwriting_tier}`));
-          }
+        out(formatScorecardSummary(data));
+        if (badge !== null) {
+          out('README badge (Markdown):');
+          out(badge);
         }
       }
       return 0;

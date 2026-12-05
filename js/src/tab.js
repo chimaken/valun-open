@@ -217,6 +217,85 @@ export function verifyClaimSpend(c, options = {}) {
 
 export const encodeClaimHeader = encodeTabHeader;
 export const decodeClaimHeader = decodeTabHeader;
+
+// Wave 73: request commitments for the metered audit tool (POST /pilot/v1/tabs/tools/audit). A voucher's or claim's
+// deliverable_sha256 binds the payment to exactly one request, as the server recomputes it:
+//   diff mode:   sha256(canonical_ascii({diff_sha256, focus, tier}))
+//   pr_ref mode: sha256(canonical_ascii({focus, pr_ref, tier}))
+// Python twin: python/src/valun/tab.py (normalize_pr_ref, clean_tab_audit_focus, tab_audit_request_sha256).
+export const TAB_AUDIT_TIERS = Object.freeze(['fast', 'deep']);
+export const TAB_AUDIT_FOCUS_MAX = 200;
+const PR_REF_MAX = 200;
+const PR_NUMBER_MAX = 10_000_000;
+const PR_URL_RE = /^https:\/\/github\.com\/([A-Za-z0-9_.-]{1,39}\/[A-Za-z0-9_.-]{1,100})\/pull\/([1-9][0-9]{0,7})\/?$/;
+const PR_SHORT_RE = /^([A-Za-z0-9_.-]{1,39}\/[A-Za-z0-9_.-]{1,100})#([1-9][0-9]{0,7})$/;
+// JavaScript's \s and String.prototype.trim set, spelled out so Python matches it exactly.
+const FOCUS_SPACE = '\\t\\n\\v\\f\\r \\xa0\\u{1680}\\u{2000}-\\u{200a}\\u{2028}\\u{2029}\\u{202f}\\u{205f}\\u{3000}\\u{feff}';
+const FOCUS_SPACE_RUN_RE = new RegExp(`[${FOCUS_SPACE}]+`, 'gu');
+const FOCUS_TRIM_RE = new RegExp(`^[${FOCUS_SPACE}]+|[${FOCUS_SPACE}]+$`, 'gu');
+const FOCUS_LONE_SURROGATE_RE = /[\u{d800}-\u{dfff}]/gu;
+const FOCUS_BIDI_RE = /[\u{202a}-\u{202e}\u{2066}-\u{2069}\u{061c}]/gu;
+const FOCUS_HEX64_RE = /(?<![A-Za-z0-9_])[0-9A-Fa-f]{64}(?![A-Za-z0-9_])/g;
+
+/** `owner/repo#N` (repo lowercased) from `owner/repo#N` or `https://github.com/owner/repo/pull/N`; the server's
+ * parsePrRef rules: at most 200 characters, no `.`/`..` segment, 1 <= N <= 10000000. Throws on anything else. */
+export function normalizePrRef(ref) {
+  const bad = () => { throw new Error('invalid pr_ref: use owner/repo#N or https://github.com/owner/repo/pull/N'); };
+  if (typeof ref !== 'string' || ref.length > PR_REF_MAX) bad();
+  const m = PR_URL_RE.exec(ref) ?? PR_SHORT_RE.exec(ref);
+  if (!m || m[1].split('/').some(s => s === '.' || s === '..')) bad();
+  const n = Number(m[2]);
+  if (!Number.isSafeInteger(n) || n < 1 || n > PR_NUMBER_MAX) bad();
+  return `${m[1].toLowerCase()}#${n}`;
+}
+
+/** The audit focus exactly as the CLIs send (and commit to) it: lone surrogates as U+FFFD, bidi controls removed,
+ * control characters and whitespace runs as one space, trimmed, 64-hex runs redacted, cut to 200 UTF-16 units without
+ * splitting a character, trimmed again. Idempotent; '' for anything that is not a non-empty string. */
+export function cleanTabAuditFocus(focus) {
+  if (typeof focus !== 'string' || !focus) return '';
+  const s = focus
+    .replace(FOCUS_LONE_SURROGATE_RE, '\u{fffd}')
+    .replace(FOCUS_BIDI_RE, '')
+    .replace(/[\x00-\x1f\x7f]+/g, ' ')
+    .replace(FOCUS_SPACE_RUN_RE, ' ')
+    .replace(FOCUS_TRIM_RE, '')
+    .replace(FOCUS_HEX64_RE, '[REDACTED]');
+  let out = '', units = 0;
+  for (const ch of s) {
+    if (units + ch.length > TAB_AUDIT_FOCUS_MAX) break;
+    out += ch;
+    units += ch.length;
+  }
+  return out.replace(FOCUS_TRIM_RE, '');
+}
+
+/** The deliverable_sha256 a voucher or claim spend must carry for one audit request: {tier ('fast' default),
+ * focus ('' default: the exact string sent), and one of diff (text), diff_sha256 (64 lowercase hex) or pr_ref}. */
+export function tabAuditRequestSha256(request = {}) {
+  if (!request || typeof request !== 'object' || Array.isArray(request)) throw new Error('invalid tab audit request');
+  const has = key => request[key] !== undefined && request[key] !== null;
+  const tier = has('tier') ? request.tier : 'fast';
+  if (!TAB_AUDIT_TIERS.includes(tier)) throw new Error('invalid tier');
+  const focus = has('focus') ? request.focus : '';
+  if (typeof focus !== 'string') throw new Error('invalid focus');
+  if (has('pr_ref')) {
+    if (has('diff') || has('diff_sha256')) throw new Error('pr_ref cannot be combined with diff or diff_sha256');
+    return sha256(canonical({focus, pr_ref: normalizePrRef(request.pr_ref), tier}));
+  }
+  if (has('diff') && has('diff_sha256')) throw new Error('pass diff or diff_sha256, not both');
+  let diffSha;
+  if (has('diff')) {
+    if (typeof request.diff !== 'string') throw new Error('invalid diff');
+    diffSha = sha256(request.diff);
+  } else if (has('diff_sha256')) {
+    diffSha = hex(request.diff_sha256, 32);
+  } else {
+    throw new Error('tab audit request needs diff, diff_sha256, or pr_ref');
+  }
+  return sha256(canonical({diff_sha256: diffSha, focus, tier}));
+}
+
 function receipt(v, digest) {
   return {
     protocol: 'valun-deliverable/1', network: v.network, tab_id: v.tab_id,

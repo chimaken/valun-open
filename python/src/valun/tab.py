@@ -219,6 +219,97 @@ def verify_claim_spend(c, **options):
 encode_claim_header = encode_tab_header
 decode_claim_header = decode_tab_header
 
+# Wave 73: request commitments for the metered audit tool (POST /pilot/v1/tabs/tools/audit). A voucher's or claim's
+# deliverable_sha256 binds the payment to exactly one request, as the server recomputes it:
+#   diff mode:   sha256(canonical_ascii({diff_sha256, focus, tier}))
+#   pr_ref mode: sha256(canonical_ascii({focus, pr_ref, tier}))
+# JavaScript twin: js/src/tab.js (normalizePrRef, cleanTabAuditFocus, tabAuditRequestSha256).
+TAB_AUDIT_TIERS = ('fast', 'deep')
+TAB_AUDIT_FOCUS_MAX = 200
+_PR_REF_MAX = 200
+_PR_NUMBER_MAX = 10_000_000
+_PR_URL_RE = re.compile(r'https://github\.com/([A-Za-z0-9_.-]{1,39}/[A-Za-z0-9_.-]{1,100})/pull/([1-9][0-9]{0,7})/?')
+_PR_SHORT_RE = re.compile(r'([A-Za-z0-9_.-]{1,39}/[A-Za-z0-9_.-]{1,100})#([1-9][0-9]{0,7})')
+# JavaScript's \s and String.prototype.trim set, spelled out (Python's \s differs: U+0085 in, U+FEFF out).
+_FOCUS_SPACE = ('\t\n\x0b\x0c\r \xa0\U00001680\U00002000-\U0000200a\U00002028\U00002029\U0000202f\U0000205f'
+                '\U00003000\U0000feff')
+_FOCUS_SPACE_RUN_RE = re.compile('[' + _FOCUS_SPACE + ']+')
+_FOCUS_TRIM_RE = re.compile('^[' + _FOCUS_SPACE + ']+|[' + _FOCUS_SPACE + r']+\Z')
+_FOCUS_LONE_SURROGATE_RE = re.compile('[\U0000d800-\U0000dfff]')
+_FOCUS_BIDI_RE = re.compile('[\U0000202a-\U0000202e\U00002066-\U00002069\U0000061c]')
+_FOCUS_CONTROL_RUN_RE = re.compile('[\x00-\x1f\x7f]+')
+_FOCUS_HEX64_RE = re.compile(r'(?<![A-Za-z0-9_])[0-9A-Fa-f]{64}(?![A-Za-z0-9_])')
+
+
+def normalize_pr_ref(ref):
+    """'owner/repo#N' (repo lowercased) from 'owner/repo#N' or 'https://github.com/owner/repo/pull/N'; the server's
+    parsePrRef rules: at most 200 characters, no '.'/'..' segment, 1 <= N <= 10000000. ValueError on anything else."""
+    if not isinstance(ref, str) or len(ref) > _PR_REF_MAX:
+        raise ValueError('invalid pr_ref: use owner/repo#N or https://github.com/owner/repo/pull/N')
+    m = _PR_URL_RE.fullmatch(ref) or _PR_SHORT_RE.fullmatch(ref)
+    if not m or any(s in ('.', '..') for s in m.group(1).split('/')):
+        raise ValueError('invalid pr_ref: use owner/repo#N or https://github.com/owner/repo/pull/N')
+    n = int(m.group(2))
+    if not 1 <= n <= _PR_NUMBER_MAX:
+        raise ValueError('invalid pr_ref: use owner/repo#N or https://github.com/owner/repo/pull/N')
+    return f'{m.group(1).lower()}#{n}'
+
+
+def clean_tab_audit_focus(focus):
+    """The audit focus exactly as the CLIs send (and commit to) it: lone surrogates as U+FFFD, bidi controls removed,
+    control characters and whitespace runs as one space, trimmed, 64-hex runs redacted, cut to 200 UTF-16 units without
+    splitting a character, trimmed again. Idempotent; '' for anything that is not a non-empty string."""
+    if not isinstance(focus, str) or not focus:
+        return ''
+    s = _FOCUS_LONE_SURROGATE_RE.sub('\U0000fffd', focus)
+    s = _FOCUS_BIDI_RE.sub('', s)
+    s = _FOCUS_CONTROL_RUN_RE.sub(' ', s)
+    s = _FOCUS_SPACE_RUN_RE.sub(' ', s)
+    s = _FOCUS_TRIM_RE.sub('', s)
+    s = _FOCUS_HEX64_RE.sub('[REDACTED]', s)
+    out, units = [], 0
+    for ch in s:
+        width = 2 if ord(ch) > 0xFFFF else 1
+        if units + width > TAB_AUDIT_FOCUS_MAX:
+            break
+        out.append(ch)
+        units += width
+    return _FOCUS_TRIM_RE.sub('', ''.join(out))
+
+
+def tab_audit_request_sha256(request=None, **kwargs):
+    """The deliverable_sha256 a voucher or claim spend must carry for one audit request: tier ('fast' default), focus
+    ('' default: the exact string sent), and one of diff (text), diff_sha256 (64 lowercase hex) or pr_ref. Takes a
+    dict like the JavaScript twin's object, keyword arguments, or both."""
+    if request is not None and not isinstance(request, dict):
+        raise ValueError('invalid tab audit request')
+    r = dict(request or {}, **kwargs)
+
+    def has(key):
+        return r.get(key) is not None
+
+    tier = r['tier'] if has('tier') else 'fast'
+    if not isinstance(tier, str) or tier not in TAB_AUDIT_TIERS:
+        raise ValueError('invalid tier')
+    focus = r['focus'] if has('focus') else ''
+    if not isinstance(focus, str):
+        raise ValueError('invalid focus')
+    if has('pr_ref'):
+        if has('diff') or has('diff_sha256'):
+            raise ValueError('pr_ref cannot be combined with diff or diff_sha256')
+        return sha256(canonical({'focus': focus, 'pr_ref': normalize_pr_ref(r['pr_ref']), 'tier': tier}))
+    if has('diff') and has('diff_sha256'):
+        raise ValueError('pass diff or diff_sha256, not both')
+    if has('diff'):
+        if not isinstance(r['diff'], str):
+            raise ValueError('invalid diff')
+        diff_sha = sha256(r['diff'])
+    elif has('diff_sha256'):
+        diff_sha = hex_value(r['diff_sha256'], 32)
+    else:
+        raise ValueError('tab audit request needs diff, diff_sha256, or pr_ref')
+    return sha256(canonical({'diff_sha256': diff_sha, 'focus': focus, 'tier': tier}))
+
 
 def _receipt(v, digest):
     return dict(protocol='valun-deliverable/1', network=v['network'], tab_id=v['tab_id'], call_seq=v['call_seq'],

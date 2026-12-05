@@ -17,6 +17,7 @@ test('Wave 68 JS MCP: --toolset gate exposes valun_endorse_verify and 256 KiB va
     'valun_endorse_verify',
     'valun_bond_check',
     'gitbills_audit_pr',
+    'valun_houses_scorecard', // Wave 73: the Acceptance House scorecard read joins the gate toolset
   ]);
   const tools = gateMcpTools();
   assert.deepEqual(tools.map(t => t.name), [...GATE_TOOL_NAMES]);

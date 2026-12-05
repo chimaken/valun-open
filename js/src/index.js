@@ -188,6 +188,8 @@ export {
   createTabChallenge, tabVoucherStatement, signTabVoucher, verifyTabVoucher, encodeTabHeader, decodeTabHeader,
   CLAIM_SPEND_PROTOCOL, CLAIM_KINDS, CLAIM_NONCE_RE, createClaimNonce, claimSpendStatement, signClaimSpend, verifyClaimSpend, encodeClaimHeader, decodeClaimHeader,
   withValunTab, TabClient,
+  // Wave 73: the metered audit request commitment (diff or pr_ref mode)
+  TAB_AUDIT_TIERS, TAB_AUDIT_FOCUS_MAX, normalizePrRef, cleanTabAuditFocus, tabAuditRequestSha256,
 } from './tab.js';
 export * as bond from './bond.js';
 export {BOND_PROTOCOL, AGENT_HARNESSES, FORFEIT_REASONS, RELEASE_OUTCOMES, bondCreateStatement, bondVouchStatement, bondReleaseStatement, bondForfeitStatement, signPrBond, verifyPrBond, signBondVouch, verifyBondVouch, signBondRelease, signBondForfeit, evaluateBondGate, renderBondWorkflowYaml} from './bond.js';
@@ -195,6 +197,8 @@ export * as coop from './coop.js';
 export {COOP_PROTOCOL, COOP_CAPABILITIES, OFF_PEAK_WINDOWS, coopRegisterStatement, signCoopRegistration, verifyCoopRegistration, coopCanaryStatement, verifyCanaryResult, matchCoopCycles} from './coop.js';
 export * as flagshipMcp from './flagship_mcp.js';
 export {FLAGSHIP_TOOL_NAMES, GATE_TOOL_NAMES, flagshipEngineTools, flagshipMcpTools, prGateMcpTool, endorseVerifyMcpTool, gateMcpTools, dispatchFlagshipMcpTool} from './flagship_mcp.js';
+// Wave 73: the Acceptance House observatory read (valun houses, MCP valun_houses_scorecard)
+export {HOUSES_SCORECARD_MAX_BYTES, HousesScorecardError, fetchHousesScorecard, housesScorecardMcpTool} from './flagship_mcp.js';
 // Wave 58, 60 & 64: Zcash shielded net-residual settlement (ZIP-321 + 512B Orchard memo + Phase Z2/Z3 signed chain-witness verifier)
 export * as zcash from './zcash.js';
 export {
@@ -219,6 +223,9 @@ export {
   ENDORSE_PROTOCOL, PR_OUTCOME_PROTOCOL, ENDORSE_PURPOSES, PR_OUTCOMES, ENDORSE_ID_RE,
   createEndorseChainId, endorseStatement, signEndorsementHop, verifyEndorsementHop, endorseHopDigest, verifyEndorsementChain,
   prOutcomeStatement, signPrOutcome, verifyPrOutcome, prOutcomeDigest,
+  // Wave 73: Acceptance House observatory helpers (pure; no network)
+  HOUSES_DEFAULT_SERVER, SCORECARD_PROTOCOL, SCORECARD_GROUPS, housesServerOrigin, housesScorecardUrl, underwriterBadgeMarkdown,
+  formatScorecardSummary,
 } from './endorse.js';
 // Wave 62: Unified Fork-Safe GitHub PR Endorsement & Anti-Slop Gate (valun-gate/1)
 export * as gate from './gate.js';

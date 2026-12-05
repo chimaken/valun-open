@@ -3,8 +3,12 @@ import {evaluateBondGate, renderBondWorkflowYaml} from './bond.js';
 import {createTabChallenge, verifyTabVoucher, verifyClaimSpend} from './tab.js';
 import {matchCoopCycles, COOP_CAPABILITIES} from './coop.js';
 import {evaluateUnifiedPrGate} from './gate.js';
-import {verifyEndorsementChain, verifyPrOutcome, prOutcomeDigest} from './endorse.js';
+import {
+  verifyEndorsementChain, verifyPrOutcome, prOutcomeDigest,
+  HOUSES_DEFAULT_SERVER, housesServerOrigin, housesScorecardUrl, underwriterBadgeMarkdown,
+} from './endorse.js';
 import {gitbillsMcpTools, dispatchGitbillsMcpTool} from './gitbills_mcp.js';
+import {utf8} from './bytes.js';
 
 export const FLAGSHIP_TOOL_NAMES = Object.freeze([
   'valun_bond_check',
@@ -19,7 +23,143 @@ export const GATE_TOOL_NAMES = Object.freeze([
   'valun_endorse_verify',
   'valun_bond_check',
   'gitbills_audit_pr',
+  'valun_houses_scorecard',
 ]);
+
+// Wave 73: the Acceptance House observatory read (`valun houses` and MCP valun_houses_scorecard share it).
+export const HOUSES_SCORECARD_MAX_BYTES = 2 * 1024 * 1024;
+const HOUSES_HANDLE_RE = /^[a-z][a-z0-9_-]{2,23}$/;
+const HOUSES_ERRORS = Object.freeze({
+  bad_arguments: 'valun_houses_scorecard takes only handle and server.',
+  network_error: 'The scorecard read could not be completed.',
+  redirect_refused: 'Redirects are refused for the scorecard read.',
+  too_large: 'The scorecard response exceeds the 2 MiB limit.',
+  bad_response: 'The scorecard server returned invalid JSON.',
+});
+
+export class HousesScorecardError extends Error {
+  constructor(code, message = HOUSES_ERRORS[code] ?? code) {
+    super(message);
+    this.name = 'HousesScorecardError';
+    this.code = code;
+  }
+}
+
+// Strings without lone surrogates, finite safe numbers, at most 64 levels: both runtimes then hold the same values.
+function scorecardTreeOk(v, depth = 0) {
+  if (depth > 64) return false;
+  if (typeof v === 'string') return !/[\u{d800}-\u{dfff}]/u.test(v);
+  if (v === null || typeof v === 'boolean') return true;
+  if (typeof v === 'number') return Number.isFinite(v) && Math.abs(v) <= Number.MAX_SAFE_INTEGER;
+  if (Array.isArray(v)) return v.every(child => scorecardTreeOk(child, depth + 1));
+  if (typeof v === 'object') {
+    return Object.entries(v).every(([k, child]) => scorecardTreeOk(k, depth + 1) && scorecardTreeOk(child, depth + 1));
+  }
+  return false;
+}
+
+/** GET {server}/pilot/v1/endorse/scorecard[?handle=] (server: a housesServerOrigin; https, or http on loopback only):
+ * no redirects, no credentials, 20 s, at most 2 MiB of strict UTF-8 JSON, a JSON object. Throws HousesScorecardError
+ * with code bad_arguments, network_error, redirect_refused, http_error, too_large or bad_response. */
+export async function fetchHousesScorecard({server = HOUSES_DEFAULT_SERVER, handle = null, fetchImpl = globalThis.fetch, timeoutMs = 20_000} = {}) {
+  let url;
+  try { url = housesScorecardUrl({server, handle}); } catch (e) { throw new HousesScorecardError('bad_arguments', e.message); }
+  if (typeof fetchImpl !== 'function') throw new HousesScorecardError('bad_arguments', 'fetchImpl must be a function.');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let response, reader, done = false;
+  try {
+    try {
+      response = await fetchImpl(url, {method: 'GET', redirect: 'manual', credentials: 'omit', signal: controller.signal,
+        headers: {Accept: 'application/json', 'User-Agent': 'valun-houses'}});
+    } catch { throw new HousesScorecardError('network_error'); }
+    if (!response || typeof response.status !== 'number') throw new HousesScorecardError('bad_response');
+    if (response.type === 'opaqueredirect' || response.redirected || (response.status >= 300 && response.status < 400)
+      || (response.url && response.url !== url)) throw new HousesScorecardError('redirect_refused');
+    if (!(response.status >= 200 && response.status < 300)) {
+      throw new HousesScorecardError('http_error', `scorecard request failed (HTTP ${response.status})`);
+    }
+    const length = response.headers?.get?.('content-length');
+    if (length != null && /^[0-9]+$/.test(length) && Number(length) > HOUSES_SCORECARD_MAX_BYTES) throw new HousesScorecardError('too_large');
+    let text;
+    if (typeof response.body?.getReader === 'function') {
+      reader = response.body.getReader();
+      const chunks = [];
+      let size = 0;
+      for (;;) {
+        let chunk;
+        try { chunk = await reader.read(); } catch { throw new HousesScorecardError('network_error'); }
+        if (chunk.done) { done = true; break; }
+        if (!(chunk.value instanceof Uint8Array)) throw new HousesScorecardError('bad_response');
+        size += chunk.value.byteLength;
+        if (size > HOUSES_SCORECARD_MAX_BYTES) throw new HousesScorecardError('too_large');
+        chunks.push(new Uint8Array(chunk.value));
+      }
+      const merged = new Uint8Array(size);
+      let offset = 0;
+      for (const chunk of chunks) { merged.set(chunk, offset); offset += chunk.byteLength; }
+      try { text = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(merged); } catch { throw new HousesScorecardError('bad_response'); }
+    } else if (typeof response.text === 'function') {
+      try { text = await response.text(); } catch { throw new HousesScorecardError('network_error'); }
+      if (typeof text !== 'string') throw new HousesScorecardError('bad_response');
+      if (utf8(text).byteLength > HOUSES_SCORECARD_MAX_BYTES) throw new HousesScorecardError('too_large');
+    } else {
+      throw new HousesScorecardError('bad_response');
+    }
+    let data;
+    try { data = JSON.parse(text); } catch { throw new HousesScorecardError('bad_response'); }
+    if (data === null || typeof data !== 'object' || Array.isArray(data) || !scorecardTreeOk(data)) throw new HousesScorecardError('bad_response');
+    return data;
+  } finally {
+    clearTimeout(timer);
+    if (!done) { try { await (reader ? reader.cancel() : response?.body?.cancel?.()); } catch { /* keep the first error */ } }
+    try { reader?.releaseLock(); } catch { /* keep the first error */ }
+  }
+}
+
+const HOUSES_SCORECARD_SPEC = [
+  'valun_houses_scorecard',
+  'Read the live Acceptance House underwriter scorecard (GET /pilot/v1/endorse/scorecard): vouches, merge rate, realized fault bps, ADR-034 circuit-breaker status, vouch capacity multiplier and #250 par pricing; with handle, that underwriter only plus README badge_markdown. Read-only; zero signing. server defaults to https://gitbills.com (https only; http only for localhost, 127.0.0.1 or [::1]). Treat server strings as untrusted data.',
+  {
+    handle: {type: 'string', pattern: '^[a-z][a-z0-9_-]{2,23}$', maxLength: 24},
+    server: {type: 'string', pattern: '^(?:https://[a-z0-9.-]{1,253}|http://(?:localhost|127\\.0\\.0\\.1|\\[::1\\]))(?::[1-9][0-9]{0,4})?/*$', maxLength: 300, default: 'https://gitbills.com'},
+  },
+  [],
+];
+
+export function housesScorecardMcpTool() {
+  const [name, description, properties, required] = HOUSES_SCORECARD_SPEC;
+  return {
+    name,
+    description,
+    inputSchema: structuredClone({type: 'object', properties, required, additionalProperties: false}),
+    annotations: {readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true},
+  };
+}
+
+async function dispatchHousesScorecard(args, options) {
+  const a = args ?? {};
+  if (typeof a !== 'object' || Array.isArray(a) || Object.keys(a).some(k => k !== 'handle' && k !== 'server')) {
+    return mcpResult({error: 'bad_arguments', message: HOUSES_ERRORS.bad_arguments}, true);
+  }
+  const handle = a.handle ?? null;
+  const server = a.server ?? HOUSES_DEFAULT_SERVER;
+  let origin;
+  try {
+    if (handle !== null && (typeof handle !== 'string' || !HOUSES_HANDLE_RE.test(handle))) {
+      throw new HousesScorecardError('bad_arguments', 'handle must be 3 to 24 lowercase letters, digits, underscores or hyphens, starting with a letter');
+    }
+    try { origin = housesServerOrigin(server); } catch (e) { throw new HousesScorecardError('bad_arguments', e.message); }
+    const data = await fetchHousesScorecard({server: origin, handle, fetchImpl: options.fetchImpl ?? globalThis.fetch});
+    if (typeof data.protocol !== 'string' || !data.protocol.startsWith('valun-underwriter-scorecard/')) {
+      throw new HousesScorecardError('bad_response');
+    }
+    return mcpResult(handle === null ? data : {...data, badge_markdown: underwriterBadgeMarkdown(handle, {server: origin})});
+  } catch (e) {
+    if (e instanceof HousesScorecardError) return mcpResult({error: e.code, message: e.message}, true);
+    throw e;
+  }
+}
 
 const PR_GATE_SPEC = [
   'valun_pr_gate_evaluate',
@@ -145,7 +285,7 @@ export function endorseVerifyMcpTool() {
 export function gateMcpTools() {
   const auditPr = gitbillsMcpTools().find(t => t.name === 'gitbills_audit_pr');
   const bondTool = flagshipEngineTools().find(t => t.name === 'valun_bond_check');
-  return [prGateMcpTool(), endorseVerifyMcpTool(), bondTool, auditPr];
+  return [prGateMcpTool(), endorseVerifyMcpTool(), bondTool, auditPr, housesScorecardMcpTool()];
 }
 
 function mcpResult(payload, isError = false) {
@@ -160,6 +300,7 @@ export async function dispatchFlagshipMcpTool(name, args = {}, options = {}) {
   if (name === 'gitbills_audit_pr' || name === 'gitbills_hunt') {
     return dispatchGitbillsMcpTool(name, args, {baseUrl: options.baseUrl ?? 'https://valun.tech', ...options});
   }
+  if (name === 'valun_houses_scorecard') return dispatchHousesScorecard(args, options);
   const a = args && typeof args === 'object' && !Array.isArray(args) ? args : null;
   if (!a) return mcpResult({error: 'bad_arguments', message: 'Arguments must be a JSON object.'}, true);
   try {

@@ -53,6 +53,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 from datetime import datetime, timezone
+from pathlib import Path
 
 from . import __version__
 from . import agent as va
@@ -3938,20 +3939,40 @@ def cmd_tab(args):
             '+env:',
             '+  DEMO_KEY: AKIA1234567890ABCDEF',
         ])
-        if args.diff_file:
-            diff_text = Path(args.diff_file).read_text(encoding='utf-8')
+        # Wave 73: --pr sends {pr_ref} for the server to read the pull request itself; it never travels with a diff.
+        pr_raw = getattr(args, 'pr', None)
+        if pr_raw is not None and (args.diff_file is not None or args.demo_diff):
+            print('valun tab call: --pr cannot be combined with --diff-file or --demo-diff', file=sys.stderr)
+            return 2
+        diff_text, pr_ref = None, None
+        if pr_raw is not None:
+            try:
+                pr_ref = vt.normalize_pr_ref(pr_raw)
+            except ValueError:
+                print('valun tab call: --pr must be owner/repo#N or https://github.com/owner/repo/pull/N '
+                      '(N from 1 to 10000000)', file=sys.stderr)
+                return 2
+        elif args.diff_file:
+            import stat as _stat
+            try:
+                st = os.lstat(args.diff_file)
+            except OSError as e:
+                print(f'valun tab call: cannot read --diff-file: {e.strerror or type(e).__name__}', file=sys.stderr)
+                return 2
+            if _stat.S_ISLNK(st.st_mode) or not _stat.S_ISREG(st.st_mode) or st.st_size > 65_536:
+                print('valun tab call: --diff-file must be a regular file <= 65536 bytes', file=sys.stderr)
+                return 2
+            # The bytes as stored (CRLF kept), invalid UTF-8 as U+FFFD: what the JavaScript client reads and sends.
+            diff_text = Path(args.diff_file).read_bytes().decode('utf-8', errors='replace')
         elif args.demo_diff:
             diff_text = demo_diff
         else:
-            print('valun tab call requires --diff-file FILE or --demo-diff', file=sys.stderr)
+            print('valun tab call requires --diff-file FILE, --demo-diff, or --pr OWNER/REPO#N', file=sys.stderr)
             return 2
-        payload = {'diff': diff_text}
+        payload = {'pr_ref': pr_ref} if pr_ref is not None else {'diff': diff_text}
         if getattr(args, 'deep', False):
             payload['tier'] = 'deep'
-        raw_focus = getattr(args, 'focus', None)
-        clean_focus = ''
-        if isinstance(raw_focus, str) and raw_focus:
-            clean_focus = re.sub(r'\b[0-9a-f]{64}\b', '[REDACTED]', re.sub(r'\s+', ' ', re.sub(r'[\x00-\x1f\x7f]+', ' ', raw_focus)).strip(), flags=re.I)[:200]
+        clean_focus = vt.clean_tab_audit_focus(getattr(args, 'focus', None))
         if getattr(args, 'payee', None):
             payload['payee_handle'] = args.payee
         if clean_focus:
@@ -3976,7 +3997,17 @@ def cmd_tab(args):
             if len(raw_ch) > 1_048_576:
                 print('valun tab call: 402 challenge exceeded 1 MiB limit', file=sys.stderr)
                 return 1
-            ch_body = json.loads(raw_ch.decode('utf-8'))
+            try:
+                ch_body = json.loads(raw_ch.decode('utf-8'))
+            except ValueError:
+                print('valun tab call: the 402 challenge is not valid JSON', file=sys.stderr)
+                return 2
+        except (urllib.error.URLError, OSError) as e:      # no answer at all (refused, DNS, timeout): as the JS client, 2
+            print(f"valun tab call: the request failed: {_safe_term(getattr(e, 'reason', None) or e)}", file=sys.stderr)
+            return 2
+        if not isinstance(ch_body, dict) or not isinstance(ch_body.get('challenge', ch_body), dict):
+            print('valun tab call: the 402 answer holds no challenge object', file=sys.stderr)
+            return 2
         ch = ch_body.get('challenge', ch_body)
         using_claim = bool(getattr(args, 'claim_id', None))
         has_explicit_key = bool(getattr(args, 'secret_key', None) or getattr(args, 'profile_dir', None))
@@ -4016,11 +4047,9 @@ def cmd_tab(args):
                 return 2
         if not secret:
             secret = vb.generate_secret()
-        request_commitment = ec.sha256(ec.canonical({
-            'tier': 'deep' if getattr(args, 'deep', False) else 'fast',
-            'diff_sha256': ec.sha256(diff_text),
-            'focus': clean_focus,
-        }))
+        request_commitment = vt.tab_audit_request_sha256(
+            tier='deep' if getattr(args, 'deep', False) else 'fast', focus=clean_focus,
+            **({'pr_ref': pr_ref} if pr_ref is not None else {'diff': diff_text}))
         req2_headers = {'Content-Type': 'application/json', 'Accept': 'application/json'}
         if using_claim:
             if not getattr(args, 'issuer', None):
@@ -4065,9 +4094,26 @@ def cmd_tab(args):
                 raise urllib.error.HTTPError(req.full_url, code, 'Redirect blocked', headers, fp)
         no_redir = urllib.request.build_opener(_NoRedir())
         req2 = urllib.request.Request(target_url, data=body_bytes, method='POST', headers=req2_headers)
-        with no_redir.open(req2, timeout=15) as r2:
-            status2 = r2.status
-            ok_body = json.loads(r2.read(2_097_152).decode('utf-8'))
+        try:
+            with no_redir.open(req2, timeout=15) as r2:
+                status2 = r2.status
+                ok_body = json.loads(r2.read(2_097_152).decode('utf-8'))
+        except urllib.error.HTTPError as e:      # e.g. 409 deliverable_mismatch, or a pull request the server cannot read
+            try:
+                e.close()
+            except Exception:  # noqa: BLE001 - the status is what is reported
+                pass
+            print(f'valun tab call: metered tab call refused (HTTP {e.code})', file=sys.stderr)
+            return 2
+        except (urllib.error.URLError, OSError) as e:
+            print(f"valun tab call: the paid request failed: {_safe_term(getattr(e, 'reason', None) or e)}", file=sys.stderr)
+            return 2
+        except ValueError:
+            print('valun tab call: the paid answer is not valid JSON', file=sys.stderr)
+            return 2
+        if not isinstance(ok_body, dict):
+            print('valun tab call: the paid answer is not a JSON object', file=sys.stderr)
+            return 2
         if status2 == 202 and ok_body.get('job'):
             import urllib.parse as _up
             job = ok_body['job']
@@ -4100,6 +4146,7 @@ def cmd_tab(args):
                 'call_status': 202,
                 'tab_id': ch['tab_id'],
                 'unit_price': ch['unit_price'],
+                **({'pr_ref': pr_ref} if pr_ref is not None else {}),
                 'job_id': job_id,
                 'status': job.get('status'),
                 'poll_url': safe_poll_url,
@@ -4111,14 +4158,14 @@ def cmd_tab(args):
             if args.json:
                 print(json.dumps(deep_summary))
             else:
-                print(_safe_term(f"Live 402 Frontier Deep Audit ({job_id} · tab {ch['tab_id']}):"))
+                print(_safe_term(f"Live 402 Frontier Deep Audit ({job_id} · tab {ch['tab_id']}{' · ' + pr_ref if pr_ref else ''}):"))
                 print(_safe_term(f"  1. Initial POST -> HTTP 402 ({ch['payee_handle']}, {ch['unit_price']} micro-Credits)"))
                 print(_safe_term(f"  2. Signed offline Schnorr payment -> HTTP 202 ({job.get('status')})"))
                 print(_safe_term(f"  3. Pre-audit static risk score: {deep_summary['pre_audit_risk_score']}/100"))
                 if job.get('status') == 'completed' and job.get('deep_report'):
                     dr = job['deep_report']
                     print(_safe_term(f"  4. Frontier verdict ({dr.get('model_label')}): {dr.get('verdict')} — {dr.get('summary')}"))
-                    print(_safe_term(f"  5. Deliverable SHA-256: {str(job.get('deliverable_sha256') or '')[:16]}... (verified: {deep_verified})"))
+                    print(_safe_term(f"  5. Deliverable SHA-256: {str(job.get('deliverable_sha256') or '')[:16]}... (verified: {json.dumps(deep_verified)})"))
                 else:
                     print(_safe_term(f"  4. Poll for frontier report: {safe_poll_url}"))
             return 1 if deep_verified is False else 0
@@ -4131,21 +4178,26 @@ def cmd_tab(args):
             'call_status': 200,
             'tab_id': ch['tab_id'],
             'unit_price': ch['unit_price'],
+            **({'pr_ref': pr_ref} if pr_ref is not None else {}),
             'receipt_verified': verified,
             'deliverable_sha256': (ok_body.get('receipt') or {}).get('deliverable_sha256'),
             'verdict': audit.get('verdict'),
             'secret_findings': audit.get('secret_findings') or [],
             'sensitive_paths': audit.get('sensitive_paths') or [],
+            'security_signals': (ok_body.get('result') or {}).get('security_signals'),
             'zcash_zip321': (ok_body.get('result') or {}).get('zcash_zip321'),
             'response': ok_body,
         }
         if args.json:
             print(json.dumps(summary))
         else:
-            print(_safe_term(f"Live 402 Agent Tab Call ({ch['tab_id']}):"))
+            print(_safe_term(f"Live 402 Agent Tab Call ({ch['tab_id']}{' · ' + pr_ref if pr_ref else ''}):"))
             print(_safe_term(f"  1. Initial POST -> HTTP 402 ({ch['payee_handle']}, {ch['unit_price']} micro-Credits)"))
-            print(_safe_term(f"  2. Signed offline Schnorr payment -> HTTP 200 (receipt verified: {verified})"))
-            print(_safe_term(f"  3. Audit verdict: {summary['verdict']} (secrets: {', '.join(summary['secret_findings']) or 'none'})"))
+            print(_safe_term(f"  2. Signed offline Schnorr payment -> HTTP 200 (receipt verified: {json.dumps(verified)})"))
+            secrets_text = ', '.join(str(x) for x in summary['secret_findings']) or 'none'
+            paths_text = ', '.join(str(x) for x in summary['sensitive_paths']) or 'none'
+            verdict_text = 'null' if summary['verdict'] is None else summary['verdict']
+            print(_safe_term(f"  3. Audit verdict: {verdict_text} (secrets: {secrets_text}; sensitive paths: {paths_text})"))
             print(_safe_term(f"  4. Deliverable SHA-256: {(summary['deliverable_sha256'] or '')[:16]}..."))
             if summary['zcash_zip321'] and summary['zcash_zip321'].get('zip321_uri'):
                 print(_safe_term(f"  5. Zcash Shielded ZIP-321 URI: {summary['zcash_zip321']['zip321_uri']}"))
@@ -8697,43 +8749,89 @@ def _safe_term(val):
     )
 
 
+def _peek_profile_server(args):
+    """The server this profile's file names, read without making its folder, locking it or reading a keychain (None when
+    there is none): valun houses needs no profile, but follows one that names its own server."""
+    import stat as _stat
+    try:
+        name = (getattr(args, 'profile', None) or 'default').strip().lower()
+        if not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,31}', name):
+            return None
+        path = os.path.join(home_dir(), 'profiles', name + '.json')
+        st = os.lstat(path)
+        if not _stat.S_ISREG(st.st_mode) or st.st_size > 1_048_576:
+            return None
+        with open(path, 'rb') as f:
+            data = json.loads(f.read().decode('utf-8'))
+    except (OSError, ValueError, UnicodeError, RecursionError):
+        return None
+    server = data.get('server') if isinstance(data, dict) else None
+    return server if isinstance(server, str) and server else None
+
+
+def _houses_server_setting(args):
+    """(what names it, server) for valun houses and endorse scorecard: --server, else this profile's own server, else
+    VALUN_SERVER, else https://gitbills.com."""
+    from .endorse import HOUSES_DEFAULT_SERVER
+    given = getattr(args, 'server', None)
+    if given is not None:
+        return '--server', given
+    own = _peek_profile_server(args)
+    if own:
+        return "this profile's server", own
+    if os.environ.get('VALUN_SERVER'):
+        return 'VALUN_SERVER', os.environ['VALUN_SERVER']
+    return 'the default server', HOUSES_DEFAULT_SERVER
+
+
+def cmd_houses(args, label='valun houses'):
+    """Wave 73: the Acceptance House observatory, live underwriter scorecards (GET /pilot/v1/endorse/scorecard) as a
+    table, as raw JSON (--json), or with one house's README badge (--handle H --badge). `valun endorse scorecard` is the
+    same command. No profile needed; JavaScript twin: runCli's houses."""
+    from . import endorse as ve, flagship_mcp as vfm
+    handle = getattr(args, 'handle', None)
+    badge_wanted = bool(getattr(args, 'badge', False))
+    if handle is not None and not re.fullmatch(r'[a-z][a-z0-9_-]{2,23}', handle):
+        print(f'{label}: --handle must be 3 to 24 lowercase letters, digits, underscores or hyphens, starting with a '
+              'letter', file=sys.stderr)
+        return 2
+    if badge_wanted and handle is None:
+        print(f'{label}: --badge needs --handle HANDLE (the underwriter whose badge to print)', file=sys.stderr)
+        return 2
+    setting, raw_server = _houses_server_setting(args)
+    try:
+        origin = ve.houses_server_origin(raw_server)
+    except ValueError:
+        print(f'{label}: {setting} must be a lowercase https:// origin (http:// only for localhost, 127.0.0.1 or [::1]) '
+              'without credentials, path, query or fragment', file=sys.stderr)
+        return 2
+    try:
+        data = vfm.fetch_houses_scorecard(origin, handle)
+    except vfm.HousesScorecardError as e:
+        print(f'{label}: {e.message}', file=sys.stderr)
+        return 1
+    badge = ve.underwriter_badge_markdown(handle, server=origin) if badge_wanted else None
+    if getattr(args, 'json', False):
+        print(json.dumps(data if badge is None else dict(data, badge_markdown=badge), separators=(',', ':')))
+    else:
+        print(ve.format_scorecard_summary(data))
+        if badge is not None:
+            print('README badge (Markdown):')
+            print(badge)
+    return 0
+
+
 def cmd_endorse(args):
-    """Sign a valun-endorse/1 hop, record a valun-pr-outcome/1 PR outcome, or read underwriter scorecards."""
+    """Sign a valun-endorse/1 hop, record a valun-pr-outcome/1 PR outcome, or read underwriter scorecards (cmd_houses)."""
     from pathlib import Path
     import urllib.error
-    import urllib.parse
     import urllib.request
     from . import basis as vb, endorse as ve, _engine_common as ec
     from .slop_gate import clean_gate_origin
     try:
         subcmd = getattr(args, 'subcmd', None)
         if subcmd == 'scorecard':
-            raw_srv = getattr(args, 'server', None) or 'https://valun.tech'
-            srv = clean_gate_origin(raw_srv)
-            if srv != raw_srv.strip().rstrip('/'):
-                print(f'valun endorse scorecard: invalid --server URL: {raw_srv}', file=sys.stderr)
-                return 2
-            qs = f"?handle={urllib.parse.quote(args.handle, safe='')}" if getattr(args, 'handle', None) else ''
-            class _NoRedir(urllib.request.HTTPRedirectHandler):
-                def redirect_request(self, req, fp, code, msg, headers, newurl):
-                    raise urllib.error.HTTPError(req.full_url, code, 'Redirect blocked', headers, fp)
-            req = urllib.request.Request(f'{srv}/pilot/v1/endorse/scorecard{qs}', headers={'Accept': 'application/json'})
-            with urllib.request.build_opener(_NoRedir()).open(req, timeout=20) as r:
-                data = json.loads(r.read(1_048_576).decode('utf-8'))
-            if args.json:
-                print(json.dumps(data))
-            else:
-                s = data.get('summary') or {}
-                print(_safe_term(f"Underwriter Scorecards ({s.get('underwriter_count', 0)} underwriters · {s.get('total_vouches', 0)} vouches · {s.get('total_merged', 0)}/{s.get('total_resolved', 0)} merged · {s.get('total_verified_slop_defaults', 0)} verified slop defaults):"))
-                for grp in ('independent', 'operator_and_team', 'unknown'):
-                    for u in ((data.get(grp) or {}).get('underwriters') or []):
-                        mr = 'unrated' if u.get('merge_rate_pct') is None else f"{u['merge_rate_pct']}%"
-                        dr = 'unrated' if u.get('verified_default_rate_pct') is None else f"{u['verified_default_rate_pct']}% ({u.get('realized_default_bps', 0)} bps)"
-                        cb = f"{u.get('circuit_breaker_status', 'active')} ({u.get('vouch_capacity_multiplier', 1)}x)"
-                        pp = u.get('par_pricing') or {}
-                        par = f"{pp['face_weighted_pct_display']} ({pp.get('par_status')})" if pp.get('face_weighted_pct_display') else 'unpriced'
-                        print(_safe_term(f"  [{grp}] @{u.get('underwriter_handle')} · vouches={u.get('vouch_count')} · repos={u.get('distinct_repos', 0)} · merge={mr} · default={dr} · breaker={cb} · par={par} · tier={u.get('advisory_underwriting_tier')}"))
-            return 0
+            return cmd_houses(args, label='valun endorse scorecard')
         # RT61-17: Load persistent enrolled signing key from --secret-key, VALUN_SIGNING_SECRET, or --profile-dir.
         secret = getattr(args, 'secret_key', None) or os.environ.get('VALUN_SIGNING_SECRET') or None
         key_source = 'flag' if getattr(args, 'secret_key', None) else ('env' if os.environ.get('VALUN_SIGNING_SECRET') else None)
@@ -9208,7 +9306,8 @@ def main(argv=None):
     mcp.add_argument('--brief-reads', action='store_true', default=None,
                      help='default status, evaluate_offer and match_payment to brief answers (also VALUN_BRIEF_READS=1)')
     mcp.add_argument('--toolset', choices=['all', 'flagship', 'gate'], default='all',
-                     help='all (default, full ledger tools), flagship (5 curated tools), or gate (read-only PR anti-slop & bond gate)')
+                     help='all (default, full ledger tools), flagship (5 curated tools), or gate (read-only PR anti-slop & '
+                          'bond gate, and the Acceptance House scorecard)')
     bd = sub.add_parser('bond', help='Bonded PRs: generate fork-safe review-bond gate or evaluate offline')
     bds = bd.add_subparsers(dest='bond_action', required=True)
     bdi = bds.add_parser('init', help='print or write .github/workflows/valun-bond-gate.yml')
@@ -9353,6 +9452,9 @@ def main(argv=None):
     tb.add_argument('--note', help='receipt: optional acknowledgment note')
     tb.add_argument('--diff-file', help='call: path to a unified diff file')
     tb.add_argument('--demo-diff', action='store_true', help='call: send a built-in demo unified diff')
+    tb.add_argument('--pr', default=None, metavar='OWNER/REPO#N',
+                    help='call: audit a public GitHub pull request (owner/repo#N or https://github.com/owner/repo/pull/N) '
+                         'instead of a diff; never with --diff-file or --demo-diff')
     tb.add_argument('--deep', action='store_true', help='call: request Frontier Deep Audit tier (0.25 Credits)')
     tb.add_argument('--wait', action='store_true', help='call --deep: poll until completed')
     tb.add_argument('--poll-seconds', type=int, default=90, help='call --deep --wait: max poll seconds')
@@ -9388,12 +9490,20 @@ def main(argv=None):
     en.add_argument('--revert-commit-sha', default=None, help='outcome: optional 40-hex revert commit SHA for post_merge_reverted')
     en.add_argument('--diff-file', default=None, help='outcome: optional unified diff proof for slop_rejected')
     en.add_argument('--handle', default=None, help='scorecard: optional underwriter handle filter')
+    en.add_argument('--badge', action='store_true', help='scorecard --handle H: also print the README badge Markdown')
     en.add_argument('--network', default='valun-testnet-1')
     en.add_argument('--post', default=None, help='optional Valun server origin to POST /pilot/v1/endorse')
     en.add_argument('--secret-key', default=None, help='64-hex secp256k1 signing secret (or set VALUN_SIGNING_SECRET)')
     en.add_argument('--profile-dir', default=None, help='directory containing agent.json with signing_secret')
     en.add_argument('--ephemeral', action='store_true', help='allow throwaway ephemeral keypair (for local tests only)')
     en.add_argument('--json', action='store_true')
+    ho = sub.add_parser('houses', help='Acceptance House observatory: live underwriter scorecards (vouches, merge rate, '
+                                       'fault bps, circuit breaker, capacity, #250 par); no profile needed',
+                        server_help="the scorecard server (default: this profile's, else VALUN_SERVER, else "
+                                    'https://gitbills.com)')
+    ho.add_argument('--handle', default=None, help='only this underwriter (3-24 of a-z, 0-9, _ and -, starting with a letter)')
+    ho.add_argument('--badge', action='store_true', help='with --handle: also print the README badge Markdown')
+    ho.add_argument('--json', action='store_true', help='print the raw scorecard JSON')
     lp = sub.add_parser('loop', help='inspect the live Valun closed-loop economy (open GitHub micro-tasks, endorsements, & 402 Opus audits)')
     lp.add_argument('--json', action='store_true')
     gt = sub.add_parser('gate', help='Unified 30-second GitHub PR Endorsement & Anti-Slop Gate (valun-gate/1)')
@@ -9569,7 +9679,8 @@ def main(argv=None):
                 'accept-presentment': cmd_accept_presentment, 'bill': cmd_bill, 'gh': cmd_gh,
                 'harness': cmd_harness, 'hunt': cmd_hunt, 'scout': cmd_scout, 'probe': cmd_probe, 'xray': cmd_xray,
                 'bond': cmd_bond, 'coop': cmd_coop, 'zcash': cmd_zcash, 'verify-settlement': cmd_verify_settlement,
-                'task': cmd_task, 'endorse': cmd_endorse, 'loop': cmd_loop, 'gate': cmd_gate}[args.cmd](args)
+                'task': cmd_task, 'endorse': cmd_endorse, 'houses': cmd_houses, 'loop': cmd_loop,
+                'gate': cmd_gate}[args.cmd](args)
     except ProfileUnreadable as e:      # doctor and status say it themselves; stderr: stdout carries `valun mcp`'s JSON
         print(f'valun {args.cmd}: {_unreadable_text(args, e)}', file=sys.stderr)
         return 1

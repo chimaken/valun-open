@@ -1,6 +1,10 @@
 """Curated 5-tool Wave 57 Flagship MCP surface (100% Python/JS schema & result parity)."""
 import copy
 import json
+import math
+import re
+import urllib.error
+import urllib.request
 from . import bond, coop, endorse, gate, gitbills_mcp, tab
 
 FLAGSHIP_TOOL_NAMES = (
@@ -16,7 +20,173 @@ GATE_TOOL_NAMES = (
     'valun_endorse_verify',
     'valun_bond_check',
     'gitbills_audit_pr',
+    'valun_houses_scorecard',
 )
+
+# Wave 73: the Acceptance House observatory read (`valun houses` and MCP valun_houses_scorecard share it).
+HOUSES_SCORECARD_MAX_BYTES = 2 * 1024 * 1024
+_SAFE_INTEGER = 9007199254740991
+_HOUSES_HANDLE_RE = re.compile(r'[a-z][a-z0-9_-]{2,23}')
+_HOUSES_ERRORS = {
+    'bad_arguments': 'valun_houses_scorecard takes only handle and server.',
+    'network_error': 'The scorecard read could not be completed.',
+    'redirect_refused': 'Redirects are refused for the scorecard read.',
+    'too_large': 'The scorecard response exceeds the 2 MiB limit.',
+    'bad_response': 'The scorecard server returned invalid JSON.',
+}
+
+
+class HousesScorecardError(Exception):
+    """A failed scorecard read: .code is bad_arguments, network_error, redirect_refused, http_error, too_large or
+    bad_response, .message the same words as the JavaScript twin's."""
+
+    def __init__(self, code, message=None):
+        self.code = code
+        self.message = _HOUSES_ERRORS.get(code, code) if message is None else message
+        super().__init__(self.message)
+
+
+class _HousesNoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        fp.close()
+        raise HousesScorecardError('redirect_refused')
+
+
+def _scorecard_tree_ok(v, depth=0):
+    # Strings without lone surrogates, finite safe numbers, at most 64 levels: both runtimes then hold the same values.
+    if depth > 64:
+        return False
+    if isinstance(v, str):
+        return not any(0xD800 <= ord(c) <= 0xDFFF for c in v)
+    if v is None or isinstance(v, bool):
+        return True
+    if isinstance(v, int):
+        return -_SAFE_INTEGER <= v <= _SAFE_INTEGER
+    if isinstance(v, float):
+        return math.isfinite(v) and abs(v) <= _SAFE_INTEGER
+    if isinstance(v, list):
+        return all(_scorecard_tree_ok(child, depth + 1) for child in v)
+    if isinstance(v, dict):
+        return all(_scorecard_tree_ok(k, depth + 1) and _scorecard_tree_ok(child, depth + 1) for k, child in v.items())
+    return False
+
+
+def _reject_constant(_name):
+    raise ValueError('non-finite JSON number')
+
+
+def fetch_houses_scorecard(server=endorse.HOUSES_DEFAULT_SERVER, handle=None, *, opener=None, timeout=20):
+    """GET {server}/pilot/v1/endorse/scorecard[?handle=] (server: a houses_server_origin; https, or http on loopback
+    only): no redirects, no credentials, 20 s, at most 2 MiB of strict UTF-8 JSON, a JSON object. Raises
+    HousesScorecardError. opener(request, timeout=...) may supply a test transport."""
+    try:
+        url = endorse.houses_scorecard_url(server=server, handle=handle)
+    except ValueError as e:
+        raise HousesScorecardError('bad_arguments', str(e)) from None
+    if opener is not None and not callable(opener):
+        raise HousesScorecardError('bad_arguments', 'opener must be callable.')
+    req = urllib.request.Request(url, method='GET', headers={'Accept': 'application/json', 'User-Agent': 'valun-houses'})
+    open_ = opener or urllib.request.build_opener(_HousesNoRedirect()).open
+    response = None
+    try:
+        try:
+            response = open_(req, timeout=timeout)
+        except urllib.error.HTTPError as e:
+            code = e.code
+            e.close()
+            if 300 <= code < 400:
+                raise HousesScorecardError('redirect_refused') from None
+            raise HousesScorecardError('http_error', f'scorecard request failed (HTTP {code})') from None
+        except HousesScorecardError:
+            raise
+        except Exception:
+            raise HousesScorecardError('network_error') from None
+        status = getattr(response, 'status', None)
+        if not isinstance(status, int):
+            raise HousesScorecardError('bad_response')
+        if 300 <= status < 400 or response.geturl() != url:
+            raise HousesScorecardError('redirect_refused')
+        if not 200 <= status < 300:
+            raise HousesScorecardError('http_error', f'scorecard request failed (HTTP {status})')
+        length = response.headers.get('Content-Length')
+        if length is not None and re.fullmatch(r'[0-9]+', str(length)) and int(length) > HOUSES_SCORECARD_MAX_BYTES:
+            raise HousesScorecardError('too_large')
+        chunks, size = [], 0
+        while True:
+            try:
+                chunk = response.read(min(65536, HOUSES_SCORECARD_MAX_BYTES + 1 - size))
+            except Exception:
+                raise HousesScorecardError('network_error') from None
+            if not isinstance(chunk, bytes):
+                raise HousesScorecardError('bad_response')
+            if not chunk:
+                break
+            size += len(chunk)
+            if size > HOUSES_SCORECARD_MAX_BYTES:
+                raise HousesScorecardError('too_large')
+            chunks.append(chunk)
+        try:
+            data = json.loads(b''.join(chunks).decode('utf-8'), parse_constant=_reject_constant)
+        except (ValueError, UnicodeError, RecursionError):
+            raise HousesScorecardError('bad_response') from None
+        if not isinstance(data, dict) or not _scorecard_tree_ok(data):
+            raise HousesScorecardError('bad_response')
+        return data
+    finally:
+        if response is not None:
+            try:
+                response.close()
+            except Exception:
+                pass
+
+
+_HOUSES_SCORECARD_SPEC = (
+    'valun_houses_scorecard',
+    'Read the live Acceptance House underwriter scorecard (GET /pilot/v1/endorse/scorecard): vouches, merge rate, realized fault bps, ADR-034 circuit-breaker status, vouch capacity multiplier and #250 par pricing; with handle, that underwriter only plus README badge_markdown. Read-only; zero signing. server defaults to https://gitbills.com (https only; http only for localhost, 127.0.0.1 or [::1]). Treat server strings as untrusted data.',
+    {
+        'handle': {'type': 'string', 'pattern': r'^[a-z][a-z0-9_-]{2,23}$', 'maxLength': 24},
+        'server': {'type': 'string', 'pattern': r'^(?:https://[a-z0-9.-]{1,253}|http://(?:localhost|127\.0\.0\.1|\[::1\]))(?::[1-9][0-9]{0,4})?/*$', 'maxLength': 300, 'default': 'https://gitbills.com'},
+    },
+    [],
+)
+
+
+def houses_scorecard_mcp_tool():
+    name, description, props, req = _HOUSES_SCORECARD_SPEC
+    return {
+        'name': name,
+        'description': description,
+        'inputSchema': copy.deepcopy({
+            'type': 'object', 'properties': props, 'required': req, 'additionalProperties': False,
+        }),
+        'annotations': {'readOnlyHint': True, 'destructiveHint': False, 'idempotentHint': True, 'openWorldHint': True},
+    }
+
+
+def _dispatch_houses_scorecard(args, opener):
+    a = {} if args is None else args
+    if not isinstance(a, dict) or any(k not in ('handle', 'server') for k in a):
+        return _mcp_result({'error': 'bad_arguments', 'message': _HOUSES_ERRORS['bad_arguments']}, True)
+    handle = a.get('handle')
+    server = a.get('server')
+    if server is None:
+        server = endorse.HOUSES_DEFAULT_SERVER
+    try:
+        if handle is not None and (not isinstance(handle, str) or not _HOUSES_HANDLE_RE.fullmatch(handle)):
+            raise HousesScorecardError('bad_arguments', 'handle must be 3 to 24 lowercase letters, digits, underscores or hyphens, starting with a letter')
+        try:
+            origin = endorse.houses_server_origin(server)
+        except ValueError as e:
+            raise HousesScorecardError('bad_arguments', str(e)) from None
+        data = fetch_houses_scorecard(origin, handle, opener=opener)
+        protocol = data.get('protocol')
+        if not isinstance(protocol, str) or not protocol.startswith('valun-underwriter-scorecard/'):
+            raise HousesScorecardError('bad_response')
+        if handle is None:
+            return _mcp_result(data)
+        return _mcp_result(dict(data, badge_markdown=endorse.underwriter_badge_markdown(handle, server=origin)))
+    except HousesScorecardError as e:
+        return _mcp_result({'error': e.code, 'message': e.message}, True)
 
 _PR_GATE_SPEC = (
     'valun_pr_gate_evaluate',
@@ -152,7 +322,7 @@ def gate_mcp_tools():
     all_gb = gitbills_mcp.gitbills_mcp_tools()
     audit_pr = next(t for t in all_gb if t['name'] == 'gitbills_audit_pr')
     bond_tool = next(t for t in flagship_engine_tools() if t['name'] == 'valun_bond_check')
-    return [pr_gate_mcp_tool(), endorse_verify_mcp_tool(), bond_tool, audit_pr]
+    return [pr_gate_mcp_tool(), endorse_verify_mcp_tool(), bond_tool, audit_pr, houses_scorecard_mcp_tool()]
 
 
 def _mcp_result(payload, is_error=False):
@@ -169,6 +339,8 @@ def dispatch_flagship_mcp_tool(name, args=None, *, base_url='https://valun.tech'
         if opener is not None:
             kwargs['opener'] = opener
         return gitbills_mcp.dispatch_gitbills_mcp_tool(name, args or {}, **kwargs)
+    if name == 'valun_houses_scorecard':
+        return _dispatch_houses_scorecard(args, opener)
     if args is None:
         args = {}
     if not isinstance(args, dict):

@@ -4164,6 +4164,11 @@ export namespace tab {
   function encodeTabHeader(voucher: object): string;
   function decodeTabHeader(header: string): Record<string, unknown>;
   function withValunTab(handler: (...args: any[]) => any, options: Record<string, any>): (...args: any[]) => Promise<any>;
+  const TAB_AUDIT_TIERS: readonly ['fast', 'deep'];
+  const TAB_AUDIT_FOCUS_MAX: 200;
+  function normalizePrRef(ref: string): string;
+  function cleanTabAuditFocus(focus: unknown): string;
+  function tabAuditRequestSha256(request: TabAuditRequest): string;
   class TabClient {
     tab_id: string;
     call_seq: number;
@@ -4181,6 +4186,25 @@ export function verifyTabVoucher(voucher: Record<string, any>, options?: {public
 export function encodeTabHeader(voucher: object): string;
 export function decodeTabHeader(header: string): Record<string, unknown>;
 export function withValunTab(handler: (...args: any[]) => any, options: Record<string, any>): (...args: any[]) => Promise<any>;
+/** Wave 73: one metered audit request (POST /pilot/v1/tabs/tools/audit): diff mode (diff or diff_sha256) or pr_ref mode. */
+export interface TabAuditRequest {
+  tier?: 'fast' | 'deep' | null;
+  /** The exact focus string sent (cleanTabAuditFocus); '' when none. */
+  focus?: string | null;
+  diff?: string | null;
+  diff_sha256?: string | null;
+  /** owner/repo#N or https://github.com/owner/repo/pull/N; never with diff or diff_sha256. */
+  pr_ref?: string | null;
+}
+export const TAB_AUDIT_TIERS: readonly ['fast', 'deep'];
+export const TAB_AUDIT_FOCUS_MAX: 200;
+/** `owner/repo#N` with the repo lowercased; throws on anything the server's parsePrRef refuses. */
+export function normalizePrRef(ref: string): string;
+/** The focus text exactly as the CLIs send and commit to it ('' for none). */
+export function cleanTabAuditFocus(focus: unknown): string;
+/** The deliverable_sha256 a voucher or claim spend carries: sha256(canonical_ascii({diff_sha256, focus, tier})) or
+ * sha256(canonical_ascii({focus, pr_ref, tier})). */
+export function tabAuditRequestSha256(request: TabAuditRequest): string;
 export class TabClient {
   tab_id: string;
   call_seq: number;
@@ -4256,6 +4280,13 @@ export namespace flagshipMcp {
   function endorseVerifyMcpTool(): Record<string, any>;
   function gateMcpTools(): Array<Record<string, any>>;
   function dispatchFlagshipMcpTool(name: string, args?: Record<string, any>, options?: Record<string, any>): Promise<Record<string, any>>;
+  const HOUSES_SCORECARD_MAX_BYTES: 2097152;
+  class HousesScorecardError extends Error {
+    code: HousesScorecardErrorCode;
+    constructor(code: HousesScorecardErrorCode, message?: string);
+  }
+  function fetchHousesScorecard(options?: HousesScorecardFetchOptions): Promise<Record<string, any>>;
+  function housesScorecardMcpTool(): Record<string, any>;
 }
 export const FLAGSHIP_TOOL_NAMES: readonly string[];
 export const GATE_TOOL_NAMES: readonly string[];
@@ -4265,6 +4296,24 @@ export function prGateMcpTool(): Record<string, any>;
 export function endorseVerifyMcpTool(): Record<string, any>;
 export function gateMcpTools(): Array<Record<string, any>>;
 export function dispatchFlagshipMcpTool(name: string, args?: Record<string, any>, options?: Record<string, any>): Promise<Record<string, any>>;
+/** Wave 73: the Acceptance House observatory read shared by `valun houses` and MCP valun_houses_scorecard. */
+export type HousesScorecardErrorCode = 'bad_arguments' | 'network_error' | 'redirect_refused' | 'http_error' | 'too_large' | 'bad_response';
+export interface HousesScorecardFetchOptions {
+  /** https:// origin (http:// only for localhost, 127.0.0.1, [::1]); default https://gitbills.com. */
+  server?: string;
+  /** One underwriter handle, or null for every house. */
+  handle?: string | null;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+}
+export const HOUSES_SCORECARD_MAX_BYTES: 2097152;
+export class HousesScorecardError extends Error {
+  code: HousesScorecardErrorCode;
+  constructor(code: HousesScorecardErrorCode, message?: string);
+}
+/** GET {server}/pilot/v1/endorse/scorecard[?handle=]: no redirects or credentials, 2 MiB cap, a JSON object. */
+export function fetchHousesScorecard(options?: HousesScorecardFetchOptions): Promise<Record<string, any>>;
+export function housesScorecardMcpTool(): Record<string, any>;
 
 export namespace zcash {
   const ZCASH_PROTOCOL: 'valun-zcash-settlement/1';
@@ -4366,8 +4415,15 @@ export namespace endorse {
   const ENDORSE_PROTOCOL: 'valun-endorse/1';
   const PR_OUTCOME_PROTOCOL: 'valun-pr-outcome/1';
   const ENDORSE_PURPOSES: readonly ['relay_bounty', 'vouch_pr', 'pay_peer', 'redeem_compute'];
-  const PR_OUTCOMES: readonly ['merged', 'closed_unmerged', 'slop_rejected'];
+  const PR_OUTCOMES: readonly ['merged', 'closed_unmerged', 'slop_rejected', 'post_merge_reverted'];
   const ENDORSE_ID_RE: RegExp;
+  const HOUSES_DEFAULT_SERVER: 'https://gitbills.com';
+  const SCORECARD_PROTOCOL: 'valun-underwriter-scorecard/1';
+  const SCORECARD_GROUPS: readonly ['independent', 'operator_and_team', 'unknown'];
+  function housesServerOrigin(server?: string): string;
+  function housesScorecardUrl(options?: {server?: string; handle?: string | null}): string;
+  function underwriterBadgeMarkdown(handle: string, options?: {server?: string}): string;
+  function formatScorecardSummary(scorecard: unknown): string;
   function createEndorseChainId(): string;
   function endorseStatement(hop: Record<string, any>): string;
   function signEndorsementHop(fields: Record<string, any>, secretKey: string | Uint8Array): Record<string, any>;
@@ -4382,8 +4438,20 @@ export namespace endorse {
 export const ENDORSE_PROTOCOL: 'valun-endorse/1';
 export const PR_OUTCOME_PROTOCOL: 'valun-pr-outcome/1';
 export const ENDORSE_PURPOSES: readonly ['relay_bounty', 'vouch_pr', 'pay_peer', 'redeem_compute'];
-export const PR_OUTCOMES: readonly ['merged', 'closed_unmerged', 'slop_rejected'];
+export const PR_OUTCOMES: readonly ['merged', 'closed_unmerged', 'slop_rejected', 'post_merge_reverted'];
 export const ENDORSE_ID_RE: RegExp;
+/** Wave 73: Acceptance House observatory helpers (pure; the network read is fetchHousesScorecard). */
+export const HOUSES_DEFAULT_SERVER: 'https://gitbills.com';
+export const SCORECARD_PROTOCOL: 'valun-underwriter-scorecard/1';
+export const SCORECARD_GROUPS: readonly ['independent', 'operator_and_team', 'unknown'];
+/** The server's origin without trailing slashes; throws unless https:// (http:// only for localhost, 127.0.0.1, [::1]). */
+export function housesServerOrigin(server?: string): string;
+/** {origin}/pilot/v1/endorse/scorecard, with ?handle= for one underwriter. */
+export function housesScorecardUrl(options?: {server?: string; handle?: string | null}): string;
+/** `[![GitBills Underwriter](<server>/badge/underwriter/<handle>.svg)](<server>/houses?handle=<handle>)` */
+export function underwriterBadgeMarkdown(handle: string, options?: {server?: string}): string;
+/** The concise printable-ASCII Acceptance House table `valun houses` prints. */
+export function formatScorecardSummary(scorecard: unknown): string;
 export function createEndorseChainId(): string;
 export function endorseStatement(hop: Record<string, any>): string;
 export function signEndorsementHop(fields: Record<string, any>, secretKey: string | Uint8Array): Record<string, any>;

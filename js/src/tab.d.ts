@@ -62,6 +62,27 @@ export function signClaimSpend(claim: Record<string, unknown>, secret: string | 
 export function verifyClaimSpend(claim: ClaimSpend, options?: {publicKey?: string; nowMs?: number}): boolean;
 export function encodeClaimHeader(claim: object): string;
 export function decodeClaimHeader(header: string): Record<string, unknown>;
+/** Wave 73: the metered audit tool's request commitment (POST /pilot/v1/tabs/tools/audit). */
+export type TabAuditTier = 'fast' | 'deep';
+export const TAB_AUDIT_TIERS: readonly ['fast', 'deep'];
+export const TAB_AUDIT_FOCUS_MAX: 200;
+export interface TabAuditRequest {
+  tier?: TabAuditTier | null;
+  /** The exact focus string sent (see cleanTabAuditFocus); '' when none. */
+  focus?: string | null;
+  /** Unified diff text (diff mode). */
+  diff?: string | null;
+  /** sha256 of the diff text, 64 lowercase hex (diff mode). */
+  diff_sha256?: string | null;
+  /** owner/repo#N or https://github.com/owner/repo/pull/N (pr_ref mode; never with diff or diff_sha256). */
+  pr_ref?: string | null;
+}
+/** `owner/repo#N` with the repo lowercased; throws on anything the server's parsePrRef refuses. */
+export function normalizePrRef(ref: string): string;
+/** The focus text exactly as the CLIs send and commit to it ('' for none). */
+export function cleanTabAuditFocus(focus: unknown): string;
+/** sha256(canonical_ascii({diff_sha256, focus, tier})) or sha256(canonical_ascii({focus, pr_ref, tier})). */
+export function tabAuditRequestSha256(request: TabAuditRequest): string;
 export function withValunTab<TInput = unknown, TResult = unknown>(
   handler: (input: TInput, ctx: any) => Promise<TResult> | TResult,
   options: {
@@ -77,7 +98,9 @@ export function withValunTab<TInput = unknown, TResult = unknown>(
     acceptedBackers?: string[];
     acceptedIssuers?: string[];
     acceptTransferableClaims?: boolean;
-    verifyClaim?: (claim: ClaimSpend) => boolean | Promise<boolean>;
+    verifyClaim?: (claim: ClaimSpend) => boolean | {ok: true; max_amount_micro_credits: number} | Promise<boolean | {ok: true; max_amount_micro_credits: number}>;
+    computeRequestDigest?: (ctx: any) => string | Promise<string>;
+    expectedDeliverableSha?: string;
     store?: any;
     mode?: 'tool' | 'http';
     nowMs?: () => number;
