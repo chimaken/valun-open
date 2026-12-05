@@ -341,7 +341,8 @@ def _unquote_header_path(raw: str, strip_prefix: bool = True):
                 continue
             oct_m = re.match(r'^[0-7]{1,3}', s[i + 1:i + 4])
             if oct_m:
-                buf.append(int(oct_m.group(0), 8))
+                # A byte as JavaScript's Uint8Array keeps it: `\777` (511) is 255, never a ValueError (Wave 75).
+                buf.append(int(oct_m.group(0), 8) & 0xFF)
                 i += 1 + len(oct_m.group(0))
             else:
                 i += 1

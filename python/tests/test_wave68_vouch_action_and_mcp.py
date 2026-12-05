@@ -260,7 +260,7 @@ class Wave68VouchAndMcpTests(unittest.TestCase):
             "console.log(JSON.stringify({schemaEq: JSON.stringify(gateMcpTools()) === JSON.stringify(d.tools), outEq: JSON.stringify(r.structuredContent) === JSON.stringify(d.py_res)}));"
         )
         res = json.loads(subprocess.check_output(['node', '--input-type=module', '-e', js_code, payload], cwd=str(ROOT), text=True, encoding='utf-8'))
-        self.assertTrue(res['schemaEq'], 'Python & JS gate_mcp_tools schemas (5 tools since Wave 73) must match byte-for-byte')
+        self.assertTrue(res['schemaEq'], 'Python & JS gate_mcp_tools schemas (6 tools since Wave 75) must match byte-for-byte')
         self.assertTrue(res['outEq'], 'Python & JS valun_endorse_verify outputs must match byte-for-byte')
 
 

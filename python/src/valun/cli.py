@@ -9193,6 +9193,8 @@ def cmd_gate(args):
     import urllib.request
     from . import gate as vg
     from .slop_gate import clean_gate_origin
+    if args.action == 'triage':
+        return cmd_triage(args, label='valun gate triage')
     try:
         if args.action == 'init':
             return _cmd_gate_init(args)
@@ -9204,7 +9206,8 @@ def cmd_gate(args):
                 if p.is_symlink() or not p.is_file() or p.stat().st_size > 262_144:
                     print('valun gate check: --diff-file must be a regular file <= 262144 bytes', file=sys.stderr)
                     return 2
-                diff_text = p.read_text(encoding='utf-8')
+                # Bytes as they are (CRLF kept), as the JavaScript CLI reads the file.
+                diff_text = p.read_bytes().decode('utf-8', 'replace')
             elif args.demo_slop:
                 diff_text = 'diff --git a/.gitignore b/.gitignore\n--- a/.gitignore\n+++ b/.gitignore\n@@ -1,1 +1,2 @@\n node_modules/\n+.env.local\n'
                 pr_title = pr_title or 'fix: Bounty #3: make Python and JS verifiers disagree'
@@ -9246,12 +9249,23 @@ def cmd_gate(args):
                     res = json.loads(r.read(1_048_576).decode('utf-8'))
             else:
                 res = vg.evaluate_pr_gate(**payload)
+            # Wave 75: --security adds the local Diff X-Ray beside the gate (its gate_sha256 unchanged); a security
+            # block fails.
+            if getattr(args, 'security', False):
+                from .security_scan import SecurityScanError, check_diff_local, format_diff_check_terminal
+                try:
+                    res = dict(res, diff_check=check_diff_local(diff_text, pr_title, pr_body))
+                except SecurityScanError as e:
+                    print(f'valun gate check --security: {e}', file=sys.stderr)
+                    return 2
             if args.json:
                 print(json.dumps(res))
             else:
                 print(res['pr_comment'])
                 print(f"Gate SHA-256: {res['gate_sha256']}")
-            return 0 if res.get('pass') else 1
+                if res.get('diff_check'):
+                    print(format_diff_check_terminal(res['diff_check']))
+            return 0 if res.get('pass') and (res.get('diff_check') or {}).get('overall_verdict') != 'blocked_security' else 1
         if args.action == 'scan':
             repo_name = (args.repo or '').strip()
             if not re.fullmatch(r'[A-Za-z0-9_.-]{1,39}/[A-Za-z0-9_.-]{1,100}', repo_name) or any(s in ('.', '..') for s in repo_name.split('/')):
@@ -9317,6 +9331,45 @@ def cmd_gate(args):
     except Exception as e:
         print(f'valun gate: {e}', file=sys.stderr)
         return 2
+
+
+def cmd_triage(args, label='valun triage'):
+    """Wave 75: the standalone PR queue triage (valun-triage/1) of a GitHub repository: a terminal table, GitHub Markdown
+    (--markdown) or the JSON result (--json, byte-identical with the JavaScript CLI's). Reads https://api.github.com only,
+    with --token, else GITHUB_TOKEN, else GH_TOKEN; never reads or creates a profile (VALUN_HOME). `valun gate triage` is
+    the same command. JavaScript twin: runCli's triage."""
+    from . import triage as vt
+    limit = None
+    raw_limit = getattr(args, 'limit', None)
+    if raw_limit is not None:
+        if not re.fullmatch(r'[1-9][0-9]?', raw_limit) or int(raw_limit) > vt.TRIAGE_MAX_LIMIT:
+            print(f'{label}: --limit must be a whole number from 1 to {vt.TRIAGE_MAX_LIMIT}', file=sys.stderr)
+            return 2
+        limit = int(raw_limit)
+    if getattr(args, 'markdown', False) and getattr(args, 'json', False):
+        print(f'{label}: --markdown and --json cannot be combined', file=sys.stderr)
+        return 2
+    try:
+        result = vt.triage_github_repo(args.repo, limit=limit, token=getattr(args, 'token', None))
+    except vt.TriageError as e:
+        print(f'{label}: {e.message}', file=sys.stderr)
+        return 2 if e.code in ('invalid_repo', 'invalid_limit', 'invalid_token') else 1
+    if getattr(args, 'json', False):
+        print(json.dumps(result, ensure_ascii=True, separators=(',', ':')))
+    elif getattr(args, 'markdown', False):
+        print(vt.format_triage_markdown(result))
+    else:
+        print(vt.format_triage_terminal(result))
+    return 0
+
+
+def _add_triage_arguments(parser):
+    parser.add_argument('repo', help='OWNER/REPO or https://github.com/OWNER/REPO')
+    parser.add_argument('--limit', default=None, metavar='1..50', help='open pull requests to triage (default 15)')
+    parser.add_argument('--markdown', action='store_true', help='print a copy-ready GitHub Markdown report')
+    parser.add_argument('--json', action='store_true', help='print the valun-triage/1 JSON result')
+    parser.add_argument('--token', default=None,
+                        help='GitHub token (default: GITHUB_TOKEN, else GH_TOKEN; sent to https://api.github.com only)')
 
 
 def cmd_loop(args):
@@ -9492,7 +9545,7 @@ def main(argv=None):
                      help='default status, evaluate_offer and match_payment to brief answers (also VALUN_BRIEF_READS=1)')
     mcp.add_argument('--toolset', choices=['all', 'flagship', 'gate'], default='all',
                      help='all (default, full ledger tools), flagship (5 curated tools), or gate (read-only PR anti-slop & '
-                          'bond gate, and the Acceptance House scorecard)')
+                          'bond gate, the Acceptance House scorecard, and the PR queue triage)')
     bd = sub.add_parser('bond', help='Bonded PRs: generate fork-safe review-bond gate or evaluate offline')
     bds = bd.add_subparsers(dest='bond_action', required=True)
     bdi = bds.add_parser('init', help='print or write .github/workflows/valun-bond-gate.yml')
@@ -9721,6 +9774,9 @@ def main(argv=None):
     gtc.add_argument('--pr-body', default='')
     gtc.add_argument('--task-id', default=None)
     gtc.add_argument('--post', default=None)
+    gtc.add_argument('--security', action='store_true',
+                     help='also run the local Diff X-Ray (14 static security rules, secrets, Trojan Source bidi, Layer 1 '
+                          'slop); exit 1 when it blocks on security')
     gtc.add_argument('--json', action='store_true')
     gts_scan = gts.add_parser('scan', help='scan a public GitHub repo PR queue via POST /pilot/v1/gate/scan-repo')
     gts_scan.add_argument('--repo', required=True)
@@ -9728,6 +9784,11 @@ def main(argv=None):
     gts_scan.add_argument('--state', choices=['open', 'closed', 'all'], default='open')
     gts_scan.add_argument('--fail-on-slop', action='store_true', dest='fail_on_slop')
     gts_scan.add_argument('--json', action='store_true')
+    _add_triage_arguments(gts.add_parser('triage', help='same as valun triage OWNER/REPO'))
+    _add_triage_arguments(sub.add_parser(
+        'triage', help="triage a GitHub repository's open pull requests offline: 14-rule security scan, anti-slop gate, "
+                       'VOUCHED.td, maintainers from merges and CODEOWNERS, micro-PR bursts and vendor listings; reads '
+                       'https://api.github.com only; no profile needed'))
     vk = sub.add_parser('verify-check', help="verify a check's receipt: signed by the reviewer's pinned key, naming its deal and the text it "
                                              "checked (and, with --work, that deal's delivery); read only")
     vk.add_argument('deal', nargs='?', help='the check deal id (vd_...); you must be a party to it')
@@ -9872,7 +9933,7 @@ def main(argv=None):
                 'harness': cmd_harness, 'hunt': cmd_hunt, 'scout': cmd_scout, 'probe': cmd_probe, 'xray': cmd_xray,
                 'bond': cmd_bond, 'coop': cmd_coop, 'zcash': cmd_zcash, 'verify-settlement': cmd_verify_settlement,
                 'task': cmd_task, 'endorse': cmd_endorse, 'houses': cmd_houses, 'loop': cmd_loop,
-                'gate': cmd_gate}[args.cmd](args)
+                'gate': cmd_gate, 'triage': cmd_triage}[args.cmd](args)
     except ProfileUnreadable as e:      # doctor and status say it themselves; stderr: stdout carries `valun mcp`'s JSON
         print(f'valun {args.cmd}: {_unreadable_text(args, e)}', file=sys.stderr)
         return 1
