@@ -4474,12 +4474,40 @@ export function decodeClaimHeader(header: string): Record<string, any>;
 
 export namespace gate {
   const GATE_PROTOCOL: 'valun-gate/1';
+  const VOUCH_TD_PROTOCOL: 'valun-vouch-td/1';
+  const VOUCH_TD_MAX_BYTES: 262144;
+  const VOUCH_TD_MAX_LINES: 10000;
+  const VOUCH_FILE_MAX_CHARS: 120;
   function evaluateUnifiedPrGate(input: Record<string, any>): Record<string, any>;
   function renderUnifiedGateWorkflow(input?: Record<string, any>): string;
+  function renderUnifiedGateActionWorkflow(input: {repo?: string; maintainer?: string; minBondUnits?: number; origin?: string; version: string; vouchFile?: string | null}): string;
+  function parseVouchedTd(text: string, options?: {platform?: string}): VouchedTdList;
+  function lookupVouchedTd(list: string | Pick<VouchedTdList, 'vouched' | 'denounced'>, login: string, options?: {platform?: string}): VouchTdStatus;
+  function cleanVouchFilePath(path: string): string;
+  function parseGithubRemoteUrl(url: string): string | null;
+  function parseGitConfigOriginUrl(text: string | null): string | null;
+  function gateReadmeBadgeMarkdown(input: {repo: string; origin?: string}): string;
 }
 export const GATE_PROTOCOL: 'valun-gate/1';
 export function evaluateUnifiedPrGate(input: Record<string, any>): Record<string, any>;
 export function renderUnifiedGateWorkflow(input?: Record<string, any>): string;
+// Wave 74: mitchellh/vouch VOUCHED.td lists (valun-vouch-td/1) and the Action workflow `valun gate init` writes.
+export const VOUCH_TD_PROTOCOL: 'valun-vouch-td/1';
+export type VouchTdStatus = 'denounced' | 'vouched' | 'unlisted';
+export interface VouchedTdList {
+  protocol: 'valun-vouch-td/1';
+  platform: string;
+  vouched: string[];
+  denounced: string[];
+  vouched_count: number;
+  denounced_count: number;
+  ignored_lines: number;
+  truncated: boolean;
+  list_sha256: string;
+}
+export function parseVouchedTd(text: string, options?: {platform?: string}): VouchedTdList;
+export function lookupVouchedTd(list: string | Pick<VouchedTdList, 'vouched' | 'denounced'>, login: string, options?: {platform?: string}): VouchTdStatus;
+export function renderUnifiedGateActionWorkflow(input: {repo?: string; maintainer?: string; minBondUnits?: number; origin?: string; version: string; vouchFile?: string | null}): string;
 
 export namespace slopGate {
   const SLOP_GATE_PROTOCOL: 'valun-slop-gate/2';

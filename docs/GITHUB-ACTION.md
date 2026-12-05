@@ -353,13 +353,48 @@ The `issue-number` input has an alias `issue`. When both are empty, the number i
 
 The stage names match `valun gh claim-status`: `bill_open_unclaimed`, `claimed_awaiting_offer`, `payout_offered`, `paid_ready_to_present`, `redeemed_at_counter`, `no_bill_or_claim` and others. The full report is in `summary-json`.
 
+## Mode 6: `unified-gate` with a `VOUCHED.td` list
+
+The unified `valun-gate/1` PR gate (anti-slop, maintainers, `/valun vouch` comments, endorsements, passports, bonds, micro-tasks) with zero Valun secrets and zero code checkout. Generate the workflow from your repository; `--repo` is read from your `origin` remote, and `.github/VOUCHED.td` (or `VOUCHED.td`) is enabled when it exists:
+
+```sh
+npx --yes @fitzdoud/valun@0.9.16 gate init --maintainer YOUR-HANDLE --write
+```
+
+The command prints the README badge Markdown after writing. `--standalone` writes the older inline-script workflow instead, and `--vouch-file PATH` names another list. The generated job runs only in your repository (`if: github.repository == 'owner/repo'`):
+
+```yaml
+jobs:
+  valun-gate:
+    if: github.repository == 'owner/repo' && (github.event_name == 'pull_request_target' || (github.event.issue.pull_request && contains(github.event.comment.body, '/valun vouch')))
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Valun unified PR gate
+        uses: fitzss/valun-open@v0.9.16
+        with:
+          mode: 'unified-gate'
+          payee: 'your-handle'
+          policy-mode: 'advisory'
+          post-comment: 'true'
+          vouch-file: '.github/VOUCHED.td'
+```
+
+`vouch-file` is a [mitchellh/vouch](https://github.com/mitchellh/vouch) list: one GitHub handle per line, an optional `platform:` prefix (`github` when absent; other platforms are skipped), `-handle` to denounce, details after a space, `#` comments. The runner reads it through the GitHub Contents API from the repository's **default branch** only, never from the pull request's head, so an author cannot vouch for themselves in their own pull request. The path must be relative (at most 120 characters of `A-Z a-z 0-9 _ . / -`, no `..` segment); any other value exits 2 before anything is read. A file missing from the default branch means no list.
+
+- Slop is rejected first (`reject_slop`), whatever the list says.
+- A denounced author is `reject_denounced_author` and fails the step in either policy mode. A denouncement overrides a vouch for the same handle anywhere in the file.
+- A vouched author whose clean diff nothing else passed is `pass_vouched_td`.
+- The list is bounded: only complete lines within the first 262,144 bytes, and at most 10,000 lines, are read (`truncated` in `summary-json`).
+
+The `vouch-td-status` output is `vouched`, `denounced`, `unlisted`, or empty (no `vouch-file`, or no such file on the default branch). `summary-json` names the file, the branch read, its blob SHA and the list's `list_sha256`.
+
 ## Inputs reference
 
 Quote boolean and numeric input values as strings in workflow YAML.
 
 | Input | Default | Applies to | Meaning |
 |---|---|---|---|
-| `mode` | `'gate-pr'` | All | Exactly `gate-pr`, `audit-pr`, `verify-bundles`, `payout-watch` or `claim-status`. |
+| `mode` | `'gate-pr'` | All | Exactly `gate-pr`, `unified-gate`, `audit-pr`, `verify-bundles`, `payout-watch`, `claim-status` or `record-outcome`. |
 | `payee` | Unset | `gate-pr` | Required maintainer Valun handle or `vp_...` participant ID. |
 | `min-bond` | `'0'` | `gate-pr` | Minimum bond in whole Credits. Positive values are converted to Credits × 1,000,000 nanoERG; zero adds no positive minimum. |
 | `post-comment` | `'false'` | `gate-pr`, `audit-pr`, `payout-watch` | `'true'` enables the sticky gate comment, the sticky audit comment, or payout transition comments. |
@@ -376,6 +411,7 @@ Quote boolean and numeric input values as strings in workflow YAML.
 | `claimant` | Unset | `claim-status` | Optional Valun handle or participant ID. |
 | `repo` | Unset | `claim-status` | GitHub repository (`owner/repo`); defaults to `GITHUB_REPOSITORY`. |
 | `github-author` | Unset | `claim-status` | GitHub login to filter comments by. Validated strictly: letters, digits and hyphens, 1–39 characters. |
+| `vouch-file` | Unset | `unified-gate` | A mitchellh/vouch `VOUCHED.td` path, read from the default branch only (never the PR head). Relative, no `..`, at most 120 characters of `A-Z a-z 0-9 _ . / -`. |
 | `valun-version` | Numeric version in `valun==0.9.16` | Package-install fallback | Package version installed if the action’s bundled Python source is unavailable. Leave the default when using the pinned action. |
 
 ## Outputs reference
@@ -396,6 +432,7 @@ GitHub Actions exposes outputs as strings. Mode-specific fields are meaningful w
 | `bill-id` | `claim-status`: the verified bill identifier, when present. |
 | `deal-id` | `claim-status`: the payout or award deal identifier, when present. |
 | `next-command` | `claim-status`: the suggested next command, when present (sanitized single line). |
+| `vouch-td-status` | `unified-gate`: the PR author in `vouch-file`: `vouched`, `denounced`, `unlisted`, or empty. |
 
 For a step with `id: verify`, the count is available as `${{ steps.verify.outputs['verified-count'] }}`. Pass outputs through `env:` before consuming them in scripts; keep them out of shell command interpolation.
 

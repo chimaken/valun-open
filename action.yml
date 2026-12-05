@@ -98,6 +98,10 @@ inputs:
     description: "unified-gate: optional JSON object mapping lowercase GitHub login to Valun handle (e.g. vars.VALUN_BOND_IDENTITIES)"
     required: false
     default: ''
+  vouch-file:
+    description: "unified-gate: optional mitchellh/vouch list (e.g. .github/VOUCHED.td or VOUCHED.td), read through the GitHub API from the repository's default branch, never from the pull request head; a vouched author passes a clean diff, a denounced one is rejected (slop is always rejected first)"
+    required: false
+    default: ''
 
 outputs:
   ok:
@@ -137,8 +141,11 @@ outputs:
     description: "claim-status: suggested next command if present"
     value: ${{ steps.valun.outputs.next-command }}
   decision:
-    description: "unified-gate: reject_slop, pass_maintainer, pass_endorsed_pr, pass_clean_pr_passport, pass_refundable_bond, pass_microtask_clean, revision_required_microtask, or needs_endorsement_or_bond"
+    description: "unified-gate: reject_slop, reject_denounced_author, pass_maintainer, pass_maintainer_vouch, pass_endorsed_pr, pass_clean_pr_passport, pass_refundable_bond, pass_microtask_clean, pass_vouched_td, revision_required_microtask, or needs_endorsement_or_bond"
     value: ${{ steps.valun.outputs.decision }}
+  vouch-td-status:
+    description: "unified-gate: the pull request author in vouch-file: vouched, denounced, unlisted, or '' (no vouch-file, or no such file on the default branch)"
+    value: ${{ steps.valun.outputs.vouch-td-status }}
   slop-detected:
     description: "unified-gate: 'true' or 'false'"
     value: ${{ steps.valun.outputs.slop-detected }}
@@ -196,6 +203,7 @@ runs:
         INPUT_POLICY_MODE: ${{ inputs.policy-mode }}
         INPUT_FAIL_ON_SLOP: ${{ inputs.fail-on-slop }}
         INPUT_VALUN_IDENTITIES: ${{ inputs.valun-identities }}
+        INPUT_VOUCH_FILE: ${{ inputs.vouch-file }}
       run: |
         set -euo pipefail
         if [ -d "${GITHUB_ACTION_PATH}/python/src/valun" ]; then

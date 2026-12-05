@@ -23,7 +23,7 @@ import {dispatchFlagshipMcpTool, fetchHousesScorecard, HousesScorecardError} fro
 import {buildZcashZip321Uri, parseZcashZip321Uri, verifyZcashShieldedSettlement} from './zcash.js';
 import {CURATED_VALUN_MICROTASKS, evaluateReputationTier, simulateMicrotaskEconomy, gradeMicrotaskSubmission, evaluateMicrotaskPrGate, renderMicrotaskGateWorkflow, buildRepoMicrotaskStarter} from './microtask.js';
 import {signEndorsementHop, endorseHopDigest, signPrOutcome, prOutcomeDigest, HOUSES_DEFAULT_SERVER, housesServerOrigin, underwriterBadgeMarkdown, formatScorecardSummary} from './endorse.js';
-import {evaluateUnifiedPrGate, renderUnifiedGateWorkflow} from './gate.js';
+import {evaluateUnifiedPrGate, renderUnifiedGateWorkflow, renderUnifiedGateActionWorkflow, gateReadmeBadgeMarkdown, cleanVouchFilePath, parseGitConfigOriginUrl, parseGithubRemoteUrl} from './gate.js';
 import {cleanGateOrigin} from './slop_gate.js';
 import {canonical, sha256} from './engine_common.js';
 
@@ -31,7 +31,8 @@ const PACKAGE_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', im
 const USAGE = `Usage: valun <command> [options]  (also available as gitbills)
 
 Public / offline commands (no local profile required):
-  gate init [--repo OWNER/REPO] [--maintainer HANDLE] [--min-bond N] [--write] [--json]
+  gate init [--repo OWNER/REPO] [--maintainer HANDLE] [--min-bond N] [--mode action|standalone] [--standalone] [--vouch-file PATH] [--write] [--json]
+    --repo defaults to the git origin remote; action mode (default) pins fitzss/valun-open and reads VOUCHED.td from the default branch
   gate check (--diff-file FILE | --demo-slop | --demo-clean) [--repo OWNER/REPO] [--pr-number N] [--pr-author U] [--pr-title TEXT] [--pr-body TEXT] [--valun-handle H] [--author-assoc ASSOC] [--task-id ID] [--post URL] [--json]
   bond init [--repo OWNER/REPO] [--maintainer HANDLE] [--min-bond N] [--write] [--json]
   bond gate --input FILE [--min-bond N]
@@ -155,6 +156,74 @@ function writeInitFiles(dir, files, force) {
     }
   }
   return plan.map(p => p.target);
+}
+
+function readSmallText(file, max) {
+  try {
+    const st = fs.statSync(file);
+    return st.isFile() && st.size <= max ? fs.readFileSync(file, 'utf8') : null;
+  } catch {
+    return null;
+  }
+}
+
+// owner/repo of the GitHub `origin` remote of the git checkout holding `cwd` (a worktree's too), or null. The config is
+// read as a file: git is never run, so nothing in the checkout (a git.exe beside it, a hook, core.fsmonitor) executes.
+function detectGithubRepo(cwd) {
+  let dir = path.resolve(cwd);
+  for (let depth = 0; depth < 64; depth++) {
+    const dotGit = path.join(dir, '.git');
+    let st = null;
+    try { st = fs.statSync(dotGit); } catch { /* not here: look in the parent */ }
+    if (st) {
+      let gitDir = null;
+      if (st.isDirectory()) gitDir = dotGit;
+      else if (st.isFile()) {
+        const m = /^gitdir:[ \t]*(.+?)[ \t\r]*$/m.exec(readSmallText(dotGit, 4096) ?? '');
+        if (m) gitDir = path.resolve(dir, m[1]);
+      }
+      if (!gitDir) return null;
+      const common = (readSmallText(path.join(gitDir, 'commondir'), 4096) ?? '').trim();
+      const url = parseGitConfigOriginUrl(readSmallText(path.join(common ? path.resolve(gitDir, common) : gitDir, 'config'), 1_048_576));
+      return url === null ? null : parseGithubRemoteUrl(url);
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+  return null;
+}
+
+// The VOUCHED.td `valun gate init` enables: .github/VOUCHED.td, else VOUCHED.td, as a regular file named in exactly that
+// case (GitHub's paths are case-sensitive even where this file system is not), or null.
+function detectVouchFile(cwd) {
+  for (const rel of ['.github/VOUCHED.td', 'VOUCHED.td']) {
+    const parts = rel.split('/'), dir = path.join(cwd, ...parts.slice(0, -1));
+    try {
+      if (fs.readdirSync(dir).includes(parts.at(-1)) && fs.lstatSync(path.join(dir, parts.at(-1))).isFile()) return rel;
+    } catch { /* absent */ }
+  }
+  return null;
+}
+
+const GATE_REPO_SOURCES = {
+  flag: 'from --repo',
+  git_remote: 'detected from git remote origin',
+  default: 'placeholder: no GitHub origin remote found, pass --repo OWNER/REPO',
+};
+
+function gateInitNotes({repo, repoSource, mode, vouchFile, badge, version}) {
+  const notes = [`Repository: ${repo} (${GATE_REPO_SOURCES[repoSource]})`];
+  if (mode === 'action') {
+    notes.push(`Workflow: fitzss/valun-open@v${version} (unified-gate: pull_request_target + /valun vouch comments, zero checkout)`);
+    notes.push(vouchFile
+      ? `VOUCHED.td: ${vouchFile} (read from the default branch through the GitHub API, never from the PR head)`
+      : 'VOUCHED.td: none found (add .github/VOUCHED.td or pass --vouch-file PATH to honor mitchellh/vouch lists)');
+  } else {
+    notes.push('Workflow: standalone inline script (POST https://valun.tech/pilot/v1/gate/evaluate, zero checkout)');
+  }
+  notes.push(`README badge: ${badge}`);
+  return notes;
 }
 
 const PUBLIC_ANSWER_MAX = 2 * 1024 * 1024;
@@ -349,8 +418,8 @@ export async function runCli(argv, {client, out = console.log, err = console.err
   let errorExitCode;
   try {
     const args = [...argv], positional = [], opts = {};
-    const flags = new Set(['--wait', '--deep', '--ephemeral', '--json', '--markdown', '--allow-late', '--force', '--include-operator', '--exclude-operator', '--preview', '--write', '--demo-diff', '--demo-slop', '--demo-clean', '--passport', '--fail-on-slop', '--badge', '--version', '-V', '--help', '-h']);
-    const values = new Set(['--timeout', '--output', '-o', '--service', '--description', '--description-file', '--origin-deal', '--issuer', '--credits', '--repo', '--payee', '--counter-handle', '--min-bond', '--min-credits', '--limit', '--dir', '--state', '--issue', '--server', '--claimant', '--github-author', '--now-ms', '--diff-file', '--format', '--ref', '--base-url', '--kind', '--url', '--pack', '--invariants', '--handle', '--id', '--spec-file', '--manifest-file', '--maintainer', '--input', '--price', '--cap', '--offer', '--want', '--members-file', '--address', '--zatoshi', '--ref-id', '--commitment', '--label', '--zcash-address', '--task-id', '--class', '--pr-title', '--pr-body', '--pr-author', '--pr-number', '--reserve-usd', '--verified', '--forfeits', '--rail', '--txid', '--viewing-key', '--memo', '--disclosure', '--network', '--min-confirmations', '--rpc-url', '--rpc-user', '--rpc-pass', '--to', '--from', '--purpose', '--target', '--origin-ref', '--amount', '--chain-id', '--chain', '--hop', '--prev-hash', '--post', '--poll-seconds', '--focus', '--valun-handle', '--author-assoc', '--secret-key', '--profile-dir', '--outcome', '--evidence-sha', '--head-sha', '--revert-commit-sha', '--claim-id', '--claim-kind', '--backer', '--consideration', '--max-price', '--pr']);
+    const flags = new Set(['--wait', '--deep', '--ephemeral', '--json', '--markdown', '--allow-late', '--force', '--include-operator', '--exclude-operator', '--preview', '--write', '--demo-diff', '--demo-slop', '--demo-clean', '--passport', '--fail-on-slop', '--badge', '--standalone', '--version', '-V', '--help', '-h']);
+    const values = new Set(['--timeout', '--output', '-o', '--service', '--description', '--description-file', '--origin-deal', '--issuer', '--credits', '--repo', '--payee', '--counter-handle', '--min-bond', '--min-credits', '--limit', '--dir', '--state', '--issue', '--server', '--claimant', '--github-author', '--now-ms', '--diff-file', '--format', '--ref', '--base-url', '--kind', '--url', '--pack', '--invariants', '--handle', '--id', '--spec-file', '--manifest-file', '--maintainer', '--input', '--price', '--cap', '--offer', '--want', '--members-file', '--address', '--zatoshi', '--ref-id', '--commitment', '--label', '--zcash-address', '--task-id', '--class', '--pr-title', '--pr-body', '--pr-author', '--pr-number', '--reserve-usd', '--verified', '--forfeits', '--rail', '--txid', '--viewing-key', '--memo', '--disclosure', '--network', '--min-confirmations', '--rpc-url', '--rpc-user', '--rpc-pass', '--to', '--from', '--purpose', '--target', '--origin-ref', '--amount', '--chain-id', '--chain', '--hop', '--prev-hash', '--post', '--poll-seconds', '--focus', '--valun-handle', '--author-assoc', '--secret-key', '--profile-dir', '--outcome', '--evidence-sha', '--head-sha', '--revert-commit-sha', '--claim-id', '--claim-kind', '--backer', '--consideration', '--max-price', '--pr', '--mode', '--vouch-file']);
     while (args.length) {
       const a = args.shift();
       if (flags.has(a)) opts[a] = true;
@@ -456,19 +525,49 @@ export async function runCli(argv, {client, out = console.log, err = console.err
     }
     if (positional[0] === 'gate' && positional[1] === 'init' && positional.length === 2) {
       errorExitCode = 2;
-      const repoName = opts['--repo'] ?? 'example-org/example-repo';
+      if (opts['--mode'] !== undefined && !['action', 'standalone'].includes(opts['--mode'])) throw new Error('--mode must be action or standalone');
+      if (opts['--standalone'] && opts['--mode'] === 'action') throw new Error('--standalone conflicts with --mode action');
+      const mode = opts['--standalone'] ? 'standalone' : (opts['--mode'] ?? 'action');
+      let repoName = opts['--repo'], repoSource = 'flag';
+      if (repoName === undefined) {
+        const detected = detectGithubRepo(cwd);
+        repoName = detected ?? 'example-org/example-repo';
+        repoSource = detected ? 'git_remote' : 'default';
+      }
       const maintainer = opts['--maintainer'] ?? 'valun-auditor';
       const minBondUnits = opts['--min-bond'] === undefined ? 1_000_000 : Number(opts['--min-bond']);
-      const yaml = renderUnifiedGateWorkflow({repo: repoName, maintainer, minBondUnits, version: pkgVersion});
+      let vouchFile = null;
+      if (opts['--vouch-file'] !== undefined) {
+        if (mode !== 'action') throw new Error('--vouch-file needs --mode action (the standalone workflow does not read VOUCHED.td)');
+        vouchFile = cleanVouchFilePath(opts['--vouch-file']);
+      } else if (mode === 'action') {
+        vouchFile = detectVouchFile(cwd);
+      }
+      if (mode === 'action' && Number.isSafeInteger(minBondUnits) && minBondUnits % 1_000_000 !== 0) {
+        throw new Error('--min-bond must be whole Credits (a multiple of 1000000) with --mode action; use --standalone for another amount');
+      }
+      const yaml = mode === 'action'
+        ? renderUnifiedGateActionWorkflow({repo: repoName, maintainer, minBondUnits, version: pkgVersion, vouchFile})
+        : renderUnifiedGateWorkflow({repo: repoName, maintainer, minBondUnits, version: pkgVersion});
+      const badge = gateReadmeBadgeMarkdown({repo: repoName});
+      const notes = gateInitNotes({repo: repoName, repoSource, mode, vouchFile, badge, version: pkgVersion});
+      const extra = {mode, repo_source: repoSource, vouch_file: vouchFile, readme_badge_markdown: badge};
       const relPath = '.github/workflows/valun-gate.yml';
       if (opts['--write']) {
+        // Refuses a symbolic link anywhere on the path (a checkout cannot redirect the write), replacing a regular file.
+        writeInitFiles(cwd, {[relPath]: yaml}, true);
         const dest = path.resolve(cwd, relPath);
-        fs.mkdirSync(path.dirname(dest), {recursive: true});
-        fs.writeFileSync(dest, yaml, 'utf8');
-        out(opts['--json'] ? JSON.stringify({protocol: 'valun-gate/1', written: relPath, repo: repoName, maintainer, min_bond_units: minBondUnits}) : `Created fork-safe unified PR gate: ${dest}`);
+        out(opts['--json']
+          ? JSON.stringify({protocol: 'valun-gate/1', written: relPath, repo: repoName, maintainer, min_bond_units: minBondUnits, ...extra})
+          : [`Created fork-safe unified PR gate: ${dest}`, ...notes].join('\n'));
         return 0;
       }
-      out(opts['--json'] ? JSON.stringify({protocol: 'valun-gate/1', workflow_path: relPath, workflow_yaml: yaml}) : yaml);
+      if (opts['--json']) {
+        out(JSON.stringify({protocol: 'valun-gate/1', workflow_path: relPath, workflow_yaml: yaml, repo: repoName, maintainer, min_bond_units: minBondUnits, ...extra}));
+      } else {
+        out(yaml);
+        for (const note of notes) err(note);   // stdout stays the workflow alone, so `> .github/workflows/valun-gate.yml` works
+      }
       return 0;
     }
     if (positional[0] === 'gate' && positional[1] === 'check' && positional.length === 2) {

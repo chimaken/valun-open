@@ -4,6 +4,14 @@ library and the valun package only.
 Every input arrives in the environment (INPUT_*, GITHUB_*), never interpolated into a shell: action.yml passes each one
 through `env:` and runs `python "${GITHUB_ACTION_PATH}/scripts/gh_action_runner.py"`. INPUT_MODE picks one of:
 
+  unified-gate    the unified valun-gate/1 PR gate (gate.evaluate_pr_gate: anti-slop, maintainers, endorsements,
+                  passports, bonds, micro-tasks, `/valun vouch` comments) with ZERO Valun secrets and ZERO code checkout.
+                  With INPUT_VOUCH_FILE (a mitchellh/vouch VOUCHED.td path, checked by gate.clean_vouch_file_path: a bad
+                  one is unsafe_path, exit 2), that file is read through the GitHub Contents API from the repository's
+                  DEFAULT branch only (event repository / base repository default_branch; never the pull request's head,
+                  so an author cannot vouch for themselves in their own pull request); a missing file (404) is no list.
+                  Slop is still rejected first; a denounced author is reject_denounced_author (exit 1 in either policy
+                  mode); a vouched author with a clean diff that nothing else passed is pass_vouched_td.
   gate-pr         the cold pull-request gate (gh.evaluate_pr_gate) with ZERO Valun secrets and ZERO code checkout: the
                   pull request is read from $GITHUB_EVENT_PATH (or the GitHub REST API), a Valun-Presentment line is
                   checked against INPUT_PAYEE through the server's public reads, and with INPUT_POST_COMMENT 'true' one
@@ -434,8 +442,11 @@ _UNIFIED_PASS_DECISIONS = frozenset({
     'pass_clean_pr_passport',
     'pass_refundable_bond',
     'pass_microtask_clean',
+    'pass_vouched_td',
 })
 _UNIFIED_DIFF_MAX_BYTES = 262_144
+_VOUCH_FILE_FETCH_MAX = 1_048_576               # the most the GitHub Contents API returns inline (larger: encoding none)
+_DEFAULT_BRANCH_RE = re.compile(r'[A-Za-z0-9._/-]{1,255}')
 _VOUCH_ASSOC = frozenset({'OWNER', 'MEMBER', 'COLLABORATOR'})
 _VOUCH_CMD_RE = re.compile(r'^\s*/valun\s+vouch(?:\s+@?([a-z0-9][a-z0-9_-]{1,38}))?\s*$', re.I | re.M)
 _VOUCH_MARKER_RE = re.compile(r'<!--\s*valun-vouch:v1\s+sha=([0-9a-f]{40})\s+by=([A-Za-z0-9_-]{1,39})\s*-->')
@@ -505,6 +516,67 @@ def _trim_utf8_bytes(raw_text, max_bytes=_UNIFIED_DIFF_MAX_BYTES):
     return data[:end].decode('utf-8', errors='ignore'), True
 
 
+def _vouch_file_input(env):
+    """INPUT_VOUCH_FILE as gate.clean_vouch_file_path accepts it (relative, at most 120 characters of [A-Za-z0-9_./-], no
+    leading /, no empty, . or .. segment), or None when it is unset. ActionError unsafe_path (exit 2) otherwise."""
+    raw = env.get('INPUT_VOUCH_FILE') or ''
+    if raw == '':
+        return None
+    try:
+        return vgate.clean_vouch_file_path(raw)
+    except vgate.GateError as e:
+        raise ActionError('unsafe_path', str(e)) from None
+
+
+def trusted_default_branch(event, pr, repo):
+    """The repository's default branch as GitHub itself names it, for `repo` only: the event's `repository` (the base
+    repository on pull_request_target and issue_comment), else the pull request's BASE repository. Never anything of the
+    head: a fork's author controls the head repository, its branches and its default branch. None when neither names
+    one (the Contents API then reads the default branch by itself, with no ref)."""
+    base = pr.get('base') if isinstance(pr, dict) and isinstance(pr.get('base'), dict) else {}
+    for src in (event.get('repository'), base.get('repo')):
+        if not isinstance(src, dict):
+            continue
+        name, branch = src.get('full_name'), src.get('default_branch')
+        if (isinstance(name, str) and name.lower() == repo.lower() and isinstance(branch, str)
+                and _DEFAULT_BRANCH_RE.fullmatch(branch) and '..' not in branch and not branch.startswith('/')):
+            return branch
+    return None
+
+
+def load_vouch_file(gh, repo, vouch_path, ref):
+    """(text, info) of the VOUCHED.td at `vouch_path` on the default branch `ref`: GET /repos/{repo}/contents/{path}
+    ?ref={ref} (no ref: GitHub's default branch). Never the pull request head. text is None when there is no such file
+    (404: no list, never a crash); otherwise the base64 content, decoded strictly, cut to VOUCH_TD_MAX_BYTES + 1 bytes
+    (gate.parse_vouched_td reads the complete lines of the first VOUCH_TD_MAX_BYTES and flags the rest truncated).
+    ActionError (exit 2) for any other answer: a folder, a file too large to be inlined, content that is not base64, or
+    a GitHub error."""
+    info = {'file': vouch_path, 'ref': ref or 'default_branch', 'fetch': None, 'blob_sha': None, 'bytes': None}
+    query = f"?ref={urllib.parse.quote(ref, safe='')}" if ref else ''
+    try:
+        meta = gh.request('GET', f'/repos/{repo}/contents/{vouch_path}{query}')
+    except vgh.GitHubError as e:
+        if e.status == 404 or e.code == 'not_found':
+            info['fetch'] = 'not_found'
+            return None, info
+        raise ActionError(f'vouch_file_{e.code}', f'vouch-file {vouch_path} could not be read from the default branch: {e}') from None
+    if not isinstance(meta, dict) or meta.get('type') != 'file':
+        raise ActionError('vouch_file_not_a_file', f'vouch-file {vouch_path} is not a file on the default branch')
+    content, encoding = meta.get('content'), meta.get('encoding')
+    if encoding != 'base64' or not isinstance(content, str):
+        raise ActionError('vouch_file_too_large', f'vouch-file {vouch_path} is larger than the GitHub Contents API inlines (1 MiB)')
+    b64 = content.replace('\n', '').replace('\r', '')
+    if len(b64) > 4 * ((_VOUCH_FILE_FETCH_MAX + 2) // 3):
+        raise ActionError('vouch_file_too_large', f'vouch-file {vouch_path} is larger than {_VOUCH_FILE_FETCH_MAX} bytes')
+    try:
+        raw = base64.b64decode(b64, validate=True)
+    except (binascii.Error, ValueError):
+        raise ActionError('vouch_file_bad_content', f'vouch-file {vouch_path}: GitHub answered with content that is not base64') from None
+    sha = meta.get('sha')
+    info.update(fetch='loaded', bytes=len(raw), blob_sha=sha if isinstance(sha, str) and _HEX40_RE.fullmatch(sha) else None)
+    return raw[:vgate.VOUCH_TD_MAX_BYTES + 1].decode('utf-8', 'replace'), info
+
+
 def _post_remote_unified_gate(server, payload):
     endpoint = f"{server.rstrip('/')}/pilot/v1/gate/evaluate"
     body = json.dumps(payload, separators=(',', ':'), ensure_ascii=True).encode('utf-8')
@@ -548,6 +620,7 @@ def run_unified_gate(env, out, *, gh_client=None, remote_evaluator=None):
         for k, v in parsed_ids.items():
             if isinstance(k, str) and isinstance(v, str) and vpr.HANDLE_RE.fullmatch(v.strip()):
                 identities[k.strip().lower()] = v.strip()
+    vouch_file = _vouch_file_input(env)     # refused (exit 2) before any network read
 
     raw_server = (env.get('INPUT_SERVER') or '').strip()
     server = None if raw_server.lower() == 'offline' else _server(env)
@@ -625,6 +698,37 @@ def run_unified_gate(env, out, *, gh_client=None, remote_evaluator=None):
     valun_handle = identities.get(pr_author.lower()) if pr_author else None
     maintainer_handle = payee if vpr.HANDLE_RE.fullmatch(payee) else 'valun-auditor'
 
+    # Wave 74: the maintainers' VOUCHED.td, from the default branch only (never this pull request's head).
+    vouch_text, vouch_info, vouch_status = None, None, ''
+    if vouch_file:
+        vouch_text, vouch_info = load_vouch_file(gh, repo, vouch_file, trusted_default_branch(event, pr, repo))
+        if vouch_text is not None:
+            vouch_list = vgate.parse_vouched_td(vouch_text)
+            vouch_status = vgate.lookup_vouched_td(vouch_list, pr_author)
+            vouch_info.update(status=vouch_status, list_sha256=vouch_list['list_sha256'],
+                              vouched_count=vouch_list['vouched_count'], denounced_count=vouch_list['denounced_count'],
+                              ignored_lines=vouch_list['ignored_lines'], truncated=vouch_list['truncated'])
+
+    def offline_report(vouched_td):
+        try:
+            return vgate.evaluate_pr_gate(
+                diff=diff_text,
+                repo=repo,
+                pr_number=number,
+                pr_author=pr_author,
+                author_association=author_assoc,
+                author_is_bot=author_is_bot,
+                valun_handle=valun_handle,
+                maintainer_handle=maintainer_handle,
+                min_bond_units=min_bond_units,
+                pr_title=pr_title,
+                pr_body=pr_body,
+                origin=server or DEFAULT_SERVER,
+                vouched_td=vouched_td,
+            )
+        except vgate.GateError as e:
+            raise ActionError(e.code, str(e)) from None
+
     req_payload = {
         'repo': repo,
         'pr_number': number,
@@ -658,23 +762,14 @@ def run_unified_gate(env, out, *, gh_client=None, remote_evaluator=None):
             evaluation_mode = 'offline_fallback'
 
     if not isinstance(report, dict):
-        try:
-            report = vgate.evaluate_pr_gate(
-                diff=diff_text,
-                repo=repo,
-                pr_number=number,
-                pr_author=pr_author,
-                author_association=author_assoc,
-                author_is_bot=author_is_bot,
-                valun_handle=valun_handle,
-                maintainer_handle=maintainer_handle,
-                min_bond_units=min_bond_units,
-                pr_title=pr_title,
-                pr_body=pr_body,
-                origin=server or DEFAULT_SERVER,
-            )
-        except vgate.GateError as e:
-            raise ActionError(e.code, str(e)) from None
+        report = offline_report(vouch_text)
+    elif vouch_text is not None and not report.get('slop_detected') and (
+            vouch_status == 'denounced'
+            or (vouch_status == 'vouched' and str(report.get('decision') or '') not in _UNIFIED_PASS_DECISIONS)):
+        # The server does not read VOUCHED.td: where the list changes its decision, the deterministic offline gate
+        # decides with it (slop it found stays rejected; a pass it found, such as a live endorsement, stays).
+        report = offline_report(vouch_text)
+        evaluation_mode += '+vouch_td'
 
     if truncated_diff:
         sr = list(report.get('scope_reasons') or [])
@@ -744,6 +839,8 @@ def run_unified_gate(env, out, *, gh_client=None, remote_evaluator=None):
 
     if slop_detected:
         should_fail = fail_on_slop
+    elif decision == 'reject_denounced_author':
+        should_fail = True          # the maintainers' own denouncement: a failed check in advisory mode too
     elif decision in _UNIFIED_PASS_DECISIONS:
         should_fail = False
     else:
@@ -751,6 +848,8 @@ def run_unified_gate(env, out, *, gh_client=None, remote_evaluator=None):
 
     summary = dict(report, policy_mode=policy_mode, fail_on_slop=fail_on_slop,
                    evaluation_mode=evaluation_mode, truncated_diff=truncated_diff, **comment)
+    if vouch_info is not None:
+        summary['vouch_file'] = vouch_info
     secret_values = [env.get('INPUT_GITHUB_TOKEN'), env.get('GITHUB_TOKEN')]
     summary_text = redact(json.dumps(summary, sort_keys=True, ensure_ascii=True), secret_values)
     outputs = {
@@ -762,15 +861,18 @@ def run_unified_gate(env, out, *, gh_client=None, remote_evaluator=None):
         'slop-score': str(slop_score),
         'gate-sha256': _sanitize_line(gate_sha),
         'diff-sha256': _sanitize_line(diff_sha),
+        'vouch-td-status': vouch_status,
         'summary-json': summary_text,
     }
     write_outputs(env.get('GITHUB_OUTPUT'), outputs)
+    vouch_note = '' if vouch_info is None else f", VOUCHED.td `{vouch_status or vouch_info['fetch']}`"
     append_summary(
         env.get('GITHUB_STEP_SUMMARY'),
-        f"{md_body}\n\n_Valun Action unified-gate ({policy_mode}, {evaluation_mode}): decision `{decision}`, slop_score `{slop_score}/100`, comment `{comment['comment_status']}`._\n",
+        f"{md_body}\n\n_Valun Action unified-gate ({policy_mode}, {evaluation_mode}): decision `{decision}`, slop_score `{slop_score}/100`{vouch_note}, comment `{comment['comment_status']}`._\n",
         secret_values,
     )
-    print(f"valun unified-gate: decision {decision} (slop={slop_detected}, score={slop_score}, policy={policy_mode}, mode={evaluation_mode}); comment {comment['comment_status']}", file=out)
+    vouch_log = '' if vouch_info is None else f", vouch_td={vouch_status or vouch_info['fetch']}"
+    print(f"valun unified-gate: decision {decision} (slop={slop_detected}, score={slop_score}, policy={policy_mode}, mode={evaluation_mode}{vouch_log}); comment {comment['comment_status']}", file=out)
     if comment['comment_error']:
         print(f"::warning::{command_text('valun unified-gate: comment ' + redact(comment['comment_error'], secret_values))}", file=out)
     return 1 if should_fail else 0

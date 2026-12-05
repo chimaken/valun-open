@@ -8980,6 +8980,139 @@ def cmd_endorse(args):
         return 2
 
 
+def _read_small_text(path, limit):
+    import stat as _stat
+    try:
+        st = os.stat(path)
+        if not _stat.S_ISREG(st.st_mode) or st.st_size > limit:
+            return None
+        with open(path, 'r', encoding='utf-8', errors='replace', newline='') as f:
+            return f.read(limit + 1)
+    except OSError:
+        return None
+
+
+def _detect_github_repo(cwd):
+    """owner/repo of the GitHub `origin` remote of the git checkout holding cwd (a worktree's too), or None. The config
+    is read as a file: git is never run, so nothing in the checkout (a git.exe beside it, a hook, core.fsmonitor)
+    executes."""
+    import stat as _stat
+    from . import gate as vg
+    d = os.path.abspath(cwd)
+    for _ in range(64):
+        dot_git = os.path.join(d, '.git')
+        try:
+            st = os.stat(dot_git)
+        except OSError:
+            st = None
+        if st is not None:
+            git_dir = None
+            if _stat.S_ISDIR(st.st_mode):
+                git_dir = dot_git
+            elif _stat.S_ISREG(st.st_mode):
+                m = re.search(r'^gitdir:[ \t]*(.+?)[ \t\r]*$', _read_small_text(dot_git, 4096) or '', re.M)
+                if m:
+                    git_dir = os.path.normpath(os.path.join(d, m.group(1)))
+            if not git_dir:
+                return None
+            common = (_read_small_text(os.path.join(git_dir, 'commondir'), 4096) or '').strip()
+            config_dir = os.path.normpath(os.path.join(git_dir, common)) if common else git_dir
+            url = vg.parse_git_config_origin_url(_read_small_text(os.path.join(config_dir, 'config'), 1_048_576))
+            return None if url is None else vg.parse_github_remote_url(url)
+        parent = os.path.dirname(d)
+        if parent == d:
+            return None
+        d = parent
+    return None
+
+
+def _detect_vouch_file(cwd):
+    """The VOUCHED.td `valun gate init` enables: .github/VOUCHED.td, else VOUCHED.td, as a regular file named in exactly
+    that case (GitHub's paths are case-sensitive even where this file system is not), or None."""
+    import stat as _stat
+    for rel in ('.github/VOUCHED.td', 'VOUCHED.td'):
+        parts = rel.split('/')
+        folder = os.path.join(cwd, *parts[:-1])
+        try:
+            if parts[-1] in os.listdir(folder) and _stat.S_ISREG(os.lstat(os.path.join(folder, parts[-1])).st_mode):
+                return rel
+        except OSError:
+            pass
+    return None
+
+
+_GATE_REPO_SOURCES = {
+    'flag': 'from --repo',
+    'git_remote': 'detected from git remote origin',
+    'default': 'placeholder: no GitHub origin remote found, pass --repo OWNER/REPO',
+}
+
+
+def _gate_init_notes(repo, repo_source, mode, vouch_file, badge, version):
+    notes = [f'Repository: {repo} ({_GATE_REPO_SOURCES[repo_source]})']
+    if mode == 'action':
+        notes.append(f'Workflow: fitzss/valun-open@v{version} (unified-gate: pull_request_target + /valun vouch comments, zero checkout)')
+        notes.append(f'VOUCHED.td: {vouch_file} (read from the default branch through the GitHub API, never from the PR head)'
+                     if vouch_file else
+                     'VOUCHED.td: none found (add .github/VOUCHED.td or pass --vouch-file PATH to honor mitchellh/vouch lists)')
+    else:
+        notes.append('Workflow: standalone inline script (POST https://valun.tech/pilot/v1/gate/evaluate, zero checkout)')
+    notes.append(f'README badge: {badge}')
+    return notes
+
+
+def _cmd_gate_init(args):
+    from . import gate as vg
+    from . import gh as vgh
+    if args.mode is not None and args.mode not in ('action', 'standalone'):
+        raise ValueError('--mode must be action or standalone')
+    if args.standalone and args.mode == 'action':
+        raise ValueError('--standalone conflicts with --mode action')
+    mode = 'standalone' if args.standalone else (args.mode or 'action')
+    cwd = os.getcwd()
+    repo_name, repo_source = args.repo, 'flag'
+    if repo_name is None:
+        detected = _detect_github_repo(cwd)
+        repo_name = detected or 'example-org/example-repo'
+        repo_source = 'git_remote' if detected else 'default'
+    vouch_file = None
+    if args.vouch_file is not None:
+        if mode != 'action':
+            raise ValueError('--vouch-file needs --mode action (the standalone workflow does not read VOUCHED.td)')
+        vouch_file = vg.clean_vouch_file_path(args.vouch_file)
+    elif mode == 'action':
+        vouch_file = _detect_vouch_file(cwd)
+    if mode == 'action' and args.min_bond % 1_000_000:
+        raise ValueError('--min-bond must be whole Credits (a multiple of 1000000) with --mode action; use --standalone for another amount')
+    if mode == 'action':
+        yaml_text = vg.render_unified_gate_action_workflow(repo=repo_name, maintainer=args.maintainer,
+                                                           min_bond_units=args.min_bond, version=__version__, vouch_file=vouch_file)
+    else:
+        yaml_text = vg.render_unified_gate_workflow(repo=repo_name, maintainer=args.maintainer, min_bond_units=args.min_bond,
+                                                    version=__version__)
+    badge = vg.gate_readme_badge_markdown(repo=repo_name)
+    notes = _gate_init_notes(repo_name, repo_source, mode, vouch_file, badge, __version__)
+    extra = {'mode': mode, 'repo_source': repo_source, 'vouch_file': vouch_file, 'readme_badge_markdown': badge}
+    rel_path = '.github/workflows/valun-gate.yml'
+    if args.write:
+        # Refuses a symbolic link anywhere on the path (a checkout cannot redirect the write), replacing a regular file.
+        vgh.write_repo_init_files(cwd, {rel_path: yaml_text}, force=True)
+        if args.json:
+            print(json.dumps({'protocol': vg.GATE_PROTOCOL, 'written': rel_path, 'repo': repo_name, 'maintainer': args.maintainer,
+                              'min_bond_units': args.min_bond, **extra}))
+        else:
+            print('\n'.join([f'Created fork-safe unified PR gate: {os.path.abspath(os.path.join(cwd, rel_path))}', *notes]))
+        return 0
+    if args.json:
+        print(json.dumps({'protocol': vg.GATE_PROTOCOL, 'workflow_path': rel_path, 'workflow_yaml': yaml_text, 'repo': repo_name,
+                          'maintainer': args.maintainer, 'min_bond_units': args.min_bond, **extra}))
+    else:
+        print(yaml_text, end='')
+        for note in notes:   # stdout stays the workflow alone, so `> .github/workflows/valun-gate.yml` works
+            print(note, file=sys.stderr)
+    return 0
+
+
 def cmd_gate(args):
     """Unified fork-safe GitHub PR Endorsement & Anti-Slop Gate (valun-gate/1)."""
     from pathlib import Path
@@ -8989,28 +9122,7 @@ def cmd_gate(args):
     from .slop_gate import clean_gate_origin
     try:
         if args.action == 'init':
-            yaml_text = vg.render_unified_gate_workflow(
-                repo=args.repo,
-                maintainer=args.maintainer,
-                min_bond_units=args.min_bond,
-                version=__version__,
-            )
-            rel_path = '.github/workflows/valun-gate.yml'
-            if args.write:
-                dest = Path(rel_path)
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_text(yaml_text, encoding='utf-8')
-                if args.json:
-                    print(json.dumps({'protocol': vg.GATE_PROTOCOL, 'written': rel_path, 'repo': args.repo,
-                                      'maintainer': args.maintainer, 'min_bond_units': args.min_bond}))
-                else:
-                    print(f'Created fork-safe unified PR gate: {dest.resolve()}')
-                return 0
-            if args.json:
-                print(json.dumps({'protocol': vg.GATE_PROTOCOL, 'workflow_path': rel_path, 'workflow_yaml': yaml_text}))
-            else:
-                print(yaml_text, end='')
-            return 0
+            return _cmd_gate_init(args)
         if args.action == 'check':
             pr_title = args.pr_title or ''
             pr_body = args.pr_body or ''
@@ -9509,9 +9621,16 @@ def main(argv=None):
     gt = sub.add_parser('gate', help='Unified 30-second GitHub PR Endorsement & Anti-Slop Gate (valun-gate/1)')
     gts = gt.add_subparsers(dest='action', required=True)
     gti = gts.add_parser('init', help='print or write fork-safe .github/workflows/valun-gate.yml')
-    gti.add_argument('--repo', default='example-org/example-repo')
+    gti.add_argument('--repo', default=None, help='OWNER/REPO (default: the git origin remote, else example-org/example-repo)')
     gti.add_argument('--maintainer', default='valun-auditor')
     gti.add_argument('--min-bond', type=int, default=1_000_000)
+    gti.add_argument('--mode', default=None, metavar='action|standalone',
+                     help='action (default): the fitzss/valun-open Action in mode unified-gate, with /valun vouch comments '
+                          'and VOUCHED.td; standalone: the inline-script workflow')
+    gti.add_argument('--standalone', action='store_true', help='same as --mode standalone')
+    gti.add_argument('--vouch-file', default=None, metavar='PATH',
+                     help='VOUCHED.td path the Action reads from the default branch (default: .github/VOUCHED.td or '
+                          'VOUCHED.td when present here)')
     gti.add_argument('--write', action='store_true')
     gti.add_argument('--json', action='store_true')
     gtc = gts.add_parser('check', help='evaluate a PR diff offline or via POST /pilot/v1/gate/evaluate')

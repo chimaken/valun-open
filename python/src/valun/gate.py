@@ -19,6 +19,26 @@ _AI_ARTIFACT_LEAF = frozenset({'.gitignore', '.ds_store'})
 _AI_DIR_RE = re.compile(r'^\.(?:aider|cursor|windsurf|claude)')
 _SOLUTION_RE = re.compile(r'^(?:saladin_solution|[a-z0-9_-]*_solution_(?:\d+(?:\.md|\.txt)?)?$|solution(?:\.md|\.txt)?$)')
 
+# Wave 74: mitchellh/vouch `VOUCHED.td` (Trustdown) lists, read the same way by both clients (valun-vouch-td/1).
+VOUCH_TD_PROTOCOL = 'valun-vouch-td/1'
+VOUCH_TD_MAX_BYTES = 262_144
+VOUCH_TD_MAX_LINES = 10_000
+VOUCH_FILE_MAX_CHARS = 120
+_VOUCH_TD_HANDLE_RE = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?')
+_VOUCH_TD_PLATFORM_RE = re.compile(r'[a-z][a-z0-9-]{0,31}')
+_VOUCH_FILE_RE = re.compile(r'[A-Za-z0-9_./-]+')
+# What a VOUCHED.td line is trimmed of, by code point (Unicode White_Space and U+FEFF, a byte-order mark): listed so that
+# both clients trim exactly the same characters, which str.strip and String.prototype.trim do not.
+_TD_WS = ''.join(map(chr, (0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0x85, 0xA0, 0x1680, *range(0x2000, 0x200B), 0x2028, 0x2029,
+                           0x202F, 0x205F, 0x3000, 0xFEFF)))
+_ASCII_LOWER = str.maketrans('ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')
+_REMOTE_URL_RE = re.compile(r'(?:https?|ssh|git|git\+ssh|ssh\+git|git\+https)://(?:[^@/?#\x00-\x20\x7f]+@)?(?:www\.|ssh\.)?'
+                            r'github\.com(?::[0-9]{1,5})?/([^?#\x00-\x20\x7f]+)', re.I | re.A)
+_REMOTE_SCP_RE = re.compile(r'(?:[A-Za-z0-9._-]+@)?(?:ssh\.)?github\.com:(?!//)/?([^?#\x00-\x20\x7f]+)', re.I | re.A)
+_GIT_SECTION_RE = re.compile(r'\[[ \t]*([A-Za-z0-9.-]+)(?:[ \t]+"((?:[^"\\]|\\[\s\S])*)")?[ \t]*\]')
+_GIT_KV_RE = re.compile(r'([A-Za-z][A-Za-z0-9-]*)[ \t]*=([\s\S]*)')
+_ACTION_VERSION_RE = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?')
+
 
 class GateError(ValueError):
     """Typed gate validation error matching JS err.code."""
@@ -26,6 +46,189 @@ class GateError(ValueError):
     def __init__(self, code: str, message: str):
         super().__init__(message)
         self.code = code
+
+
+def _ascii_lower(s: str) -> str:
+    """ASCII-only lowercasing: no Unicode case mapping (the Kelvin sign is not a k), so both clients fold alike."""
+    return s.translate(_ASCII_LOWER)
+
+
+def _td_trim(s: str) -> str:
+    return s.strip(_TD_WS)
+
+
+def _js_utf8(text: str) -> bytes:
+    """UTF-8 bytes of text as JavaScript's TextEncoder writes them: a surrogate pair is one character, a lone surrogate
+    U+FFFD."""
+    return text.encode('utf-16-le', 'surrogatepass').decode('utf-16-le', 'replace').encode('utf-8')
+
+
+def _js_len(s: str) -> int:
+    """len() as JavaScript counts a string: in UTF-16 code units."""
+    return len(s.encode('utf-16-le', 'surrogatepass')) // 2
+
+
+def parse_vouched_td(text, platform='github') -> dict:
+    """Parse a mitchellh/vouch `VOUCHED.td` list (valun-vouch-td/1), deterministically and identically to JavaScript's
+    parseVouchedTd. One entry per line: `[-][platform:]handle[ details]`; a leading `-` denounces, a missing platform is
+    `github`, and lines for another platform are skipped. Blank lines and `#` comments are ignored; a malformed handle
+    (not [a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])? after ASCII lowercasing) is counted in ignored_lines. A denouncement always
+    overrides a vouch for the same handle, wherever it appears in the file. Bounded: past 262,144 UTF-8 bytes only the
+    complete lines in the first 262,144 bytes are read, and only the first 10,000 lines (truncated: True when either
+    cut). list_sha256 is the SHA-256 of the canonical {protocol, platform, vouched, denounced}: the same list in another
+    order, with other comments, hashes alike."""
+    if not isinstance(text, str):
+        raise GateError('invalid_vouched_td', 'VOUCHED.td must be text.')
+    want = _ascii_lower(_td_trim(platform)) if isinstance(platform, str) else ''
+    if not _VOUCH_TD_PLATFORM_RE.fullmatch(want):
+        raise GateError('invalid_platform', 'platform must be a platform name such as github.')
+    # At most MAX + 1 characters are encoded: each is at least one byte, so a longer text still reads as too long, and
+    # the first MAX bytes are the same bytes the whole text would give.
+    data = _js_utf8(text[:VOUCH_TD_MAX_BYTES + 1] if len(text) > VOUCH_TD_MAX_BYTES else text)
+    truncated = False
+    if len(data) > VOUCH_TD_MAX_BYTES:
+        head = data[:VOUCH_TD_MAX_BYTES]
+        data = head[:head.rfind(b'\n') + 1]
+        truncated = True
+    lines = data.decode('utf-8').split('\n')
+    if lines[-1] == '':
+        lines.pop()
+    if len(lines) > VOUCH_TD_MAX_LINES:
+        lines = lines[:VOUCH_TD_MAX_LINES]
+        truncated = True
+    vouched, denounced = set(), set()
+    ignored = 0
+    for raw in lines:
+        line = _td_trim(raw)
+        if not line or line.startswith('#'):
+            continue
+        deny = line.startswith('-')
+        rest = line[1:] if deny else line
+        space = rest.find(' ')
+        handle = _ascii_lower(rest[:space] if space >= 0 else rest)
+        colon = handle.find(':')
+        line_platform = handle[:colon] if colon >= 0 else 'github'
+        user = handle[colon + 1:] if colon >= 0 else handle
+        if line_platform != want or not _VOUCH_TD_HANDLE_RE.fullmatch(user):
+            ignored += 1
+            continue
+        (denounced if deny else vouched).add(user)
+    vouched -= denounced
+    v, d = sorted(vouched), sorted(denounced)
+    return {
+        'protocol': VOUCH_TD_PROTOCOL,
+        'platform': want,
+        'vouched': v,
+        'denounced': d,
+        'vouched_count': len(v),
+        'denounced_count': len(d),
+        'ignored_lines': ignored,
+        'truncated': truncated,
+        'list_sha256': sha256(canonical({'protocol': VOUCH_TD_PROTOCOL, 'platform': want, 'vouched': v, 'denounced': d})),
+    }
+
+
+def lookup_vouched_td(vouch_list, login, platform='github') -> str:
+    """Where `login` stands in a VOUCHED.td list: 'denounced', 'vouched' or 'unlisted' (a denouncement wins). vouch_list
+    is the file's text or a parse_vouched_td result; a login that is not a GitHub handle is 'unlisted'."""
+    parsed = parse_vouched_td(vouch_list, platform=platform) if isinstance(vouch_list, str) else vouch_list
+    if not isinstance(parsed, dict) or not isinstance(parsed.get('vouched'), list) or not isinstance(parsed.get('denounced'), list):
+        raise GateError('invalid_vouched_td', 'Provide the VOUCHED.td text or a parse_vouched_td result.')
+    who = _ascii_lower(_td_trim(login)) if isinstance(login, str) else ''
+    if not _VOUCH_TD_HANDLE_RE.fullmatch(who):
+        return 'unlisted'
+
+    def has(arr):
+        return any(isinstance(x, str) and _ascii_lower(x) == who for x in arr)
+    if has(parsed['denounced']):
+        return 'denounced'
+    if has(parsed['vouched']):
+        return 'vouched'
+    return 'unlisted'
+
+
+def clean_vouch_file_path(value) -> str:
+    """A `vouch-file` path as the Action and `valun gate init` accept it: relative, at most 120 characters of
+    [A-Za-z0-9_./-], no leading `/`, and no empty, `.` or `..` segment. GateError invalid_vouch_file otherwise."""
+    p = value if isinstance(value, str) else ''
+    if (not p or len(p) > VOUCH_FILE_MAX_CHARS or not _VOUCH_FILE_RE.fullmatch(p) or p.startswith('/')
+            or any(seg in ('', '.', '..') for seg in p.split('/'))):
+        raise GateError('invalid_vouch_file', 'vouch-file must be a relative path (at most 120 characters of A-Z a-z 0-9 _ . / -, '
+                                              'no leading /, no . or .. segment), such as .github/VOUCHED.td.')
+    return p
+
+
+def parse_github_remote_url(url):
+    """owner/repo (lowercase) of a GitHub remote URL: https://github.com/OWNER/REPO(.git), git@github.com:OWNER/REPO(.git),
+    ssh://git@github.com/OWNER/REPO(.git) or git://github.com/OWNER/REPO(.git); None for anything else (another host, a
+    path that is not exactly OWNER/REPO). Credentials in the URL are never returned."""
+    if not isinstance(url, str) or _js_len(url) > 2048:
+        return None
+    s = _td_trim(url)
+    m = _REMOTE_URL_RE.fullmatch(s) or _REMOTE_SCP_RE.fullmatch(s)
+    if not m:
+        return None
+    p = m.group(1).rstrip('/')
+    if _ascii_lower(p).endswith('.git'):
+        p = p[:-4]
+    parts = p.split('/')
+    if len(parts) != 2:
+        return None
+    repo = _ascii_lower(f'{parts[0]}/{parts[1]}')
+    if not _REPO_RE.fullmatch(repo) or any(seg in ('.', '..') for seg in parts):
+        return None
+    return repo
+
+
+def _git_config_value(raw: str) -> str:
+    out, quoted, i = [], False, 0
+    while i < len(raw):
+        c = raw[i]
+        if c == '"':
+            quoted = not quoted
+        elif c == '\\' and i + 1 < len(raw):
+            i += 1
+            out.append({'n': '\n', 't': '\t', 'b': '\b'}.get(raw[i], raw[i]))
+        elif not quoted and c in '#;':
+            break
+        else:
+            out.append(c)
+        i += 1
+    return ''.join(out).strip(' \t')
+
+
+def parse_git_config_origin_url(text):
+    """The first `url` of `[remote "origin"]` in the text of a git config file, or None."""
+    if not isinstance(text, str):
+        return None
+    in_origin = False
+    for raw in text.split('\n')[:100_000]:
+        line = raw.lstrip(' \t').rstrip(' \t\r')
+        if not line or line[0] in '#;':
+            continue
+        if line[0] == '[':
+            h = _GIT_SECTION_RE.match(line)
+            in_origin = bool(h and h.group(1).lower() == 'remote' and h.group(2) is not None
+                             and re.sub(r'\\([\s\S])', r'\1', h.group(2)) == 'origin')
+            continue
+        if not in_origin:
+            continue
+        kv = _GIT_KV_RE.fullmatch(line)
+        if kv and kv.group(1).lower() == 'url':
+            return _git_config_value(kv.group(2))
+    return None
+
+
+def gate_readme_badge_markdown(*, repo, origin: str = 'https://valun.tech') -> str:
+    """The README badge Markdown of a repository's Valun PR gate (the live scan page's badge, as the /gate page shows
+    it)."""
+    clean_repo = _ascii_lower(_td_trim(str(repo or '')))
+    if not _REPO_RE.fullmatch(clean_repo) or any(s in ('.', '..') for s in clean_repo.split('/')):
+        raise GateError('invalid_repo', 'Provide repo as owner/repo.')
+    clean_origin = clean_gate_origin(origin)
+    q = urllib.parse.quote(clean_repo, safe='-_.!~*\'()')
+    return (f'[![Valun PR Gate]({clean_origin}/badge/gate.svg?decision=pass_clean_pr_passport&score=0&repo={q})]'
+            f'({clean_origin}/gate?scan={q})')
 
 
 def _md_safe(value) -> str:
@@ -65,9 +268,12 @@ def evaluate_pr_gate(
     bond=None,
     origin: str = 'https://valun.tech',
     now_ms=None,
+    vouched_td=None,
 ) -> dict:
     if not isinstance(diff, str) or not diff.strip():
         raise GateError('invalid_diff', 'Provide a non-empty unified diff string.')
+    if vouched_td is not None and not isinstance(vouched_td, str):
+        raise GateError('invalid_vouched_td', 'vouched_td must be the text of a VOUCHED.td file.')
     raw_repo = str(repo or '').strip()
     if not _REPO_RE.fullmatch(raw_repo) or any(s in ('.', '..') for s in raw_repo.split('/')):
         raise GateError('invalid_repo', 'Provide repo as owner/repo.')
@@ -165,10 +371,31 @@ def evaluate_pr_gate(
         else {'pass': False}
     )
 
+    # Wave 74: the maintainers' VOUCHED.td (the caller reads it from the default branch, never the PR head). Slop is
+    # still rejected first; a denounced author is rejected before every pass; a vouched author passes only when nothing
+    # else did.
+    vouch_td = None
+    if isinstance(vouched_td, str):
+        vlist = parse_vouched_td(vouched_td)
+        login = _ascii_lower(_td_trim(pr_author)) if isinstance(pr_author, str) else ''
+        vouch_td = {
+            'protocol': VOUCH_TD_PROTOCOL,
+            'status': lookup_vouched_td(vlist, login),
+            'author_login': login if _VOUCH_TD_HANDLE_RE.fullmatch(login) else None,
+            'list_sha256': vlist['list_sha256'],
+            'vouched_count': vlist['vouched_count'],
+            'denounced_count': vlist['denounced_count'],
+            'ignored_lines': vlist['ignored_lines'],
+            'truncated': vlist['truncated'],
+        }
+
     svg_badge_markdown = None
     if slop_detected:
         decision, passed, bond_action = 'reject_slop', False, 'forfeit_recommended'
         headline = 'Rejected (`slop_detected`)'
+    elif vouch_td is not None and vouch_td['status'] == 'denounced':
+        decision, passed, bond_action = 'reject_denounced_author', False, 'reject_denounced'
+        headline = 'Rejected (`denounced_author` in VOUCHED.td)'
     elif resolved_task and not grade['pass']:
         decision, passed, bond_action = 'revision_required_microtask', False, 'hold_for_revision'
         headline = f'Revision required (`{grade["grade"]}`)'
@@ -188,6 +415,9 @@ def evaluate_pr_gate(
     elif resolved_task and grade['pass']:
         decision, passed, bond_action = 'pass_microtask_clean', True, 'release_on_ci_pass'
         headline = f'Passed Micro-Task Pre-Flight (`{resolved_task["task_id"]}`)'
+    elif vouch_td is not None and vouch_td['status'] == 'vouched':
+        decision, passed, bond_action = 'pass_vouched_td', True, 'waived_vouched_td'
+        headline = f'Passed via VOUCHED.td ({safe_markdown_inline("@" + str(vouch_td["author_login"]))})'
     else:
         decision, passed, bond_action = 'needs_endorsement_or_bond', False, 'bond_or_vouch_required'
         headline = 'Endorsement or Refundable Bond Required (Clean Diff)'
@@ -215,6 +445,11 @@ def evaluate_pr_gate(
         f'- **Decision:** `{decision}` · **Bond action:** `{bond_action}`',
         f'- **Diff audit:** {changed_fmt} (+{grade["lines_added"]}/-{grade["lines_removed"]}, {grade["added_test_assertions"]} test assertion(s), sha256 `{grade["diff_sha256"][:16]}…`)',
     ])
+    if vouch_td is not None:
+        lines.append(
+            f'- **VOUCHED.td:** `{vouch_td["status"]}` ({vouch_td["vouched_count"]} vouched, {vouch_td["denounced_count"]} denounced'
+            f'{", truncated" if vouch_td["truncated"] else ""}; list sha256 `{vouch_td["list_sha256"][:16]}…`)'
+        )
     if slop_reasons:
         lines.append('- **Slop flags:** ' + ', '.join(safe_markdown_inline(r) for r in slop_reasons))
     if scope_reasons:
@@ -227,6 +462,9 @@ def evaluate_pr_gate(
             f'2. **Clean-PR Passport (`0` bond):** {clean_origin}/tasks',
             f'3. **Refundable PR Bond:** {clean_origin}/bond',
         ])
+        if vouch_td is not None:
+            lines.append('4. **VOUCHED.td:** a maintainer adds your GitHub handle to VOUCHED.td on the default branch '
+                         '(or comments `/valun vouch` to pass this commit)')
     lines.extend(['', f'<sub>Fork-safe deterministic check (zero untrusted code execution) · [Live Scorecard]({scorecard_url}) · [Install in 30s]({clean_origin}/gate)</sub>'])
 
     core = {
@@ -255,6 +493,8 @@ def evaluate_pr_gate(
         'svg_badge_markdown': svg_badge_markdown,
         'tracker_mutated': False,
     }
+    if vouch_td is not None:
+        core['vouch_td'] = vouch_td   # only with a VOUCHED.td: without one the report and gate_sha256 are unchanged
     return {
         **core,
         'gate_sha256': sha256(canonical(core)),
@@ -402,6 +642,84 @@ def render_unified_gate_workflow(
         '          if (!gate.pass) process.exitCode = 1;\n'
         '          VALUN_GATE\n'
     )
+
+
+def render_unified_gate_action_workflow(
+    *,
+    repo: str = 'example-org/example-repo',
+    maintainer: str = 'valun-auditor',
+    min_bond_units: int = 1_000_000,
+    origin: str = 'https://valun.tech',
+    version=None,
+    vouch_file=None,
+) -> str:
+    """The canonical fork-safe `.github/workflows/valun-gate.yml` (Wave 74, `valun gate init` default): this repository's
+    composite Action pinned at fitzss/valun-open@v{version} in mode unified-gate, on pull_request_target and on
+    `/valun vouch` pull-request comments. Zero checkout of pull-request code and zero Valun secrets; every value goes
+    through `with:` (the Action hands each to its runner through `env:`), and the job runs only in `repo` itself. With
+    vouch_file, the Action reads that VOUCHED.td from the default branch through the GitHub API, never the PR head.
+    min_bond_units must be whole Credits (the Action's min-bond input). version is required: the pin is never guessed."""
+    clean_repo = _ascii_lower(_td_trim(str(repo or '')))
+    if not _REPO_RE.fullmatch(clean_repo) or any(s in ('.', '..') for s in clean_repo.split('/')):
+        raise GateError('invalid_repo', 'Provide repo as owner/repo.')
+    clean_maintainer = _ascii_lower(_td_trim(str(maintainer or '')))
+    if not _HANDLE_RE.fullmatch(clean_maintainer):
+        raise GateError('invalid_field', 'Invalid maintainer handle.')
+    if isinstance(min_bond_units, bool) or not isinstance(min_bond_units, int) or not 1 <= min_bond_units <= 1_000_000_000:
+        raise GateError('invalid_field', 'min_bond_units must be an integer between 1 and 1000000000.')
+    if min_bond_units % 1_000_000:
+        raise GateError('invalid_field', 'min_bond_units must be whole Credits (a multiple of 1000000) for the Action workflow.')
+    clean_origin = clean_gate_origin(origin)
+    if not isinstance(version, str) or not _ACTION_VERSION_RE.fullmatch(_td_trim(version)):
+        raise GateError('invalid_field', 'Provide the valun release version (X.Y.Z) the workflow pins.')
+    clean_version = _td_trim(version)
+    clean_vouch = None if vouch_file is None or vouch_file == '' else clean_vouch_file_path(vouch_file)
+    lines = [
+        'name: Valun PR Gate',
+        '',
+        f'# Fork-safe pull-request gate: fitzss/valun-open@v{clean_version} (mode unified-gate) on pull_request_target and on',
+        '# `/valun vouch` pull-request comments. Zero checkout of pull-request code, zero Valun secrets: every value below',
+        '# reaches the Action through `with:` and its runner through `env:`, never a shell line.',
+    ]
+    if clean_vouch:
+        lines.append(f'# VOUCHED.td ({clean_vouch}) is read from the default branch through the GitHub API, never from the pull request head.')
+    lines.extend([
+        f'# README badge: {gate_readme_badge_markdown(repo=clean_repo, origin=clean_origin)}',
+        'on:',
+        '  pull_request_target:',
+        '    types: [opened, edited, synchronize, reopened]',
+        '  issue_comment:',
+        '    types: [created]',
+        '',
+        'permissions:',
+        '  contents: read',
+        '  pull-requests: write',
+        '',
+        'jobs:',
+        '  valun-gate:',
+        f"    if: github.repository == '{clean_repo}' && (github.event_name == 'pull_request_target' || (github.event.issue.pull_request && contains(github.event.comment.body, '/valun vouch')))",
+        '    runs-on: ubuntu-24.04',
+        '    timeout-minutes: 5',
+        '    concurrency:',
+        '      group: valun-gate-${{ github.event.pull_request.number || github.event.issue.number }}',
+        '      cancel-in-progress: false',
+        '    steps:',
+        '      - name: Valun unified PR gate',
+        f'        uses: fitzss/valun-open@v{clean_version}',
+        '        with:',
+        "          mode: 'unified-gate'",
+        f"          payee: '{clean_maintainer}'",
+        f"          min-bond: '{min_bond_units // 1_000_000}'",
+        "          policy-mode: 'advisory'",
+        "          fail-on-slop: 'true'",
+        "          post-comment: 'true'",
+    ])
+    if clean_origin != 'https://valun.tech':
+        lines.append(f"          server: '{clean_origin}'")
+    if clean_vouch:
+        lines.append(f"          vouch-file: '{clean_vouch}'")
+    lines.extend(['          valun-identities: ${{ vars.VALUN_BOND_IDENTITIES }}', ''])
+    return '\n'.join(lines)
 
 
 evaluate_unified_pr_gate = evaluate_pr_gate

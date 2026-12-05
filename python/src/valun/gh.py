@@ -1069,7 +1069,8 @@ def _init_target(root_real, rel):
     walk = root_real
     for seg in rel.split('/'):
         walk = os.path.join(walk, seg)
-        if os.path.islink(walk):
+        # A Windows junction too (os.path.isjunction, Python 3.12+), as JavaScript's lstat reports it a link.
+        if os.path.islink(walk) or (hasattr(os.path, 'isjunction') and os.path.isjunction(walk)):
             raise vc.ValunError('unsafe_path', f'{rel} passes through a symbolic link ({walk}); nothing was written')
     if not _inside(root_real, os.path.realpath(target)):
         raise vc.ValunError('unsafe_path', f'{rel} resolves outside {root_real}; nothing was written')

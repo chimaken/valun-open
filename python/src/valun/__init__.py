@@ -70,6 +70,8 @@ from .endorse import (  # noqa: E402,F401
 from . import gate  # noqa: E402,F401
 from .gate import (  # noqa: E402,F401
     GATE_PROTOCOL, evaluate_unified_pr_gate, render_unified_gate_workflow,
+    # Wave 74: mitchellh/vouch VOUCHED.td lists (valun-vouch-td/1) and the Action workflow `valun gate init` writes
+    VOUCH_TD_PROTOCOL, parse_vouched_td, lookup_vouched_td, render_unified_gate_action_workflow,
 )
 from . import slop_gate  # noqa: E402,F401
 from .slop_gate import (  # noqa: E402,F401

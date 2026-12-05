@@ -20,7 +20,8 @@ Every command here runs valun 0.9.16 with `uvx` (Python 3.10+) or `npx` (Node 18
 Maintainers are drowning in autonomous AI slop PRs (`.gitignore +1`, `.aider.chat.history.md`, `SALADIN_SOLUTION_*.md`, `README.md` + `<!-- algora-payout -->` spam — all caught live on `fitzss/valun-open` PRs `#28`, `#32–#36`, `#52`). Drop in one fork-safe `pull_request_target` workflow (zero untrusted code checkout, zero secrets):
 
 ```sh
-# 1. Install the unified fork-safe PR gate in 30 seconds
+# 1. Install the unified fork-safe PR gate in 30 seconds (--repo defaults to your git origin; prints the README badge;
+#    honors a mitchellh/vouch .github/VOUCHED.td, read from the default branch only)
 npx --yes @fitzdoud/valun@0.9.16 gate init --repo OWNER/REPO --maintainer YOUR-HANDLE --write
 
 # 2. Test it offline against real PR #52 (.gitignore +1 bot spam) or a clean diff
