@@ -162,6 +162,7 @@ export function runDeepStaticSignals(diffText) {
   let inHunk = false;
   let oldRem = 0;
   let newRem = 0;
+  let kept = 0, infoKept = 0, windowsScanned = 0;
   const collected = [];
   for (let i = 0; i < lines.length; i++) {
     const rawLine = lines[i];
@@ -190,11 +191,14 @@ export function runDeepStaticSignals(diffText) {
       // W73-07: overlapping 1,024-unit windows up to 8,192 units (line_truncated_unscanned past that), Unicode spaces
       // normalized for the instruction-override rule, and scattered zero-width or tag characters counted on the line.
       const fullAdded = line.slice(1);
-      const scanLen = Math.min(fullAdded.length, MAX_LINE_SCAN_CHARS);
+      const scanLen = Math.min(fullAdded.length, 262_144);
       const lineHit = new Set();
       const addHit = (rule, severity) => {
-        if (lineHit.has(rule) || collected.length >= MAX_COLLECTED) return;
+        if (lineHit.has(rule)) return;
         lineHit.add(rule);
+        if (severity === 'info') { if (infoKept >= 32) return; infoKept++; }
+        else if (kept >= MAX_COLLECTED && severity !== 'critical' && severity !== 'high') return;
+        else kept++;
         collected.push({rule, severity, file: currentFile, diff_line: i + 1});
       };
       if (fullAdded.length > MAX_LINE_SCAN_CHARS) addHit('line_truncated_unscanned', 'medium');
@@ -202,7 +206,8 @@ export function runDeepStaticSignals(diffText) {
       const zwCount = (boundedLine.match(ZERO_WIDTH_CHAR_RE) || []).length;
       const tagCount = (boundedLine.match(TAG_CHAR_RE) || []).length;
       if (zwCount >= 2 || tagCount >= 8) addHit('agent_prompt_injection_smuggling', 'critical');
-      for (let off = 0; off < scanLen && collected.length < MAX_COLLECTED; off += WINDOW_STEP) {
+      for (let off = 0; off < scanLen && windowsScanned < 512; off += WINDOW_STEP) {
+        windowsScanned++;
         const added = boundedLine.slice(off, off + WINDOW_SIZE);
         const normAdded = added.replace(UNICODE_SPACES_RE, ' ');
         for (const [rule, severity, re, narrow] of DEEP_STATIC_RULES) {
@@ -210,12 +215,10 @@ export function runDeepStaticSignals(diffText) {
           const hay = rule === 'agent_prompt_injection_smuggling' ? normAdded : added;
           if (re.test(hay) && (!narrow || narrow(hay, currentFile))) {
             addHit(rule, severityFor(rule, severity, hay, currentFile));
-            if (collected.length >= MAX_COLLECTED) break;
           }
         }
         if (off + WINDOW_SIZE >= scanLen) break;
       }
-      if (collected.length >= MAX_COLLECTED) break;
     } else if (line.startsWith('-')) {
       oldRem--;
     } else if (line.startsWith(' ') || (line === '' && i < lines.length - 1 && (oldRem > 0 || newRem > 0))) {
@@ -277,7 +280,7 @@ const isUnsafeRepoPath = path => {
   if (/[\x00-\x1f\x7f]/.test(path)) return true;
   const parts = path.split('/');
   return parts.some(seg => !seg || seg === '.' || seg === '..'
-    || seg.toLowerCase().replace(/[. ]+$/, '') === '.git'
+    || /^\.git[. ]*$/i.test(seg)
     || /^git~1(?:\.|$)/i.test(seg));
 };
 const testPath = path => /test|spec/i.test(path);
@@ -664,19 +667,21 @@ const termLine = v => String(v ?? '').replace(/[\x00-\x1f\x7f-\x9f]/g, ' ');
  * grade, each signal with its one-line fix, the audit's secrets and problems, and the Layer 1 score. Python's
  * format_diff_check_terminal gives the same text.
  */
+const termNum = v => (typeof v === 'number' && Number.isFinite(v) ? String(v) : '?');
+
 export function formatDiffCheckTerminal(check) {
   const c = check;
   const sec = c.security, audit = c.audit, slop = c.slop_gate;
   const lines = [
-    `Diff X-Ray (${termLine(c.protocol)}): ${termLine(c.overall_verdict)}${c.verdict_reasons.length ? ` (${c.verdict_reasons.map(termLine).join(', ')})` : ''} in ${c.elapsed_ms} ms, nothing sent`,
-    `  Security: grade ${termLine(sec.risk_grade)}, risk ${sec.risk_score}/100, ${sec.signal_count} signal(s) from ${sec.rules_checked} rules`,
+    `Diff X-Ray (${termLine(c.protocol)}): ${termLine(c.overall_verdict)}${c.verdict_reasons.length ? ` (${c.verdict_reasons.map(termLine).join(', ')})` : ''} in ${termNum(c.elapsed_ms)} ms, nothing sent`,
+    `  Security: grade ${termLine(sec.risk_grade)}, risk ${termNum(sec.risk_score)}/100, ${termNum(sec.signal_count)} signal(s) from ${termNum(sec.rules_checked)} rules`,
   ];
   for (const s of sec.signals) {
-    const where = `${s.file === null ? '' : `${termLine(s.file)} `}${s.line === null ? `diff line ${s.diff_line}` : `line ${s.line}`}`;
+    const where = `${s.file === null ? '' : `${termLine(s.file)} `}${s.line === null ? `diff line ${termNum(s.diff_line)}` : `line ${termNum(s.line)}`}`;
     lines.push(`  - ${termLine(s.rule)} (${termLine(s.severity)}) ${where}: ${termLine(s.remediation)}`);
   }
-  const problems = audit.hunk_problems.map(p => `${termLine(p.rule)}${p.path === null ? '' : ` ${termLine(p.path)}`} (diff line ${p.line})`);
+  const problems = audit.hunk_problems.map(p => `${termLine(p.rule)}${p.path === null ? '' : ` ${termLine(p.path)}`} (diff line ${termNum(p.line)})`);
   lines.push(`  Audit: ${termLine(audit.verdict)}; secrets: ${audit.secret_findings.map(termLine).join(', ') || 'none'}; problems: ${problems.join(', ') || 'none'}`);
-  lines.push(`  Layer 1: slop ${slop.slop_score}/100 (threshold ${slop.threshold})${slop.slop_reasons.length ? `: ${slop.slop_reasons.map(termLine).join(', ')}` : ''}`);
+  lines.push(`  Layer 1: slop ${termNum(slop.slop_score)}/100 (threshold ${termNum(slop.threshold)})${slop.slop_reasons.length ? `: ${slop.slop_reasons.map(termLine).join(', ')}` : ''}`);
   return lines.join('\n');
 }

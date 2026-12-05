@@ -138,7 +138,12 @@ _TRIVIAL_NOOP_CODE_RE = re.compile(
     _A,
 )
 
-_ASCII_TRIM_RE = re.compile(r'^[\x09-\x0d \u00a0\ufeff]+|[\x09-\x0d \u00a0\ufeff]+\Z')
+_ASCII_TRIM_CHARS = '\t\n\x0b\x0c\r \xa0\ufeff'
+
+
+def _safe_hunk_int(s: str) -> float:
+    t = s.lstrip('0')
+    return float(int(t or '0')) if len(t) <= 20 else float('inf')
 _KEYWORDS = frozenset([
     'if', 'else', 'for', 'while', 'return', 'function', 'const', 'let', 'var', 'export', 'import', 'from',
     'async', 'await', 'throw', 'new', 'try', 'catch', 'finally', 'class', 'def', 'None', 'True', 'False',
@@ -200,7 +205,7 @@ def _js_char_utf8(ch: str) -> bytes:
 
 
 def ascii_trim(s) -> str:
-    return _ASCII_TRIM_RE.sub('', '' if s is None else str(s))
+    return ('' if s is None else str(s)).strip(_ASCII_TRIM_CHARS)
 
 
 def fold_for_match(s) -> str:
@@ -410,8 +415,8 @@ def parse_unified_diff(diff_text: str, max_bytes: int = DEFAULT_MAX_DIFF_BYTES) 
         if line.startswith('@@ '):
             m = re.match(r'^@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,([0-9]+))? @@', line, _A)
             if m:
-                old_rem = 1 if m.group(2) is None else int(m.group(2))
-                new_rem = 1 if m.group(4) is None else int(m.group(4))
+                old_rem = 1 if m.group(2) is None else _safe_hunk_int(m.group(2))
+                new_rem = 1 if m.group(4) is None else _safe_hunk_int(m.group(4))
                 in_hunk = True
             else:
                 in_hunk = False

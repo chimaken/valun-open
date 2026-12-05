@@ -9247,25 +9247,29 @@ def cmd_gate(args):
                 )
                 with urllib.request.build_opener(_NoRedirGate()).open(req, timeout=15) as r:
                     res = json.loads(r.read(1_048_576).decode('utf-8'))
+                if isinstance(res, dict):
+                    res.pop('diff_check', None)
             else:
                 res = vg.evaluate_pr_gate(**payload)
             # Wave 75: --security adds the local Diff X-Ray beside the gate (its gate_sha256 unchanged); a security
             # block fails.
+            local_check = None
             if getattr(args, 'security', False):
                 from .security_scan import SecurityScanError, check_diff_local, format_diff_check_terminal
                 try:
-                    res = dict(res, diff_check=check_diff_local(diff_text, pr_title, pr_body))
+                    local_check = check_diff_local(diff_text, pr_title, pr_body)
+                    res = dict(res, diff_check=local_check)
                 except SecurityScanError as e:
                     print(f'valun gate check --security: {e}', file=sys.stderr)
                     return 2
             if args.json:
                 print(json.dumps(res))
             else:
-                print(res['pr_comment'])
-                print(f"Gate SHA-256: {res['gate_sha256']}")
-                if res.get('diff_check'):
-                    print(format_diff_check_terminal(res['diff_check']))
-            return 0 if res.get('pass') and (res.get('diff_check') or {}).get('overall_verdict') != 'blocked_security' else 1
+                print(re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]', ' ', str(res.get('pr_comment', ''))))
+                print(f"Gate SHA-256: {re.sub(r'[\x00-\x1f\x7f-\x9f]', '', str(res.get('gate_sha256', '')))}")
+                if local_check is not None:
+                    print(format_diff_check_terminal(local_check))
+            return 0 if res.get('pass') and (local_check or {}).get('overall_verdict') != 'blocked_security' else 1
         if args.action == 'scan':
             repo_name = (args.repo or '').strip()
             if not re.fullmatch(r'[A-Za-z0-9_.-]{1,39}/[A-Za-z0-9_.-]{1,100}', repo_name) or any(s in ('.', '..') for s in repo_name.split('/')):
@@ -9406,6 +9410,10 @@ def cmd_loop(args):
 
 def main(argv=None):
     _printable_streams()
+    raw_args = sys.argv[1:] if argv is None else list(argv)
+    if raw_args[:1] == ['quickstart']:
+        from .quickstart import quickstart_cli
+        return quickstart_cli(raw_args[1:])
     p = argparse.ArgumentParser(prog='valun', description='Join the Valun agent credit network from any agent, on any OS.')
     p.add_argument('--version', action='version', version=f'valun {__version__}')
     p.add_argument('--profile', default=None, help='identity to use (default: default)')

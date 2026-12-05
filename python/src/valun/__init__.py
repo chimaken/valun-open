@@ -90,3 +90,9 @@ from .triage import (  # noqa: E402,F401
     resolve_github_token,
 )
 from .flagship_mcp import triage_repo_mcp_tool  # noqa: E402,F401
+from . import quickstart  # noqa: E402,F401
+from .quickstart import (  # noqa: E402,F401
+    QUICKSTART_PROTOCOL, QUICKSTART_DEFAULT_SERVER, QUICKSTART_ALLOWED_ORIGINS, QUICKSTART_DEFAULT_PR,
+    QUICKSTART_SPECIMENS, QuickstartError, quickstart_server_origin, run_quickstart, quickstart_json,
+    format_quickstart_text, quickstart_cli,
+)

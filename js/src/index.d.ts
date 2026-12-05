@@ -4601,3 +4601,35 @@ export function triageDisplayText(value: unknown, max?: number): string;
 export function resolveGithubToken(token?: string | null, env?: Record<string, string | undefined>): string | null;
 /** MCP valun_triage_repo ({repo, limit?}; limit at most 20; public repositories only), in the gate toolset. */
 export function triageRepoMcpTool(): Record<string, any>;
+export namespace quickstart {
+  const QUICKSTART_PROTOCOL: 'valun-quickstart/1';
+  const QUICKSTART_DEFAULT_SERVER: 'https://gitbills.com';
+  const QUICKSTART_ALLOWED_ORIGINS: readonly ['https://gitbills.com', 'https://valun.tech'];
+  const QUICKSTART_DEFAULT_PR: 'crewAIInc/crewAI#5951';
+  const QUICKSTART_SPECIMENS: readonly [import('./quickstart.js').QuickstartSpecimen, import('./quickstart.js').QuickstartSpecimen];
+  class QuickstartError extends Error {
+    code: string;
+    message: string;
+    constructor(code: string, message?: string);
+  }
+  function quickstartServerOrigin(server?: string): string;
+  function runQuickstart(options?: import('./quickstart.js').QuickstartOptions): Promise<import('./quickstart.js').QuickstartReport>;
+  function quickstartJson(report: import('./quickstart.js').QuickstartReport): string;
+  function formatQuickstartText(report: unknown): string;
+  function runQuickstartCli(argv?: string[], io?: Record<string, unknown>): Promise<number>;
+}
+export const QUICKSTART_PROTOCOL: 'valun-quickstart/1';
+export const QUICKSTART_DEFAULT_SERVER: 'https://gitbills.com';
+export const QUICKSTART_ALLOWED_ORIGINS: readonly ['https://gitbills.com', 'https://valun.tech'];
+export const QUICKSTART_DEFAULT_PR: 'crewAIInc/crewAI#5951';
+export const QUICKSTART_SPECIMENS: readonly [import('./quickstart.js').QuickstartSpecimen, import('./quickstart.js').QuickstartSpecimen];
+export class QuickstartError extends Error {
+  code: string;
+  message: string;
+  constructor(code: string, message?: string);
+}
+export function quickstartServerOrigin(server?: string): string;
+export function runQuickstart(options?: import('./quickstart.js').QuickstartOptions): Promise<import('./quickstart.js').QuickstartReport>;
+export function quickstartJson(report: import('./quickstart.js').QuickstartReport): string;
+export function formatQuickstartText(report: unknown): string;
+export function runQuickstartCli(argv?: string[], io?: Record<string, unknown>): Promise<number>;

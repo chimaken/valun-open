@@ -440,8 +440,11 @@ def _scan_diff_details(diff_text: str) -> dict:
         if line.startswith('@@'):
             m = re.match(r'^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@', line)
             if m:
-                hunk_old_rem = 1 if m.group(2) is None else int(m.group(2))
-                hunk_new_rem = 1 if m.group(4) is None else int(m.group(4))
+                def _mt_num(s):
+                    t = s.lstrip('0')
+                    return float(int(t or '0')) if len(t) <= 20 else float('inf')
+                hunk_old_rem = 1 if m.group(2) is None else _mt_num(m.group(2))
+                hunk_new_rem = 1 if m.group(4) is None else _mt_num(m.group(4))
                 in_hunk = True
                 block_state['in_block'] = False
             continue

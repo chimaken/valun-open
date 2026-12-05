@@ -248,3 +248,9 @@ export {
   triageGithubRepo, formatTriageTerminal, formatTriageMarkdown, parseCodeownersLogins, triageDisplayText, resolveGithubToken,
 } from './triage.js';
 export {triageRepoMcpTool} from './flagship_mcp.js';
+export * as quickstart from './quickstart.js';
+export {
+  QUICKSTART_PROTOCOL, QUICKSTART_DEFAULT_SERVER, QUICKSTART_ALLOWED_ORIGINS, QUICKSTART_DEFAULT_PR,
+  QUICKSTART_SPECIMENS, QuickstartError, quickstartServerOrigin, runQuickstart, quickstartJson,
+  formatQuickstartText, runQuickstartCli,
+} from './quickstart.js';

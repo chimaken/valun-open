@@ -33,6 +33,7 @@ const PACKAGE_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', im
 const USAGE = `Usage: valun <command> [options]  (also available as gitbills)
 
 Public / offline commands (no local profile required):
+  quickstart [--offline] [--pr OWNER/REPO#N] [--server URL] [--json]  (<1s end-to-end PR slop gate + Schnorr vouch + HTTP 402 signed tab receipt)
   gate init [--repo OWNER/REPO] [--maintainer HANDLE] [--min-bond N] [--mode action|standalone] [--standalone] [--vouch-file PATH] [--write] [--json]
     --repo defaults to the git origin remote (action mode refuses to run without one); action mode (default) pins fitzss/valun-open and reads VOUCHED.td from the default branch
   gate check (--diff-file FILE | --demo-slop | --demo-clean) [--repo OWNER/REPO] [--pr-number N] [--pr-author U] [--pr-title TEXT] [--pr-body TEXT] [--valun-handle H] [--author-assoc ASSOC] [--task-id ID] [--post URL] [--security] [--json]
@@ -473,6 +474,10 @@ function issueOption(value) {
 
 // The command runner accepts a client so applications can embed it and test without network access.
 export async function runCli(argv, {client, out = console.log, err = console.error, cwd = process.cwd(), fetchImpl = globalThis.fetch, pkgVersion = PACKAGE_VERSION, env = process.env} = {}) {
+  if (Array.isArray(argv) && argv[0] === 'quickstart') {
+    const {runQuickstartCli} = await import('./quickstart.js');
+    return runQuickstartCli(argv.slice(1), {out, err, fetchImpl});
+  }
   let errorExitCode;
   try {
     const args = [...argv], positional = [], opts = {};
@@ -713,24 +718,27 @@ export async function runCli(argv, {client, out = console.log, err = console.err
         });
         if (!r.ok) throw new Error(`gate evaluate failed: HTTP ${r.status}`);
         res = await readBoundedJson(r);
+        if (res && typeof res === 'object') delete res.diff_check;
       } else {
         res = evaluateUnifiedPrGate(reqPayload);
       }
       // Wave 75: --security adds the local Diff X-Ray beside the gate (its gate_sha256 unchanged); a security block fails.
+      let localCheck = null;
       if (opts['--security']) {
         try {
-          res = {...res, diff_check: checkDiffLocal({diff: diffText, title: prTitle, body: prBody})};
+          localCheck = checkDiffLocal({diff: diffText, title: prTitle, body: prBody});
+          res = {...res, diff_check: localCheck};
         } catch (e) {
           throw new Error(`gate check --security: ${e?.message ?? e}`);
         }
       }
       if (opts['--json']) out(JSON.stringify(res));
       else {
-        out(res.pr_comment);
-        out(`Gate SHA-256: ${res.gate_sha256}`);
-        if (res.diff_check) out(formatDiffCheckTerminal(res.diff_check));
+        out(terminalText(String(res.pr_comment ?? '')));
+        out(`Gate SHA-256: ${terminalText(String(res.gate_sha256 ?? ''))}`);
+        if (localCheck) out(formatDiffCheckTerminal(localCheck));
       }
-      return res.pass && res.diff_check?.overall_verdict !== 'blocked_security' ? 0 : 1;
+      return res.pass && localCheck?.overall_verdict !== 'blocked_security' ? 0 : 1;
     }
     if (positional[0] === 'gate' && positional[1] === 'scan' && positional.length === 2) {
       errorExitCode = 2;

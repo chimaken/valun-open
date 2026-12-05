@@ -268,6 +268,16 @@ _MAX_SIGNALS = 64
 _HUNK_HEADER_RE = re.compile(r'@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@', _A)
 
 
+def _safe_hunk_num(s: str) -> float:
+    t = s.lstrip('0')
+    return float(int(t or '0')) if len(t) <= 20 else float('inf')
+
+
+def _safe_hunk_int_capped(s: str) -> int:
+    t = s.lstrip('0')
+    return int(t or '0') if len(t) <= 20 else _MAX_SAFE_INTEGER + 1
+
+
 def _diff_text(value):
     """String(value || '') for the values a caller can pass: text as it is; nothing (None, False, 0, '') as ''."""
     if isinstance(value, str):
@@ -290,6 +300,7 @@ def run_deep_static_signals(diff_text) -> dict:
     old_rem = 0
     new_rem = 0
     collected = []
+    counts = [0, 0, 0]   # [kept, info_kept, windows_scanned]
     last = len(lines) - 1
     for i, raw in enumerate(lines):
         line = _utf16_view(raw)
@@ -310,8 +321,8 @@ def run_deep_static_signals(diff_text) -> dict:
         if line.startswith('@@ '):
             m = _HUNK_HEADER_RE.match(line)
             if m:
-                old_rem = 1 if m.group(2) is None else int(m.group(2))
-                new_rem = 1 if m.group(4) is None else int(m.group(4))
+                old_rem = 1 if m.group(2) is None else _safe_hunk_num(m.group(2))
+                new_rem = 1 if m.group(4) is None else _safe_hunk_num(m.group(4))
                 in_hunk = True
             else:
                 in_hunk = False
@@ -321,13 +332,21 @@ def run_deep_static_signals(diff_text) -> dict:
         if line.startswith('+'):
             new_rem -= 1
             full_added = line[1:]
-            scan_len = min(len(full_added), _MAX_LINE_SCAN_CHARS)
+            scan_len = min(len(full_added), 262_144)
             line_hit = set()
 
             def add_hit(rule, severity, _hit=line_hit, _at=i + 1):
-                if rule in _hit or len(collected) >= _MAX_COLLECTED:
+                if rule in _hit:
                     return
                 _hit.add(rule)
+                if severity == 'info':
+                    if counts[1] >= 32:
+                        return
+                    counts[1] += 1
+                elif counts[0] >= _MAX_COLLECTED and severity not in ('critical', 'high'):
+                    return
+                else:
+                    counts[0] += 1
                 collected.append({'rule': rule, 'severity': severity, 'file': current_file, 'diff_line': _at})
 
             if len(full_added) > _MAX_LINE_SCAN_CHARS:
@@ -338,7 +357,8 @@ def run_deep_static_signals(diff_text) -> dict:
             if zw_count >= 2 or tag_count >= 8:
                 add_hit('agent_prompt_injection_smuggling', 'critical')
             off = 0
-            while off < scan_len and len(collected) < _MAX_COLLECTED:
+            while off < scan_len and counts[2] < 512:
+                counts[2] += 1
                 added = bounded[off:off + _WINDOW_SIZE]
                 norm_added = _UNICODE_SPACES_RE.sub(' ', added)
                 for rule, severity, rx, narrow in _DEEP_STATIC_RULES:
@@ -347,13 +367,9 @@ def run_deep_static_signals(diff_text) -> dict:
                     hay = norm_added if rule == 'agent_prompt_injection_smuggling' else added
                     if rx.search(hay) and (narrow is None or narrow(hay, current_file)):
                         add_hit(rule, _severity_for(rule, severity, hay, current_file))
-                        if len(collected) >= _MAX_COLLECTED:
-                            break
                 if off + _WINDOW_SIZE >= scan_len:
                     break
                 off += _WINDOW_STEP
-            if len(collected) >= _MAX_COLLECTED:
-                break
         elif line.startswith('-'):
             old_rem -= 1
         elif line.startswith(' ') or (line == '' and i < last and (old_rem > 0 or new_rem > 0)):
@@ -415,7 +431,6 @@ _BINARY_FILES_RE = re.compile(r'Binary' + _JS_S + r'+files ' + _JS_NOT_DOT + r'*
 _SIMILARITY_RE = re.compile(r'(?:similarity|dissimilarity) index \d+%\Z', _A)
 _DRIVE_RE = re.compile(r'[a-z]:', _AI)
 _CONTROL_RE = re.compile(r'[\x00-\x1f\x7f]')
-_TRAILING_DOTS_RE = re.compile(r'[. ]+\Z')
 _GIT_SHORT_NAME_RE = re.compile(r'git~1(?:\.|\Z)', _AI)
 _TEST_PATH_RE = re.compile(r'test|spec', _AI)
 _AI_TOOL_DIR_RE = re.compile(r'\.(?:aider|cursor|windsurf|claude)')
@@ -445,7 +460,7 @@ def _is_unsafe_repo_path(path):
         return True
     if _CONTROL_RE.search(path):
         return True
-    return any(not seg or seg in ('.', '..') or _TRAILING_DOTS_RE.sub('', seg.lower()) == '.git'
+    return any(not seg or seg in ('.', '..') or seg.lower().rstrip('. ') == '.git'
                or _GIT_SHORT_NAME_RE.match(seg) for seg in path.split('/'))
 
 
@@ -570,7 +585,8 @@ def _audit_diff(patch_text):
         if line.startswith('@@'):
             finish_hunk()
             m = _AUDIT_HUNK_RE.match(line)
-            numbers = [int(m.group(1)), int(m.group(2) or 1), int(m.group(3)), int(m.group(4) or 1)] if m else []
+            numbers = [_safe_hunk_int_capped(m.group(1)), _safe_hunk_int_capped(m.group(2) or '1'),
+                       _safe_hunk_int_capped(m.group(3)), _safe_hunk_int_capped(m.group(4) or '1')] if m else []
             if not m or any(n > _MAX_SAFE_INTEGER for n in numbers):
                 problem('malformed_hunk', line_number)
                 continue
@@ -763,8 +779,8 @@ def _new_file_lines(diff_text):
             m = _HUNK_HEADER_RE.match(line)
             in_hunk = m is not None
             if m:
-                old_rem = 1 if m.group(2) is None else int(m.group(2))
-                new_rem = 1 if m.group(4) is None else int(m.group(4))
+                old_rem = 1 if m.group(2) is None else _safe_hunk_num(m.group(2))
+                new_rem = 1 if m.group(4) is None else _safe_hunk_num(m.group(4))
                 nxt = float(m.group(3))
             continue
         if not in_hunk:
@@ -890,6 +906,12 @@ def _term_line(v):
     return _TERM_CONTROL_RE.sub(' ', '' if v is None else str(v))
 
 
+def _term_num(v) -> str:
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+        return '?'
+    return str(v)
+
+
 def format_diff_check_terminal(check) -> str:
     """A check_diff_local result as terminal lines (`valun gate check --security`): the verdict and its reasons, the
     security grade, each signal with its one-line fix, the audit's secrets and problems, and the Layer 1 score.
@@ -898,18 +920,18 @@ def format_diff_check_terminal(check) -> str:
     sec, audit, slop = c['security'], c['audit'], c['slop_gate']
     reasons = f" ({', '.join(_term_line(r) for r in c['verdict_reasons'])})" if c['verdict_reasons'] else ''
     lines = [
-        f"Diff X-Ray ({_term_line(c['protocol'])}): {_term_line(c['overall_verdict'])}{reasons} in {c['elapsed_ms']} ms, nothing sent",
-        f"  Security: grade {_term_line(sec['risk_grade'])}, risk {sec['risk_score']}/100, {sec['signal_count']} signal(s) "
-        f"from {sec['rules_checked']} rules",
+        f"Diff X-Ray ({_term_line(c['protocol'])}): {_term_line(c['overall_verdict'])}{reasons} in {_term_num(c['elapsed_ms'])} ms, nothing sent",
+        f"  Security: grade {_term_line(sec['risk_grade'])}, risk {_term_num(sec['risk_score'])}/100, {_term_num(sec['signal_count'])} signal(s) "
+        f"from {_term_num(sec['rules_checked'])} rules",
     ]
     for s in sec['signals']:
         where = ('' if s['file'] is None else _term_line(s['file']) + ' ') + (
-            f"diff line {s['diff_line']}" if s['line'] is None else f"line {s['line']}")
+            f"diff line {_term_num(s['diff_line'])}" if s['line'] is None else f"line {_term_num(s['line'])}")
         lines.append(f"  - {_term_line(s['rule'])} ({_term_line(s['severity'])}) {where}: {_term_line(s['remediation'])}")
-    problems = [_term_line(p['rule']) + ('' if p['path'] is None else ' ' + _term_line(p['path'])) + f" (diff line {p['line']})"
+    problems = [_term_line(p['rule']) + ('' if p['path'] is None else ' ' + _term_line(p['path'])) + f" (diff line {_term_num(p['line'])})"
                 for p in audit['hunk_problems']]
     lines.append(f"  Audit: {_term_line(audit['verdict'])}; secrets: {', '.join(_term_line(x) for x in audit['secret_findings']) or 'none'}; "
                  f"problems: {', '.join(problems) or 'none'}")
-    lines.append(f"  Layer 1: slop {slop['slop_score']}/100 (threshold {slop['threshold']})"
+    lines.append(f"  Layer 1: slop {_term_num(slop['slop_score'])}/100 (threshold {_term_num(slop['threshold'])})"
                  + (f": {', '.join(_term_line(x) for x in slop['slop_reasons'])}" if slop['slop_reasons'] else ''))
     return '\n'.join(lines)
