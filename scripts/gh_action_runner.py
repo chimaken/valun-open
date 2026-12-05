@@ -119,8 +119,9 @@ EVENT_MAX_BYTES = 26_214_400                # GitHub's webhook payload limit (25
 BUNDLE_MAX_BYTES = 5_242_880                # 5 MiB: a larger file is a bundle that does not verify (too_large)
 BUNDLES_MAX = 1_000
 PROFILE_MAX_BYTES = 262_144
-STEP_SUMMARY_MAX_BYTES = 1_048_576          # GitHub's limit on one step's Job Summary
+STEP_SUMMARY_MAX_BYTES = 921_600            # 900 KiB (< GitHub's 1 MiB step limit)
 SCORECARD_MAX_BYTES = 65_536                # Wave 76: the unified gate's Job Summary scorecard
+_SUMMARY_BYTES_WRITTEN = {}
 OUTPUT_NAME_RE = re.compile(r'[A-Za-z][A-Za-z0-9_-]{0,63}')
 _NETWORK_RE = re.compile(r'[a-z0-9][a-z0-9-]{0,39}')
 _MIN_BOND_RE = re.compile(r'0|[1-9][0-9]{0,6}')
@@ -170,16 +171,24 @@ def redact(text, secret_values):
 
 def append_summary(path, markdown, secret_values=(), *, out=None, max_bytes=STEP_SUMMARY_MAX_BYTES):
     """Append `markdown` (every secret value replaced by ***, see redact) to the Job Summary file at `path`, cut at a
-    UTF-8 boundary to at most max_bytes bytes. Returns 'written', 'no_summary_file' (no path), or a refusal:
-    'refused_symlink' (a symbolic link or junction: never followed, with O_NOFOLLOW where the platform has it),
-    'refused_not_regular' (a folder, FIFO or device) or 'refused_unwritable' (any other OSError). A refusal is a
-    ::warning:: on `out` (when given), never an exception: the Job Summary never fails or redirects the step."""
+    line/UTF-8 boundary to at most max_bytes bytes (and STEP_SUMMARY_MAX_BYTES cumulatively per path). Returns 'written',
+    'no_summary_file' (no path), or a refusal: 'refused_symlink', 'refused_not_regular' or 'refused_unwritable'."""
     if not path:
         return 'no_summary_file'
+    already = _SUMMARY_BYTES_WRITTEN.get(path, 0)
+    budget = min(max_bytes, max(0, STEP_SUMMARY_MAX_BYTES - already))
+    if budget <= 0:
+        return 'refused_unwritable'
     text = redact(markdown, secret_values).rstrip('\n') + '\n'
-    if len(text.encode('utf-8')) > max_bytes:
-        note = f'\n\n_The summary was cut at {max_bytes:,} bytes; summary-json has the whole report._\n'
-        text = _trim_utf8_bytes(text, max_bytes - len(note.encode('utf-8')))[0] + note
+    if len(text.encode('utf-8')) > budget:
+        note = f'\n\n_The summary was cut at {budget:,} bytes; summary-json has the whole report._\n'
+        note_len = len(note.encode('utf-8'))
+        if budget <= note_len:
+            text = _trim_utf8_bytes(note.lstrip('\n'), budget)[0]
+        else:
+            cut = _trim_utf8_bytes(text, budget - note_len)[0]
+            nl = cut.rfind('\n')
+            text = (cut[:nl + 1] if nl >= 0 else cut) + note
     status = 'written'
     try:
         if _is_link(path):
@@ -192,9 +201,11 @@ def append_summary(path, markdown, secret_values=(), *, out=None, max_bytes=STEP
                 if not stat.S_ISREG(os.fstat(fd).st_mode):
                     status = 'refused_not_regular'
                 else:
-                    view = memoryview(text.encode('utf-8'))
+                    encoded = text.encode('utf-8')
+                    view = memoryview(encoded)
                     while view:
                         view = view[os.write(fd, view):]
+                    _SUMMARY_BYTES_WRITTEN[path] = already + len(encoded)
             finally:
                 os.close(fd)
     except OSError:
@@ -509,7 +520,7 @@ _VOUCH_ASSOC = frozenset({'OWNER', 'MEMBER', 'COLLABORATOR'})
 # Wave 76: `/valun vouch <head_sha>` (the scorecard's copy-paste command) binds the vouch to the commit the maintainer
 # reviewed: it applies only while that commit is the pull request's head. A bare `/valun vouch` binds to the head at run
 # time, as before.
-_VOUCH_CMD_RE = re.compile(r'^\s*/valun\s+vouch(?:\s+(?:([0-9a-f]{40})|@?([a-z0-9][a-z0-9_-]{1,38})))?\s*$', re.I | re.M)
+_VOUCH_CMD_RE = re.compile(r'^[ \t]*/valun[ \t]+vouch(?:[ \t]+(?:([0-9a-fA-F]{7,40})|@?([A-Za-z0-9][A-Za-z0-9_-]{0,38})))?[ \t]*$', re.I | re.M)
 _VOUCH_MARKER_RE = re.compile(r'<!--\s*valun-vouch:v1\s+sha=([0-9a-f]{40})\s+by=([A-Za-z0-9_-]{1,39})\s*-->')
 _HEX40_RE = re.compile(r'^[0-9a-f]{40}$')
 
@@ -744,6 +755,9 @@ def run_unified_gate(env, out, *, gh_client=None, remote_evaluator=None):
         comment_voucher = re.sub(r'[^A-Za-z0-9_-]', '', c_login)[:39]
         # Wave 76: `/valun vouch <head_sha>` vouches for that commit only (checked against the head below).
         pinned = {m.group(1).lower() for m in _VOUCH_CMD_RE.finditer(comment_body) if m.group(1)}
+        if any(len(p) != 40 for p in pinned):
+            return _emit_unified_noop(env, out, decision='vouch_short_sha',
+                                      note='paste the full 40-hex head commit: /valun vouch <head_sha>')
         if len(pinned) > 1:
             return _emit_unified_noop(env, out, decision='vouch_ambiguous',
                                       note='the comment names more than one commit: vouch one head commit at a time')
@@ -1004,12 +1018,13 @@ def run_unified_gate(env, out, *, gh_client=None, remote_evaluator=None):
     # 'false'): Layer 1, the local Diff X-Ray, Layer 2 and VOUCHED.td, and the commit-pinned `/valun vouch` line for a
     # clean newcomer. It never changes the decision or the exit code; a summary file it may not write is a ::warning::.
     xray = local_xray(diff_text, pr_title, pr_body)
-    card = build_gate_scorecard(
-        repo=repo, number=number, pr=pr, pr_author=pr_author, author_assoc=author_assoc, head_sha=head_sha,
-        policy_mode=policy_mode, report=report, decision=decision, check_passes=not should_fail,
-        evaluation_mode=evaluation_mode, comment_status=comment['comment_status'], xray=xray,
-        vouch_info=vouch_info, vouch_status=vouch_status, author_is_bot=author_is_bot, truncated_diff=truncated_diff)
+    card = None
     try:
+        card = build_gate_scorecard(
+            repo=repo, number=number, pr=pr, pr_author=pr_author, author_assoc=author_assoc, head_sha=head_sha,
+            policy_mode=policy_mode, report=report, decision=decision, check_passes=not should_fail,
+            evaluation_mode=evaluation_mode, comment_status=comment['comment_status'], xray=xray,
+            vouch_info=vouch_info, vouch_status=vouch_status, author_is_bot=author_is_bot, truncated_diff=truncated_diff)
         scorecard_md = vgh.render_gate_scorecard_markdown(card)
     except Exception:  # noqa: BLE001 - the scorecard never fails the gate
         scorecard_md = '## GitBills PR Gate Scorecard\n\nThe scorecard could not be rendered: the summary-json output has the report.\n'
@@ -1022,6 +1037,10 @@ def run_unified_gate(env, out, *, gh_client=None, remote_evaluator=None):
     summary['security_xray'] = xray
     summary['step_summary'] = summary_status
     summary_text = redact(json.dumps(summary, sort_keys=True, ensure_ascii=True), secret_values)
+    xray_view = card['xray'] if isinstance(card, dict) and isinstance(card.get('xray'), dict) else xray_card(xray)
+    raw_grade = xray_view.get('risk_grade') if isinstance(xray_view.get('risk_grade'), str) else ''
+    overall_verdict = xray_view.get('overall_verdict') if isinstance(xray_view.get('overall_verdict'), str) else ''
+    sec_grade = 'F' if raw_grade == 'A' and overall_verdict == 'blocked_security' else raw_grade
     outputs = {
         'ok': 'false' if should_fail else 'true',
         'mode': 'unified-gate',
@@ -1032,7 +1051,8 @@ def run_unified_gate(env, out, *, gh_client=None, remote_evaluator=None):
         'gate-sha256': _sanitize_line(gate_sha),
         'diff-sha256': _sanitize_line(diff_sha),
         'vouch-td-status': vouch_status,
-        'security-grade': card['xray'].get('risk_grade') if isinstance(card['xray'].get('risk_grade'), str) else '',
+        'security-grade': sec_grade,
+        'security-verdict': _sanitize_line(overall_verdict),
         'summary-json': summary_text,
     }
     write_outputs(env.get('GITHUB_OUTPUT'), outputs)
@@ -1116,14 +1136,16 @@ def build_gate_scorecard(*, repo, number, pr, pr_author, author_assoc, head_sha,
         'check_passes': check_passes,
         'evaluation_mode': evaluation_mode,
         'comment_status': comment_status,
-        'slop': {'detected': bool(report.get('slop_detected')), 'score': int(report.get('slop_score') or 0),
-                 'reasons': [r for r in report.get('slop_reasons') or [] if isinstance(r, str)]},
+        'slop': {'detected': bool(report.get('slop_detected')),
+                 'score': int(report['slop_score']) if isinstance(report.get('slop_score'), int) and not isinstance(report.get('slop_score'), bool) else 0,
+                 'reasons': [r for r in (report.get('slop_reasons') if isinstance(report.get('slop_reasons'), list) else []) if isinstance(r, str)]},
         'xray': view,
         'standing': {'bond_action': report.get('bond_action') if isinstance(report.get('bond_action'), str) else '',
-                     'scope_reasons': [r for r in report.get('scope_reasons') or [] if isinstance(r, str)],
+                     'scope_reasons': [r for r in (report.get('scope_reasons') if isinstance(report.get('scope_reasons'), list) else []) if isinstance(r, str)],
                      'vouched_by': report.get('vouched_by') if isinstance(report.get('vouched_by'), str) else None},
         'vouch_td': vtd,
-        'workflow_paths': [p for p in report.get('changed_paths') or [] if isinstance(p, str) and _WORKFLOW_PATH_RE.search(p)],
+        'workflow_paths': [p for p in (report.get('changed_paths') if isinstance(report.get('changed_paths'), list) else [])
+                           if isinstance(p, str) and _WORKFLOW_PATH_RE.search(p)],
         'truncated_diff': bool(truncated_diff),
         'vouch_command': f'/valun vouch {head_sha}' if offer_vouch else None,
         'gate_sha256': report.get('gate_sha256') if isinstance(report.get('gate_sha256'), str) else '',

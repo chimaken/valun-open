@@ -1362,7 +1362,12 @@ const TAG_REF_RE = /^v?[0-9]+(?:\.[0-9]+){0,2}(?:-[0-9A-Za-z.-]+)?$/;
 const RELEASE_REF_RE = /^v?([0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9})$/;
 const RELEASE_REF_SEARCH_RE = /v?([0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9})/;
 const SHA40_RE = /^[0-9a-fA-F]{40}$/;
-const HEAD_REF_HINTS = Object.freeze(['pull_request.head', 'head_ref', 'refs/pull/']);
+const HEAD_REF_HINTS = Object.freeze(['pull_request.head', 'head_ref', 'refs/pull/', 'merge_commit_sha', "['head']", '["head"]',
+  'env.', 'steps.', 'inputs.', 'github.event.number']);
+const RUN_CHECKOUT_RE = /\b(?:git[ \t]+(?:fetch|checkout|switch)|gh[ \t]+pr[ \t]+checkout)\b|refs\/pull\/|pull\/\$\{\{/i;
+const FLOW_TRIGGER_RE = /\b(pull_request_target|pull_request)\b/g;
+const DEFAULT_GH_TOKEN_RE = /^\$\{\{[ \t]*(?:github\.token|secrets\.github_token)[ \t]*\}\}$/i;
+const VALID_PERM_LEVELS = new Set(['read', 'write', 'none']);
 const COMMENT_WRITE_SCOPES = new Set(['pull-requests', 'issues']);
 const BOM = String.fromCharCode(0xfeff);
 export const GATE_DOCTOR_WORKFLOWS_MAX = 200;
@@ -1425,30 +1430,38 @@ function yamlFlowItems(value) {
 }
 
 function yamlLines(text) {
-  const out = [], raw = text.split('\n');
+  const out = [], raw = text.split(/\r\n|\r|\n/);
   let i = 0;
   while (i < raw.length && out.length < YAML_MAX_LINES) {
-    const line = noCr(raw[i]);
+    const line = raw[i];
     i++;
-    let indent = leadingSpaces(line);
-    let content = line.slice(indent);
-    if (!yamlStrip(content) || content[0] === '#') continue;
-    while (content === '-' || content.startsWith('- ') || content.startsWith('-\t')) {
-      out.push({indent, content: '-', item: true, line: i});
-      const rest = content.slice(1);
-      content = yamlLstrip(rest);
-      indent += 1 + rest.length - content.length;
+    const n = line.length;
+    let indent = 0;
+    while (indent < n && line[indent] === ' ') indent++;
+    let pos = indent;
+    const trimmed = yamlStrip(line.slice(pos));
+    if (!trimmed || trimmed[0] === '#') continue;
+    while (out.length < YAML_MAX_LINES && ((pos === n - 1 && line[pos] === '-')
+      || (pos + 1 < n && line[pos] === '-' && (line[pos + 1] === ' ' || line[pos + 1] === '\t')))) {
+      out.push({indent: pos, content: '-', item: true, line: i, block: ''});
+      pos++;
+      while (pos < n && (line[pos] === ' ' || line[pos] === '\t')) pos++;
     }
-    if (!content || content[0] === '#') continue;
-    out.push({indent, content, item: false, line: i});
+    if (out.length >= YAML_MAX_LINES || pos >= n || line[pos] === '#') continue;
+    const content = line.slice(pos);
+    const blockLines = [];
     const m = YAML_KEY_RE.exec(content);
     if (YAML_BLOCK_SCALAR_RE.test(yamlScalar(m ? (m[2] ?? '') : content)[0])) {
       while (i < raw.length) {
-        const next = noCr(raw[i]);
-        if (yamlStrip(next) && leadingSpaces(next) <= indent) break;
+        const next = raw[i];
+        let nextIndent = 0;
+        while (nextIndent < next.length && next[nextIndent] === ' ') nextIndent++;
+        if (yamlStrip(next.slice(nextIndent)) && nextIndent <= pos) break;
+        blockLines.push(next);
         i++;
       }
     }
+    out.push({indent: pos, content, item: false, line: i, block: blockLines.join('\n')});
   }
   return out;
 }
@@ -1468,13 +1481,13 @@ function yamlTree(lines) {
       }
       if (ln.item) {
         const [children, next] = parse(i + 1, ln.indent, depth + 1);
-        nodes.push({key: null, value: '', item: true, line: ln.line, children});
+        nodes.push({key: null, value: '', block: '', item: true, line: ln.line, children});
         i = next;
         continue;
       }
       const m = YAML_KEY_RE.exec(ln.content);
       if (!m) {
-        nodes.push({key: null, value: ln.content, item: false, line: ln.line, children: []});
+        nodes.push({key: null, value: ln.content, block: ln.block || '', item: false, line: ln.line, children: []});
         i++;
         continue;
       }
@@ -1488,11 +1501,11 @@ function yamlTree(lines) {
         while (i < lines.length && lines[i].item && lines[i].indent === ln.indent) {
           const itemLine = lines[i];
           const [sub, after] = parse(i + 1, itemLine.indent, depth + 1);
-          children.push({key: null, value: '', item: true, line: itemLine.line, children: sub});
+          children.push({key: null, value: '', block: '', item: true, line: itemLine.line, children: sub});
           i = after;
         }
       }
-      nodes.push({key, value, item: false, line: ln.line, children});
+      nodes.push({key, value, block: ln.block || '', item: false, line: ln.line, children});
     }
     return [nodes, i];
   };
@@ -1528,6 +1541,7 @@ function yamlEvents(node) {
   const value = yamlScalar(node.value)[0];
   if (node.children.length) {
     const events = [];
+    if (value[0] === '{') events.push(...new Set([...value.matchAll(FLOW_TRIGGER_RE)].map(m => m[1])));
     for (const ch of node.children) {
       if (ch.item) {
         for (const sub of ch.children.slice(0, 1)) events.push(sub.key === null ? yamlScalar(sub.value)[0] : sub.key);
@@ -1539,6 +1553,10 @@ function yamlEvents(node) {
   }
   const items = yamlFlowItems(value);
   if (items !== null) return items.map(x => yamlScalar(x)[0]);
+  if (value[0] === '{') {
+    const found = [...new Set([...value.matchAll(FLOW_TRIGGER_RE)].map(m => m[1]))];
+    return found.length ? found : [value];
+  }
   return value ? [value] : [];
 }
 
@@ -1547,7 +1565,13 @@ function yamlPermissions(node) {
   const value = yamlScalar(node.value)[0];
   const scopes = new Map();
   if (node.children.length || value === '') {
-    for (const ch of node.children) if (!ch.item && ch.key !== null) scopes.set(asciiLower(ch.key), asciiLower(yamlScalar(ch.value)[0]));
+    if (value !== '') return {all: 'unknown', scopes: [], raw: value};
+    for (const ch of node.children) {
+      if (ch.item || ch.key === null || ch.children.length) return {all: 'unknown', scopes: [], raw: ''};
+      const level = asciiLower(yamlScalar(ch.value)[0]);
+      if (!VALID_PERM_LEVELS.has(level)) return {all: 'unknown', scopes: [], raw: ''};
+      scopes.set(asciiLower(ch.key), level);
+    }
     return {all: null, scopes: [...scopes], raw: ''};
   }
   if (value === 'read-all' || value === 'write-all') return {all: value.slice(0, -4), scopes: [], raw: value};
@@ -1555,17 +1579,16 @@ function yamlPermissions(node) {
   if (items === null) return {all: 'unknown', scopes: [], raw: value};
   for (const item of items) {
     const at = item.indexOf(':');
-    if (at >= 0) scopes.set(asciiLower(yamlScalar(item.slice(0, at))[0]), asciiLower(yamlScalar(item.slice(at + 1))[0]));
+    if (at < 0) return {all: 'unknown', scopes: [], raw: value};
+    const level = asciiLower(yamlScalar(item.slice(at + 1))[0]);
+    if (!VALID_PERM_LEVELS.has(level)) return {all: 'unknown', scopes: [], raw: value};
+    scopes.set(asciiLower(yamlScalar(item.slice(0, at))[0]), level);
   }
   return {all: null, scopes: [...scopes], raw: value};
 }
 
 /**
- * The fitzss/valun-open steps of one GitHub workflow file and what governs them, read from its text (nothing in it
- * runs): {triggers, steps: [{job, line, ref, pin ('sha', 'tag' or 'branch'), release, comment_version, mode,
- * post_comment, vouch_file, permissions, permissions_source, checkout_head}]}. permissions is the job's own block, else
- * the workflow's, else null (the repository default): {all, scopes: [[scope, level], ...], raw}. checkout_head is true
- * when the same job checks out the pull request's head. Python's analyze_gate_workflow is the same.
+ * The fitzss/valun-open steps of one GitHub workflow file and what governs them, read from its text.
  */
 export function analyzeGateWorkflow(text) {
   let t = typeof text === 'string' ? text : '';
@@ -1575,6 +1598,7 @@ export function analyzeGateWorkflow(text) {
   const topPerm = yamlPermissions(top.get('permissions') ?? null);
   const jobs = top.get('jobs');
   const steps = [];
+  let anyCheckoutHead = false;
   for (const [jobId, job] of ymap(jobs ? jobs.children : [])) {
     const jm = ymap(job.children);
     const jobPerm = yamlPermissions(jm.get('permissions') ?? null);
@@ -1583,6 +1607,11 @@ export function analyzeGateWorkflow(text) {
     let checkoutHead = false;
     for (const item of (stepsNode ? stepsNode.children : []).filter(nd => nd.item)) {
       const sm = ymap(item.children);
+      const runNode = sm.get('run');
+      if (runNode) {
+        const runBody = `${yamlScalar(runNode.value)[0]}\n${runNode.block || ''}`;
+        if (RUN_CHECKOUT_RE.test(runBody)) checkoutHead = true;
+      }
       const usesNode = sm.get('uses');
       if (!usesNode) continue;
       const [refText, comment] = yamlScalar(usesNode.value);
@@ -1601,6 +1630,8 @@ export function analyzeGateWorkflow(text) {
       const rel = RELEASE_REF_RE.exec(ref);
       const noted = RELEASE_REF_SEARCH_RE.exec(comment);
       const post = withMap.get('post-comment') ?? 'false';
+      const tok = (withMap.get('github-token') ?? '').trim();
+      const customToken = Boolean(tok && !DEFAULT_GH_TOKEN_RE.test(tok));
       found.push({
         job: scText(jobId, 100),
         line: usesNode.line,
@@ -1611,8 +1642,10 @@ export function analyzeGateWorkflow(text) {
         mode: scText(withMap.get('mode') || 'gate-pr', 40),
         post_comment: ['true', 'false'].includes(asciiLower(post)) ? asciiLower(post) : scText(post, 40),
         vouch_file: withMap.get('vouch-file') ? scText(withMap.get('vouch-file'), 130) : null,
+        custom_token: customToken,
       });
     }
+    anyCheckoutHead = anyCheckoutHead || checkoutHead;
     for (const st of found) {
       Object.assign(st, {
         permissions: jobPerm !== null ? jobPerm : topPerm,
@@ -1622,6 +1655,7 @@ export function analyzeGateWorkflow(text) {
     }
     steps.push(...found);
   }
+  if (anyCheckoutHead) for (const st of steps) st.checkout_head = true;
   return {triggers: triggers.map(e => scText(e, 60)), steps};
 }
 
@@ -1664,6 +1698,9 @@ function checkPermissions(st) {
     return ['warn', `${detail}: write access with post-comment ${scText(post, 40)} is not needed; pull-requests: read is enough`];
   }
   if (writes.length) return ['pass', `${detail}: write only to post the sticky comment`];
+  if (st.custom_token) {
+    return ['warn', `${detail}: github-token uses a custom secret whose permissions this workflow's permissions block does not bound`];
+  }
   if (post === 'true') {
     return ['warn', `${detail}: post-comment is 'true' but the token cannot write, so each comment is refused (HTTP `
       + "403); set post-comment: 'false' (the scorecard is in the Job Summary)"];
@@ -1750,8 +1787,14 @@ export function gateDoctorReport({repo = null, repoSource = 'not_a_checkout', wo
   for (const st of found) {
     const at = `${st.path}:${st.line}`;
     if (st.pin === 'sha') {
-      const rel = st.release ? `v${st.release}` : 'a commit that is not a release this valun knows';
-      add('workflow.pin', 'pass', `fitzss/valun-open@${cpSlice(st.ref, 12)}... is pinned by full commit SHA (${rel})`, at);
+      if (st.release === null) {
+        add('workflow.pin', 'warn', `fitzss/valun-open@${cpSlice(st.ref, 12)}... is pinned by full commit SHA, but to a commit this valun does not `
+          + 'know as a release tag: verify against git ls-remote https://github.com/fitzss/valun-open refs/tags/vX.Y.Z^{}', at);
+      } else if (st.comment_version && st.comment_version !== st.release) {
+        add('workflow.pin', 'warn', `fitzss/valun-open@${cpSlice(st.ref, 12)}... is v${st.release}, but its comment says v${st.comment_version}`, at);
+      } else {
+        add('workflow.pin', 'pass', `fitzss/valun-open@${cpSlice(st.ref, 12)}... is pinned by full commit SHA (v${st.release})`, at);
+      }
     } else {
       const known = st.pin === 'tag' && st.release && Object.hasOwn(GATE_ACTION_RELEASE_COMMITS, st.release)
         ? GATE_ACTION_RELEASE_COMMITS[st.release] : null;

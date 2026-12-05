@@ -10,7 +10,7 @@ from .microtask import CURATED_VALUN_MICROTASKS, detect_microtask_id, grade_micr
 from .slop_gate import SLOP_GATE_PROTOCOL, evaluate_pr_slop_gate, safe_markdown_inline, clean_gate_origin, fold_for_match
 
 GATE_PROTOCOL = 'valun-gate/1'
-_REPO_RE = re.compile(r'^[a-z0-9_.-]{1,39}/[a-z0-9_.-]{1,100}$', re.I)
+_REPO_RE = re.compile(r'^[a-z0-9_.-]{1,39}/[a-z0-9_.-]{1,100}$', re.I | re.A)
 _HANDLE_RE = re.compile(r'^[a-z][a-z0-9_-]{2,23}$')
 _MAINTAINER_ASSOC = frozenset({'OWNER', 'MEMBER', 'COLLABORATOR'})
 _CLAIM_FIX_RE = re.compile(r'\b(?:fixes|closes|resolves|bounty)\s*#?\d+\b', re.I)

@@ -159,8 +159,11 @@ outputs:
     description: "unified-gate: deterministic ASCII-canonical gate_sha256 digest"
     value: ${{ steps.valun.outputs.gate-sha256 }}
   security-grade:
-    description: "unified-gate: the local Diff X-Ray's risk grade (A to F, from the 14 static security rules; '' when it could not run); advisory, it never changes the decision"
+    description: "unified-gate: the local Diff X-Ray's risk grade (A to F, from the 14 static security rules, or F when blocked_security has no 14-rule signal; '' when it could not run); advisory, it never changes the decision"
     value: ${{ steps.valun.outputs.security-grade }}
+  security-verdict:
+    description: "unified-gate: the local Diff X-Ray's overall_verdict (clean, review_recommended, blocked_slop, blocked_security, or '')"
+    value: ${{ steps.valun.outputs.security-verdict }}
   diff-sha256:
     description: "unified-gate: SHA-256 digest of evaluated unified diff bytes"
     value: ${{ steps.valun.outputs.diff-sha256 }}

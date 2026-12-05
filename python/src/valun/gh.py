@@ -1401,7 +1401,13 @@ _GH_USES_RE = re.compile(r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)((?:/[!-?A-~]*)?)@
 _TAG_REF_RE = re.compile(r'v?[0-9]+(?:\.[0-9]+){0,2}(?:-[0-9A-Za-z.-]+)?')
 _RELEASE_REF_RE = re.compile(r'v?([0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9})')
 _SHA40_RE = re.compile(r'[0-9a-fA-F]{40}')
-_HEAD_REF_HINTS = ('pull_request.head', 'head_ref', 'refs/pull/')
+_HEAD_REF_HINTS = ('pull_request.head', 'head_ref', 'refs/pull/', 'merge_commit_sha', "['head']", '["head"]',
+                   'env.', 'steps.', 'inputs.', 'github.event.number')
+_RUN_CHECKOUT_RE = re.compile(r'\b(?:git[ \t]+(?:fetch|checkout|switch)|gh[ \t]+pr[ \t]+checkout)\b|refs/pull/|pull/\$\{\{', re.I)
+_FLOW_TRIGGER_RE = re.compile(r'\b(pull_request_target|pull_request)\b')
+_DEFAULT_GH_TOKEN_RE = re.compile(r'^\$\{\{[ \t]*(?:github\.token|secrets\.github_token)[ \t]*\}\}$', re.I)
+_VALID_PERM_LEVELS = frozenset({'read', 'write', 'none'})
+_YAML_SPLIT_RE = re.compile(r'\r\n|\r|\n')
 _ASCII_UPPER = str.maketrans('abcdefghijklmnopqrstuvwxyz', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ')
 _COMMENT_WRITE_SCOPES = ('pull-requests', 'issues')
 GATE_DOCTOR_WORKFLOWS_MAX = 200
@@ -1456,29 +1462,40 @@ def _yaml_flow_items(value):
 
 
 def _yaml_lines(text):
-    out, raw, i = [], text.split('\n'), 0
+    out, raw, i = [], _YAML_SPLIT_RE.split(text), 0
     while i < len(raw) and len(out) < _YAML_MAX_LINES:
-        line = raw[i][:-1] if raw[i].endswith('\r') else raw[i]
+        line = raw[i]
         i += 1
-        indent = len(line) - len(line.lstrip(' '))
-        content = line[indent:]
-        if not _yaml_strip(content) or content[:1] == '#':
+        n = len(line)
+        indent = 0
+        while indent < n and line[indent] == ' ':
+            indent += 1
+        pos = indent
+        trimmed = line[pos:].strip(' \t')
+        if not trimmed or trimmed[0] == '#':
             continue
-        while content == '-' or content[:2] in ('- ', '-\t'):
-            out.append({'indent': indent, 'content': '-', 'item': True, 'line': i})
-            rest = content[1:]
-            content = rest.lstrip(' \t')
-            indent += 1 + len(rest) - len(content)
-        if not content or content[:1] == '#':
+        while len(out) < _YAML_MAX_LINES and (pos == n - 1 and line[pos] == '-'
+                                               or (pos + 1 < n and line[pos] == '-' and line[pos + 1] in (' ', '\t'))):
+            out.append({'indent': pos, 'content': '-', 'item': True, 'line': i, 'block': ''})
+            pos += 1
+            while pos < n and line[pos] in (' ', '\t'):
+                pos += 1
+        if len(out) >= _YAML_MAX_LINES or pos >= n or line[pos] == '#':
             continue
-        out.append({'indent': indent, 'content': content, 'item': False, 'line': i})
+        content = line[pos:]
+        block_lines = []
         m = _YAML_KEY_RE.fullmatch(content)
         if _YAML_BLOCK_SCALAR_RE.fullmatch(_yaml_scalar((m.group(2) or '') if m else content)[0]):
             while i < len(raw):
-                nxt = raw[i][:-1] if raw[i].endswith('\r') else raw[i]
-                if _yaml_strip(nxt) and len(nxt) - len(nxt.lstrip(' ')) <= indent:
+                nxt = raw[i]
+                nxt_indent = 0
+                while nxt_indent < len(nxt) and nxt[nxt_indent] == ' ':
+                    nxt_indent += 1
+                if nxt[nxt_indent:].strip(' \t') and nxt_indent <= pos:
                     break
+                block_lines.append(nxt)
                 i += 1
+        out.append({'indent': pos, 'content': content, 'item': False, 'line': i, 'block': '\n'.join(block_lines)})
     return out
 
 
@@ -1499,11 +1516,11 @@ def _yaml_tree(lines):
                 continue
             if ln['item']:
                 children, i = parse(i + 1, ln['indent'], depth + 1)
-                nodes.append({'key': None, 'value': '', 'item': True, 'line': ln['line'], 'children': children})
+                nodes.append({'key': None, 'value': '', 'block': '', 'item': True, 'line': ln['line'], 'children': children})
                 continue
             m = _YAML_KEY_RE.fullmatch(ln['content'])
             if not m:
-                nodes.append({'key': None, 'value': ln['content'], 'item': False, 'line': ln['line'], 'children': []})
+                nodes.append({'key': None, 'value': ln['content'], 'block': ln.get('block', ''), 'item': False, 'line': ln['line'], 'children': []})
                 i += 1
                 continue
             key, value = m.group(1), m.group(2) or ''
@@ -1515,8 +1532,8 @@ def _yaml_tree(lines):
                 while i < len(lines) and lines[i]['item'] and lines[i]['indent'] == ln['indent']:
                     item_line = lines[i]
                     sub, i = parse(i + 1, item_line['indent'], depth + 1)
-                    children.append({'key': None, 'value': '', 'item': True, 'line': item_line['line'], 'children': sub})
-            nodes.append({'key': key, 'value': value, 'item': False, 'line': ln['line'], 'children': children})
+                    children.append({'key': None, 'value': '', 'block': '', 'item': True, 'line': item_line['line'], 'children': sub})
+            nodes.append({'key': key, 'value': value, 'block': ln.get('block', ''), 'item': False, 'line': ln['line'], 'children': children})
         return nodes, i
     return parse(0, -1, 0)[0]
 
@@ -1551,6 +1568,8 @@ def _yaml_events(node):
     value = _yaml_scalar(node['value'])[0]
     if node['children']:
         events = []
+        if value[:1] == '{':
+            events += list(dict.fromkeys(_FLOW_TRIGGER_RE.findall(value)))
         for ch in node['children']:
             if ch['item']:
                 events += [_yaml_scalar(sub['value'])[0] if sub['key'] is None else sub['key'] for sub in ch['children'][:1]]
@@ -1560,6 +1579,9 @@ def _yaml_events(node):
     items = _yaml_flow_items(value)
     if items is not None:
         return [_yaml_scalar(x)[0] for x in items]
+    if value[:1] == '{':
+        found = list(dict.fromkeys(_FLOW_TRIGGER_RE.findall(value)))
+        return found if found else [value]
     return [value] if value else []
 
 
@@ -1571,9 +1593,15 @@ def _yaml_permissions(node):
     value = _yaml_scalar(node['value'])[0]
     scopes = {}
     if node['children'] or value == '':
+        if value != '':
+            return {'all': 'unknown', 'scopes': [], 'raw': value}
         for ch in node['children']:
-            if not ch['item'] and ch['key'] is not None:
-                scopes[_ascii_lower(ch['key'])] = _ascii_lower(_yaml_scalar(ch['value'])[0])
+            if ch['item'] or ch['key'] is None or ch['children']:
+                return {'all': 'unknown', 'scopes': [], 'raw': ''}
+            level = _ascii_lower(_yaml_scalar(ch['value'])[0])
+            if level not in _VALID_PERM_LEVELS:
+                return {'all': 'unknown', 'scopes': [], 'raw': ''}
+            scopes[_ascii_lower(ch['key'])] = level
         return {'all': None, 'scopes': [list(kv) for kv in scopes.items()], 'raw': ''}
     if value in ('read-all', 'write-all'):
         return {'all': value[:-4], 'scopes': [], 'raw': value}
@@ -1582,18 +1610,17 @@ def _yaml_permissions(node):
         return {'all': 'unknown', 'scopes': [], 'raw': value}
     for item in items:
         k, sep, v = item.partition(':')
-        if sep:
-            scopes[_ascii_lower(_yaml_scalar(k)[0])] = _ascii_lower(_yaml_scalar(v)[0])
+        if not sep:
+            return {'all': 'unknown', 'scopes': [], 'raw': value}
+        level = _ascii_lower(_yaml_scalar(v)[0])
+        if level not in _VALID_PERM_LEVELS:
+            return {'all': 'unknown', 'scopes': [], 'raw': value}
+        scopes[_ascii_lower(_yaml_scalar(k)[0])] = level
     return {'all': None, 'scopes': [list(kv) for kv in scopes.items()], 'raw': value}
 
 
 def analyze_gate_workflow(text):
-    """The fitzss/valun-open steps of one GitHub workflow file and what governs them, read from its text (see the YAML
-    reader above; nothing in it runs): {'triggers': [event, ...], 'steps': [{job, line, ref, pin ('sha', 'tag' or
-    'branch'), release, comment_version, mode, post_comment, vouch_file, permissions, permissions_source,
-    checkout_head}]}. permissions is the job's own block, else the workflow's, else None (the repository default);
-    checkout_head is true when the same job checks out the pull request's head. JavaScript's analyzeGateWorkflow is the
-    same."""
+    """The fitzss/valun-open steps of one GitHub workflow file and what governs them, read from its text."""
     from . import gate as vg
     t = text if isinstance(text, str) else ''
     if t[:1] == chr(0xFEFF):
@@ -1603,6 +1630,7 @@ def analyze_gate_workflow(text):
     top_perm = _yaml_permissions(top.get('permissions'))
     jobs = top.get('jobs')
     steps = []
+    any_checkout_head = False
     for job_id, job in _ymap(jobs['children'] if jobs else []).items():
         jm = _ymap(job['children'])
         job_perm = _yaml_permissions(jm.get('permissions'))
@@ -1610,6 +1638,11 @@ def analyze_gate_workflow(text):
         found, checkout_head = [], False
         for item in (nd for nd in (steps_node['children'] if steps_node else []) if nd['item']):
             sm = _ymap(item['children'])
+            run_node = sm.get('run')
+            if run_node is not None:
+                run_body = _yaml_scalar(run_node['value'])[0] + '\n' + (run_node.get('block') or '')
+                if _RUN_CHECKOUT_RE.search(run_body):
+                    checkout_head = True
             if sm.get('uses') is None:
                 continue
             ref_text, comment = _yaml_scalar(sm['uses']['value'])
@@ -1629,6 +1662,8 @@ def analyze_gate_workflow(text):
             rel = _RELEASE_REF_RE.fullmatch(ref)
             noted = _RELEASE_REF_RE.search(comment)
             post = with_map.get('post-comment', 'false')
+            tok = (with_map.get('github-token') or '').strip()
+            custom_token = bool(tok and not _DEFAULT_GH_TOKEN_RE.fullmatch(tok))
             found.append({
                 'job': _sc_text(job_id, 100),
                 'line': sm['uses']['line'],
@@ -1639,12 +1674,17 @@ def analyze_gate_workflow(text):
                 'mode': _sc_text(with_map.get('mode') or 'gate-pr', 40),
                 'post_comment': _ascii_lower(post) if _ascii_lower(post) in ('true', 'false') else _sc_text(post, 40),
                 'vouch_file': _sc_text(with_map['vouch-file'], 130) if with_map.get('vouch-file') else None,
+                'custom_token': custom_token,
             })
+        any_checkout_head = any_checkout_head or checkout_head
         for st in found:
             st.update(permissions=job_perm if job_perm is not None else top_perm,
                       permissions_source='job' if job_perm is not None else 'workflow' if top_perm is not None else 'none',
                       checkout_head=checkout_head)
         steps += found
+    if any_checkout_head:
+        for st in steps:
+            st['checkout_head'] = True
     return {'triggers': [_sc_text(e, 60) for e in triggers], 'steps': steps}
 
 
@@ -1687,6 +1727,8 @@ def _check_permissions(st):
                         'is enough')
     if writes:
         return ('pass', f'{detail}: write only to post the sticky comment')
+    if st.get('custom_token'):
+        return ('warn', f"{detail}: github-token uses a custom secret whose permissions this workflow's permissions block does not bound")
     if post == 'true':
         return ('warn', f"{detail}: post-comment is 'true' but the token cannot write, so each comment is refused (HTTP "
                         "403); set post-comment: 'false' (the scorecard is in the Job Summary)")
@@ -1786,8 +1828,15 @@ def gate_doctor_report(*, repo=None, repo_source='not_a_checkout', workflows=(),
     for st in found:
         at = f"{st['path']}:{st['line']}"
         if st['pin'] == 'sha':
-            rel = f"v{st['release']}" if st['release'] else 'a commit that is not a release this valun knows'
-            add('workflow.pin', 'pass', f"fitzss/valun-open@{st['ref'][:12]}... is pinned by full commit SHA ({rel})", at)
+            if st['release'] is None:
+                add('workflow.pin', 'warn',
+                    f"fitzss/valun-open@{st['ref'][:12]}... is pinned by full commit SHA, but to a commit this valun does not "
+                    'know as a release tag: verify against git ls-remote https://github.com/fitzss/valun-open refs/tags/vX.Y.Z^{}', at)
+            elif st['comment_version'] and st['comment_version'] != st['release']:
+                add('workflow.pin', 'warn',
+                    f"fitzss/valun-open@{st['ref'][:12]}... is v{st['release']}, but its comment says v{st['comment_version']}", at)
+            else:
+                add('workflow.pin', 'pass', f"fitzss/valun-open@{st['ref'][:12]}... is pinned by full commit SHA (v{st['release']})", at)
         else:
             known = vg.GATE_ACTION_RELEASE_COMMITS.get(st['release']) if st['pin'] == 'tag' and st['release'] else None
             if st['pin'] == 'tag':

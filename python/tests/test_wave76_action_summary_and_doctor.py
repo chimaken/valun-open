@@ -747,7 +747,35 @@ class Wave76SourceHygieneTests(unittest.TestCase):
     def test_action_yml_declares_security_grade_and_keeps_inputs_in_env(self):
         text = (ROOT / 'action.yml').read_text(encoding='utf-8')
         self.assertRegex(text, r'(?m)^  security-grade:\n    description: .+\n    value: \$\{\{ steps\.valun\.outputs\.security-grade \}\}$')
+        self.assertRegex(text, r'(?m)^  security-verdict:\n    description: .+\n    value: \$\{\{ steps\.valun\.outputs\.security-verdict \}\}$')
         self.assertEqual(len(re.findall(r"default: '\d+\.\d+\.\d+'", text)), 1)
+
+    def test_w76_rt_hardening_bypass_regressions(self):
+        # M1: short SHA in /valun vouch is caught as SHA (group 1), never parsed as a login.
+        m = runner._VOUCH_CMD_RE.search('/valun vouch 0123456789ab')
+        self.assertIsNotNone(m)
+        self.assertEqual(m.group(1), '0123456789ab')
+        # M2 + M3 + M4 + L6: pwn-request variants, CR-only YAML, flow permissions, imposter SHA, custom token.
+        bad_workflows = [
+            f'on: pull_request_target\npermissions:\n  contents: read\njobs:\n  g:\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          ref: ${{{{ github.event.pull_request.merge_commit_sha }}}}\n      - uses: fitzss/valun-open@{SHA_0918}\n',
+            f'on: pull_request_target\npermissions:\n  contents: read\njobs:\n  other:\n    steps:\n      - run: gh pr checkout 1\n  g:\n    steps:\n      - uses: fitzss/valun-open@{SHA_0918}\n',
+            f'on: {{pull_request_target: {{types: [opened]}}}}\npermissions:\n  contents: read\njobs:\n  g:\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          ref: ${{{{ github.event.pull_request.head.sha }}}}\n      - uses: fitzss/valun-open@{SHA_0918}\n',
+            f'on: pull_request_target\rpermissions: write-all\rjobs:\r  g:\r    steps:\r      - uses: fitzss/valun-open@{SHA_0918}\r',
+        ]
+        for wf_text in bad_workflows:
+            rep = vgh.gate_doctor_report(repo='acme/widgets', repo_source='git_remote',
+                                         workflows=[{'path': '.github/workflows/g.yml', 'text': wf_text}])
+            self.assertEqual(rep['grade'], 'misconfigured', wf_text)
+        warn_workflows = [
+            f'on: pull_request_target\npermissions:\n  contents:\n    write\njobs:\n  g:\n    steps:\n      - uses: fitzss/valun-open@{SHA_0918}\n',
+            f"on: pull_request\npermissions:\n  contents: read\n  pull-requests: read\njobs:\n  g:\n    steps:\n      - uses: fitzss/valun-open@{'d' * 40} # v0.9.18\n",
+            f'on: pull_request\npermissions:\n  contents: read\n  pull-requests: read\njobs:\n  g:\n    steps:\n      - uses: fitzss/valun-open@{SHA_0918} # v0.9.17\n',
+            f'on: pull_request\npermissions:\n  contents: read\n  pull-requests: read\njobs:\n  g:\n    steps:\n      - uses: fitzss/valun-open@{SHA_0918}\n        with:\n          github-token: ${{{{ secrets.ADMIN_PAT }}}}\n',
+        ]
+        for wf_text in warn_workflows:
+            rep = vgh.gate_doctor_report(repo='acme/widgets', repo_source='git_remote',
+                                         workflows=[{'path': '.github/workflows/g.yml', 'text': wf_text}])
+            self.assertEqual(rep['grade'], 'needs_attention', wf_text)
 
 
 if __name__ == '__main__':

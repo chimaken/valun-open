@@ -9491,7 +9491,8 @@ def cmd_gate(args):
                 print(json.dumps(res))
             else:
                 print(re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]', ' ', str(res.get('pr_comment', ''))))
-                print(f"Gate SHA-256: {re.sub(r'[\x00-\x1f\x7f-\x9f]', '', str(res.get('gate_sha256', '')))}")
+                clean_gate_sha = re.sub(r'[\x00-\x1f\x7f-\x9f]', '', str(res.get('gate_sha256', '')))
+                print(f'Gate SHA-256: {clean_gate_sha}')
                 if local_check is not None:
                     print(format_diff_check_terminal(local_check))
             return 0 if res.get('pass') and (local_check or {}).get('overall_verdict') != 'blocked_security' else 1
