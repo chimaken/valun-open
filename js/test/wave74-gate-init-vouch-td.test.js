@@ -163,9 +163,13 @@ test('Wave 74 evaluateUnifiedPrGate: slop first, denounced rejected, vouched pas
   assert.deepEqual([bot.vouch_td.status, bot.vouch_td.author_login], ['unlisted', null]);
   assert.throws(() => evaluateUnifiedPrGate({...BASE, vouched_td: {vouched: ['mitchellh']}}), e => e.code === 'invalid_vouched_td');
 
-  assert.equal(vouched.gate_sha256, '66e2c75b593b8345128b35349b3def4876ece489fac91d292b8a03f9118f6348');
-  assert.equal(denounced.gate_sha256, 'a07df060216d4980ce90b6863d6ff7fb373a4dbe3012c1bab5425040c99f0a99');
-  assert.equal(unlisted.gate_sha256, '3844ebad698e78ad02743115a8d9a606f320acfb7b3bbbe01c3d4d770f23cdac');
+  // Wave 74.5: the hashed core carries vouch_td_status and vouch_td_sha256 (not the vouch_td report), as the server's
+  // gate-eval.mjs does, so these are the server's gate_sha256 too.
+  assert.deepEqual([vouched.vouch_td_status, vouched.vouch_td_sha256], ['vouched', TD_SHA256]);
+  assert.equal(vouched.gate_sha256, '3376d2074db6890d4c1473978fc7473a836428c94f9d6fff762f3e6ba1879576');
+  assert.equal(denounced.gate_sha256, 'c6f6718f886ec16028afaff677683eb054b8367f1be28279131278b0f56cd8ef');
+  assert.equal(unlisted.gate_sha256, 'a39088913a7ca9a7df584bc573b908666232e25186134f9b0bb149dd356b586f');
+  for (const k of ['vouch_td_status', 'vouch_td_sha256']) assert.ok(!Object.hasOwn(before, k), k);
 });
 
 test('Wave 74 parity: Python parse_vouched_td / evaluate_unified_pr_gate / workflows give byte-identical results', () => {

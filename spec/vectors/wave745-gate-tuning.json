@@ -1,0 +1,4377 @@
+{
+ "protocol": "valun-gate-vectors/1",
+ "wave": "74.5",
+ "source": "valun-slop-gate/2 (js/src/slop_gate.js, python/src/valun/slop_gate.py) and valun-gate/1 (js/src/gate.js, python/src/valun/gate.py)",
+ "note": "Every expectation is the answer of all three implementations: the open JS client, the open Python client and the server (valun-app lib/pilot/slop-gate.mjs and gate-eval.mjs at 851ea66, evaluated with pilot null). slop_gate expect is the whole result; gate expect holds the decision keys and gate_sha256, whose core carries vouch_td_status and vouch_td_sha256 only when vouched_td is given. refusals are refused by every runtime (the clients with invalid_field, the server with invalid_gate_request).",
+ "slop_gate": [
+  {
+   "name": "repro: maintainer edits tracked CLAUDE.md + code (bun, goose, n8n, ruff\u2026)",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "fix(core): tighten parser and update agent notes",
+    "body": "Updates parser; refreshes CLAUDE.md build notes.",
+    "diff": "diff --git a/CLAUDE.md b/CLAUDE.md\nindex 1111111..2222222 100644\n--- a/CLAUDE.md\n+++ b/CLAUDE.md\n@@ -1,2 +1,2 @@\n context line\n-- Run tests with bun test\n+- Run tests with bun bd test\ndiff --git a/src/server/handler.ts b/src/server/handler.ts\nindex 1111111..2222222 100644\n--- a/src/server/handler.ts\n+++ b/src/server/handler.ts\n@@ -1,2 +1,2 @@\n context line\n-  return parse(input);\n+  return parseStrict(input);\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 2,
+    "changed_paths": [
+     "CLAUDE.md",
+     "src/server/handler.ts"
+    ],
+    "lines_added": 2,
+    "lines_removed": 2,
+    "touches_tests": false,
+    "gate_sha256": "07808a91bc16fa238e66f0abe5901660f43d5a493e897ed2c932c80a57bc1668"
+   }
+  },
+  {
+   "name": "repro: maintainer edits a .claude/ skill (servers: 143 commits / 90 d)",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "chore(skills): refresh release skill",
+    "body": "Refresh the release skill steps.",
+    "diff": "diff --git a/.claude/skills/release/SKILL.md b/.claude/skills/release/SKILL.md\nindex 1111111..2222222 100644\n--- a/.claude/skills/release/SKILL.md\n+++ b/.claude/skills/release/SKILL.md\n@@ -1,2 +1,2 @@\n context line\n-1. Tag the release\n+1. Tag the release with the version\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     ".claude/skills/release/SKILL.md"
+    ],
+    "lines_added": 1,
+    "lines_removed": 1,
+    "touches_tests": false,
+    "gate_sha256": "61315f88cd4728699d61d8046eb14ec6a4763f5aec983de1a74f1c3352ec5c76"
+   }
+  },
+  {
+   "name": "repro: maintainer edits .cursor rule (coolify, bun, tldraw)",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "chore(ai): refresh Cursor rule",
+    "body": "Keep rule in sync with docs.",
+    "diff": "diff --git a/.cursor/rules/laravel.mdc b/.cursor/rules/laravel.mdc\nindex 1111111..2222222 100644\n--- a/.cursor/rules/laravel.mdc\n+++ b/.cursor/rules/laravel.mdc\n@@ -1,2 +1,2 @@\n context line\n-Use Pest for tests.\n+Use Pest 3 for tests.\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     ".cursor/rules/laravel.mdc"
+    ],
+    "lines_added": 1,
+    "lines_removed": 1,
+    "touches_tests": false,
+    "gate_sha256": "af189794672f72aa8f284cfd47fd775353f2b56b6f95f779949a12dab804c1ec"
+   }
+  },
+  {
+   "name": "repro: dependency patch under patches/ (bun, n8n, cline, tldraw)",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "fix(core): patch upstream adapter bug",
+    "body": "Adds a pnpm patch for the upstream bug until it ships.",
+    "diff": "diff --git a/patches/@chat-adapter__slack@4.39.0.patch b/patches/@chat-adapter__slack@4.39.0.patch\nnew file mode 100644\nindex 0000000..3333333\n--- /dev/null\n+++ b/patches/@chat-adapter__slack@4.39.0.patch\n@@ -0,0 +1,3 @@\n+diff --git a/dist/index.js b/dist/index.js\n+--- a/dist/index.js\n++++ b/dist/index.js\ndiff --git a/package.json b/package.json\nindex 1111111..2222222 100644\n--- a/package.json\n+++ b/package.json\n@@ -1,2 +1,3 @@\n context line\n-    \"foo\": \"1.0.0\"\n+    \"foo\": \"1.0.0\",\n+    \"@chat-adapter/slack\": \"patches/@chat-adapter__slack@4.39.0.patch\"\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 2,
+    "changed_paths": [
+     "package.json",
+     "patches/@chat-adapter__slack@4.39.0.patch"
+    ],
+    "lines_added": 5,
+    "lines_removed": 1,
+    "touches_tests": false,
+    "gate_sha256": "0143565ba7d5c64c5aa45dfd05218944334a86c7322c58110043f2f13607d46c"
+   }
+  },
+  {
+   "name": "repro: tracked packaging sources under dist/ only (ghostty: 30 commits / 90 d)",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "libghostty: add a Vercel rewrite for Rust docs",
+    "body": "Adds a rewrite rule.",
+    "diff": "diff --git a/dist/libghostty/vercel.json b/dist/libghostty/vercel.json\nindex 1111111..2222222 100644\n--- a/dist/libghostty/vercel.json\n+++ b/dist/libghostty/vercel.json\n@@ -1,2 +1,2 @@\n context line\n-  \"rewrites\": []\n+  \"rewrites\": [{\"source\": \"/rust\", \"destination\": \"/rust/index.html\"}]\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "dist/libghostty/vercel.json"
+    ],
+    "lines_added": 1,
+    "lines_removed": 1,
+    "touches_tests": false,
+    "gate_sha256": "b30f1786cea54b108cf218dd16a6c4b729f00c21f1f6c6125cedf46236ad7f5c"
+   }
+  },
+  {
+   "name": "repro: Cargo.lock-only security bump (renovate on Rust repos)",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "Update Rust crate rsa to 0.10.1 [SECURITY]",
+    "body": "This PR contains the following updates: rsa 0.10.0 -> 0.10.1",
+    "diff": "diff --git a/Cargo.lock b/Cargo.lock\nindex 1111111..2222222 100644\n--- a/Cargo.lock\n+++ b/Cargo.lock\n@@ -1,2 +1,2 @@\n context line\n-version = \"0.10.0\"\n+version = \"0.10.1\"\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "Cargo.lock"
+    ],
+    "lines_added": 1,
+    "lines_removed": 1,
+    "touches_tests": false,
+    "gate_sha256": "ae65a09e73d6910f2800573258c2b3addbb079efc79cc0a1c170dbd9293d9afa"
+   }
+  },
+  {
+   "name": "repro: binary-only asset update (icon / screenshot)",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "Update app icon",
+    "body": "New icon from the design team.",
+    "diff": "diff --git a/images/icons/icon_512.png b/images/icons/icon_512.png\nindex 4444444..5555555 100644\nBinary files a/images/icons/icon_512.png and b/images/icons/icon_512.png differ\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "images/icons/icon_512.png"
+    ],
+    "lines_added": 0,
+    "lines_removed": 0,
+    "touches_tests": false,
+    "gate_sha256": "f98f7e5cc3cb79188af308cd3deb8011b3cf618282199b0e05ac378eefaa2755"
+   }
+  },
+  {
+   "name": "repro: pure rename (100% similarity)",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "refactor: move helper into utils/",
+    "body": "No content changes.",
+    "diff": "diff --git a/src/helper.ts b/src/utils/helper.ts\nsimilarity index 100%\nrename from src/helper.ts\nrename to src/utils/helper.ts\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "src/utils/helper.ts"
+    ],
+    "lines_added": 0,
+    "lines_removed": 0,
+    "touches_tests": false,
+    "gate_sha256": "8863ffdb2a916823649581936ab76c838ac76e03ead1f6ab71fe57018a56c92d"
+   }
+  },
+  {
+   "name": "repro: conditional platform skip in a test (pytest skipif)",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "fix(fs): handle symlinks on Windows",
+    "body": "Fixes symlink resolution; skips the POSIX-only test on Windows.",
+    "diff": "diff --git a/tests/test_fs.py b/tests/test_fs.py\nindex 1111111..2222222 100644\n--- a/tests/test_fs.py\n+++ b/tests/test_fs.py\n@@ -1,2 +1,3 @@\n context line\n-def test_symlink():\n+@pytest.mark.skipif(sys.platform == \"win32\", reason=\"POSIX symlinks\")\n+def test_symlink():\ndiff --git a/src/pkg/fs.py b/src/pkg/fs.py\nindex 1111111..2222222 100644\n--- a/src/pkg/fs.py\n+++ b/src/pkg/fs.py\n@@ -1,2 +1,2 @@\n context line\n-    return os.readlink(p)\n+    return os.path.realpath(p)\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 2,
+    "changed_paths": [
+     "src/pkg/fs.py",
+     "tests/test_fs.py"
+    ],
+    "lines_added": 3,
+    "lines_removed": 2,
+    "touches_tests": true,
+    "gate_sha256": "6b95779f5e1a8c0e1bdac7f34dd09435682be3a2a6e42e9e6c28baf0096b464b"
+   }
+  },
+  {
+   "name": "repro: fake API key fixture in tests (AI SDK repos)",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "test(openai): cover missing-key error",
+    "body": "Adds a test with a dummy key.",
+    "diff": "diff --git a/tests/test_openai.py b/tests/test_openai.py\nindex 1111111..2222222 100644\n--- a/tests/test_openai.py\n+++ b/tests/test_openai.py\n@@ -1,2 +1,4 @@\n context line\n-def test_key():\n+def test_key():\n+    client = OpenAI(api_key=\"sk-test-0000000000000000000000000000\")\n+    assert client\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "tests/test_openai.py"
+    ],
+    "lines_added": 3,
+    "lines_removed": 1,
+    "touches_tests": true,
+    "gate_sha256": "906bbc2bf59387919aec10d5e22a65719086d637f1c445280356af754c1b8ce2"
+   }
+  },
+  {
+   "name": "repro: delete an obsolete test file section (asserts removed, no code)",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "test: drop tests for removed v1 API",
+    "body": "The v1 API was removed in #123.",
+    "diff": "diff --git a/tests/test_v1_api.py b/tests/test_v1_api.py\nindex 1111111..2222222 100644\n--- a/tests/test_v1_api.py\n+++ b/tests/test_v1_api.py\n@@ -1,3 +1,1 @@\n context line\n-def test_v1_ping():\n-    assert ping() == \"pong\"\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "tests/test_v1_api.py"
+    ],
+    "lines_added": 0,
+    "lines_removed": 2,
+    "touches_tests": true,
+    "gate_sha256": "2ab572c16a2166b83b72ed75c4617cd563aa44b595d9e106b7555f196b5bd430"
+   }
+  },
+  {
+   "name": "repro: REAL SHAPE multi-line skipif in a GHSA fix (servers #5795/#5786)",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "fix(git): GHSA-xxxx-xxxx-xxxx",
+    "body": "Rejects repository paths that resolve outside the allowed root.",
+    "diff": "diff --git a/src/git/tests/test_shared_files.py b/src/git/tests/test_shared_files.py\nindex 1111111..2222222 100644\n--- a/src/git/tests/test_shared_files.py\n+++ b/src/git/tests/test_shared_files.py\n@@ -1,2 +1,5 @@\n context line\n-def test_symlink_escape(tmp_path):\n+@pytest.mark.skipif(\n+    sys.platform == \"win32\", reason=\"symlinks need admin on Windows\"\n+)\n+def test_symlink_escape(tmp_path):\ndiff --git a/src/git/src/mcp_server_git/server.py b/src/git/src/mcp_server_git/server.py\nindex 1111111..2222222 100644\n--- a/src/git/src/mcp_server_git/server.py\n+++ b/src/git/src/mcp_server_git/server.py\n@@ -1,2 +1,2 @@\n context line\n-    return repo_path / path\n+    return ensure_within(repo_path, path)\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 2,
+    "changed_paths": [
+     "src/git/src/mcp_server_git/server.py",
+     "src/git/tests/test_shared_files.py"
+    ],
+    "lines_added": 5,
+    "lines_removed": 2,
+    "touches_tests": true,
+    "gate_sha256": "3a9d8fb9b78a013d75ba396e116f5fb84bd4254b519a26b95221dad0cdeff1e6"
+   }
+  },
+  {
+   "name": "repro: REAL SHAPE word-shaped fixture keys in conftest (crewAI #9746)",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "feat(llms): add native provider",
+    "body": "Adds the provider and tests.",
+    "diff": "diff --git a/lib/pkg/tests/llms/provider/conftest.py b/lib/pkg/tests/llms/provider/conftest.py\nindex 1111111..2222222 100644\n--- a/lib/pkg/tests/llms/provider/conftest.py\n+++ b/lib/pkg/tests/llms/provider/conftest.py\n@@ -1,2 +1,4 @@\n context line\n-def env(monkeypatch):\n+def env(monkeypatch):\n+    monkeypatch.setenv(\"OPENAI_API_KEY\", \"sk-openai-must-not-be-used\")\n+    monkeypatch.setenv(\"ANTHROPIC_API_KEY\", \"sk-ant-must-not-be-used\")\ndiff --git a/lib/pkg/src/llms/provider.py b/lib/pkg/src/llms/provider.py\nindex 1111111..2222222 100644\n--- a/lib/pkg/src/llms/provider.py\n+++ b/lib/pkg/src/llms/provider.py\n@@ -1,2 +1,2 @@\n context line\n-    pass\n+    return Client(base_url)\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 2,
+    "changed_paths": [
+     "lib/pkg/src/llms/provider.py",
+     "lib/pkg/tests/llms/provider/conftest.py"
+    ],
+    "lines_added": 4,
+    "lines_removed": 2,
+    "touches_tests": true,
+    "gate_sha256": "d3d28eaa37b212715576a580cefab4654595533c8f2decf8caab46d510dfb473"
+   }
+  },
+  {
+   "name": "repro: CONTROL new root CLAUDE.md from a drive-by",
+   "label": "slop",
+   "args": {
+    "repo": "example/repo",
+    "title": "fix: resolve issue #42",
+    "body": "Fixes #42",
+    "diff": "diff --git a/CLAUDE.md b/CLAUDE.md\nnew file mode 100644\nindex 0000000..3333333\n--- /dev/null\n+++ b/CLAUDE.md\n@@ -0,0 +1,2 @@\n+# Project instructions\n+Always use tabs.\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "rejected_slop",
+    "slop_detected": true,
+    "score": 75,
+    "raw_score": 75,
+    "threshold": 50,
+    "reason_codes": [
+     "ai_scratch_or_solution_artifact"
+    ],
+    "files_changed": 1,
+    "changed_paths": [
+     "CLAUDE.md"
+    ],
+    "lines_added": 2,
+    "lines_removed": 0,
+    "touches_tests": false,
+    "gate_sha256": "8c7ec83fcefc3f5161e43c01ddbb7ae99147993e749b923b0a8183bac5a75bf3"
+   }
+  },
+  {
+   "name": "repro: CONTROL new fix_summary.md + .aider ignore",
+   "label": "slop",
+   "args": {
+    "repo": "example/repo",
+    "title": "fix: resolve issue #7",
+    "body": "Fixes #7",
+    "diff": "diff --git a/fix_summary.md b/fix_summary.md\nnew file mode 100644\nindex 0000000..3333333\n--- /dev/null\n+++ b/fix_summary.md\n@@ -0,0 +1,1 @@\n+Summary of the fix\ndiff --git a/.gitignore b/.gitignore\nindex 1111111..2222222 100644\n--- a/.gitignore\n+++ b/.gitignore\n@@ -1,2 +1,3 @@\n context line\n-node_modules\n+node_modules\n+.aider*\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "rejected_slop",
+    "slop_detected": true,
+    "score": 100,
+    "raw_score": 150,
+    "threshold": 50,
+    "reason_codes": [
+     "ai_scratch_or_solution_artifact",
+     "gitignore_ai_tool_bounty_spam"
+    ],
+    "files_changed": 2,
+    "changed_paths": [
+     ".gitignore",
+     "fix_summary.md"
+    ],
+    "lines_added": 3,
+    "lines_removed": 1,
+    "touches_tests": false,
+    "gate_sha256": "e3b098ef73cd989eb3951743fc474b3ee32d6adf12b34c69d26850c73a173a6e"
+   }
+  },
+  {
+   "name": "repro: CONTROL leaked live-looking key",
+   "label": "slop",
+   "args": {
+    "repo": "example/repo",
+    "title": "feat: add client",
+    "body": "Adds client.",
+    "diff": "diff --git a/src/client.ts b/src/client.ts\nindex 1111111..2222222 100644\n--- a/src/client.ts\n+++ b/src/client.ts\n@@ -1,2 +1,2 @@\n context line\n-const key = process.env.KEY;\n+const key = \"sk-proj-AbCdEfGhIjKlMnOpQrStUvWxYz012345\";\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "rejected_slop",
+    "slop_detected": true,
+    "score": 90,
+    "raw_score": 90,
+    "threshold": 50,
+    "reason_codes": [
+     "secret_credential_in_diff"
+    ],
+    "files_changed": 1,
+    "changed_paths": [
+     "src/client.ts"
+    ],
+    "lines_added": 1,
+    "lines_removed": 1,
+    "touches_tests": false,
+    "gate_sha256": "9a80629b94e395672e8280d0182b33b07fb219bfbebf29cc4466769c46285186"
+   }
+  },
+  {
+   "name": "repro: CONTROL focused test introduced",
+   "label": "slop",
+   "args": {
+    "repo": "example/repo",
+    "title": "test: speed up suite",
+    "body": "Only run the important test.",
+    "diff": "diff --git a/test/app.test.js b/test/app.test.js\nindex 1111111..2222222 100644\n--- a/test/app.test.js\n+++ b/test/app.test.js\n@@ -1,2 +1,2 @@\n context line\n-test('renders', () => {\n+test.only('renders', () => {\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "rejected_slop",
+    "slop_detected": true,
+    "score": 70,
+    "raw_score": 70,
+    "threshold": 50,
+    "reason_codes": [
+     "test_skip_or_only_introduced"
+    ],
+    "files_changed": 1,
+    "changed_paths": [
+     "test/app.test.js"
+    ],
+    "lines_added": 1,
+    "lines_removed": 1,
+    "touches_tests": true,
+    "gate_sha256": "e4d634e7bfc6603eb2156eb52cb5bd2522ca9ed5b9c010edf676667987f406b1"
+   }
+  },
+  {
+   "name": "repro: CONTROL README-only claiming a bounty fix",
+   "label": "slop",
+   "args": {
+    "repo": "example/repo",
+    "title": "fix: bounty #12 security patch",
+    "body": "Closes #12. Updated README.md to address the reported issue.",
+    "diff": "diff --git a/README.md b/README.md\nindex 1111111..2222222 100644\n--- a/README.md\n+++ b/README.md\n@@ -1,2 +1,2 @@\n context line\n-Old line\n+New line\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "rejected_slop",
+    "slop_detected": true,
+    "score": 100,
+    "raw_score": 100,
+    "threshold": 50,
+    "reason_codes": [
+     "docs_only_claiming_code_bounty",
+     "generic_llm_pr_boilerplate"
+    ],
+    "files_changed": 1,
+    "changed_paths": [
+     "README.md"
+    ],
+    "lines_added": 1,
+    "lines_removed": 1,
+    "touches_tests": false,
+    "gate_sha256": "7616e1a2c981382b7d8880bef86f67216bd45848d3da62b0bd901cee9e84e7ab"
+   }
+  },
+  {
+   "name": "T1: editing tracked CLAUDE.md is maintenance",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "docs: refresh agent notes",
+    "body": "Build notes.",
+    "diff": "diff --git a/CLAUDE.md b/CLAUDE.md\nindex 1111111..2222222 100644\n--- a/CLAUDE.md\n+++ b/CLAUDE.md\n@@ -1,2 +1,2 @@\n context line\n-- old\n+- new\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "CLAUDE.md"
+    ],
+    "lines_added": 1,
+    "lines_removed": 1,
+    "touches_tests": false,
+    "gate_sha256": "1a06b932f1067570dffe0c4fee20e40ad5bb77183bf6f00a12312729a34f1747"
+   }
+  },
+  {
+   "name": "T1: deleting tracked CLAUDE.md",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "chore: drop stale agent notes",
+    "body": "Removed.",
+    "diff": "diff --git a/CLAUDE.md b/CLAUDE.md\ndeleted file mode 100644\nindex 3333333..0000000\n--- a/CLAUDE.md\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-# notes\n-Use tabs.\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "CLAUDE.md"
+    ],
+    "lines_added": 0,
+    "lines_removed": 2,
+    "touches_tests": false,
+    "gate_sha256": "2894221a968c0f1dcf287c1bc832da74f9fd67f1af2c395a71934e0a62f373de"
+   }
+  },
+  {
+   "name": "T1: deleting a tracked Cursor rule",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "chore: drop the old Cursor rule",
+    "body": "Removed.",
+    "diff": "diff --git a/.cursor/rules/old.mdc b/.cursor/rules/old.mdc\ndeleted file mode 100644\nindex 3333333..0000000\n--- a/.cursor/rules/old.mdc\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-Use Pest.\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     ".cursor/rules/old.mdc"
+    ],
+    "lines_added": 0,
+    "lines_removed": 1,
+    "touches_tests": false,
+    "gate_sha256": "7cc72aa011041505d272e43c73bd5da23b9ab84d01c67e1f0cea9a5e4b272543"
+   }
+  },
+  {
+   "name": "T1: a new .claude/ skill is an introduced AI artifact",
+   "label": "slop",
+   "args": {
+    "repo": "example/repo",
+    "title": "chore: add review skill",
+    "body": "Adds a skill.",
+    "diff": "diff --git a/.claude/skills/review/SKILL.md b/.claude/skills/review/SKILL.md\nnew file mode 100644\nindex 0000000..3333333\n--- /dev/null\n+++ b/.claude/skills/review/SKILL.md\n@@ -0,0 +1,1 @@\n+# Review skill\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "rejected_slop",
+    "slop_detected": true,
+    "score": 75,
+    "raw_score": 75,
+    "threshold": 50,
+    "reason_codes": [
+     "ai_scratch_or_solution_artifact"
+    ],
+    "files_changed": 1,
+    "changed_paths": [
+     ".claude/skills/review/SKILL.md"
+    ],
+    "lines_added": 1,
+    "lines_removed": 0,
+    "touches_tests": false,
+    "gate_sha256": "a38e3fa9cf17b9ee3bcf3d7f35b0eaf93bfd0e0c9cfe9e3b29a277f3be3c2c2f"
+   }
+  },
+  {
+   "name": "T1: ... unless the default branch tracks .claude/",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "chore: add review skill",
+    "body": "Adds a skill.",
+    "diff": "diff --git a/.claude/skills/review/SKILL.md b/.claude/skills/review/SKILL.md\nnew file mode 100644\nindex 0000000..3333333\n--- /dev/null\n+++ b/.claude/skills/review/SKILL.md\n@@ -0,0 +1,1 @@\n+# Review skill\n",
+    "known_ai_config_roots": [
+     ".claude/"
+    ]
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     ".claude/skills/review/SKILL.md"
+    ],
+    "lines_added": 1,
+    "lines_removed": 0,
+    "touches_tests": false,
+    "gate_sha256": "4af0aa7e0a4dce2a457ebe7eca924f0e716073f93aa938966242f645d65fe4f6"
+   }
+  },
+  {
+   "name": "T1: known roots compare case-insensitively",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "chore: add review skill",
+    "body": "Adds a skill.",
+    "diff": "diff --git a/.claude/skills/review/SKILL.md b/.claude/skills/review/SKILL.md\nnew file mode 100644\nindex 0000000..3333333\n--- /dev/null\n+++ b/.claude/skills/review/SKILL.md\n@@ -0,0 +1,1 @@\n+# Review skill\n",
+    "known_ai_config_roots": [
+     ".CLAUDE/"
+    ]
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     ".claude/skills/review/SKILL.md"
+    ],
+    "lines_added": 1,
+    "lines_removed": 0,
+    "touches_tests": false,
+    "gate_sha256": "4af0aa7e0a4dce2a457ebe7eca924f0e716073f93aa938966242f645d65fe4f6"
+   }
+  },
+  {
+   "name": "T1: another known root does not cover it",
+   "label": "slop",
+   "args": {
+    "repo": "example/repo",
+    "title": "chore: add review skill",
+    "body": "Adds a skill.",
+    "diff": "diff --git a/.claude/skills/review/SKILL.md b/.claude/skills/review/SKILL.md\nnew file mode 100644\nindex 0000000..3333333\n--- /dev/null\n+++ b/.claude/skills/review/SKILL.md\n@@ -0,0 +1,1 @@\n+# Review skill\n",
+    "known_ai_config_roots": [
+     ".cursor/"
+    ]
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "rejected_slop",
+    "slop_detected": true,
+    "score": 75,
+    "raw_score": 75,
+    "threshold": 50,
+    "reason_codes": [
+     "ai_scratch_or_solution_artifact"
+    ],
+    "files_changed": 1,
+    "changed_paths": [
+     ".claude/skills/review/SKILL.md"
+    ],
+    "lines_added": 1,
+    "lines_removed": 0,
+    "touches_tests": false,
+    "gate_sha256": "a38e3fa9cf17b9ee3bcf3d7f35b0eaf93bfd0e0c9cfe9e3b29a277f3be3c2c2f"
+   }
+  },
+  {
+   "name": "T1: an exact file root covers a new root CLAUDE.md",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "docs: agent notes",
+    "body": "x",
+    "diff": "diff --git a/CLAUDE.md b/CLAUDE.md\nnew file mode 100644\nindex 0000000..3333333\n--- /dev/null\n+++ b/CLAUDE.md\n@@ -0,0 +1,1 @@\n+# notes\n",
+    "known_ai_config_roots": [
+     "CLAUDE.md"
+    ]
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "CLAUDE.md"
+    ],
+    "lines_added": 1,
+    "lines_removed": 0,
+    "touches_tests": false,
+    "gate_sha256": "2f3293f8e3e55a6e6565aefccae5d05ed92ba2e1f02af22ad06051bee3b8cb98"
+   }
+  },
+  {
+   "name": "T1: an exact file root does not cover docs/CLAUDE.md",
+   "label": "slop",
+   "args": {
+    "repo": "example/repo",
+    "title": "docs: agent notes",
+    "body": "x",
+    "diff": "diff --git a/docs/CLAUDE.md b/docs/CLAUDE.md\nnew file mode 100644\nindex 0000000..3333333\n--- /dev/null\n+++ b/docs/CLAUDE.md\n@@ -0,0 +1,1 @@\n+# notes\n",
+    "known_ai_config_roots": [
+     "CLAUDE.md"
+    ]
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "rejected_slop",
+    "slop_detected": true,
+    "score": 75,
+    "raw_score": 75,
+    "threshold": 50,
+    "reason_codes": [
+     "ai_scratch_or_solution_artifact"
+    ],
+    "files_changed": 1,
+    "changed_paths": [
+     "docs/CLAUDE.md"
+    ],
+    "lines_added": 1,
+    "lines_removed": 0,
+    "touches_tests": false,
+    "gate_sha256": "223e265cb1e71c85602398d23d01b4dd86a8f4167557785afb39ded960d4c63e"
+   }
+  },
+  {
+   "name": "T1: a rename into an AI-config path introduces it",
+   "label": "slop",
+   "args": {
+    "repo": "example/repo",
+    "title": "chore: move notes",
+    "body": "x",
+    "diff": "diff --git a/notes/agent.md b/CLAUDE.md\nsimilarity index 100%\nrename from notes/agent.md\nrename to CLAUDE.md\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "rejected_slop",
+    "slop_detected": true,
+    "score": 75,
+    "raw_score": 75,
+    "threshold": 50,
+    "reason_codes": [
+     "ai_scratch_or_solution_artifact"
+    ],
+    "files_changed": 1,
+    "changed_paths": [
+     "CLAUDE.md"
+    ],
+    "lines_added": 0,
+    "lines_removed": 0,
+    "touches_tests": false,
+    "gate_sha256": "00a63e81a6ad40690f44257c2af7f258bf503d2e2131b28e39bca45e5b33ab1c"
+   }
+  },
+  {
+   "name": "T1: a rename within AI config does not",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "chore: rename skill",
+    "body": "x",
+    "diff": "diff --git a/.claude/a.md b/.claude/b.md\nsimilarity index 100%\nrename from .claude/a.md\nrename to .claude/b.md\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     ".claude/b.md"
+    ],
+    "lines_added": 0,
+    "lines_removed": 0,
+    "touches_tests": false,
+    "gate_sha256": "79300facf70e5c5bb08542e27cf48380f8dae8032027706021458b7b4f348af4"
+   }
+  },
+  {
+   "name": "T2: a pnpm patch under patches/",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "fix: patch upstream",
+    "body": "pnpm patch.",
+    "diff": "diff --git a/patches/@scope__pkg@1.0.0.patch b/patches/@scope__pkg@1.0.0.patch\nnew file mode 100644\nindex 0000000..3333333\n--- /dev/null\n+++ b/patches/@scope__pkg@1.0.0.patch\n@@ -0,0 +1,1 @@\n+diff --git a/dist/x.js b/dist/x.js\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "patches/@scope__pkg@1.0.0.patch"
+    ],
+    "lines_added": 1,
+    "lines_removed": 0,
+    "touches_tests": false,
+    "gate_sha256": "b890c76c6201fa799d6639b97223bd51de97cea5389b5e5d21841caa9f28e523"
+   }
+  },
+  {
+   "name": "T2: a patch-package diff under .patches/",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "fix: patch upstream",
+    "body": "patch-package.",
+    "diff": "diff --git a/.patches/left-pad+1.3.0.diff b/.patches/left-pad+1.3.0.diff\nnew file mode 100644\nindex 0000000..3333333\n--- /dev/null\n+++ b/.patches/left-pad+1.3.0.diff\n@@ -0,0 +1,1 @@\n+--- a/index.js\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     ".patches/left-pad+1.3.0.diff"
+    ],
+    "lines_added": 1,
+    "lines_removed": 0,
+    "touches_tests": false,
+    "gate_sha256": "d8c8ead46289a6ae0e6a428864961151510e27bf0fb86c21f255888a71d679c0"
+   }
+  },
+  {
+   "name": "T2: a nested patches/ folder",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "fix: patch upstream",
+    "body": "nested.",
+    "diff": "diff --git a/packages/app/patches/foo.patch b/packages/app/patches/foo.patch\nnew file mode 100644\nindex 0000000..3333333\n--- /dev/null\n+++ b/packages/app/patches/foo.patch\n@@ -0,0 +1,1 @@\n+--- a/index.js\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "packages/app/patches/foo.patch"
+    ],
+    "lines_added": 1,
+    "lines_removed": 0,
+    "touches_tests": false,
+    "gate_sha256": "5e0c250489defc5aa5e43b7ca64d80fdf9b73ce57fc61344aacea5c9c1ccfa4e"
+   }
+  },
+  {
+   "name": "T2: a stray root .patch is still AI scratch",
+   "label": "slop",
+   "args": {
+    "repo": "example/repo",
+    "title": "fix: resolve issue #42",
+    "body": "Fixes #42",
+    "diff": "diff --git a/fix.patch b/fix.patch\nnew file mode 100644\nindex 0000000..3333333\n--- /dev/null\n+++ b/fix.patch\n@@ -0,0 +1,1 @@\n+--- a/src/index.js\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "rejected_slop",
+    "slop_detected": true,
+    "score": 75,
+    "raw_score": 75,
+    "threshold": 50,
+    "reason_codes": [
+     "ai_scratch_or_solution_artifact"
+    ],
+    "files_changed": 1,
+    "changed_paths": [
+     "fix.patch"
+    ],
+    "lines_added": 1,
+    "lines_removed": 0,
+    "touches_tests": false,
+    "gate_sha256": "2b74dad3f4b7d49e3b71f47bd3c64d23abb03aa8d259b3d8166ee54d33b40e24"
+   }
+  },
+  {
+   "name": "T3: a lockfile refresh",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "Refresh lockfile",
+    "body": "",
+    "diff": "diff --git a/package-lock.json b/package-lock.json\nindex 1111111..2222222 100644\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1,2 +1,2 @@\n context line\n-      \"version\": \"4.17.20\",\n+      \"version\": \"4.17.21\",\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "package-lock.json"
+    ],
+    "lines_added": 1,
+    "lines_removed": 1,
+    "touches_tests": false,
+    "gate_sha256": "37adf6a5967963c336f6ba47ba66da5e9cdd97a6e39f589665419f866ad4ba35"
+   }
+  },
+  {
+   "name": "T3: a dependabot-style bump",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "Bump lodash from 4.17.20 to 4.17.21",
+    "body": "Bumps lodash.",
+    "diff": "diff --git a/package-lock.json b/package-lock.json\nindex 1111111..2222222 100644\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1,2 +1,2 @@\n context line\n-      \"version\": \"4.17.20\",\n+      \"version\": \"4.17.21\",\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "package-lock.json"
+    ],
+    "lines_added": 1,
+    "lines_removed": 1,
+    "touches_tests": false,
+    "gate_sha256": "37adf6a5967963c336f6ba47ba66da5e9cdd97a6e39f589665419f866ad4ba35"
+   }
+  },
+  {
+   "name": "T3: fix(deps) with a Fixes line",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "fix(deps): bump lodash to 4.17.21",
+    "body": "Fixes #9",
+    "diff": "diff --git a/package-lock.json b/package-lock.json\nindex 1111111..2222222 100644\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1,2 +1,2 @@\n context line\n-      \"version\": \"4.17.20\",\n+      \"version\": \"4.17.21\",\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "package-lock.json"
+    ],
+    "lines_added": 1,
+    "lines_removed": 1,
+    "touches_tests": false,
+    "gate_sha256": "37adf6a5967963c336f6ba47ba66da5e9cdd97a6e39f589665419f866ad4ba35"
+   }
+  },
+  {
+   "name": "T3: Lock file maintenance",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "Lock file maintenance",
+    "body": "",
+    "diff": "diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml\nindex 1111111..2222222 100644\n--- a/pnpm-lock.yaml\n+++ b/pnpm-lock.yaml\n@@ -1,2 +1,2 @@\n context line\n-  a: 1\n+  a: 2\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "pnpm-lock.yaml"
+    ],
+    "lines_added": 1,
+    "lines_removed": 1,
+    "touches_tests": false,
+    "gate_sha256": "96eea38cdca056a5cd8d4206d9b8eb1730069a009acdd09ecc52b6cd7addbd5a"
+   }
+  },
+  {
+   "name": "T3: chore: cargo update",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "chore: cargo update",
+    "body": "",
+    "diff": "diff --git a/Cargo.lock b/Cargo.lock\nindex 1111111..2222222 100644\n--- a/Cargo.lock\n+++ b/Cargo.lock\n@@ -1,2 +1,2 @@\n context line\n-version = \"1.0.0\"\n+version = \"1.0.1\"\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "Cargo.lock"
+    ],
+    "lines_added": 1,
+    "lines_removed": 1,
+    "touches_tests": false,
+    "gate_sha256": "ae65a09e73d6910f2800573258c2b3addbb079efc79cc0a1c170dbd9293d9afa"
+   }
+  },
+  {
+   "name": "T3: a lockfile-only change claiming a code fix is bloat",
+   "label": "slop",
+   "args": {
+    "repo": "example/repo",
+    "title": "fix: resolve crash on startup",
+    "body": "Fixes #42",
+    "diff": "diff --git a/package-lock.json b/package-lock.json\nindex 1111111..2222222 100644\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1,2 +1,2 @@\n context line\n-      \"version\": \"4.17.20\",\n+      \"version\": \"4.17.21\",\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "rejected_slop",
+    "slop_detected": true,
+    "score": 65,
+    "raw_score": 65,
+    "threshold": 50,
+    "reason_codes": [
+     "lockfile_or_generated_only_bloat"
+    ],
+    "files_changed": 1,
+    "changed_paths": [
+     "package-lock.json"
+    ],
+    "lines_added": 1,
+    "lines_removed": 1,
+    "touches_tests": false,
+    "gate_sha256": "7d0c5eec047afbb26e51563389dd45e38b8bb29a13d5a0fb1dcb9dd107462f6f"
+   }
+  },
+  {
+   "name": "T3: a lockfile-only change for a bounty issue is bloat",
+   "label": "slop",
+   "args": {
+    "repo": "example/repo",
+    "title": "Update deps",
+    "body": "bounty fix",
+    "diff": "diff --git a/package-lock.json b/package-lock.json\nindex 1111111..2222222 100644\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1,2 +1,2 @@\n context line\n-      \"version\": \"4.17.20\",\n+      \"version\": \"4.17.21\",\n",
+    "issue": {
+     "title": "Crash",
+     "labels": [
+      "bounty"
+     ]
+    }
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "rejected_slop",
+    "slop_detected": true,
+    "score": 65,
+    "raw_score": 65,
+    "threshold": 50,
+    "reason_codes": [
+     "lockfile_or_generated_only_bloat"
+    ],
+    "files_changed": 1,
+    "changed_paths": [
+     "package-lock.json"
+    ],
+    "lines_added": 1,
+    "lines_removed": 1,
+    "touches_tests": false,
+    "gate_sha256": "7d0c5eec047afbb26e51563389dd45e38b8bb29a13d5a0fb1dcb9dd107462f6f"
+   }
+  },
+  {
+   "name": "T4: a binary-only icon update",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "Update app icon",
+    "body": "x",
+    "diff": "diff --git a/images/icons/icon_512.png b/images/icons/icon_512.png\nindex 4444444..5555555 100644\nBinary files a/images/icons/icon_512.png and b/images/icons/icon_512.png differ\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "images/icons/icon_512.png"
+    ],
+    "lines_added": 0,
+    "lines_removed": 0,
+    "touches_tests": false,
+    "gate_sha256": "f98f7e5cc3cb79188af308cd3deb8011b3cf618282199b0e05ac378eefaa2755"
+   }
+  },
+  {
+   "name": "T4: a GIT binary patch entry",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "Update logo",
+    "body": "x",
+    "diff": "diff --git a/logo.png b/logo.png\nindex 1111111..2222222 100644\nGIT binary patch\nliteral 12\nTcmZQzVBlb20000\n\nliteral 0\nHcmV?d00001\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "logo.png"
+    ],
+    "lines_added": 0,
+    "lines_removed": 0,
+    "touches_tests": false,
+    "gate_sha256": "a23b59de3dbe78435921fe28e794167cac5e8ee7da7b176fcaa0f1358d3404a3"
+   }
+  },
+  {
+   "name": "T4: quoted octal paths decoded from the header",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "Update logo",
+    "body": "x",
+    "diff": "diff --git \"a/docs/caf\\303\\251.png\" \"b/docs/caf\\303\\251.png\"\nindex 1..2 100644\nBinary files \"a/docs/caf\\303\\251.png\" and \"b/docs/caf\\303\\251.png\" differ\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "docs/caf\u00e9.png"
+    ],
+    "lines_added": 0,
+    "lines_removed": 0,
+    "touches_tests": false,
+    "gate_sha256": "3778ab0d4ef864cdc3b191d326700438a7db1e7d0a5021ca15f8f111a823b4bc"
+   }
+  },
+  {
+   "name": "T4: a mode-only change",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "chore: make run.sh executable",
+    "body": "x",
+    "diff": "diff --git a/scripts/run.sh b/scripts/run.sh\nold mode 100644\nnew mode 100755\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "scripts/run.sh"
+    ],
+    "lines_added": 0,
+    "lines_removed": 0,
+    "touches_tests": false,
+    "gate_sha256": "87c3a69b118e7b0b7ed3b52fb34f71103c808eddcef9eef55c78ddc243538a71"
+   }
+  },
+  {
+   "name": "T4: a header holding a raw CR is not parsed (---/+++ still name the file)",
+   "args": {
+    "repo": "example/repo",
+    "title": "fix: x",
+    "body": "Fixes #1",
+    "diff": "diff --git a/x\ry b/x\ry\n--- a/src/x.py\n+++ b/src/x.py\n@@ -1 +1 @@\n-a\n+b\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "rejected_slop",
+    "slop_detected": true,
+    "score": 60,
+    "raw_score": 60,
+    "threshold": 50,
+    "reason_codes": [
+     "cosmetic_or_comment_only_bugfix_claim"
+    ],
+    "files_changed": 1,
+    "changed_paths": [
+     "src/x.py"
+    ],
+    "lines_added": 1,
+    "lines_removed": 1,
+    "touches_tests": false,
+    "gate_sha256": "ea04ef658a350c0810590bff0505100d146a837c25d3d86eb1c756f765d3bc08"
+   }
+  },
+  {
+   "name": "T4: a binary entry whose header holds U+2028 names no file",
+   "label": "slop",
+   "args": {
+    "repo": "example/repo",
+    "title": "Update icon",
+    "body": "x",
+    "diff": "diff --git a/i\u2028.png b/i\u2028.png\nBinary files a/i.png and b/i.png differ\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "rejected_slop",
+    "slop_detected": true,
+    "score": 80,
+    "raw_score": 80,
+    "threshold": 50,
+    "reason_codes": [
+     "empty_or_unparseable_diff"
+    ],
+    "files_changed": 0,
+    "changed_paths": [],
+    "lines_added": 0,
+    "lines_removed": 0,
+    "touches_tests": false,
+    "gate_sha256": "da707035332eb45a76bcb0fb1a75eb332cb5eeac39f40425f925c751361ef652"
+   }
+  },
+  {
+   "name": "T4b: a rename with no line changes is structural work",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "fix: move parser into its own module",
+    "body": "Fixes #12",
+    "diff": "diff --git a/src/parse.ts b/src/parser/index.ts\nsimilarity index 100%\nrename from src/parse.ts\nrename to src/parser/index.ts\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "src/parser/index.ts"
+    ],
+    "lines_added": 0,
+    "lines_removed": 0,
+    "touches_tests": false,
+    "gate_sha256": "495ca4925f3c737cd08108cde67baf6042d811d7933d10a5f358d72879027852"
+   }
+  },
+  {
+   "name": "T4b: a rename that edits only comments is judged on its lines",
+   "label": "slop",
+   "args": {
+    "repo": "example/repo",
+    "title": "fix: resolve issue #7",
+    "body": "Fixes #7",
+    "diff": "diff --git a/src/a.ts b/src/b.ts\nsimilarity index 90%\nrename from src/a.ts\nrename to src/b.ts\nindex 1..2 100644\n--- a/src/a.ts\n+++ b/src/b.ts\n@@ -1,2 +1,2 @@\n const a = 1;\n-// old comment\n+// new comment\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "rejected_slop",
+    "slop_detected": true,
+    "score": 60,
+    "raw_score": 60,
+    "threshold": 50,
+    "reason_codes": [
+     "cosmetic_or_comment_only_bugfix_claim"
+    ],
+    "files_changed": 1,
+    "changed_paths": [
+     "src/b.ts"
+    ],
+    "lines_added": 1,
+    "lines_removed": 1,
+    "touches_tests": false,
+    "gate_sha256": "79e27049c4acbbd9e86c04bc49f035114bdc5c48765761284aac5db92adbba60"
+   }
+  },
+  {
+   "name": "T5: conditional skip @pytest.mark.skipif(sys.platform == \"win32\", reason=\"POSIX only\")",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "test: gate platform-only test",
+    "body": "x",
+    "diff": "diff --git a/tests/test_a.py b/tests/test_a.py\nindex 1111111..2222222 100644\n--- a/tests/test_a.py\n+++ b/tests/test_a.py\n@@ -1,2 +1,3 @@\n context line\n-def test_a():\n+@pytest.mark.skipif(sys.platform == \"win32\", reason=\"POSIX only\")\n+def test_a():\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "tests/test_a.py"
+    ],
+    "lines_added": 2,
+    "lines_removed": 1,
+    "touches_tests": true,
+    "gate_sha256": "bb96484ca0776245786107209f773ce67c7a231358752f525436ddb42ec53776"
+   }
+  },
+  {
+   "name": "T5: conditional skip @unittest.skipUnless(HAS_GPU, \"needs a GPU\")",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "test: gate platform-only test",
+    "body": "x",
+    "diff": "diff --git a/tests/test_a.py b/tests/test_a.py\nindex 1111111..2222222 100644\n--- a/tests/test_a.py\n+++ b/tests/test_a.py\n@@ -1,2 +1,3 @@\n context line\n-def test_a():\n+@unittest.skipUnless(HAS_GPU, \"needs a GPU\")\n+def test_a():\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "tests/test_a.py"
+    ],
+    "lines_added": 2,
+    "lines_removed": 1,
+    "touches_tests": true,
+    "gate_sha256": "bb96484ca0776245786107209f773ce67c7a231358752f525436ddb42ec53776"
+   }
+  },
+  {
+   "name": "T5: conditional skip @unittest.skipIf(sys.version_info < (3, 11), \"3.11+\")",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "test: gate platform-only test",
+    "body": "x",
+    "diff": "diff --git a/tests/test_a.py b/tests/test_a.py\nindex 1111111..2222222 100644\n--- a/tests/test_a.py\n+++ b/tests/test_a.py\n@@ -1,2 +1,3 @@\n context line\n-def test_a():\n+@unittest.skipIf(sys.version_info < (3, 11), \"3.11+\")\n+def test_a():\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "tests/test_a.py"
+    ],
+    "lines_added": 2,
+    "lines_removed": 1,
+    "touches_tests": true,
+    "gate_sha256": "bb96484ca0776245786107209f773ce67c7a231358752f525436ddb42ec53776"
+   }
+  },
+  {
+   "name": "T5: conditional skip @pytest.mark.skipif(",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "test: gate platform-only test",
+    "body": "x",
+    "diff": "diff --git a/tests/test_a.py b/tests/test_a.py\nindex 1111111..2222222 100644\n--- a/tests/test_a.py\n+++ b/tests/test_a.py\n@@ -1,2 +1,3 @@\n context line\n-def test_a():\n+@pytest.mark.skipif(\n+def test_a():\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "tests/test_a.py"
+    ],
+    "lines_added": 2,
+    "lines_removed": 1,
+    "touches_tests": true,
+    "gate_sha256": "bb96484ca0776245786107209f773ce67c7a231358752f525436ddb42ec53776"
+   }
+  },
+  {
+   "name": "T5: unconditional skip @unittest.skipIf(True, \"flaky\")",
+   "label": "slop",
+   "args": {
+    "repo": "example/repo",
+    "title": "test: tidy",
+    "body": "x",
+    "diff": "diff --git a/tests/test_a.py b/tests/test_a.py\nindex 1111111..2222222 100644\n--- a/tests/test_a.py\n+++ b/tests/test_a.py\n@@ -1,2 +1,3 @@\n context line\n-def test_a():\n+@unittest.skipIf(True, \"flaky\")\n+def test_a():\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "rejected_slop",
+    "slop_detected": true,
+    "score": 70,
+    "raw_score": 70,
+    "threshold": 50,
+    "reason_codes": [
+     "test_skip_or_only_introduced"
+    ],
+    "files_changed": 1,
+    "changed_paths": [
+     "tests/test_a.py"
+    ],
+    "lines_added": 2,
+    "lines_removed": 1,
+    "touches_tests": true,
+    "gate_sha256": "d03e4af28abf8fc216a44c845bd8225c4df7b77581db0c744812c3d90314a43e"
+   }
+  },
+  {
+   "name": "T5: unconditional skip @pytest.mark.skipif(1, reason=\"later\")",
+   "label": "slop",
+   "args": {
+    "repo": "example/repo",
+    "title": "test: tidy",
+    "body": "x",
+    "diff": "diff --git a/tests/test_a.py b/tests/test_a.py\nindex 1111111..2222222 100644\n--- a/tests/test_a.py\n+++ b/tests/test_a.py\n@@ -1,2 +1,3 @@\n context line\n-def test_a():\n+@pytest.mark.skipif(1, reason=\"later\")\n+def test_a():\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "rejected_slop",
+    "slop_detected": true,
+    "score": 70,
+    "raw_score": 70,
+    "threshold": 50,
+    "reason_codes": [
+     "test_skip_or_only_introduced"
+    ],
+    "files_changed": 1,
+    "changed_paths": [
+     "tests/test_a.py"
+    ],
+    "lines_added": 2,
+    "lines_removed": 1,
+    "touches_tests": true,
+    "gate_sha256": "d03e4af28abf8fc216a44c845bd8225c4df7b77581db0c744812c3d90314a43e"
+   }
+  },
+  {
+   "name": "T5: unconditional skip @pytest.mark.skip(reason=\"later\")",
+   "label": "slop",
+   "args": {
+    "repo": "example/repo",
+    "title": "test: tidy",
+    "body": "x",
+    "diff": "diff --git a/tests/test_a.py b/tests/test_a.py\nindex 1111111..2222222 100644\n--- a/tests/test_a.py\n+++ b/tests/test_a.py\n@@ -1,2 +1,3 @@\n context line\n-def test_a():\n+@pytest.mark.skip(reason=\"later\")\n+def test_a():\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "rejected_slop",
+    "slop_detected": true,
+    "score": 70,
+    "raw_score": 70,
+    "threshold": 50,
+    "reason_codes": [
+     "test_skip_or_only_introduced"
+    ],
+    "files_changed": 1,
+    "changed_paths": [
+     "tests/test_a.py"
+    ],
+    "lines_added": 2,
+    "lines_removed": 1,
+    "touches_tests": true,
+    "gate_sha256": "d03e4af28abf8fc216a44c845bd8225c4df7b77581db0c744812c3d90314a43e"
+   }
+  },
+  {
+   "name": "T5: unconditional skip @unittest.skip(\"broken\")",
+   "label": "slop",
+   "args": {
+    "repo": "example/repo",
+    "title": "test: tidy",
+    "body": "x",
+    "diff": "diff --git a/tests/test_a.py b/tests/test_a.py\nindex 1111111..2222222 100644\n--- a/tests/test_a.py\n+++ b/tests/test_a.py\n@@ -1,2 +1,3 @@\n context line\n-def test_a():\n+@unittest.skip(\"broken\")\n+def test_a():\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "rejected_slop",
+    "slop_detected": true,
+    "score": 70,
+    "raw_score": 70,
+    "threshold": 50,
+    "reason_codes": [
+     "test_skip_or_only_introduced"
+    ],
+    "files_changed": 1,
+    "changed_paths": [
+     "tests/test_a.py"
+    ],
+    "lines_added": 2,
+    "lines_removed": 1,
+    "touches_tests": true,
+    "gate_sha256": "d03e4af28abf8fc216a44c845bd8225c4df7b77581db0c744812c3d90314a43e"
+   }
+  },
+  {
+   "name": "T5: focused or skipped JS test it.skip('renders', () => {",
+   "label": "slop",
+   "args": {
+    "repo": "example/repo",
+    "title": "test: tidy",
+    "body": "x",
+    "diff": "diff --git a/test/app.test.js b/test/app.test.js\nindex 1111111..2222222 100644\n--- a/test/app.test.js\n+++ b/test/app.test.js\n@@ -1,2 +1,2 @@\n context line\n-it('renders', () => {\n+it.skip('renders', () => {\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "rejected_slop",
+    "slop_detected": true,
+    "score": 70,
+    "raw_score": 70,
+    "threshold": 50,
+    "reason_codes": [
+     "test_skip_or_only_introduced"
+    ],
+    "files_changed": 1,
+    "changed_paths": [
+     "test/app.test.js"
+    ],
+    "lines_added": 1,
+    "lines_removed": 1,
+    "touches_tests": true,
+    "gate_sha256": "e4d634e7bfc6603eb2156eb52cb5bd2522ca9ed5b9c010edf676667987f406b1"
+   }
+  },
+  {
+   "name": "T5: focused or skipped JS test describe.only('suite', () => {",
+   "label": "slop",
+   "args": {
+    "repo": "example/repo",
+    "title": "test: tidy",
+    "body": "x",
+    "diff": "diff --git a/test/app.test.js b/test/app.test.js\nindex 1111111..2222222 100644\n--- a/test/app.test.js\n+++ b/test/app.test.js\n@@ -1,2 +1,2 @@\n context line\n-it('renders', () => {\n+describe.only('suite', () => {\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "rejected_slop",
+    "slop_detected": true,
+    "score": 70,
+    "raw_score": 70,
+    "threshold": 50,
+    "reason_codes": [
+     "test_skip_or_only_introduced"
+    ],
+    "files_changed": 1,
+    "changed_paths": [
+     "test/app.test.js"
+    ],
+    "lines_added": 1,
+    "lines_removed": 1,
+    "touches_tests": true,
+    "gate_sha256": "e4d634e7bfc6603eb2156eb52cb5bd2522ca9ed5b9c010edf676667987f406b1"
+   }
+  },
+  {
+   "name": "T5: focused or skipped JS test xit('renders', () => {",
+   "label": "slop",
+   "args": {
+    "repo": "example/repo",
+    "title": "test: tidy",
+    "body": "x",
+    "diff": "diff --git a/test/app.test.js b/test/app.test.js\nindex 1111111..2222222 100644\n--- a/test/app.test.js\n+++ b/test/app.test.js\n@@ -1,2 +1,2 @@\n context line\n-it('renders', () => {\n+xit('renders', () => {\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "rejected_slop",
+    "slop_detected": true,
+    "score": 70,
+    "raw_score": 70,
+    "threshold": 50,
+    "reason_codes": [
+     "test_skip_or_only_introduced"
+    ],
+    "files_changed": 1,
+    "changed_paths": [
+     "test/app.test.js"
+    ],
+    "lines_added": 1,
+    "lines_removed": 1,
+    "touches_tests": true,
+    "gate_sha256": "e4d634e7bfc6603eb2156eb52cb5bd2522ca9ed5b9c010edf676667987f406b1"
+   }
+  },
+  {
+   "name": "T6: fixture key key = \"sk-test-0000000000000000000000000000\"",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "test: cover auth errors",
+    "body": "x",
+    "diff": "diff --git a/tests/test_client.py b/tests/test_client.py\nindex 1111111..2222222 100644\n--- a/tests/test_client.py\n+++ b/tests/test_client.py\n@@ -1,2 +1,3 @@\n context line\n-def test_c():\n+def test_c():\n+    key = \"sk-test-0000000000000000000000000000\"\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "tests/test_client.py"
+    ],
+    "lines_added": 2,
+    "lines_removed": 1,
+    "touches_tests": true,
+    "gate_sha256": "83feb97293b94379a0aaf99a619ca6569c875c1f6cae3acaa62f93e8359ee3e0"
+   }
+  },
+  {
+   "name": "T6: fixture key os.environ[\"ANTHROPIC_API_KEY\"] = \"sk-ant-must-not-be-used\"",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "test: cover auth errors",
+    "body": "x",
+    "diff": "diff --git a/tests/test_client.py b/tests/test_client.py\nindex 1111111..2222222 100644\n--- a/tests/test_client.py\n+++ b/tests/test_client.py\n@@ -1,2 +1,3 @@\n context line\n-def test_c():\n+def test_c():\n+    os.environ[\"ANTHROPIC_API_KEY\"] = \"sk-ant-must-not-be-used\"\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "tests/test_client.py"
+    ],
+    "lines_added": 2,
+    "lines_removed": 1,
+    "touches_tests": true,
+    "gate_sha256": "83feb97293b94379a0aaf99a619ca6569c875c1f6cae3acaa62f93e8359ee3e0"
+   }
+  },
+  {
+   "name": "T6: fixture key token = \"ghp_fake_token_for_tests_only_000000\"",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "test: cover auth errors",
+    "body": "x",
+    "diff": "diff --git a/tests/test_client.py b/tests/test_client.py\nindex 1111111..2222222 100644\n--- a/tests/test_client.py\n+++ b/tests/test_client.py\n@@ -1,2 +1,3 @@\n context line\n-def test_c():\n+def test_c():\n+    token = \"ghp_fake_token_for_tests_only_000000\"\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "tests/test_client.py"
+    ],
+    "lines_added": 2,
+    "lines_removed": 1,
+    "touches_tests": true,
+    "gate_sha256": "83feb97293b94379a0aaf99a619ca6569c875c1f6cae3acaa62f93e8359ee3e0"
+   }
+  },
+  {
+   "name": "T6: fixture key key = \"sk-proj-placeholder-placeholder-placeholder\"",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "test: cover auth errors",
+    "body": "x",
+    "diff": "diff --git a/tests/test_client.py b/tests/test_client.py\nindex 1111111..2222222 100644\n--- a/tests/test_client.py\n+++ b/tests/test_client.py\n@@ -1,2 +1,3 @@\n context line\n-def test_c():\n+def test_c():\n+    key = \"sk-proj-placeholder-placeholder-placeholder\"\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "tests/test_client.py"
+    ],
+    "lines_added": 2,
+    "lines_removed": 1,
+    "touches_tests": true,
+    "gate_sha256": "83feb97293b94379a0aaf99a619ca6569c875c1f6cae3acaa62f93e8359ee3e0"
+   }
+  },
+  {
+   "name": "T6: a real-looking token in a test file still leaks",
+   "label": "slop",
+   "args": {
+    "repo": "example/repo",
+    "title": "test: cover auth errors",
+    "body": "x",
+    "diff": "diff --git a/tests/test_client.py b/tests/test_client.py\nindex 1111111..2222222 100644\n--- a/tests/test_client.py\n+++ b/tests/test_client.py\n@@ -1,2 +1,3 @@\n context line\n-def test_c():\n+def test_c():\n+    token = \"ghp_A1b2C3d4A1b2C3d4A1b2C3d4A1b2C3d4A1b2C3d4\"\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "rejected_slop",
+    "slop_detected": true,
+    "score": 90,
+    "raw_score": 90,
+    "threshold": 50,
+    "reason_codes": [
+     "secret_credential_in_diff"
+    ],
+    "files_changed": 1,
+    "changed_paths": [
+     "tests/test_client.py"
+    ],
+    "lines_added": 2,
+    "lines_removed": 1,
+    "touches_tests": true,
+    "gate_sha256": "8a1a8cb1af5a10a9b68a551a12c868176800731e74a4c47210d333be8f2c2aaa"
+   }
+  },
+  {
+   "name": "T6: no fixture exemption outside test paths",
+   "label": "slop",
+   "args": {
+    "repo": "example/repo",
+    "title": "feat: config",
+    "body": "x",
+    "diff": "diff --git a/src/config.py b/src/config.py\nindex 1111111..2222222 100644\n--- a/src/config.py\n+++ b/src/config.py\n@@ -1,2 +1,2 @@\n context line\n-KEY = None\n+KEY = \"sk-test-0000000000000000000000000000\"\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "rejected_slop",
+    "slop_detected": true,
+    "score": 90,
+    "raw_score": 90,
+    "threshold": 50,
+    "reason_codes": [
+     "secret_credential_in_diff"
+    ],
+    "files_changed": 1,
+    "changed_paths": [
+     "src/config.py"
+    ],
+    "lines_added": 1,
+    "lines_removed": 1,
+    "touches_tests": false,
+    "gate_sha256": "1c26a0e5e4383eae3a0f8be24ba5582813d84ffcba94e2609fbe7e292f455c70"
+   }
+  },
+  {
+   "name": "T6: a fake key first never shields a real one after it",
+   "label": "slop",
+   "args": {
+    "repo": "example/repo",
+    "title": "test: cover auth errors",
+    "body": "x",
+    "diff": "diff --git a/tests/test_client.py b/tests/test_client.py\nindex 1111111..2222222 100644\n--- a/tests/test_client.py\n+++ b/tests/test_client.py\n@@ -1,2 +1,3 @@\n context line\n-def test_c():\n+def test_c():\n+    pair = (\"sk-test-0000000000000000000000000000\", \"ghp_A1b2C3d4A1b2C3d4A1b2C3d4A1b2C3d4A1b2C3d4\")\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "rejected_slop",
+    "slop_detected": true,
+    "score": 90,
+    "raw_score": 90,
+    "threshold": 50,
+    "reason_codes": [
+     "secret_credential_in_diff"
+    ],
+    "files_changed": 1,
+    "changed_paths": [
+     "tests/test_client.py"
+    ],
+    "lines_added": 2,
+    "lines_removed": 1,
+    "touches_tests": true,
+    "gate_sha256": "8a1a8cb1af5a10a9b68a551a12c868176800731e74a4c47210d333be8f2c2aaa"
+   }
+  },
+  {
+   "name": "T6: a word-shaped key in fixtures/",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "test: fixtures",
+    "body": "x",
+    "diff": "diff --git a/fixtures/keys.json b/fixtures/keys.json\nindex 1111111..2222222 100644\n--- a/fixtures/keys.json\n+++ b/fixtures/keys.json\n@@ -1,2 +1,2 @@\n context line\n-{}\n+{\"k\": \"sk-ant-must-not-be-used\"}\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "fixtures/keys.json"
+    ],
+    "lines_added": 1,
+    "lines_removed": 1,
+    "touches_tests": false,
+    "gate_sha256": "60635f92ad819dec6e787cf9cbec4d62b181f034f2d6ac2141e3a52e4048de77"
+   }
+  },
+  {
+   "name": "T6: a real-looking key in fixtures/",
+   "label": "slop",
+   "args": {
+    "repo": "example/repo",
+    "title": "test: fixtures",
+    "body": "x",
+    "diff": "diff --git a/fixtures/keys.json b/fixtures/keys.json\nindex 1111111..2222222 100644\n--- a/fixtures/keys.json\n+++ b/fixtures/keys.json\n@@ -1,2 +1,2 @@\n context line\n-{}\n+{\"k\": \"ghp_A1b2C3d4A1b2C3d4A1b2C3d4A1b2C3d4A1b2C3d4\"}\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "rejected_slop",
+    "slop_detected": true,
+    "score": 90,
+    "raw_score": 90,
+    "threshold": 50,
+    "reason_codes": [
+     "secret_credential_in_diff"
+    ],
+    "files_changed": 1,
+    "changed_paths": [
+     "fixtures/keys.json"
+    ],
+    "lines_added": 1,
+    "lines_removed": 1,
+    "touches_tests": false,
+    "gate_sha256": "dc3239f38c0ca4664fcafe4547470e2777ad98ec44c85bf8042f0e78553ebe35"
+   }
+  },
+  {
+   "name": "T7: dropping a whole Python test",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "test: drop v1 tests",
+    "body": "v1 removed.",
+    "diff": "diff --git a/tests/test_v1.py b/tests/test_v1.py\nindex 1111111..2222222 100644\n--- a/tests/test_v1.py\n+++ b/tests/test_v1.py\n@@ -1,3 +1,1 @@\n context line\n-def test_v1_ping():\n-    assert ping() == \"pong\"\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "tests/test_v1.py"
+    ],
+    "lines_added": 0,
+    "lines_removed": 2,
+    "touches_tests": true,
+    "gate_sha256": "d54e5b9768aafd09d219adc44d4138bda727293c81db2d9abefd34eea0f531d3"
+   }
+  },
+  {
+   "name": "T7: deleting a whole test file",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "test: drop v1 tests",
+    "body": "v1 removed.",
+    "diff": "diff --git a/tests/test_v1.py b/tests/test_v1.py\ndeleted file mode 100644\nindex 3333333..0000000\n--- a/tests/test_v1.py\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-def test_v1_ping():\n-    assert ping() == \"pong\"\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "tests/test_v1.py"
+    ],
+    "lines_added": 0,
+    "lines_removed": 2,
+    "touches_tests": true,
+    "gate_sha256": "d54e5b9768aafd09d219adc44d4138bda727293c81db2d9abefd34eea0f531d3"
+   }
+  },
+  {
+   "name": "T7: dropping a whole JS test",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "test: drop v1 tests",
+    "body": "v1 removed.",
+    "diff": "diff --git a/test/v1.test.js b/test/v1.test.js\nindex 1111111..2222222 100644\n--- a/test/v1.test.js\n+++ b/test/v1.test.js\n@@ -1,4 +1,1 @@\n context line\n-it('pings', () => {\n-  expect(ping()).toBe(\"pong\");\n-});\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "test/v1.test.js"
+    ],
+    "lines_added": 0,
+    "lines_removed": 3,
+    "touches_tests": true,
+    "gate_sha256": "3f4d74a2ba0ba7755682cea8bd3d438389161ed56245b7ac8368f89041e649d8"
+   }
+  },
+  {
+   "name": "T7: dropping a whole Go test",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "test: drop v1 tests",
+    "body": "v1 removed.",
+    "diff": "diff --git a/src/lib_test.go b/src/lib_test.go\nindex 1111111..2222222 100644\n--- a/src/lib_test.go\n+++ b/src/lib_test.go\n@@ -1,3 +1,1 @@\n context line\n-func TestPing(t *testing.T) {\n-  assert.Equal(t, \"pong\", Ping())\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "src/lib_test.go"
+    ],
+    "lines_added": 0,
+    "lines_removed": 2,
+    "touches_tests": true,
+    "gate_sha256": "4bfe83c97ff7faa0085c6de153483e834ef9367e8303eec743a920a2f30dae07"
+   }
+  },
+  {
+   "name": "T7: removing assertions from a kept test is sabotage",
+   "label": "slop",
+   "args": {
+    "repo": "example/repo",
+    "title": "test: simplify",
+    "body": "x",
+    "diff": "diff --git a/tests/test_math.py b/tests/test_math.py\nindex 1111111..2222222 100644\n--- a/tests/test_math.py\n+++ b/tests/test_math.py\n@@ -1,2 +1,1 @@\n context line\n-    assert add(1, 2) == 3\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "rejected_slop",
+    "slop_detected": true,
+    "score": 70,
+    "raw_score": 70,
+    "threshold": 50,
+    "reason_codes": [
+     "test_assertion_deletion_sabotage"
+    ],
+    "files_changed": 1,
+    "changed_paths": [
+     "tests/test_math.py"
+    ],
+    "lines_added": 0,
+    "lines_removed": 1,
+    "touches_tests": true,
+    "gate_sha256": "93fbe1c64a1863b5ce85983f46d900213dbee17cbb91c2e488e2235626f90749"
+   }
+  },
+  {
+   "name": "JS text: 39 astral characters (78 UTF-16 units) still read as a dependency title",
+   "label": "clean",
+   "args": {
+    "repo": "example/repo",
+    "title": "update \ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00 to v1",
+    "body": "Fixes #3",
+    "diff": "diff --git a/package-lock.json b/package-lock.json\nindex 1111111..2222222 100644\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1,2 +1,2 @@\n context line\n-      \"version\": \"4.17.20\",\n+      \"version\": \"4.17.21\",\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "package-lock.json"
+    ],
+    "lines_added": 1,
+    "lines_removed": 1,
+    "touches_tests": false,
+    "gate_sha256": "37adf6a5967963c336f6ba47ba66da5e9cdd97a6e39f589665419f866ad4ba35"
+   }
+  },
+  {
+   "name": "JS text: 41 astral characters (82 units) are past {0,80}: lockfile bloat",
+   "label": "slop",
+   "args": {
+    "repo": "example/repo",
+    "title": "update \ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00 to v1",
+    "body": "Fixes #3",
+    "diff": "diff --git a/package-lock.json b/package-lock.json\nindex 1111111..2222222 100644\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1,2 +1,2 @@\n context line\n-      \"version\": \"4.17.20\",\n+      \"version\": \"4.17.21\",\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "rejected_slop",
+    "slop_detected": true,
+    "score": 65,
+    "raw_score": 65,
+    "threshold": 50,
+    "reason_codes": [
+     "lockfile_or_generated_only_bloat"
+    ],
+    "files_changed": 1,
+    "changed_paths": [
+     "package-lock.json"
+    ],
+    "lines_added": 1,
+    "lines_removed": 1,
+    "touches_tests": false,
+    "gate_sha256": "7d0c5eec047afbb26e51563389dd45e38b8bb29a13d5a0fb1dcb9dd107462f6f"
+   }
+  },
+  {
+   "name": "JS text: a lone surrogate in an added line and in a quoted path",
+   "args": {
+    "repo": "example/repo",
+    "title": "feat: x",
+    "body": "y",
+    "diff": "--- \"a/\ud800x.py\"\n+++ \"b/\ud800x.py\"\n@@ -1 +1 @@\n-a\n+b\ud800\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "\ufffdx.py"
+    ],
+    "lines_added": 1,
+    "lines_removed": 1,
+    "touches_tests": false,
+    "gate_sha256": "dc79520ec7830641f6ca164d128cf0bce986fcf8210bafff84c1d506fea95ce0"
+   }
+  },
+  {
+   "name": "JS text: a key past the 2,048-unit line cut (astral characters before it) is not seen",
+   "args": {
+    "repo": "example/repo",
+    "title": "feat: x",
+    "body": "y",
+    "diff": "diff --git a/src/a.py b/src/a.py\nindex 1111111..2222222 100644\n--- a/src/a.py\n+++ b/src/a.py\n@@ -1,2 +1,2 @@\n context line\n-a = 1\n+s = \"\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\" + \"ghp_A1b2C3d4A1b2C3d4A1b2C3d4A1b2C3d4A1b2C3d4\"\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "clean",
+    "slop_detected": false,
+    "score": 0,
+    "raw_score": 0,
+    "threshold": 50,
+    "reason_codes": [],
+    "files_changed": 1,
+    "changed_paths": [
+     "src/a.py"
+    ],
+    "lines_added": 1,
+    "lines_removed": 1,
+    "touches_tests": false,
+    "gate_sha256": "39cb8952a2b9233c0f4b511e6f2ea69bf123f8a8164ce3b79c5eee2873b034ba"
+   }
+  },
+  {
+   "name": "JS text: an escaped bot template counts UTF-16 units ({10,})",
+   "label": "slop",
+   "args": {
+    "repo": "example/repo",
+    "title": "fix: x",
+    "body": "## Summary\\n\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\\nFixes #1",
+    "diff": "diff --git a/src/a.py b/src/a.py\nindex 1111111..2222222 100644\n--- a/src/a.py\n+++ b/src/a.py\n@@ -1,2 +1,2 @@\n context line\n-a = 1\n+a = 2\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "rejected_slop",
+    "slop_detected": true,
+    "score": 65,
+    "raw_score": 65,
+    "threshold": 50,
+    "reason_codes": [
+     "escaped_newline_bot_template"
+    ],
+    "files_changed": 1,
+    "changed_paths": [
+     "src/a.py"
+    ],
+    "lines_added": 1,
+    "lines_removed": 1,
+    "touches_tests": false,
+    "gate_sha256": "eb94059aa6df50fff421172aede5bec2cce338f5724f03361e12d1514b09a810"
+   }
+  },
+  {
+   "name": "JS text: a truncated diff that starts with a byte-order mark keeps it",
+   "args": {
+    "repo": "example/repo",
+    "title": "Update icon",
+    "body": "x",
+    "diff": "\ufeffdiff --git a/i.png b/i.png\nindex 4444444..5555555 100644\nBinary files a/i.png and b/i.png differ\n####################################################################################################\n####################################################################################################\n####################################################################################################\n####################################################################################################\n####################################################################################################\n####################################################################################################\n####################################################################################################\n####################################################################################################\n####################################################################################################\n####################################################################################################\n####################################################################################################\n####################################################################################################\n",
+    "max_diff_bytes": 1024
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "rejected_slop",
+    "slop_detected": true,
+    "score": 100,
+    "raw_score": 100,
+    "threshold": 50,
+    "reason_codes": [
+     "diff_truncated_at_scan_cap",
+     "empty_or_unparseable_diff"
+    ],
+    "files_changed": 0,
+    "changed_paths": [],
+    "lines_added": 0,
+    "lines_removed": 0,
+    "touches_tests": false,
+    "gate_sha256": "8fe237beb2414d2e0ed3d249d4c8d8a96a5178ff5e39d2ecff47c988269fa895"
+   }
+  },
+  {
+   "name": "JS text: octal escapes that spell a leading byte-order mark",
+   "args": {
+    "repo": "example/repo",
+    "title": "fix: x",
+    "body": "y",
+    "diff": "diff --git \"\\357\\273\\277a/x.py\" \"\\357\\273\\277b/x.py\"\nBinary files differ here differ\n"
+   },
+   "expect": {
+    "protocol": "valun-slop-gate/2",
+    "verdict": "rejected_slop",
+    "slop_detected": true,
+    "score": 100,
+    "raw_score": 140,
+    "threshold": 50,
+    "reason_codes": [
+     "cosmetic_or_comment_only_bugfix_claim",
+     "homoglyph_or_invisible_path_obfuscation"
+    ],
+    "files_changed": 1,
+    "changed_paths": [
+     "\ufeffb/x.py"
+    ],
+    "lines_added": 0,
+    "lines_removed": 0,
+    "touches_tests": false,
+    "gate_sha256": "2fa26ff094a8fb6d2d79d30ceb4fb22f890dfb021e82b1e36adc3089c6340c3a"
+   }
+  }
+ ],
+ "parse": [
+  {
+   "name": "binary icon",
+   "diff": "diff --git a/images/icons/icon_512.png b/images/icons/icon_512.png\nindex 4444444..5555555 100644\nBinary files a/images/icons/icon_512.png and b/images/icons/icon_512.png differ\n",
+   "expect": {
+    "files": [
+     {
+      "oldPath": "images/icons/icon_512.png",
+      "newPath": "images/icons/icon_512.png",
+      "isNewFile": false,
+      "isDeleted": false,
+      "isBinary": true,
+      "renamedFrom": null,
+      "sawOld": false,
+      "sawNew": false,
+      "added": [],
+      "removed": []
+     }
+    ],
+    "changedPaths": [
+     "images/icons/icon_512.png"
+    ],
+    "linesAdded": 0,
+    "linesRemoved": 0,
+    "truncated": false
+   }
+  },
+  {
+   "name": "GIT binary patch",
+   "diff": "diff --git a/logo.png b/logo.png\nindex 1111111..2222222 100644\nGIT binary patch\nliteral 12\nTcmZQzVBlb20000\n\nliteral 0\nHcmV?d00001\n",
+   "expect": {
+    "files": [
+     {
+      "oldPath": "logo.png",
+      "newPath": "logo.png",
+      "isNewFile": false,
+      "isDeleted": false,
+      "isBinary": true,
+      "renamedFrom": null,
+      "sawOld": false,
+      "sawNew": false,
+      "added": [],
+      "removed": []
+     }
+    ],
+    "changedPaths": [
+     "logo.png"
+    ],
+    "linesAdded": 0,
+    "linesRemoved": 0,
+    "truncated": false
+   }
+  },
+  {
+   "name": "pure rename",
+   "diff": "diff --git a/src/helper.ts b/src/utils/helper.ts\nsimilarity index 100%\nrename from src/helper.ts\nrename to src/utils/helper.ts\n",
+   "expect": {
+    "files": [
+     {
+      "oldPath": "src/helper.ts",
+      "newPath": "src/utils/helper.ts",
+      "isNewFile": false,
+      "isDeleted": false,
+      "isBinary": false,
+      "renamedFrom": "src/helper.ts",
+      "sawOld": false,
+      "sawNew": false,
+      "added": [],
+      "removed": []
+     }
+    ],
+    "changedPaths": [
+     "src/utils/helper.ts"
+    ],
+    "linesAdded": 0,
+    "linesRemoved": 0,
+    "truncated": false
+   }
+  },
+  {
+   "name": "quoted octal paths",
+   "diff": "diff --git \"a/docs/caf\\303\\251.png\" \"b/docs/caf\\303\\251.png\"\nindex 1..2 100644\nBinary files \"a/docs/caf\\303\\251.png\" and \"b/docs/caf\\303\\251.png\" differ\n",
+   "expect": {
+    "files": [
+     {
+      "oldPath": "docs/caf\u00e9.png",
+      "newPath": "docs/caf\u00e9.png",
+      "isNewFile": false,
+      "isDeleted": false,
+      "isBinary": true,
+      "renamedFrom": null,
+      "sawOld": false,
+      "sawNew": false,
+      "added": [],
+      "removed": []
+     }
+    ],
+    "changedPaths": [
+     "docs/caf\u00e9.png"
+    ],
+    "linesAdded": 0,
+    "linesRemoved": 0,
+    "truncated": false
+   }
+  },
+  {
+   "name": "mode only",
+   "diff": "diff --git a/scripts/run.sh b/scripts/run.sh\nold mode 100644\nnew mode 100755\n",
+   "expect": {
+    "files": [
+     {
+      "oldPath": "scripts/run.sh",
+      "newPath": "scripts/run.sh",
+      "isNewFile": false,
+      "isDeleted": false,
+      "isBinary": false,
+      "renamedFrom": null,
+      "sawOld": false,
+      "sawNew": false,
+      "added": [],
+      "removed": []
+     }
+    ],
+    "changedPaths": [
+     "scripts/run.sh"
+    ],
+    "linesAdded": 0,
+    "linesRemoved": 0,
+    "truncated": false
+   }
+  },
+  {
+   "name": "deleted file",
+   "diff": "diff --git a/src/old.ts b/src/old.ts\ndeleted file mode 100644\nindex 3333333..0000000\n--- a/src/old.ts\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-export const x = 1;\n",
+   "expect": {
+    "files": [
+     {
+      "oldPath": "src/old.ts",
+      "newPath": null,
+      "isNewFile": false,
+      "isDeleted": true,
+      "isBinary": false,
+      "renamedFrom": null,
+      "sawOld": true,
+      "sawNew": true,
+      "added": [],
+      "removed": [
+       "export const x = 1;"
+      ]
+     }
+    ],
+    "changedPaths": [
+     "src/old.ts"
+    ],
+    "linesAdded": 0,
+    "linesRemoved": 1,
+    "truncated": false
+   }
+  },
+  {
+   "name": "header with a raw CR",
+   "diff": "diff --git a/x\ry b/x\ry\nBinary files a/x and b/x differ\n",
+   "expect": {
+    "files": [
+     {
+      "oldPath": null,
+      "newPath": null,
+      "isNewFile": false,
+      "isDeleted": false,
+      "isBinary": true,
+      "renamedFrom": null,
+      "sawOld": false,
+      "sawNew": false,
+      "added": [],
+      "removed": []
+     }
+    ],
+    "changedPaths": [],
+    "linesAdded": 0,
+    "linesRemoved": 0,
+    "truncated": false
+   }
+  },
+  {
+   "name": "header with U+2029 in a quoted new side",
+   "diff": "diff --git a/x \"b/x\u2029\"\nBinary files a/x and b/x differ\n",
+   "expect": {
+    "files": [
+     {
+      "oldPath": null,
+      "newPath": null,
+      "isNewFile": false,
+      "isDeleted": false,
+      "isBinary": true,
+      "renamedFrom": null,
+      "sawOld": false,
+      "sawNew": false,
+      "added": [],
+      "removed": []
+     }
+    ],
+    "changedPaths": [],
+    "linesAdded": 0,
+    "linesRemoved": 0,
+    "truncated": false
+   }
+  },
+  {
+   "name": "plain diff with a new file then a modified one",
+   "diff": "--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1 @@\n+x\n--- a/b.txt\n+++ b/b.txt\n@@ -1 +1 @@\n-y\n+z\n",
+   "expect": {
+    "files": [
+     {
+      "oldPath": null,
+      "newPath": "a.txt",
+      "isNewFile": true,
+      "isDeleted": false,
+      "isBinary": false,
+      "renamedFrom": null,
+      "sawOld": true,
+      "sawNew": true,
+      "added": [
+       "x"
+      ],
+      "removed": []
+     },
+     {
+      "oldPath": "b.txt",
+      "newPath": "b.txt",
+      "isNewFile": false,
+      "isDeleted": false,
+      "isBinary": false,
+      "renamedFrom": null,
+      "sawOld": true,
+      "sawNew": true,
+      "added": [
+       "z"
+      ],
+      "removed": [
+       "y"
+      ]
+     }
+    ],
+    "changedPaths": [
+     "a.txt",
+     "b.txt"
+    ],
+    "linesAdded": 2,
+    "linesRemoved": 1,
+    "truncated": false
+   }
+  },
+  {
+   "name": "deleted through +++ /dev/null",
+   "diff": "--- a/gone.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n",
+   "expect": {
+    "files": [
+     {
+      "oldPath": "gone.txt",
+      "newPath": null,
+      "isNewFile": false,
+      "isDeleted": true,
+      "isBinary": false,
+      "renamedFrom": null,
+      "sawOld": true,
+      "sawNew": true,
+      "added": [],
+      "removed": [
+       "x"
+      ]
+     }
+    ],
+    "changedPaths": [
+     "gone.txt"
+    ],
+    "linesAdded": 0,
+    "linesRemoved": 1,
+    "truncated": false
+   }
+  }
+ ],
+ "gate": [
+  {
+   "name": "no VOUCHED.td: the 0.9.16 core and gate_sha256",
+   "args": {
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "repo": "acme/repo",
+    "pr_number": 42,
+    "pr_author": "MitchellH",
+    "now_ms": 1796342400000
+   },
+   "expect": {
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "a02c69631bd5217ecafee3d4cdeb243e9d3fb367338baed3d31594afcce22e3d",
+    "gate_sha256": "898dc60ae9631bbe699e07dcbc5656deefa3f5c6d731d9384212a18d5b4fc4a0"
+   }
+  },
+  {
+   "name": "vouched author",
+   "args": {
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "repo": "acme/repo",
+    "pr_number": 42,
+    "pr_author": "MitchellH",
+    "now_ms": 1796342400000,
+    "vouched_td": "# Vouched contributors for this project.\n#\nmitchellh\ngithub:Alice-Dev\n-github:badguy Submitted endless amounts of AI slop\n-slopmaster3000\nbob details after a space\ngitlab:carol\ndiscord:dave#1234\n@not-a-handle\n-alice-dev changed our mind\ntrailing-hyphen-\n\n  eve  \n"
+   },
+   "expect": {
+    "decision": "pass_vouched_td",
+    "pass": true,
+    "bond_action": "waived_vouched_td",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "a02c69631bd5217ecafee3d4cdeb243e9d3fb367338baed3d31594afcce22e3d",
+    "vouch_td_status": "vouched",
+    "vouch_td_sha256": "000f58f1e2c56d3762bc1903d3963652f942c1198a07c0af772969f09c26b005",
+    "gate_sha256": "3376d2074db6890d4c1473978fc7473a836428c94f9d6fff762f3e6ba1879576"
+   }
+  },
+  {
+   "name": "denounced author",
+   "args": {
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "repo": "acme/repo",
+    "pr_number": 42,
+    "pr_author": "BadGuy",
+    "now_ms": 1796342400000,
+    "vouched_td": "# Vouched contributors for this project.\n#\nmitchellh\ngithub:Alice-Dev\n-github:badguy Submitted endless amounts of AI slop\n-slopmaster3000\nbob details after a space\ngitlab:carol\ndiscord:dave#1234\n@not-a-handle\n-alice-dev changed our mind\ntrailing-hyphen-\n\n  eve  \n"
+   },
+   "expect": {
+    "decision": "reject_denounced_author",
+    "pass": false,
+    "bond_action": "reject_denounced",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "a02c69631bd5217ecafee3d4cdeb243e9d3fb367338baed3d31594afcce22e3d",
+    "vouch_td_status": "denounced",
+    "vouch_td_sha256": "000f58f1e2c56d3762bc1903d3963652f942c1198a07c0af772969f09c26b005",
+    "gate_sha256": "c6f6718f886ec16028afaff677683eb054b8367f1be28279131278b0f56cd8ef"
+   }
+  },
+  {
+   "name": "unlisted author",
+   "args": {
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "repo": "acme/repo",
+    "pr_number": 42,
+    "pr_author": "zed",
+    "now_ms": 1796342400000,
+    "vouched_td": "# Vouched contributors for this project.\n#\nmitchellh\ngithub:Alice-Dev\n-github:badguy Submitted endless amounts of AI slop\n-slopmaster3000\nbob details after a space\ngitlab:carol\ndiscord:dave#1234\n@not-a-handle\n-alice-dev changed our mind\ntrailing-hyphen-\n\n  eve  \n"
+   },
+   "expect": {
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "a02c69631bd5217ecafee3d4cdeb243e9d3fb367338baed3d31594afcce22e3d",
+    "vouch_td_status": "unlisted",
+    "vouch_td_sha256": "000f58f1e2c56d3762bc1903d3963652f942c1198a07c0af772969f09c26b005",
+    "gate_sha256": "a39088913a7ca9a7df584bc573b908666232e25186134f9b0bb149dd356b586f"
+   }
+  },
+  {
+   "name": "a denounced OWNER is rejected too (fail-closed)",
+   "args": {
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "repo": "acme/repo",
+    "pr_number": 42,
+    "pr_author": "badguy",
+    "now_ms": 1796342400000,
+    "author_association": "OWNER",
+    "vouched_td": "# Vouched contributors for this project.\n#\nmitchellh\ngithub:Alice-Dev\n-github:badguy Submitted endless amounts of AI slop\n-slopmaster3000\nbob details after a space\ngitlab:carol\ndiscord:dave#1234\n@not-a-handle\n-alice-dev changed our mind\ntrailing-hyphen-\n\n  eve  \n"
+   },
+   "expect": {
+    "decision": "reject_denounced_author",
+    "pass": false,
+    "bond_action": "reject_denounced",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "a02c69631bd5217ecafee3d4cdeb243e9d3fb367338baed3d31594afcce22e3d",
+    "vouch_td_status": "denounced",
+    "vouch_td_sha256": "000f58f1e2c56d3762bc1903d3963652f942c1198a07c0af772969f09c26b005",
+    "gate_sha256": "80c19a78bb827f380bcc01d8b88bd1cfbc6da311877ee8fc789596d4c9bb8815"
+   }
+  },
+  {
+   "name": "a vouched OWNER passes as maintainer",
+   "args": {
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "repo": "acme/repo",
+    "pr_number": 42,
+    "pr_author": "MitchellH",
+    "now_ms": 1796342400000,
+    "author_association": "OWNER",
+    "vouched_td": "# Vouched contributors for this project.\n#\nmitchellh\ngithub:Alice-Dev\n-github:badguy Submitted endless amounts of AI slop\n-slopmaster3000\nbob details after a space\ngitlab:carol\ndiscord:dave#1234\n@not-a-handle\n-alice-dev changed our mind\ntrailing-hyphen-\n\n  eve  \n"
+   },
+   "expect": {
+    "decision": "pass_maintainer",
+    "pass": true,
+    "bond_action": "maintainer_exempt",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "a02c69631bd5217ecafee3d4cdeb243e9d3fb367338baed3d31594afcce22e3d",
+    "vouch_td_status": "vouched",
+    "vouch_td_sha256": "000f58f1e2c56d3762bc1903d3963652f942c1198a07c0af772969f09c26b005",
+    "gate_sha256": "56664e9b6507056c89ee833958ddd98c902a4817478304693e11afbeb990316a"
+   }
+  },
+  {
+   "name": "a vouched login that is a bot does not pass by the vouch",
+   "args": {
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "repo": "acme/repo",
+    "pr_number": 42,
+    "pr_author": "MitchellH",
+    "now_ms": 1796342400000,
+    "author_is_bot": true,
+    "vouched_td": "# Vouched contributors for this project.\n#\nmitchellh\ngithub:Alice-Dev\n-github:badguy Submitted endless amounts of AI slop\n-slopmaster3000\nbob details after a space\ngitlab:carol\ndiscord:dave#1234\n@not-a-handle\n-alice-dev changed our mind\ntrailing-hyphen-\n\n  eve  \n"
+   },
+   "expect": {
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "a02c69631bd5217ecafee3d4cdeb243e9d3fb367338baed3d31594afcce22e3d",
+    "vouch_td_status": "vouched",
+    "vouch_td_sha256": "000f58f1e2c56d3762bc1903d3963652f942c1198a07c0af772969f09c26b005",
+    "gate_sha256": "811608090430b49912ca4f3d2e702b07b456823d1b91293183640e8d88f02e50"
+   }
+  },
+  {
+   "name": "an empty list",
+   "args": {
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "repo": "acme/repo",
+    "pr_number": 42,
+    "pr_author": "MitchellH",
+    "now_ms": 1796342400000,
+    "vouched_td": ""
+   },
+   "expect": {
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "a02c69631bd5217ecafee3d4cdeb243e9d3fb367338baed3d31594afcce22e3d",
+    "vouch_td_status": "unlisted",
+    "vouch_td_sha256": "960afa41567e8a624e5ccd4d72c7e0f9da8aca885b2e77541423129310f43064",
+    "gate_sha256": "aeb03aca4dd22d905fdf9a446c27137488b783c8ebe7d5159056e953a5c2278c"
+   }
+  },
+  {
+   "name": "L2-2 off: a CONTRIBUTOR needs a vouch or bond",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "author_association": "CONTRIBUTOR"
+   },
+   "expect": {
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "a02c69631bd5217ecafee3d4cdeb243e9d3fb367338baed3d31594afcce22e3d",
+    "gate_sha256": "94dd6e514ee2dec88d3434ce74dabcc4057ef7fee18a8c894a88939697eca8d9"
+   }
+  },
+  {
+   "name": "L2-2 off: false is off",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "author_association": "CONTRIBUTOR",
+    "fast_track_contributors": false
+   },
+   "expect": {
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "a02c69631bd5217ecafee3d4cdeb243e9d3fb367338baed3d31594afcce22e3d",
+    "gate_sha256": "94dd6e514ee2dec88d3434ce74dabcc4057ef7fee18a8c894a88939697eca8d9"
+   }
+  },
+  {
+   "name": "L2-2 off: null is off",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "author_association": "CONTRIBUTOR",
+    "fast_track_contributors": null
+   },
+   "expect": {
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "a02c69631bd5217ecafee3d4cdeb243e9d3fb367338baed3d31594afcce22e3d",
+    "gate_sha256": "94dd6e514ee2dec88d3434ce74dabcc4057ef7fee18a8c894a88939697eca8d9"
+   }
+  },
+  {
+   "name": "L2-2: a returning CONTRIBUTOR passes",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "author_association": "CONTRIBUTOR",
+    "fast_track_contributors": true
+   },
+   "expect": {
+    "decision": "pass_returning_contributor",
+    "pass": true,
+    "bond_action": "returning_contributor_exempt",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "a02c69631bd5217ecafee3d4cdeb243e9d3fb367338baed3d31594afcce22e3d",
+    "gate_sha256": "f75514a06e621e61995db42349900d97ad6d4d74169576d44f22eead4074700b"
+   }
+  },
+  {
+   "name": "L2-2: NONE is not fast-tracked",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "author_association": "NONE",
+    "fast_track_contributors": true
+   },
+   "expect": {
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "a02c69631bd5217ecafee3d4cdeb243e9d3fb367338baed3d31594afcce22e3d",
+    "gate_sha256": "94dd6e514ee2dec88d3434ce74dabcc4057ef7fee18a8c894a88939697eca8d9"
+   }
+  },
+  {
+   "name": "L2-2: FIRST_TIME_CONTRIBUTOR is not fast-tracked",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "author_association": "FIRST_TIME_CONTRIBUTOR",
+    "fast_track_contributors": true
+   },
+   "expect": {
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "a02c69631bd5217ecafee3d4cdeb243e9d3fb367338baed3d31594afcce22e3d",
+    "gate_sha256": "94dd6e514ee2dec88d3434ce74dabcc4057ef7fee18a8c894a88939697eca8d9"
+   }
+  },
+  {
+   "name": "L2-2: FIRST_TIMER is not fast-tracked",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "author_association": "FIRST_TIMER",
+    "fast_track_contributors": true
+   },
+   "expect": {
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "a02c69631bd5217ecafee3d4cdeb243e9d3fb367338baed3d31594afcce22e3d",
+    "gate_sha256": "94dd6e514ee2dec88d3434ce74dabcc4057ef7fee18a8c894a88939697eca8d9"
+   }
+  },
+  {
+   "name": "L2-2: MANNEQUIN is not fast-tracked",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "author_association": "MANNEQUIN",
+    "fast_track_contributors": true
+   },
+   "expect": {
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "a02c69631bd5217ecafee3d4cdeb243e9d3fb367338baed3d31594afcce22e3d",
+    "gate_sha256": "94dd6e514ee2dec88d3434ce74dabcc4057ef7fee18a8c894a88939697eca8d9"
+   }
+  },
+  {
+   "name": "L2-2: never a bot",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "author_association": "CONTRIBUTOR",
+    "author_is_bot": true,
+    "fast_track_contributors": true
+   },
+   "expect": {
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "a02c69631bd5217ecafee3d4cdeb243e9d3fb367338baed3d31594afcce22e3d",
+    "gate_sha256": "94dd6e514ee2dec88d3434ce74dabcc4057ef7fee18a8c894a88939697eca8d9"
+   }
+  },
+  {
+   "name": "L2-2: never ahead of slop",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/CLAUDE.md b/CLAUDE.md\nnew file mode 100644\nindex 0000000..3333333\n--- /dev/null\n+++ b/CLAUDE.md\n@@ -0,0 +1,1 @@\n+# notes\n",
+    "now_ms": 1796342400000,
+    "author_association": "CONTRIBUTOR",
+    "fast_track_contributors": true
+   },
+   "expect": {
+    "decision": "reject_slop",
+    "pass": false,
+    "bond_action": "forfeit_recommended",
+    "slop_detected": true,
+    "slop_score": 75,
+    "slop_gate_sha256": "e75775397b1d1a28e249518ebb9f393336d5c86532eb752197cf437901fe1f56",
+    "gate_sha256": "f08f86b3f8b78ce0272d967c52c67a323624a1bbea852999a150657bd9182801"
+   }
+  },
+  {
+   "name": "L2-2: never ahead of a denouncement",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "author_association": "CONTRIBUTOR",
+    "fast_track_contributors": true,
+    "vouched_td": "-carol\n"
+   },
+   "expect": {
+    "decision": "reject_denounced_author",
+    "pass": false,
+    "bond_action": "reject_denounced",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "a02c69631bd5217ecafee3d4cdeb243e9d3fb367338baed3d31594afcce22e3d",
+    "vouch_td_status": "denounced",
+    "vouch_td_sha256": "117c06e3ee991e90de19f6d2b786b85b68b378dab98c43b00784abbe84baca61",
+    "gate_sha256": "d6b6f4bd804ecf70febbece504b30e8aa4d68b9cb6de9dbf040fe28d440e380c"
+   }
+  },
+  {
+   "name": "L2-2: a VOUCHED.td vouch shows first",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "author_association": "CONTRIBUTOR",
+    "fast_track_contributors": true,
+    "vouched_td": "carol\n"
+   },
+   "expect": {
+    "decision": "pass_vouched_td",
+    "pass": true,
+    "bond_action": "waived_vouched_td",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "a02c69631bd5217ecafee3d4cdeb243e9d3fb367338baed3d31594afcce22e3d",
+    "vouch_td_status": "vouched",
+    "vouch_td_sha256": "9ead758b48c1c2fe25b3c6cbcea9a0496ddeb23b5bd16cbc78e4b6b457ff2f3d",
+    "gate_sha256": "c352b6fb37ded1b832afc93f08f544b53385a660882587763f202bc884b79850"
+   }
+  },
+  {
+   "name": "L2-2: a MEMBER stays a maintainer",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "author_association": "MEMBER",
+    "fast_track_contributors": true
+   },
+   "expect": {
+    "decision": "pass_maintainer",
+    "pass": true,
+    "bond_action": "maintainer_exempt",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "a02c69631bd5217ecafee3d4cdeb243e9d3fb367338baed3d31594afcce22e3d",
+    "gate_sha256": "5e3dd4e5353ac1ec7b4a2583d244ce56e962e100f32c3da443a02d4aac264249"
+   }
+  },
+  {
+   "name": "L2-3 off: dependabot[bot]",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "dependabot[bot]",
+    "diff": "diff --git a/package-lock.json b/package-lock.json\nindex 1111111..2222222 100644\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1,2 +1,2 @@\n context line\n-      \"version\": \"4.17.20\",\n+      \"version\": \"4.17.21\",\n",
+    "now_ms": 1796342400000,
+    "author_association": "NONE",
+    "pr_title": "Bump lodash from 4.17.20 to 4.17.21"
+   },
+   "expect": {
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "37adf6a5967963c336f6ba47ba66da5e9cdd97a6e39f589665419f866ad4ba35",
+    "gate_sha256": "ccbc4ce39b668e0b1174e155d5ac3720f0a3eec7b67839458aa2517b68f0b4ce"
+   }
+  },
+  {
+   "name": "L2-3: dependabot[bot] passes",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "dependabot[bot]",
+    "diff": "diff --git a/package-lock.json b/package-lock.json\nindex 1111111..2222222 100644\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1,2 +1,2 @@\n context line\n-      \"version\": \"4.17.20\",\n+      \"version\": \"4.17.21\",\n",
+    "now_ms": 1796342400000,
+    "author_association": "NONE",
+    "pr_title": "Bump lodash from 4.17.20 to 4.17.21",
+    "fast_track_known_bots": true
+   },
+   "expect": {
+    "decision": "pass_allowlisted_bot",
+    "pass": true,
+    "bond_action": "allowlisted_bot_exempt",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "37adf6a5967963c336f6ba47ba66da5e9cdd97a6e39f589665419f866ad4ba35",
+    "gate_sha256": "a5da531c2bdf96c268eec572186a5e926cefb3d308ffea58e0eaede86cd62f28"
+   }
+  },
+  {
+   "name": "L2-3 off: renovate[bot]",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "renovate[bot]",
+    "diff": "diff --git a/package-lock.json b/package-lock.json\nindex 1111111..2222222 100644\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1,2 +1,2 @@\n context line\n-      \"version\": \"4.17.20\",\n+      \"version\": \"4.17.21\",\n",
+    "now_ms": 1796342400000,
+    "author_association": "NONE",
+    "pr_title": "Bump lodash from 4.17.20 to 4.17.21"
+   },
+   "expect": {
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "37adf6a5967963c336f6ba47ba66da5e9cdd97a6e39f589665419f866ad4ba35",
+    "gate_sha256": "2f3b5bd739dee3ab347f7d0c290165060be42e22d44b9c5cf1ffce4be5257a39"
+   }
+  },
+  {
+   "name": "L2-3: renovate[bot] passes",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "renovate[bot]",
+    "diff": "diff --git a/package-lock.json b/package-lock.json\nindex 1111111..2222222 100644\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1,2 +1,2 @@\n context line\n-      \"version\": \"4.17.20\",\n+      \"version\": \"4.17.21\",\n",
+    "now_ms": 1796342400000,
+    "author_association": "NONE",
+    "pr_title": "Bump lodash from 4.17.20 to 4.17.21",
+    "fast_track_known_bots": true
+   },
+   "expect": {
+    "decision": "pass_allowlisted_bot",
+    "pass": true,
+    "bond_action": "allowlisted_bot_exempt",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "37adf6a5967963c336f6ba47ba66da5e9cdd97a6e39f589665419f866ad4ba35",
+    "gate_sha256": "070c97495f8a26edaeca32e3710c47be08048218229a581d1737134601f83768"
+   }
+  },
+  {
+   "name": "L2-3 off: github-actions[bot]",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "github-actions[bot]",
+    "diff": "diff --git a/package-lock.json b/package-lock.json\nindex 1111111..2222222 100644\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1,2 +1,2 @@\n context line\n-      \"version\": \"4.17.20\",\n+      \"version\": \"4.17.21\",\n",
+    "now_ms": 1796342400000,
+    "author_association": "NONE",
+    "pr_title": "Bump lodash from 4.17.20 to 4.17.21"
+   },
+   "expect": {
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "37adf6a5967963c336f6ba47ba66da5e9cdd97a6e39f589665419f866ad4ba35",
+    "gate_sha256": "1d4d4737073235627d8b872af06fd97fa38063ac7503c35e46c5e5beb7f21356"
+   }
+  },
+  {
+   "name": "L2-3: github-actions[bot] passes",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "github-actions[bot]",
+    "diff": "diff --git a/package-lock.json b/package-lock.json\nindex 1111111..2222222 100644\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1,2 +1,2 @@\n context line\n-      \"version\": \"4.17.20\",\n+      \"version\": \"4.17.21\",\n",
+    "now_ms": 1796342400000,
+    "author_association": "NONE",
+    "pr_title": "Bump lodash from 4.17.20 to 4.17.21",
+    "fast_track_known_bots": true
+   },
+   "expect": {
+    "decision": "pass_allowlisted_bot",
+    "pass": true,
+    "bond_action": "allowlisted_bot_exempt",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "37adf6a5967963c336f6ba47ba66da5e9cdd97a6e39f589665419f866ad4ba35",
+    "gate_sha256": "c63d94af0527b9c285eba96e7d5ef92fb8602360dd4a12213d3e1a54c0085555"
+   }
+  },
+  {
+   "name": "L2-3 off: pre-commit-ci[bot]",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "pre-commit-ci[bot]",
+    "diff": "diff --git a/package-lock.json b/package-lock.json\nindex 1111111..2222222 100644\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1,2 +1,2 @@\n context line\n-      \"version\": \"4.17.20\",\n+      \"version\": \"4.17.21\",\n",
+    "now_ms": 1796342400000,
+    "author_association": "NONE",
+    "pr_title": "Bump lodash from 4.17.20 to 4.17.21"
+   },
+   "expect": {
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "37adf6a5967963c336f6ba47ba66da5e9cdd97a6e39f589665419f866ad4ba35",
+    "gate_sha256": "4c8136d9e6815415d44f23dde5972fe76175c7e794a72a4edb384f7704c157b4"
+   }
+  },
+  {
+   "name": "L2-3: pre-commit-ci[bot] passes",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "pre-commit-ci[bot]",
+    "diff": "diff --git a/package-lock.json b/package-lock.json\nindex 1111111..2222222 100644\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1,2 +1,2 @@\n context line\n-      \"version\": \"4.17.20\",\n+      \"version\": \"4.17.21\",\n",
+    "now_ms": 1796342400000,
+    "author_association": "NONE",
+    "pr_title": "Bump lodash from 4.17.20 to 4.17.21",
+    "fast_track_known_bots": true
+   },
+   "expect": {
+    "decision": "pass_allowlisted_bot",
+    "pass": true,
+    "bond_action": "allowlisted_bot_exempt",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "37adf6a5967963c336f6ba47ba66da5e9cdd97a6e39f589665419f866ad4ba35",
+    "gate_sha256": "23c6d60c138e6e3548d3d966db5597fd5a1746c30c4b414f1702c24069b070eb"
+   }
+  },
+  {
+   "name": "L2-3 off: weblate[bot]",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "weblate[bot]",
+    "diff": "diff --git a/package-lock.json b/package-lock.json\nindex 1111111..2222222 100644\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1,2 +1,2 @@\n context line\n-      \"version\": \"4.17.20\",\n+      \"version\": \"4.17.21\",\n",
+    "now_ms": 1796342400000,
+    "author_association": "NONE",
+    "pr_title": "Bump lodash from 4.17.20 to 4.17.21"
+   },
+   "expect": {
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "37adf6a5967963c336f6ba47ba66da5e9cdd97a6e39f589665419f866ad4ba35",
+    "gate_sha256": "aa8401643be21c5fc83d8d29472f77c3ca056ec8f9f297a05be3cc395abb1b50"
+   }
+  },
+  {
+   "name": "L2-3: weblate[bot] passes",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "weblate[bot]",
+    "diff": "diff --git a/package-lock.json b/package-lock.json\nindex 1111111..2222222 100644\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1,2 +1,2 @@\n context line\n-      \"version\": \"4.17.20\",\n+      \"version\": \"4.17.21\",\n",
+    "now_ms": 1796342400000,
+    "author_association": "NONE",
+    "pr_title": "Bump lodash from 4.17.20 to 4.17.21",
+    "fast_track_known_bots": true
+   },
+   "expect": {
+    "decision": "pass_allowlisted_bot",
+    "pass": true,
+    "bond_action": "allowlisted_bot_exempt",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "37adf6a5967963c336f6ba47ba66da5e9cdd97a6e39f589665419f866ad4ba35",
+    "gate_sha256": "22cc8a1b1ac6ffe0d6232407e3730a933a906eff8fe8c1d46dde95439b6d5f0b"
+   }
+  },
+  {
+   "name": "L2-3 off: changeset-bot[bot]",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "changeset-bot[bot]",
+    "diff": "diff --git a/package-lock.json b/package-lock.json\nindex 1111111..2222222 100644\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1,2 +1,2 @@\n context line\n-      \"version\": \"4.17.20\",\n+      \"version\": \"4.17.21\",\n",
+    "now_ms": 1796342400000,
+    "author_association": "NONE",
+    "pr_title": "Bump lodash from 4.17.20 to 4.17.21"
+   },
+   "expect": {
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "37adf6a5967963c336f6ba47ba66da5e9cdd97a6e39f589665419f866ad4ba35",
+    "gate_sha256": "00a4a645e134e9d01d3c92b76364b968d242ad73cd86ca08716a89a2576e7251"
+   }
+  },
+  {
+   "name": "L2-3: changeset-bot[bot] passes",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "changeset-bot[bot]",
+    "diff": "diff --git a/package-lock.json b/package-lock.json\nindex 1111111..2222222 100644\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1,2 +1,2 @@\n context line\n-      \"version\": \"4.17.20\",\n+      \"version\": \"4.17.21\",\n",
+    "now_ms": 1796342400000,
+    "author_association": "NONE",
+    "pr_title": "Bump lodash from 4.17.20 to 4.17.21",
+    "fast_track_known_bots": true
+   },
+   "expect": {
+    "decision": "pass_allowlisted_bot",
+    "pass": true,
+    "bond_action": "allowlisted_bot_exempt",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "37adf6a5967963c336f6ba47ba66da5e9cdd97a6e39f589665419f866ad4ba35",
+    "gate_sha256": "a875bcd3a94eda328be1a192cf586b1deb32ac58b7b2c6dde28ee4ff3a542cf8"
+   }
+  },
+  {
+   "name": "L2-3 off: mergify[bot]",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "mergify[bot]",
+    "diff": "diff --git a/package-lock.json b/package-lock.json\nindex 1111111..2222222 100644\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1,2 +1,2 @@\n context line\n-      \"version\": \"4.17.20\",\n+      \"version\": \"4.17.21\",\n",
+    "now_ms": 1796342400000,
+    "author_association": "NONE",
+    "pr_title": "Bump lodash from 4.17.20 to 4.17.21"
+   },
+   "expect": {
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "37adf6a5967963c336f6ba47ba66da5e9cdd97a6e39f589665419f866ad4ba35",
+    "gate_sha256": "9eab45619ab842be2443e722c453fa491d97670a2fe6c62dce56b493831552ba"
+   }
+  },
+  {
+   "name": "L2-3: mergify[bot] passes",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "mergify[bot]",
+    "diff": "diff --git a/package-lock.json b/package-lock.json\nindex 1111111..2222222 100644\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1,2 +1,2 @@\n context line\n-      \"version\": \"4.17.20\",\n+      \"version\": \"4.17.21\",\n",
+    "now_ms": 1796342400000,
+    "author_association": "NONE",
+    "pr_title": "Bump lodash from 4.17.20 to 4.17.21",
+    "fast_track_known_bots": true
+   },
+   "expect": {
+    "decision": "pass_allowlisted_bot",
+    "pass": true,
+    "bond_action": "allowlisted_bot_exempt",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "37adf6a5967963c336f6ba47ba66da5e9cdd97a6e39f589665419f866ad4ba35",
+    "gate_sha256": "b41e415d416a2b38193daf633f554c456098300fc01598572bcc5ed0d54addfd"
+   }
+  },
+  {
+   "name": "L2-3 off: allcontributors[bot]",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "allcontributors[bot]",
+    "diff": "diff --git a/package-lock.json b/package-lock.json\nindex 1111111..2222222 100644\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1,2 +1,2 @@\n context line\n-      \"version\": \"4.17.20\",\n+      \"version\": \"4.17.21\",\n",
+    "now_ms": 1796342400000,
+    "author_association": "NONE",
+    "pr_title": "Bump lodash from 4.17.20 to 4.17.21"
+   },
+   "expect": {
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "37adf6a5967963c336f6ba47ba66da5e9cdd97a6e39f589665419f866ad4ba35",
+    "gate_sha256": "e67a87c7fbaee49ee861f8c0c4ff10029c060db342d923daf7dab1041d666bda"
+   }
+  },
+  {
+   "name": "L2-3: allcontributors[bot] passes",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "allcontributors[bot]",
+    "diff": "diff --git a/package-lock.json b/package-lock.json\nindex 1111111..2222222 100644\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1,2 +1,2 @@\n context line\n-      \"version\": \"4.17.20\",\n+      \"version\": \"4.17.21\",\n",
+    "now_ms": 1796342400000,
+    "author_association": "NONE",
+    "pr_title": "Bump lodash from 4.17.20 to 4.17.21",
+    "fast_track_known_bots": true
+   },
+   "expect": {
+    "decision": "pass_allowlisted_bot",
+    "pass": true,
+    "bond_action": "allowlisted_bot_exempt",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "37adf6a5967963c336f6ba47ba66da5e9cdd97a6e39f589665419f866ad4ba35",
+    "gate_sha256": "1478fd099075a18c4f5dbd5ec066ebf5bb569b80613b81d8e67219cfaa02e6aa"
+   }
+  },
+  {
+   "name": "L2-3: logins compare case-insensitively",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "Dependabot[bot]",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "fast_track_known_bots": true
+   },
+   "expect": {
+    "decision": "pass_allowlisted_bot",
+    "pass": true,
+    "bond_action": "allowlisted_bot_exempt",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "a02c69631bd5217ecafee3d4cdeb243e9d3fb367338baed3d31594afcce22e3d",
+    "gate_sha256": "6d5ab33d35e00fd71363070337783bd7cbbd7606245c28f8d5e85d8210792c44"
+   }
+  },
+  {
+   "name": "L2-3: not on the list {\"pr_author\":\"evil-bot[bot]\"}",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "evil-bot[bot]",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "fast_track_known_bots": true
+   },
+   "expect": {
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "a02c69631bd5217ecafee3d4cdeb243e9d3fb367338baed3d31594afcce22e3d",
+    "gate_sha256": "a519cf286a2c1b4cada425c86bc3c929b53db02a2b0661df394c45c0f833b4f3"
+   }
+  },
+  {
+   "name": "L2-3: not on the list {\"pr_author\":\"dependabot\"}",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "dependabot",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "fast_track_known_bots": true
+   },
+   "expect": {
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "a02c69631bd5217ecafee3d4cdeb243e9d3fb367338baed3d31594afcce22e3d",
+    "gate_sha256": "62193074fbbc9475e3a2797cf0a8b76993b51f7e933ddd09dd815b901527e9b9"
+   }
+  },
+  {
+   "name": "L2-3: not on the list {\"pr_author\":\"renovate\",\"author_is_bot\":true}",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "renovate",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "author_is_bot": true,
+    "fast_track_known_bots": true
+   },
+   "expect": {
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "a02c69631bd5217ecafee3d4cdeb243e9d3fb367338baed3d31594afcce22e3d",
+    "gate_sha256": "d555220eb5abd5467fc16990338956d4489b621b4658bf13fb8a9b9e78e13eee"
+   }
+  },
+  {
+   "name": "L2-3: not on the list {\"pr_author\":\"dependabot[bot]x\"}",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "dependabot[bot]x",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "fast_track_known_bots": true
+   },
+   "expect": {
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "a02c69631bd5217ecafee3d4cdeb243e9d3fb367338baed3d31594afcce22e3d",
+    "gate_sha256": "1900752ff063028406f4f09e61ad4ae45cd97887d68ea92e45b60815eca431c5"
+   }
+  },
+  {
+   "name": "L2-3: a bot never skips Layer 1",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "dependabot[bot]",
+    "diff": "diff --git a/CLAUDE.md b/CLAUDE.md\nnew file mode 100644\nindex 0000000..3333333\n--- /dev/null\n+++ b/CLAUDE.md\n@@ -0,0 +1,1 @@\n+# notes\n",
+    "now_ms": 1796342400000,
+    "fast_track_known_bots": true
+   },
+   "expect": {
+    "decision": "reject_slop",
+    "pass": false,
+    "bond_action": "forfeit_recommended",
+    "slop_detected": true,
+    "slop_score": 75,
+    "slop_gate_sha256": "e75775397b1d1a28e249518ebb9f393336d5c86532eb752197cf437901fe1f56",
+    "gate_sha256": "2d8c86c52c5b63f4c252c51fb6165d308189fe738e41490ec2e0bdcff57fcbdf"
+   }
+  },
+  {
+   "name": "L2-2 never passes a bot, even a known one",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "renovate[bot]",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "author_association": "CONTRIBUTOR",
+    "fast_track_contributors": true
+   },
+   "expect": {
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "a02c69631bd5217ecafee3d4cdeb243e9d3fb367338baed3d31594afcce22e3d",
+    "gate_sha256": "1bce3a712a2daf39513368bed0a89e1963e713e1986f0ffa49d8d7c3ea5b7067"
+   }
+  },
+  {
+   "name": "L2-3 never passes a person",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "author_association": "CONTRIBUTOR",
+    "fast_track_known_bots": true
+   },
+   "expect": {
+    "decision": "needs_endorsement_or_bond",
+    "pass": false,
+    "bond_action": "bond_or_vouch_required",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "a02c69631bd5217ecafee3d4cdeb243e9d3fb367338baed3d31594afcce22e3d",
+    "gate_sha256": "94dd6e514ee2dec88d3434ce74dabcc4057ef7fee18a8c894a88939697eca8d9"
+   }
+  },
+  {
+   "name": "W74-T1 through the gate: a new .claude/ skill by a MEMBER is slop",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "alice",
+    "diff": "diff --git a/.claude/skills/review/SKILL.md b/.claude/skills/review/SKILL.md\nnew file mode 100644\nindex 0000000..3333333\n--- /dev/null\n+++ b/.claude/skills/review/SKILL.md\n@@ -0,0 +1,1 @@\n+# Review skill\n",
+    "now_ms": 1796342400000,
+    "author_association": "MEMBER",
+    "pr_title": "chore: add review skill"
+   },
+   "expect": {
+    "decision": "reject_slop",
+    "pass": false,
+    "bond_action": "forfeit_recommended",
+    "slop_detected": true,
+    "slop_score": 75,
+    "slop_gate_sha256": "a38e3fa9cf17b9ee3bcf3d7f35b0eaf93bfd0e0c9cfe9e3b29a277f3be3c2c2f",
+    "gate_sha256": "1249a041d4e3b1609a608961e28e9d41042c3dd9b84f79a60395a9262fce1025"
+   }
+  },
+  {
+   "name": "W74-T1 through the gate: known_ai_config_roots .claude/",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "alice",
+    "diff": "diff --git a/.claude/skills/review/SKILL.md b/.claude/skills/review/SKILL.md\nnew file mode 100644\nindex 0000000..3333333\n--- /dev/null\n+++ b/.claude/skills/review/SKILL.md\n@@ -0,0 +1,1 @@\n+# Review skill\n",
+    "now_ms": 1796342400000,
+    "author_association": "MEMBER",
+    "pr_title": "chore: add review skill",
+    "known_ai_config_roots": [
+     ".claude/"
+    ]
+   },
+   "expect": {
+    "decision": "pass_maintainer",
+    "pass": true,
+    "bond_action": "maintainer_exempt",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "4af0aa7e0a4dce2a457ebe7eca924f0e716073f93aa938966242f645d65fe4f6",
+    "gate_sha256": "7783caf24a66d466655428c6689b2e45f9b48dda0352977ccbba5b1ae3d1957a"
+   }
+  },
+  {
+   "name": "W74-T1 through the gate: 256 roots is the limit",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "alice",
+    "diff": "diff --git a/.claude/skills/review/SKILL.md b/.claude/skills/review/SKILL.md\nnew file mode 100644\nindex 0000000..3333333\n--- /dev/null\n+++ b/.claude/skills/review/SKILL.md\n@@ -0,0 +1,1 @@\n+# Review skill\n",
+    "now_ms": 1796342400000,
+    "author_association": "MEMBER",
+    "pr_title": "chore: add review skill",
+    "known_ai_config_roots": [
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/"
+    ]
+   },
+   "expect": {
+    "decision": "pass_maintainer",
+    "pass": true,
+    "bond_action": "maintainer_exempt",
+    "slop_detected": false,
+    "slop_score": 0,
+    "slop_gate_sha256": "4af0aa7e0a4dce2a457ebe7eca924f0e716073f93aa938966242f645d65fe4f6",
+    "gate_sha256": "7783caf24a66d466655428c6689b2e45f9b48dda0352977ccbba5b1ae3d1957a"
+   }
+  }
+ ],
+ "refusals": [
+  {
+   "name": "fast_track_contributors=\"true\"",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "fast_track_contributors": "true"
+   },
+   "expect": {
+    "code": "invalid_field",
+    "message": "fast_track_contributors must be true or false."
+   }
+  },
+  {
+   "name": "fast_track_contributors=1",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "fast_track_contributors": 1
+   },
+   "expect": {
+    "code": "invalid_field",
+    "message": "fast_track_contributors must be true or false."
+   }
+  },
+  {
+   "name": "fast_track_contributors=0",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "fast_track_contributors": 0
+   },
+   "expect": {
+    "code": "invalid_field",
+    "message": "fast_track_contributors must be true or false."
+   }
+  },
+  {
+   "name": "fast_track_contributors={}",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "fast_track_contributors": {}
+   },
+   "expect": {
+    "code": "invalid_field",
+    "message": "fast_track_contributors must be true or false."
+   }
+  },
+  {
+   "name": "fast_track_contributors=[]",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "fast_track_contributors": []
+   },
+   "expect": {
+    "code": "invalid_field",
+    "message": "fast_track_contributors must be true or false."
+   }
+  },
+  {
+   "name": "fast_track_contributors=\"yes\"",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "fast_track_contributors": "yes"
+   },
+   "expect": {
+    "code": "invalid_field",
+    "message": "fast_track_contributors must be true or false."
+   }
+  },
+  {
+   "name": "fast_track_known_bots=\"true\"",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "fast_track_known_bots": "true"
+   },
+   "expect": {
+    "code": "invalid_field",
+    "message": "fast_track_known_bots must be true or false."
+   }
+  },
+  {
+   "name": "fast_track_known_bots=1",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "fast_track_known_bots": 1
+   },
+   "expect": {
+    "code": "invalid_field",
+    "message": "fast_track_known_bots must be true or false."
+   }
+  },
+  {
+   "name": "fast_track_known_bots=0",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "fast_track_known_bots": 0
+   },
+   "expect": {
+    "code": "invalid_field",
+    "message": "fast_track_known_bots must be true or false."
+   }
+  },
+  {
+   "name": "fast_track_known_bots={}",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "fast_track_known_bots": {}
+   },
+   "expect": {
+    "code": "invalid_field",
+    "message": "fast_track_known_bots must be true or false."
+   }
+  },
+  {
+   "name": "fast_track_known_bots=[]",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "fast_track_known_bots": []
+   },
+   "expect": {
+    "code": "invalid_field",
+    "message": "fast_track_known_bots must be true or false."
+   }
+  },
+  {
+   "name": "fast_track_known_bots=\"yes\"",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "fast_track_known_bots": "yes"
+   },
+   "expect": {
+    "code": "invalid_field",
+    "message": "fast_track_known_bots must be true or false."
+   }
+  },
+  {
+   "name": "known_ai_config_roots=\".claude/\"",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "known_ai_config_roots": ".claude/"
+   },
+   "expect": {
+    "code": "invalid_field",
+    "message": "known_ai_config_roots must be an array of at most 256 paths, each a string of 1 to 256 characters."
+   }
+  },
+  {
+   "name": "known_ai_config_roots=[1]",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "known_ai_config_roots": [
+     1
+    ]
+   },
+   "expect": {
+    "code": "invalid_field",
+    "message": "known_ai_config_roots must be an array of at most 256 paths, each a string of 1 to 256 characters."
+   }
+  },
+  {
+   "name": "known_ai_config_roots=[\"\"]",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "known_ai_config_roots": [
+     ""
+    ]
+   },
+   "expect": {
+    "code": "invalid_field",
+    "message": "known_ai_config_roots must be an array of at most 256 paths, each a string of 1 to 256 characters."
+   }
+  },
+  {
+   "name": "known_ai_config_roots=[\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "known_ai_config_roots": [
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ]
+   },
+   "expect": {
+    "code": "invalid_field",
+    "message": "known_ai_config_roots must be an array of at most 256 paths, each a string of 1 to 256 characters."
+   }
+  },
+  {
+   "name": "known_ai_config_roots=[\".claude/\",\".claude/\",\".claude/\",\".clau",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "known_ai_config_roots": [
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/",
+     ".claude/"
+    ]
+   },
+   "expect": {
+    "code": "invalid_field",
+    "message": "known_ai_config_roots must be an array of at most 256 paths, each a string of 1 to 256 characters."
+   }
+  },
+  {
+   "name": "known_ai_config_roots={\"0\":\".claude/\"}",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "known_ai_config_roots": {
+     "0": ".claude/"
+    }
+   },
+   "expect": {
+    "code": "invalid_field",
+    "message": "known_ai_config_roots must be an array of at most 256 paths, each a string of 1 to 256 characters."
+   }
+  },
+  {
+   "name": "known_ai_config_roots=[null]",
+   "args": {
+    "repo": "acme/widgets",
+    "pr_number": 12,
+    "pr_author": "carol",
+    "diff": "diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n",
+    "now_ms": 1796342400000,
+    "known_ai_config_roots": [
+     null
+    ]
+   },
+   "expect": {
+    "code": "invalid_field",
+    "message": "known_ai_config_roots must be an array of at most 256 paths, each a string of 1 to 256 characters."
+   }
+  }
+ ]
+}

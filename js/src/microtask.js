@@ -25,6 +25,8 @@ const SLOP_BODY_PATTERNS = Object.freeze([
 const ASSERTION_RE = /\b(?:assert(?:\.|Equal|True|False|Raises|In|NotIn|IsNone|IsNotNone)?|expect\s*\(|assert_eq!|assert!|t\.Fatal|t\.Error|test\s*\()/;
 const SKIP_TEST_RE = /\.\s*only\s*\(|\b(?:test|describe)\s*\.\s*skip\s*\(|@\s*(?:unittest\s*\.\s*skip(?:If|Unless)?|pytest\s*\.\s*mark\s*\.\s*skip(?:if)?)\b/;
 const BIDI_RE = /[\u202a-\u202e\u2066-\u2069\u061c]/u;
+// CR, U+2028 and U+2029: what `.` does not match once lines are split at LF (built from code points: no raw separators here).
+const HEADER_LINE_BREAK_RE = new RegExp(`[${String.fromCharCode(0x0d, 0x2028, 0x2029)}]`);
 const CODE_TEST_EXT_RE = /\.(?:js|mjs|cjs|ts|mts|cts|jsx|tsx|py|rs|go|rb|java|kt|swift|c|cc|cpp|cxx|cs|php|sh|bash|zsh|lua|ex|exs|erl|hs|ml|zig|nim|dart|scala|clj|pl|r)$/i;
 const TEST_PATH_HINT_RE = /(?:^|\/)(?:test|tests|__tests__|spec|specs)\/|(?:^|\/)(?:test_[^/]+|[^/]+\.(?:test|spec)\.[a-z0-9]+|[^/]+_test\.[a-z0-9]+)$/i;
 const mdSafe = v => String(v ?? '').replace(/[\r\n\x00-\x1f\x7f]+/g, ' ').replaceAll('`', '\\`').replaceAll('**', '\\*\\*');
@@ -352,7 +354,11 @@ function scanDiffDetails(diffText) {
     }
     if (line.startsWith('diff --git ')) {
       blockState.inBlock = false;
-      const pair = /^("(?:\\.|[^"\\])*"|a\/.*?) ("(?:\\.|[^"\\])*"|b\/.*)$/.exec(line.slice(11));
+      // Wave 74.5 (as the server's microtasks.mjs): a raw line break in the header (git quotes such paths, so never a
+      // real header) is not parsed: there the pattern's `.` stops early and every ` b/` before it re-scans the line
+      // (quadratic on a hostile header).
+      const header = line.slice(11);
+      const pair = HEADER_LINE_BREAK_RE.test(header) ? null : /^("(?:\\.|[^"\\])*"|a\/.*?) ("(?:\\.|[^"\\])*"|b\/.*)$/.exec(header);
       if (pair) {
         const oldP = unquoteHeaderPath(pair[1], true), newP = unquoteHeaderPath(pair[2], true);
         if (oldP) extraPaths.add(oldP);

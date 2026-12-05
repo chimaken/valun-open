@@ -22,6 +22,14 @@ export const VOUCH_FILE_MAX_CHARS = 120;
 const VOUCH_TD_HANDLE_RE = /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 const VOUCH_TD_PLATFORM_RE = /^[a-z][a-z0-9-]{0,31}$/;
 const VOUCH_FILE_RE = /^[A-Za-z0-9_./-]+$/;
+// Wave 74.5 (L2-3, as the server's lib/pilot/gate-eval.mjs): the maintenance bots `fast_track_known_bots` passes on a
+// clean diff. Each is a GitHub App login (`<app>[bot]`), which no person can register.
+export const KNOWN_MAINTENANCE_BOTS = Object.freeze(['dependabot[bot]', 'renovate[bot]', 'github-actions[bot]',
+  'pre-commit-ci[bot]', 'weblate[bot]', 'changeset-bot[bot]', 'mergify[bot]', 'allcontributors[bot]']);
+const KNOWN_MAINTENANCE_BOT_SET = new Set(KNOWN_MAINTENANCE_BOTS);
+// Wave 74.5 (W74-T1): `known_ai_config_roots` bounds (the slop gate checks each introduced AI-config file against each).
+const MAX_KNOWN_AI_CONFIG_ROOTS = 256;
+const MAX_KNOWN_AI_CONFIG_ROOT_CHARS = 256;
 // What a VOUCHED.td line is trimmed of, by code point (Unicode White_Space and U+FEFF, a byte-order mark): listed so that
 // both clients trim exactly the same characters, which String.prototype.trim and Python's str.strip do not.
 const TD_WS = new Set([0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0x85, 0xa0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005,
@@ -233,10 +241,32 @@ export function evaluateUnifiedPrGate({
   origin = 'https://valun.tech',
   now_ms = Date.now(),
   vouched_td = null,
+  known_ai_config_roots = undefined,
+  fast_track_contributors = false,
+  fast_track_known_bots = false,
 } = {}) {
   if (typeof diff !== 'string' || !diff.trim()) fail('invalid_diff', 'Provide a non-empty unified diff string.');
   if (vouched_td !== null && vouched_td !== undefined && typeof vouched_td !== 'string') {
     fail('invalid_vouched_td', 'vouched_td must be the text of a VOUCHED.td file.');
+  }
+  // Wave 74.5, refused as the server refuses them: the opt-in Layer 2 fast tracks (L2-2, L2-3) are off unless `true`
+  // (null or undefined: off), so every call without them keeps its decision and gate_sha256.
+  const optionalFlag = (name, v) => {
+    if (v === undefined || v === null) return false;
+    if (typeof v !== 'boolean') fail('invalid_field', `${name} must be true or false.`);
+    return v;
+  };
+  const fastTrackContributors = optionalFlag('fast_track_contributors', fast_track_contributors);
+  const fastTrackKnownBots = optionalFlag('fast_track_known_bots', fast_track_known_bots);
+  // W74-T1: AI-config paths the repository's default branch already tracks (`.claude/`, `CLAUDE.md`, ...): new files
+  // under them are maintenance, not AI scratch. Read by the caller from the default branch, never from the PR head.
+  let knownAiConfigRoots;
+  if (known_ai_config_roots !== undefined && known_ai_config_roots !== null) {
+    if (!Array.isArray(known_ai_config_roots) || known_ai_config_roots.length > MAX_KNOWN_AI_CONFIG_ROOTS
+      || !known_ai_config_roots.every(r => typeof r === 'string' && r.length >= 1 && r.length <= MAX_KNOWN_AI_CONFIG_ROOT_CHARS)) {
+      fail('invalid_field', `known_ai_config_roots must be an array of at most ${MAX_KNOWN_AI_CONFIG_ROOTS} paths, each a string of 1 to ${MAX_KNOWN_AI_CONFIG_ROOT_CHARS} characters.`);
+    }
+    knownAiConfigRoots = [...known_ai_config_roots];
   }
   const rawRepo = String(repo || '').trim();
   if (!REPO_RE.test(rawRepo) || rawRepo.split('/').some(s => s === '.' || s === '..')) {
@@ -272,6 +302,7 @@ export function evaluateUnifiedPrGate({
     issue: issue && typeof issue === 'object' && !Array.isArray(issue) ? issue : null,
     zero_dependency_repo,
     repo_roots: Array.isArray(repo_roots) ? repo_roots : undefined,
+    known_ai_config_roots: knownAiConfigRoots,
   });
   const INTEGRITY_SLOP_RE = /^(?:unsafe_path:|patch_integrity:|change_outside_hunk)/;
   const slopReasons = resolvedTask
@@ -335,12 +366,11 @@ export function evaluateUnifiedPrGate({
       })
     : {pass: false};
 
-  // Wave 74: the maintainers' VOUCHED.td (the caller reads it from the default branch, never the PR head). Slop is still
-  // rejected first; a denounced author is rejected before every pass; a vouched author passes only when nothing else did.
+  // Wave 74: the maintainers' VOUCHED.td (the caller reads it from the default branch, never the PR head).
+  const login = typeof pr_author === 'string' ? asciiLower(tdTrim(pr_author)) : '';
   let vouchTd = null;
   if (typeof vouched_td === 'string') {
     const list = parseVouchedTd(vouched_td);
-    const login = typeof pr_author === 'string' ? asciiLower(tdTrim(pr_author)) : '';
     vouchTd = {
       protocol: VOUCH_TD_PROTOCOL,
       status: lookupVouchedTd(list, login),
@@ -359,12 +389,21 @@ export function evaluateUnifiedPrGate({
   let headline;
   let svgBadgeMarkdown = null;
 
+  // The server's order (lib/pilot/gate-eval.mjs), so the decision and gate_sha256 match it. Layer 1 slop is rejected
+  // first, vouched or not. A denouncement then overrides every pass, fail-closed (owners, members, collaborators,
+  // endorsements, passports, bonds, fast tracks), so a compromised account is caught too. A vouch, and then the opt-in
+  // fast tracks (Wave 74.5: returning contributors, known maintenance bots), pass a clean diff only where nothing else did.
+  const vouchStatus = vouchTd ? vouchTd.status : null;
+  const denouncedAuthor = vouchStatus === 'denounced';
+  // L2-3 reads the login as GitHub gives it (pr_author keeps only [a-z0-9_-] for the report, which would drop `[bot]`).
+  const authorLogin = typeof pr_author === 'string' ? pr_author.trim().toLowerCase() : '';
+  const knownMaintenanceBot = isBot && KNOWN_MAINTENANCE_BOT_SET.has(authorLogin);
   if (slopDetected) {
     decision = 'reject_slop';
     pass = false;
     bondAction = 'forfeit_recommended';
     headline = 'Rejected (`slop_detected`)';
-  } else if (vouchTd?.status === 'denounced') {
+  } else if (denouncedAuthor) {
     decision = 'reject_denounced_author';
     pass = false;
     bondAction = 'reject_denounced';
@@ -400,11 +439,23 @@ export function evaluateUnifiedPrGate({
     pass = true;
     bondAction = 'release_on_ci_pass';
     headline = `Passed Micro-Task Pre-Flight (\`${resolvedTask.task_id}\`)`;
-  } else if (vouchTd?.status === 'vouched') {
+  } else if (vouchStatus === 'vouched' && !isBot) {
     decision = 'pass_vouched_td';
     pass = true;
     bondAction = 'waived_vouched_td';
     headline = `Passed via VOUCHED.td (${safeMarkdownInline(`@${vouchTd.author_login}`)})`;
+  } else if (fastTrackContributors && assoc === 'CONTRIBUTOR' && !isBot) {
+    // L2-2: GitHub's CONTRIBUTOR (the author has commits in this repository already); after the explicit vouch.
+    decision = 'pass_returning_contributor';
+    pass = true;
+    bondAction = 'returning_contributor_exempt';
+    headline = 'Passed (Returning Contributor, `returning_contributor_exempt`)';
+  } else if (fastTrackKnownBots && knownMaintenanceBot) {
+    // L2-3: a well-known maintenance bot (Dependabot, Renovate, ...) with a clean diff.
+    decision = 'pass_allowlisted_bot';
+    pass = true;
+    bondAction = 'allowlisted_bot_exempt';
+    headline = 'Passed (Known Maintenance Bot, `allowlisted_bot_exempt`)';
   } else {
     decision = 'needs_endorsement_or_bond';
     pass = false;
@@ -472,9 +523,16 @@ export function evaluateUnifiedPrGate({
     svg_badge_markdown: svgBadgeMarkdown,
     tracker_mutated: false,
   };
-  if (vouchTd) core.vouch_td = vouchTd;   // only with a VOUCHED.td: without one the report and gate_sha256 are unchanged
+  // Wave 74.5: with a VOUCHED.td, only its verdict and list digest join the hashed core (the two keys the server's
+  // lib/pilot/gate-eval.mjs hashes), so gate_sha256 is one value across the server and both clients; the full vouch_td
+  // report (counts, ignored lines, truncation) is returned beside it, unhashed. Without one the core is unchanged.
+  if (vouchTd) {
+    core.vouch_td_status = vouchTd.status;
+    core.vouch_td_sha256 = vouchTd.list_sha256;
+  }
   return {
     ...core,
+    ...(vouchTd ? {vouch_td: vouchTd} : {}),
     gate_sha256: sha256(canonical(core)),
     pr_comment: lines.join('\n'),
   };

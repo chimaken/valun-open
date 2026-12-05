@@ -15,15 +15,17 @@ permissions:
   contents: read
   pull-requests: write
 
-concurrency:
-  group: valun-gate-${{ github.event.pull_request.number || github.event.issue.number }}
-  cancel-in-progress: true
-
 jobs:
   valun-gate:
     if: github.event_name != 'issue_comment' || (github.event.issue.pull_request && contains(github.event.comment.body, '/valun vouch'))
     runs-on: ubuntu-24.04
     timeout-minutes: 3
+    # Job-level, so a plain PR comment (skipped by `if:` above) never joins the group and so can never cancel a gate run.
+    # The runs of one pull request queue in one group (a `/valun vouch` run waits for the gate run in flight, then posts
+    # last); only a new push (synchronize) cancels the run in flight, whose verdict and any vouch of the old head are moot.
+    concurrency:
+      group: valun-gate-${{ github.event.pull_request.number || github.event.issue.number }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request_target' && github.event.action == 'synchronize' }}
     steps:
       - name: Evaluate PR with Valun Unified Gate
         uses: fitzss/valun-open@v0.9.15

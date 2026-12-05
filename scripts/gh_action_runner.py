@@ -10,8 +10,12 @@ through `env:` and runs `python "${GITHUB_ACTION_PATH}/scripts/gh_action_runner.
                   one is unsafe_path, exit 2), that file is read through the GitHub Contents API from the repository's
                   DEFAULT branch only (event repository / base repository default_branch; never the pull request's head,
                   so an author cannot vouch for themselves in their own pull request); a missing file (404) is no list.
-                  Slop is still rejected first; a denounced author is reject_denounced_author (exit 1 in either policy
-                  mode); a vouched author with a clean diff that nothing else passed is pass_vouched_td.
+                  Slop is still rejected first; a denounced author (other than the repository owner) is
+                  reject_denounced_author (exit 1 in either policy mode); a vouched author with a clean diff that nothing
+                  else passed is pass_vouched_td. A list read whole is also sent to the server as vouched_td, so a server
+                  that reads it (valun >= 0.9.17) decides natively with the same gate_sha256 as the clients; against an
+                  older server (no vouch_td_status in its answer), or where this runner reads a denouncement the server
+                  did not, the offline gate re-decides (evaluation_mode `remote+vouch_td`).
   gate-pr         the cold pull-request gate (gh.evaluate_pr_gate) with ZERO Valun secrets and ZERO code checkout: the
                   pull request is read from $GITHUB_EVENT_PATH (or the GitHub REST API), a Valun-Presentment line is
                   checked against INPUT_PAYEE through the server's public reads, and with INPUT_POST_COMMENT 'true' one
@@ -443,6 +447,8 @@ _UNIFIED_PASS_DECISIONS = frozenset({
     'pass_refundable_bond',
     'pass_microtask_clean',
     'pass_vouched_td',
+    'pass_returning_contributor',   # Wave 74.5: gate.evaluate_pr_gate's opt-in fast tracks, should a server apply them
+    'pass_allowlisted_bot',
 })
 _UNIFIED_DIFF_MAX_BYTES = 262_144
 _VOUCH_FILE_FETCH_MAX = 1_048_576               # the most the GitHub Contents API returns inline (larger: encoding none)
@@ -699,7 +705,7 @@ def run_unified_gate(env, out, *, gh_client=None, remote_evaluator=None):
     maintainer_handle = payee if vpr.HANDLE_RE.fullmatch(payee) else 'valun-auditor'
 
     # Wave 74: the maintainers' VOUCHED.td, from the default branch only (never this pull request's head).
-    vouch_text, vouch_info, vouch_status = None, None, ''
+    vouch_text, vouch_info, vouch_status, vouch_list = None, None, '', None
     if vouch_file:
         vouch_text, vouch_info = load_vouch_file(gh, repo, vouch_file, trusted_default_branch(event, pr, repo))
         if vouch_text is not None:
@@ -743,33 +749,54 @@ def run_unified_gate(env, out, *, gh_client=None, remote_evaluator=None):
     }
     if valun_handle:
         req_payload['valun_handle'] = valun_handle
+    # Wave 74.5: the list goes to the server too, so a server that reads vouched_td (valun >= 0.9.17) decides with it
+    # natively and its gate_sha256 is the one either client re-derives. Only a list read whole is sent: the server refuses
+    # one past 262,144 bytes or 10,000 lines rather than judge an author against part of it.
+    if vouch_list is not None and not vouch_list['truncated']:
+        req_payload['vouched_td'] = vouch_text
+
+    def remote(payload):
+        if remote_evaluator is not None:
+            return remote_evaluator(server or DEFAULT_SERVER, payload)
+        return _post_remote_unified_gate(server, payload)
 
     evaluation_mode = 'offline'
-    report = None
-    if remote_evaluator is not None:
+    report, sent_list = None, False
+    if remote_evaluator is not None or server is not None:
         try:
-            report = remote_evaluator(server or DEFAULT_SERVER, req_payload)
-            evaluation_mode = 'remote'
+            report, sent_list = remote(req_payload), 'vouched_td' in req_payload
+        except urllib.error.HTTPError as e:
+            e.close()       # release the error response's stream
+            # A server stricter about the list than this runner (or one that refuses the field) answers 4xx: ask again
+            # without it, so forwarding the list never costs the remote evaluation; the checks below then use it.
+            if 'vouched_td' in req_payload and 400 <= e.code < 500:
+                try:
+                    report = remote({k: v for k, v in req_payload.items() if k != 'vouched_td'})
+                except Exception:
+                    report = None
         except Exception:
             report = None
-            evaluation_mode = 'offline_fallback'
-    elif server is not None:
-        try:
-            report = _post_remote_unified_gate(server, req_payload)
-            evaluation_mode = 'remote'
-        except Exception:
-            report = None
-            evaluation_mode = 'offline_fallback'
+        evaluation_mode = 'remote' if isinstance(report, dict) else 'offline_fallback'
 
     if not isinstance(report, dict):
         report = offline_report(vouch_text)
-    elif vouch_text is not None and not report.get('slop_detected') and (
-            vouch_status == 'denounced'
-            or (vouch_status == 'vouched' and str(report.get('decision') or '') not in _UNIFIED_PASS_DECISIONS)):
-        # The server does not read VOUCHED.td: where the list changes its decision, the deterministic offline gate
-        # decides with it (slop it found stays rejected; a pass it found, such as a live endorsement, stays).
-        report = offline_report(vouch_text)
-        evaluation_mode += '+vouch_td'
+    elif vouch_text is not None:
+        # A server that read the list reports vouch_td_status (and vouch_td_sha256); an older one (< 0.9.17) ignores it.
+        server_status = report.get('vouch_td_status') if sent_list else None
+        server_read = server_status in ('vouched', 'denounced', 'unlisted')
+        vouch_info.update(server_read=server_read)
+        if server_read:
+            vouch_info.update(server_status=server_status, server_list_sha256=report.get('vouch_td_sha256'))
+        decision_now = str(report.get('decision') or '')
+        # Where the list changes the decision, the deterministic offline gate decides with it (slop the server found
+        # stays rejected). A denouncement read here is always enforced, even against a server that read the list
+        # otherwise; a vouch read here only fills in for a server that did not read the list (one that did and passed
+        # no one keeps its decision, as does a pass it found, such as a live endorsement).
+        if not report.get('slop_detected') and (
+                (vouch_status == 'denounced' and server_status != 'denounced')
+                or (vouch_status == 'vouched' and not server_read and decision_now not in _UNIFIED_PASS_DECISIONS)):
+            report = offline_report(vouch_text)
+            evaluation_mode += '+vouch_td'
 
     if truncated_diff:
         sr = list(report.get('scope_reasons') or [])

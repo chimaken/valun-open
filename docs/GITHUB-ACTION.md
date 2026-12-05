@@ -382,11 +382,13 @@ jobs:
 `vouch-file` is a [mitchellh/vouch](https://github.com/mitchellh/vouch) list: one GitHub handle per line, an optional `platform:` prefix (`github` when absent; other platforms are skipped), `-handle` to denounce, details after a space, `#` comments. The runner reads it through the GitHub Contents API from the repository's **default branch** only, never from the pull request's head, so an author cannot vouch for themselves in their own pull request. The path must be relative (at most 120 characters of `A-Z a-z 0-9 _ . / -`, no `..` segment); any other value exits 2 before anything is read. A file missing from the default branch means no list.
 
 - Slop is rejected first (`reject_slop`), whatever the list says.
-- A denounced author is `reject_denounced_author` and fails the step in either policy mode. A denouncement overrides a vouch for the same handle anywhere in the file.
-- A vouched author whose clean diff nothing else passed is `pass_vouched_td`.
+- A denounced author is `reject_denounced_author` and fails the step in either policy mode, the repository owner included. A denouncement overrides a vouch for the same handle anywhere in the file.
+- A vouched author whose clean diff nothing else passed is `pass_vouched_td` (a bot account is not passed by a vouch).
 - The list is bounded: only complete lines within the first 262,144 bytes, and at most 10,000 lines, are read (`truncated` in `summary-json`).
 
-The `vouch-td-status` output is `vouched`, `denounced`, `unlisted`, or empty (no `vouch-file`, or no such file on the default branch). `summary-json` names the file, the branch read, its blob SHA and the list's `list_sha256`.
+A list read whole is also sent to the server as `vouched_td`, so a server that reads it (valun 0.9.17 or later) decides with it and reports the same `gate_sha256` that `evaluate_unified_pr_gate` / `evaluateUnifiedPrGate` re-derive offline. Against an older server, which ignores the field, the runner re-decides with the list where it changes the server's decision (`evaluation_mode` `remote+vouch_td`). A denouncement the runner reads is enforced even when the server read the list otherwise; a vouch it reads never overrides a server that read the list. A server that refuses the list (HTTP 4xx) is asked again without it.
+
+The `vouch-td-status` output is `vouched`, `denounced`, `unlisted`, or empty (no `vouch-file`, or no such file on the default branch). `summary-json` names the file, the branch read, its blob SHA and the list's `list_sha256`, and, after a server answered, `server_read` (and the server's `server_status` and `server_list_sha256` when it read the list).
 
 ## Inputs reference
 

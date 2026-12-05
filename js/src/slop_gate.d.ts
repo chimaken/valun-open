@@ -7,8 +7,22 @@ export function canonicalAscii(value: unknown): string;
 export function sha256Hex(text: string): string;
 export function safeMarkdownInline(value: unknown, maxLen?: number): string;
 export function cleanGateOrigin(origin?: string): string;
+/** One file of a parsed diff. Wave 74.5 (W74-T4): paths also come from the `diff --git` header, so binary, rename and
+ * mode-only entries count; renamedFrom is the `rename from` path; sawOld / sawNew record the ---/+++ lines read. */
+export interface UnifiedDiffFile {
+  oldPath: string | null;
+  newPath: string | null;
+  isNewFile: boolean;
+  isDeleted: boolean;
+  isBinary: boolean;
+  renamedFrom: string | null;
+  sawOld: boolean;
+  sawNew: boolean;
+  added: string[];
+  removed: string[];
+}
 export function parseUnifiedDiff(diffText: string, maxBytes?: number): {
-  files: Array<{oldPath: string | null; newPath: string | null; isNewFile: boolean; added: string[]; removed: string[]}>;
+  files: UnifiedDiffFile[];
   changedPaths: string[];
   linesAdded: number;
   linesRemoved: number;
@@ -24,6 +38,9 @@ export function evaluatePrSlopGate(input?: {
   issue?: Record<string, any> | null;
   zero_dependency_repo?: boolean;
   repo_roots?: string[];
+  /** Wave 74.5 (W74-T1): AI-config roots the base branch already tracks (`CLAUDE.md`, `.claude/`, ...): a new file under
+   * one is maintenance, not an introduced AI artifact. Read them from the default branch, never the PR head. */
+  known_ai_config_roots?: string[];
   max_diff_bytes?: number;
 }): {
   protocol: 'valun-slop-gate/2';

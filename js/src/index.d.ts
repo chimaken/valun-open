@@ -4478,6 +4478,8 @@ export namespace gate {
   const VOUCH_TD_MAX_BYTES: 262144;
   const VOUCH_TD_MAX_LINES: 10000;
   const VOUCH_FILE_MAX_CHARS: 120;
+  const KNOWN_MAINTENANCE_BOTS: readonly ['dependabot[bot]', 'renovate[bot]', 'github-actions[bot]', 'pre-commit-ci[bot]',
+    'weblate[bot]', 'changeset-bot[bot]', 'mergify[bot]', 'allcontributors[bot]'];
   function evaluateUnifiedPrGate(input: Record<string, any>): Record<string, any>;
   function renderUnifiedGateWorkflow(input?: Record<string, any>): string;
   function renderUnifiedGateActionWorkflow(input: {repo?: string; maintainer?: string; minBondUnits?: number; origin?: string; version: string; vouchFile?: string | null}): string;

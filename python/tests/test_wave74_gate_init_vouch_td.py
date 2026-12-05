@@ -147,7 +147,11 @@ class Wave74UnifiedGateTests(unittest.TestCase):
                                                'list_sha256': TD_SHA256, 'vouched_count': 3, 'denounced_count': 3,
                                                'ignored_lines': 4, 'truncated': False})
         self.assertIn('## Valun PR Gate: Passed via VOUCHED.td (`@mitchellh`)', vouched['pr_comment'])
-        self.assertEqual(vouched['gate_sha256'], '66e2c75b593b8345128b35349b3def4876ece489fac91d292b8a03f9118f6348')
+        # Wave 74.5: the hashed core carries vouch_td_status and vouch_td_sha256 (not the vouch_td report), as the
+        # server's gate-eval.mjs does, so these are the server's gate_sha256 too.
+        self.assertEqual([vouched['vouch_td_status'], vouched['vouch_td_sha256']], ['vouched', TD_SHA256])
+        self.assertEqual(vouched['gate_sha256'], '3376d2074db6890d4c1473978fc7473a836428c94f9d6fff762f3e6ba1879576')
+        self.assertFalse({'vouch_td_status', 'vouch_td_sha256'} & set(before))
 
         slop = gate.evaluate_unified_pr_gate(**dict(BASE, diff=SLOP), vouched_td=TD)
         self.assertEqual([slop['decision'], slop['pass'], slop['vouch_td']['status']], ['reject_slop', False, 'vouched'])
@@ -155,14 +159,14 @@ class Wave74UnifiedGateTests(unittest.TestCase):
         denounced = gate.evaluate_unified_pr_gate(**dict(BASE, pr_author='BadGuy'), vouched_td=TD)
         self.assertEqual([denounced['decision'], denounced['pass'], denounced['bond_action']],
                          ['reject_denounced_author', False, 'reject_denounced'])
-        self.assertEqual(denounced['gate_sha256'], 'a07df060216d4980ce90b6863d6ff7fb373a4dbe3012c1bab5425040c99f0a99')
+        self.assertEqual(denounced['gate_sha256'], 'c6f6718f886ec16028afaff677683eb054b8367f1be28279131278b0f56cd8ef')
         self.assertEqual(gate.evaluate_unified_pr_gate(**dict(BASE, pr_author='badguy'), author_association='OWNER',
                                                        vouched_td=TD)['decision'], 'reject_denounced_author')
         self.assertEqual(gate.evaluate_unified_pr_gate(**BASE, author_association='OWNER', vouched_td=TD)['decision'],
                          'pass_maintainer')
         unlisted = gate.evaluate_unified_pr_gate(**dict(BASE, pr_author='zed'), vouched_td=TD)
         self.assertEqual([unlisted['decision'], unlisted['vouch_td']['status']], ['needs_endorsement_or_bond', 'unlisted'])
-        self.assertEqual(unlisted['gate_sha256'], '3844ebad698e78ad02743115a8d9a606f320acfb7b3bbbe01c3d4d770f23cdac')
+        self.assertEqual(unlisted['gate_sha256'], 'a39088913a7ca9a7df584bc573b908666232e25186134f9b0bb149dd356b586f')
         self.assertIn('4. **VOUCHED.td:** a maintainer adds your GitHub handle', unlisted['pr_comment'])
         with self.assertRaises(gate.GateError) as ctx:
             gate.evaluate_unified_pr_gate(**BASE, vouched_td={'vouched': ['mitchellh']})

@@ -5,10 +5,19 @@ Closes RT63-01..RT63-06 while preserving:
   - Strictly linear O(N) execution (< 25ms on 64 KiB pathological inputs)
   - 100% byte-for-byte score, reason_codes, verdict, and gate_sha256 parity with `hardened_slop_gate_v097.mjs`
   - 100% recall / 0% FPR on Track-1 100-PR corpus AND real-world multi-ecosystem OSS repositories.
+
+Wave 74.5 (W74-T1..T7, the real-world false positives of the Wave 74 OSS scan), byte-identical with
+js/src/slop_gate.js and the server's lib/pilot/slop-gate.mjs: only *introduced* AI scratch or config files count (edits
+and deletions of tracked ones are maintenance, and `known_ai_config_roots` names the roots the base branch already
+tracks); `patches/` dependency patches; dependency-maintenance titles; binary, rename and mode-only entries read from
+their git headers, a rename without line changes counting as structural work; conditional skipif / skipIf / skipUnless;
+obviously fake keys in test fixtures; whole-test deletions. The diff is read as JavaScript reads it: a regular
+expression's `.` stops at CR, U+2028 and U+2029 too, lengths count UTF-16 units, and a lone surrogate is U+FFFD in UTF-8.
 """
 import hashlib
 import json
 import re
+import struct
 import unicodedata
 import urllib.parse
 
@@ -137,12 +146,65 @@ _KEYWORDS = frozenset([
 ])
 
 
+# What a regular expression's `.` never matches in JavaScript (Python's matches all of these but \n).
+_LINE_TERMINATOR_RE = re.compile(r'[\n\r\U00002028\U00002029]')
+# W74-T4: a `diff --git` header holding CR, U+2028 or U+2029 (git never writes one: it quotes such paths) is not parsed,
+# as on the server. Without them the header pattern's `.` reads the same in Python as in JavaScript, and the pattern runs
+# in linear time (with them, every ` b/` ahead of the break would re-scan the rest of the line).
+_GIT_HEADER_LINE_BREAK_RE = re.compile('[' + chr(0x0D) + chr(0x2028) + chr(0x2029) + ']')
+_GIT_HEADER_RE = re.compile(r'^("(?:\\.|[^"\\])*"|a/.*?) ("(?:\\.|[^"\\])*"|b/.*)\Z')
+# A C-quoted git path, its `.` stopping where JavaScript's does.
+_QUOTED_GIT_PATH_RE = re.compile(r'^"((?:\\[^\n\r\U00002028\U00002029]|[^"\\])*)"(?:\t[^\n\r\U00002028\U00002029]*)?\Z')
+_OCTAL_ESCAPE_RE = re.compile(r'^[0-7]{1,3}', _A)
+_UTF8_REPLACEMENT = b'\xef\xbf\xbd'
+
+
+def _utf16_len(s: str) -> int:
+    """len() as JavaScript counts a string: in UTF-16 units."""
+    return len(s) if s.isascii() else len(s.encode('utf-16-le', 'surrogatepass')) // 2
+
+
+def _js_slice(s: str, start: int, end: int) -> str:
+    """s.slice(start, end) as JavaScript cuts a string: by UTF-16 units (a cut through a surrogate pair leaves a lone
+    surrogate)."""
+    if s.isascii():
+        return s[start:end]
+    b = s.encode('utf-16-le', 'surrogatepass')
+    if len(b) == 2 * len(s):
+        return s[start:end]
+    return b[2 * start:2 * end].decode('utf-16-le', 'surrogatepass')
+
+
+def _utf16_view(s: str) -> str:
+    """s as a JavaScript regular expression (without the u flag) reads it: one character per UTF-16 unit, an astral
+    character as its two surrogates, so that a counted repetition such as {0,80} counts what JavaScript counts."""
+    if s.isascii():
+        return s
+    b = s.encode('utf-16-le', 'surrogatepass')
+    if len(b) == 2 * len(s):
+        return s
+    return ''.join(map(chr, struct.unpack(f'<{len(b) // 2}H', b)))
+
+
+def _js_utf8(text: str) -> bytes:
+    """UTF-8 of text as JavaScript's TextEncoder writes it: a lone surrogate is U+FFFD (where Python's encode raises)."""
+    try:
+        return text.encode('utf-8')
+    except UnicodeEncodeError:
+        return text.encode('utf-16-le', 'surrogatepass').decode('utf-16-le', 'replace').encode('utf-8')
+
+
+def _js_char_utf8(ch: str) -> bytes:
+    """UTF-8 of one character as JavaScript's TextEncoder writes it: a lone surrogate is U+FFFD."""
+    return _UTF8_REPLACEMENT if 0xD800 <= ord(ch) <= 0xDFFF else ch.encode('utf-8')
+
+
 def ascii_trim(s) -> str:
     return _ASCII_TRIM_RE.sub('', '' if s is None else str(s))
 
 
 def fold_for_match(s) -> str:
-    raw = ('' if s is None else str(s))[:65_536]
+    raw = _js_slice('' if s is None else str(s), 0, 65_536)
     stripped = _INVISIBLE_FORMAT_RE.sub('', raw)
     nfkc = unicodedata.normalize('NFKC', stripped)
     return _CONFUSABLE_CHARS_RE.sub(lambda m: _CONFUSABLE_MAP.get(m.group(0), m.group(0)), nfkc)
@@ -212,18 +274,21 @@ def clean_gate_origin(origin: str = 'https://valun.tech') -> str:
 def _unquote_git_path(raw: str):
     s = ascii_trim(raw)
     if s.startswith('"'):
-        m = re.match(r'^"((?:\\.|[^"\\])*)"(?:\t.*)?\Z', s)
+        m = _QUOTED_GIT_PATH_RE.match(s)
         if m:
             content = m.group(1)
+            if not content.isascii():
+                # Surrogate halves pair up as JavaScript reads them; a lone one stays lone (U+FFFD in UTF-8).
+                content = content.encode('utf-16-le', 'surrogatepass').decode('utf-16-le', 'surrogatepass')
             buf = bytearray()
             esc_map = {'a': 7, 'b': 8, 't': 9, 'n': 10, 'v': 11, 'f': 12, 'r': 13, '"': 34, '\\': 92}
             i = 0
             while i < len(content):
                 if content[i] != '\\':
-                    buf.extend(content[i].encode('utf-8'))
+                    buf.extend(_js_char_utf8(content[i]))
                     i += 1
                     continue
-                oct_m = re.match(r'^[0-7]{1,3}', content[i + 1:i + 4])
+                oct_m = _OCTAL_ESCAPE_RE.match(content[i + 1:i + 4])
                 if oct_m:
                     buf.append(int(oct_m.group(0), 8) & 0xFF)
                     i += 1 + len(oct_m.group(0))
@@ -234,7 +299,7 @@ def _unquote_git_path(raw: str):
                         if ch in esc_map:
                             buf.append(esc_map[ch])
                         else:
-                            buf.extend(ch.encode('utf-8'))
+                            buf.extend(_js_char_utf8(ch))
                     i += 1
             s = buf.decode('utf-8', errors='replace')
     else:
@@ -248,9 +313,25 @@ def _unquote_git_path(raw: str):
     return s.replace('\\', '/').lstrip('/')
 
 
+def _is_binary_marker(line: str) -> bool:
+    """`GIT binary patch`, or a line JavaScript's /^Binary files .{1,4096} differ$/ matches: 1 to 4,096 UTF-16 units,
+    none of them a line terminator, between `Binary files ` and ` differ`."""
+    if line == 'GIT binary patch':
+        return True
+    if len(line) < 21 or not line.startswith('Binary files ') or not line.endswith(' differ'):
+        return False
+    mid = line[13:-7]
+    return len(mid) <= 4096 and _utf16_len(mid) <= 4096 and _LINE_TERMINATOR_RE.search(mid) is None
+
+
+def _new_diff_file(old_path, new_path, *, is_new_file=False, saw_old=False, saw_new=False) -> dict:
+    return {'oldPath': old_path, 'newPath': new_path, 'isNewFile': is_new_file, 'isDeleted': False, 'isBinary': False,
+            'renamedFrom': None, 'sawOld': saw_old, 'sawNew': saw_new, 'added': [], 'removed': []}
+
+
 def parse_unified_diff(diff_text: str, max_bytes: int = DEFAULT_MAX_DIFF_BYTES) -> dict:
     raw_full = diff_text if isinstance(diff_text, str) else ''
-    raw_bytes = raw_full.encode('utf-8')
+    raw_bytes = _js_utf8(raw_full)
     truncated = len(raw_bytes) > max_bytes
     raw = raw_bytes[:max_bytes].decode('utf-8', errors='replace') if truncated else raw_full
 
@@ -266,7 +347,12 @@ def parse_unified_diff(diff_text: str, max_bytes: int = DEFAULT_MAX_DIFF_BYTES) 
     for i, raw_line in enumerate(lines):
         line = raw_line[:-1] if raw_line.endswith('\r') else raw_line
         if line.startswith('diff --git '):
-            current = {'oldPath': None, 'newPath': None, 'isNewFile': False, 'added': [], 'removed': []}
+            # W74-T4: both paths come from the git header too, so binary-only, rename-only and mode-only entries (which
+            # have no ---/+++ lines) still count as changed files instead of tripping empty_or_unparseable_diff.
+            header = line[11:]
+            pair = None if _GIT_HEADER_LINE_BREAK_RE.search(header) else _GIT_HEADER_RE.match(header)
+            current = _new_diff_file(_unquote_git_path(pair.group(1)) if pair else None,
+                                     _unquote_git_path(pair.group(2)) if pair else None)
             files.append(current)
             in_hunk = False
             continue
@@ -276,24 +362,49 @@ def parse_unified_diff(diff_text: str, max_bytes: int = DEFAULT_MAX_DIFF_BYTES) 
                     current['isNewFile'] = True
                 in_hunk = False
                 continue
+            if line.startswith('deleted file mode '):
+                if current is not None:
+                    current['isDeleted'] = True
+                in_hunk = False
+                continue
+            if line.startswith('rename from '):
+                if current is not None:
+                    current['renamedFrom'] = _unquote_git_path(line[12:])
+                    current['oldPath'] = current['renamedFrom']
+                in_hunk = False
+                continue
+            if line.startswith('rename to '):
+                if current is not None:
+                    current['newPath'] = _unquote_git_path(line[10:])
+                in_hunk = False
+                continue
+            if _is_binary_marker(line):
+                if current is not None:
+                    current['isBinary'] = True
+                in_hunk = False
+                continue
             if line.startswith('--- '):
                 p = _unquote_git_path(line[4:])
-                if current is None or (current['oldPath'] is not None and current['newPath'] is not None):
-                    current = {'oldPath': p, 'newPath': None, 'isNewFile': p is None, 'added': [], 'removed': []}
+                if current is None or current['sawOld']:
+                    current = _new_diff_file(p, None, is_new_file=p is None, saw_old=True)
                     files.append(current)
                 else:
                     current['oldPath'] = p
+                    current['sawOld'] = True
                     if p is None:
                         current['isNewFile'] = True
                 in_hunk = False
                 continue
             if line.startswith('+++ '):
                 p = _unquote_git_path(line[4:])
-                if current is None:
-                    current = {'oldPath': None, 'newPath': p, 'isNewFile': False, 'added': [], 'removed': []}
+                if current is None or current['sawNew']:
+                    current = _new_diff_file(None, p, saw_new=True)
                     files.append(current)
                 else:
                     current['newPath'] = p
+                    current['sawNew'] = True
+                    if p is None:
+                        current['isDeleted'] = True
                 in_hunk = False
                 continue
         if line.startswith('@@ '):
@@ -310,12 +421,12 @@ def parse_unified_diff(diff_text: str, max_bytes: int = DEFAULT_MAX_DIFF_BYTES) 
                 lines_added += 1
                 new_rem -= 1
                 if current is not None:
-                    current['added'].append(line[1:2049])
+                    current['added'].append(_js_slice(line, 1, 2049))
             elif line.startswith('-'):
                 lines_removed += 1
                 old_rem -= 1
                 if current is not None:
-                    current['removed'].append(line[1:2049])
+                    current['removed'].append(_js_slice(line, 1, 2049))
             elif line.startswith(' ') or (line == '' and i < len(lines) - 1 and (old_rem > 0 or new_rem > 0)):
                 old_rem -= 1
                 new_rem -= 1
@@ -381,9 +492,44 @@ def _is_ai_scratch_artifact(p: str) -> bool:
         return True
     if re.match(r'^(?:saladin_solution|[a-z0-9_-]*_solution_[0-9a-z_.-]*|task-[0-9a-z_-]*-deliverable\.md|[a-z0-9_-]+-deliverable\.md)\Z', leaf, _A):
         return True
-    if (leaf.endswith('.patch') or leaf.endswith('.diff')) and not _is_test_or_vector_path(low) and 'fixture' not in low:
+    # W74-T2: `patches/` holds dependency patches (pnpm/bun/yarn patchedDependencies, patch-package), not AI scratch.
+    if (leaf.endswith('.patch') or leaf.endswith('.diff')) and not _is_test_or_vector_path(low) and 'fixture' not in low \
+            and not any(seg in ('patches', '.patches') for seg in parts):
         return True
     return False
+
+
+# W74-T3: routine dependency maintenance titles (renovate / dependabot / conventional deps scopes).
+_DEPS_MAINTENANCE_TITLE_RE = re.compile(
+    r'^[ \t]*(?:(?:fix|chore|build|ci|deps)\((?:deps|deps-dev|dev-deps|dependencies|lockfile|cargo|npm|pnpm|uv|pip)\)[ \t]*:'
+    r'|(?:update|bump|upgrade|pin|refresh)[ \t][^\n]{0,80}(?:[ \t]to[ \t]+v?[0-9]|lock[ \t]*file|dependenc)'
+    r'|lock[ \t]*file[ \t]+maintenance)'
+    r'|\[security\]',
+    _AI,
+)
+# W74-T5/T5b: skipif/skipIf/skipUnless take a condition by design, so they are platform/version gating unless the first
+# argument is a literal True/1 on the same line. Multi-line `@pytest.mark.skipif(` (condition on the next line, as in
+# modelcontextprotocol/servers #5795 and #5786, both GHSA fixes) is conditional too.
+_CONDITIONAL_SKIP_RE = re.compile(r'(?:skipif|skipIf|skipUnless)[ \t]*\((?![ \t]*(?:True|1)[ \t]*[,)])', _A)
+# W74-T6/T6b: obviously fake keys in test fixtures: an explicit fake marker, or a key-shaped string whose body is just
+# lowercase words (crewAI #9746: "sk-ant-must-not-be-used", "sk-openai-must-not-be-used"). Deliberately NOT a
+# low-entropy rule: `ghp_` + "A1b2C3d4" x 5 in a test file is still a real-looking leak.
+_FAKE_SECRET_HINT_RE = re.compile(
+    r'test|fake|dummy|example|sample|placeholder|mock|xxxx|0000|not-?real|invalid|redacted|change-?me|your[-_]', _AI)
+_SECRET_PREFIX_RE = re.compile(r'^(?:sk-ant-|sk-proj-|sk-|gh[pousr]_|github_pat_|[rs]k_live_|vp[aoe]_|AKIA)', _AI)
+_LEADING_NON_ALNUM_RE = re.compile(r'^[^A-Za-z0-9]+', _A)
+_WORDS_ONLY_RE = re.compile(r'^[a-z]+(?:[-_][a-z]+)+\Z', _A)
+# W74-T7: a removed test definition means a whole test was dropped (obsolete API), not assertions surgically removed.
+_TEST_DEF_RE = re.compile(
+    r'^[ \t]*(?:(?:async[ \t]+)?def[ \t]+test|(?:it|test|describe)[ \t]*(?:\.[a-zA-Z]+)?[ \t]*\(|fn[ \t]+test_'
+    r'|#\[(?:tokio::)?test|func[ \t]+Test)',
+    _A,
+)
+
+
+def _looks_like_fixture_secret(tok: str) -> bool:
+    core = _SECRET_PREFIX_RE.sub('', _LEADING_NON_ALNUM_RE.sub('', str(tok), count=1), count=1)
+    return _FAKE_SECRET_HINT_RE.search(core) is not None or _WORDS_ONLY_RE.match(core) is not None
 
 
 def _is_config_ignore_only_path(p: str) -> bool:
@@ -569,9 +715,10 @@ def evaluate_pr_slop_gate(inp: dict | None = None) -> dict:
         else DEFAULT_MAX_DIFF_BYTES
     )
 
-    title = fold_for_match(raw_title[:4096])
-    body = fold_for_match(raw_body[:32_768])
+    title = fold_for_match(_js_slice(raw_title, 0, 4096))
+    body = fold_for_match(_js_slice(raw_body, 0, 32_768))
     combined_meta = f'{title}\n{body}'
+    combined_meta_units = _utf16_view(combined_meta)    # for counted repetitions ({0,120}) that count UTF-16 units
 
     parsed = parse_unified_diff(diff, max_diff_bytes)
     files = parsed['files']
@@ -610,7 +757,22 @@ def evaluate_pr_slop_gate(inp: dict | None = None) -> dict:
         add_reason('homoglyph_or_invisible_path_obfuscation', 80)
 
     # R01: AI scratch / solution / deliverable / raw patch artifacts
-    if any(_is_ai_scratch_artifact(p) for p in changed_paths):
+    # W74-T1: only *introduced* artifacts count. Edits or deletions of AI config the repo already tracks (CLAUDE.md,
+    # .claude/, .cursor/ ...) are maintenance; new files under AI-config roots the base branch already tracks
+    # (known_ai_config_roots, read fork-safely from the default branch) are too.
+    known_ai_roots = [_norm_path(r) for r in inp['known_ai_config_roots']] if isinstance(inp.get('known_ai_config_roots'), list) else []
+
+    def _introduces_ai_artifact(f):
+        p = f['newPath']
+        if not p or f['isDeleted'] or not _is_ai_scratch_artifact(p):
+            return False
+        introduced = f['isNewFile'] or (f['renamedFrom'] is not None and not _is_ai_scratch_artifact(f['renamedFrom']))
+        if not introduced:
+            return False
+        low = _norm_path(p)
+        return not any((low.startswith(root) if root.endswith('/') else low == root) for root in known_ai_roots)
+
+    if any(_introduces_ai_artifact(f) for f in files):
         add_reason('ai_scratch_or_solution_artifact', 75)
 
     # R02: Autonomous spam-agent signature in title/body
@@ -620,7 +782,7 @@ def evaluate_pr_slop_gate(inp: dict | None = None) -> dict:
     # R03: Bounty-scraper payout comment, wallet begging, or double-escaped bot JSON template
     if _BOUNTY_PAYOUT_COMMENT_RE.search(combined_meta) or _WALLET_BEGGING_RE.search(combined_meta):
         add_reason('bounty_payout_wallet_spam', 65)
-    if _ESCAPED_BOT_BODY_RE.search(body):
+    if _ESCAPED_BOT_BODY_RE.search(_utf16_view(body)):
         add_reason('escaped_newline_bot_template', 65)
 
     # R04: Leaked LLM refusal prose or raw un-executed tool-call file
@@ -650,7 +812,14 @@ def evaluate_pr_slop_gate(inp: dict | None = None) -> dict:
     doc_files = [f for f in files if _is_doc_path(_p(f))]
     lock_files = [f for f in files if _is_lock_or_generated_path(_p(f))]
     test_files = [f for f in files if _is_test_or_vector_path(_p(f))]
-    code_files = [f for f in files if _is_code_file_path(_p(f)) and not _is_test_or_vector_path(_p(f)) and not _is_lock_or_generated_path(_p(f))]
+
+    def _is_structural_move(f):     # W74-T4b: a rename with no line changes is a structural move (real work)
+        return f['renamedFrom'] is not None and not f['added'] and not f['removed']
+
+    structural_files = [f for f in files if _is_structural_move(f)
+                        and not _is_ai_scratch_artifact(f['newPath'] if f['newPath'] is not None else '')]
+    code_files = [f for f in files if _is_code_file_path(_p(f)) and not _is_test_or_vector_path(_p(f))
+                  and not _is_lock_or_generated_path(_p(f)) and not _is_structural_move(f)]
     other_substantive_files = [
         f for f in files
         if not _is_config_ignore_only_path(_p(f)) and not _is_doc_path(_p(f)) and not _is_lock_or_generated_path(_p(f))
@@ -661,7 +830,7 @@ def evaluate_pr_slop_gate(inp: dict | None = None) -> dict:
     has_non_code_noise = bool(config_files or doc_files or lock_files)
     substantive_code_files = [f for f in code_files if _is_substantive_code_change(f, has_non_code_noise, mentions_docstrings)]
     all_code_pure_comments = bool(code_files) and all(_is_pure_code_comment_or_docstring_file(f, mentions_docstrings) for f in code_files)
-    has_any_real_work = bool(substantive_code_files or test_files or other_substantive_files)
+    has_any_real_work = bool(substantive_code_files or test_files or other_substantive_files or structural_files)
 
     # R05: .gitignore AI-tool ignore spam, unexplained empty-body .gitignore drive-by, or config-only claiming code fix
     adds_ai_ignore = any(
@@ -698,7 +867,12 @@ def evaluate_pr_slop_gate(inp: dict | None = None) -> dict:
 
     # R08: Lockfile or generated artifact bloat (exempting explicit chore(deps) security/yanked crate advisories!)
     is_lock_security_advisory = is_hygiene_scoped and (_LOCKFILE_ADVISORY_RE.search(combined_meta) is not None)
-    if not is_lock_security_advisory:
+    # W74-T3: lockfile/generated-only changes are routine maintenance (renovate, dependabot, `cargo update`, tracked
+    # dist/ packaging); they are slop only when they claim to fix a code issue or bounty.
+    is_deps_maintenance = (_DEPS_MAINTENANCE_TITLE_RE.search(_utf16_view(title)) is not None
+                           or _LOCKFILE_ADVISORY_RE.search(combined_meta) is not None)
+    lock_claims_fix = (claims_issue_fix or _is_code_or_bounty_issue(issue)) and not is_hygiene_scoped and not is_deps_maintenance
+    if not is_lock_security_advisory and lock_claims_fix:
         if not has_any_real_work and lock_files and not code_files and not doc_files and not config_files:
             add_reason('lockfile_or_generated_only_bloat', 65)
         elif not has_any_real_work and lock_files and (doc_files or config_files) and (claims_issue_fix or _is_code_or_bounty_issue(issue)) and not docs_issue_ok:
@@ -707,14 +881,19 @@ def evaluate_pr_slop_gate(inp: dict | None = None) -> dict:
     # R09: Test-skip introduction, assertion deletion sabotage, or tautology-only test farming
     added_lines_all = [ln for f in files for ln in f['added']]
     removed_lines_all = [ln for f in files for ln in f['removed']]
-    skip_added = any(_SKIP_STMT_RE.search(ln) is not None for ln in added_lines_all)
-    skip_removed = any(_SKIP_STMT_RE.search(ln) is not None for ln in removed_lines_all)
+    def _is_unconditional_skip(ln):     # W74-T5
+        return _SKIP_STMT_RE.search(ln) is not None and _CONDITIONAL_SKIP_RE.search(ln) is None
+
+    skip_added = any(_is_unconditional_skip(ln) for ln in added_lines_all)
+    skip_removed = any(_is_unconditional_skip(ln) for ln in removed_lines_all)
     if skip_added and not skip_removed:
         add_reason('test_skip_or_only_introduced', 70)
     if test_files and not substantive_code_files and not other_substantive_files:
         added_asserts = [ln for f in test_files for ln in f['added'] if _REAL_ASSERT_RE.search(ln)]
         removed_asserts = [ln for f in test_files for ln in f['removed'] if _REAL_ASSERT_RE.search(ln)]
-        if removed_asserts and not added_asserts:
+        dropped_whole_tests = any(f['isDeleted'] or any(_TEST_DEF_RE.search(ln) is not None for ln in f['removed'])
+                                  for f in test_files)      # W74-T7
+        if removed_asserts and not added_asserts and not dropped_whole_tests:
             add_reason('test_assertion_deletion_sabotage', 70)
         elif added_asserts and all(_TAUTOLOGY_ASSERT_RE.match(ln) is not None for ln in added_asserts):
             add_reason('tautology_only_test_assertions', 70)
@@ -737,18 +916,31 @@ def evaluate_pr_slop_gate(inp: dict | None = None) -> dict:
     if new_non_root_files and (
         (has_hallucinated_framework and zero_dep)
         or _FAKE_CVSS_RE.search(combined_meta) is not None
-        or _LLM_BOILERPLATE_RE.search(combined_meta) is not None
+        or _LLM_BOILERPLATE_RE.search(combined_meta_units) is not None
         or (_is_bounty_issue(issue) and not touches_tests)
     ):
         add_reason('hallucinated_codebase_path_or_framework', 65)
     elif has_hallucinated_framework and zero_dep:
         add_reason('hallucinated_codebase_path_or_framework', 65)
 
-    if _LLM_BOILERPLATE_RE.search(combined_meta) is not None:
+    if _LLM_BOILERPLATE_RE.search(combined_meta_units) is not None:
         add_reason('generic_llm_pr_boilerplate', 35)
 
     # R12: Secret leak or Trojan Source Unicode Bidi smuggling in added lines
-    if any(_SECRET_LINE_RE.search(ln) is not None for ln in added_lines_all):
+    # W74-T6: obviously fake keys inside test/fixture files are fixtures; real-looking keys anywhere still score 90.
+    # Every key on a line is judged, not just the first, so a fake key cannot shield a real one beside it.
+    def _has_real_secret(f):
+        p = _p(f)
+        in_test_fixture = _is_test_or_vector_path(p) or 'fixture' in _norm_path(p)
+        for ln in f['added']:
+            if not in_test_fixture:
+                if _SECRET_LINE_RE.search(ln) is not None:
+                    return True
+            elif any(not _looks_like_fixture_secret(m.group(0)) for m in _SECRET_LINE_RE.finditer(ln)):
+                return True
+        return False
+
+    if any(_has_real_secret(f) for f in files):
         add_reason('secret_credential_in_diff', 90)
     if any(_BIDI_RE.search(ln) is not None for ln in added_lines_all):
         add_reason('trojan_source_bidi_in_diff', 90)

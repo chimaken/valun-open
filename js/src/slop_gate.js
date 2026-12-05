@@ -5,11 +5,20 @@
  *   - Strictly linear O(N) execution (< 25ms on 64 KiB pathological inputs)
  *   - 100% byte-for-byte score, reason_codes, verdict, and gate_sha256 parity with `hardened_slop_gate_v097.py`
  *   - 100% recall / 0% FPR on Track-1 100-PR corpus AND real-world multi-ecosystem OSS repositories.
+ *
+ * Wave 74.5 (W74-T1..T7, the real-world false positives of the Wave 74 OSS scan), byte-identical with
+ * python/src/valun/slop_gate.py and the server's lib/pilot/slop-gate.mjs: only *introduced* AI scratch or config files
+ * count (edits and deletions of tracked ones are maintenance, and `known_ai_config_roots` names the roots the base branch
+ * already tracks); `patches/` dependency patches; dependency-maintenance titles; binary, rename and mode-only entries read
+ * from their git headers, a rename without line changes counting as structural work; conditional skipif / skipIf /
+ * skipUnless; obviously fake keys in test fixtures; whole-test deletions.
  */
 import {sha256} from './engine_common.js';
 
 const UTF8_ENC = new TextEncoder();
-const UTF8_DEC = new TextDecoder('utf-8', {fatal: false});
+// ignoreBOM: a leading U+FEFF stays, as the server's Node decoder and Python's decode keep it (a truncated diff, a
+// quoted path), instead of being dropped as TextDecoder drops it by default.
+const UTF8_DEC = new TextDecoder('utf-8', {fatal: false, ignoreBOM: true});
 
 export const SLOP_GATE_PROTOCOL = 'valun-slop-gate/2';
 export const SLOP_SCORE_THRESHOLD = 50;
@@ -66,8 +75,13 @@ const TAUTOLOGY_ASSERT_RE = /^[ \t]*(?:assert[ \t]+(?:True|1[ \t]*==[ \t]*1|['"]
 
 // Explicit non-ASCII-alnum boundary `(?:^|[^A-Za-z0-9_])` so `'éAKIA...'` matches identically in JS & Python!
 const SECRET_LINE_RE = /(?:(?:^|[^A-Za-z0-9_])AKIA(?!IOSFODNN7EXAMPLE)[0-9A-Z]{16}(?![0-9A-Z])|(?:^|[^A-Za-z0-9_])gh[pousr]_[A-Za-z0-9_]{20,}|(?:^|[^A-Za-z0-9_])github_pat_[A-Za-z0-9_]{20,}|(?:^|[^A-Za-z0-9_-])sk-ant-[A-Za-z0-9_-]{20,}|(?:^|[^A-Za-z0-9_-])sk-(?:proj-)?[A-Za-z0-9_-]{20,}|(?:^|[^A-Za-z0-9_])[rs]k_live_[A-Za-z0-9_]{16,}|(?:^|[^A-Za-z0-9_])vp[aoe]_[A-Za-z0-9_-]{12,}|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----)/;
+const SECRET_LINE_ALL_RE = new RegExp(SECRET_LINE_RE.source, 'g'); // every key on a line (W74-T6)
 
 const TRIVIAL_NOOP_CODE_RE = /^(?:pass|;|return[ \t]*;?|export[ \t]+const[ \t]+_[a-zA-Z0-9_]*[ \t]*=[ \t]*[0-9'"]+;[ \t]*|_[a-zA-Z0-9_]*[ \t]*=[ \t]*[0-9'"]+)$/;
+
+// The characters JavaScript's `.` does not match (besides LF, which never survives the line split): CR, U+2028, U+2029.
+// Built from code points so this file stays free of raw line separators.
+const GIT_HEADER_LINE_BREAK_RE = new RegExp(`[${String.fromCharCode(0x0d, 0x2028, 0x2029)}]`);
 
 // Cross-runtime identical ASCII trim (avoids Python \x85 / \x1c-\x1f strip divergence!)
 const ASCII_TRIM_RE = /^[\x09-\x0d \u00a0\ufeff]+|[\x09-\x0d \u00a0\ufeff]+$/g;
@@ -215,7 +229,14 @@ export function parseUnifiedDiff(diffText, maxBytes = DEFAULT_MAX_DIFF_BYTES) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].endsWith('\r') ? lines[i].slice(0, -1) : lines[i];
     if (line.startsWith('diff --git ')) {
-      current = {oldPath: null, newPath: null, isNewFile: false, added: [], removed: []};
+      // W74-T4: both paths come from the git header too, so binary-only, rename-only and mode-only entries (which have
+      // no ---/+++ lines) still count as changed files instead of tripping empty_or_unparseable_diff. A header holding
+      // a raw line break (which git never writes: it quotes such paths) is not parsed: there `.` would stop before the
+      // end, and every ` b/` ahead of it would re-scan the rest of the line (quadratic on a hostile 256 KiB header).
+      const header = line.slice(11);
+      const pair = GIT_HEADER_LINE_BREAK_RE.test(header) ? null : /^("(?:\\.|[^"\\])*"|a\/.*?) ("(?:\\.|[^"\\])*"|b\/.*)$/.exec(header);
+      current = {oldPath: pair ? unquoteGitPath(pair[1]) : null, newPath: pair ? unquoteGitPath(pair[2]) : null,
+        isNewFile: false, isDeleted: false, isBinary: false, renamedFrom: null, sawOld: false, sawNew: false, added: [], removed: []};
       files.push(current);
       inHunk = false;
       continue;
@@ -226,13 +247,35 @@ export function parseUnifiedDiff(diffText, maxBytes = DEFAULT_MAX_DIFF_BYTES) {
         inHunk = false;
         continue;
       }
+      if (line.startsWith('deleted file mode ')) {
+        if (current) current.isDeleted = true;
+        inHunk = false;
+        continue;
+      }
+      if (line.startsWith('rename from ')) {
+        if (current) { current.renamedFrom = unquoteGitPath(line.slice(12)); current.oldPath = current.renamedFrom; }
+        inHunk = false;
+        continue;
+      }
+      if (line.startsWith('rename to ')) {
+        if (current) current.newPath = unquoteGitPath(line.slice(10));
+        inHunk = false;
+        continue;
+      }
+      if (line === 'GIT binary patch' || /^Binary files .{1,4096} differ$/.test(line)) {
+        if (current) current.isBinary = true;
+        inHunk = false;
+        continue;
+      }
       if (line.startsWith('--- ')) {
         const p = unquoteGitPath(line.slice(4));
-        if (!current || (current.oldPath !== null && current.newPath !== null)) {
-          current = {oldPath: p, newPath: null, isNewFile: p === null, added: [], removed: []};
+        if (!current || current.sawOld) {
+          current = {oldPath: p, newPath: null, isNewFile: p === null, isDeleted: false, isBinary: false, renamedFrom: null,
+            sawOld: true, sawNew: false, added: [], removed: []};
           files.push(current);
         } else {
           current.oldPath = p;
+          current.sawOld = true;
           if (p === null) current.isNewFile = true;
         }
         inHunk = false;
@@ -240,11 +283,14 @@ export function parseUnifiedDiff(diffText, maxBytes = DEFAULT_MAX_DIFF_BYTES) {
       }
       if (line.startsWith('+++ ')) {
         const p = unquoteGitPath(line.slice(4));
-        if (!current) {
-          current = {oldPath: null, newPath: p, isNewFile: false, added: [], removed: []};
+        if (!current || current.sawNew) {
+          current = {oldPath: null, newPath: p, isNewFile: false, isDeleted: false, isBinary: false, renamedFrom: null,
+            sawOld: false, sawNew: true, added: [], removed: []};
           files.push(current);
         } else {
           current.newPath = p;
+          current.sawNew = true;
+          if (p === null) current.isDeleted = true;
         }
         inHunk = false;
         continue;
@@ -334,11 +380,31 @@ function isAiScratchArtifact(p) {
   if (/^(?:saladin_solution|[a-z0-9_-]*_solution_[0-9a-z_.-]*|task-[0-9a-z_-]*-deliverable\.md|[a-z0-9_-]+-deliverable\.md)$/.test(leaf)) {
     return true;
   }
-  if ((leaf.endsWith('.patch') || leaf.endsWith('.diff')) && !isTestOrVectorPath(low) && !low.includes('fixture')) {
+  // W74-T2: `patches/` holds dependency patches (pnpm/bun/yarn patchedDependencies, patch-package), not AI scratch.
+  if ((leaf.endsWith('.patch') || leaf.endsWith('.diff')) && !isTestOrVectorPath(low) && !low.includes('fixture')
+    && !parts.some(seg => seg === 'patches' || seg === '.patches')) {
     return true;
   }
   return false;
 }
+
+// W74-T3: routine dependency maintenance titles (renovate / dependabot / conventional deps scopes).
+const DEPS_MAINTENANCE_TITLE_RE = /^[ \t]*(?:(?:fix|chore|build|ci|deps)\((?:deps|deps-dev|dev-deps|dependencies|lockfile|cargo|npm|pnpm|uv|pip)\)[ \t]*:|(?:update|bump|upgrade|pin|refresh)[ \t][^\n]{0,80}(?:[ \t]to[ \t]+v?[0-9]|lock[ \t]*file|dependenc)|lock[ \t]*file[ \t]+maintenance)|\[security\]/i;
+// W74-T5/T5b: skipif/skipIf/skipUnless take a condition by design, so they are platform/version gating unless the
+// first argument is a literal True/1 on the same line. Multi-line `@pytest.mark.skipif(` (condition on the next line,
+// as in modelcontextprotocol/servers #5795 and #5786, both GHSA fixes) is conditional too.
+const CONDITIONAL_SKIP_RE = /(?:skipif|skipIf|skipUnless)[ \t]*\((?![ \t]*(?:True|1)[ \t]*[,)])/;
+// W74-T6/T6b: obviously fake keys in test fixtures: an explicit fake marker, or a key-shaped string whose body is just
+// lowercase words (crewAI #9746: "sk-ant-must-not-be-used", "sk-openai-must-not-be-used"). Deliberately NOT a
+// low-entropy rule: the wave74 vouch test treats `ghp_` + "A1b2C3d4"x5 in a test file as a real leak.
+const FAKE_SECRET_HINT_RE = /test|fake|dummy|example|sample|placeholder|mock|xxxx|0000|not-?real|invalid|redacted|change-?me|your[-_]/i;
+const SECRET_PREFIX_RE = /^(?:sk-ant-|sk-proj-|sk-|gh[pousr]_|github_pat_|[rs]k_live_|vp[aoe]_|AKIA)/i;
+function looksLikeFixtureSecret(tok) {
+  const core = String(tok).replace(/^[^A-Za-z0-9]+/, '').replace(SECRET_PREFIX_RE, '');
+  return FAKE_SECRET_HINT_RE.test(core) || /^[a-z]+(?:[-_][a-z]+)+$/.test(core);
+}
+// W74-T7: a removed test definition means a whole test was dropped (obsolete API), not assertions surgically removed.
+const TEST_DEF_RE = /^[ \t]*(?:(?:async[ \t]+)?def[ \t]+test|(?:it|test|describe)[ \t]*(?:\.[a-zA-Z]+)?[ \t]*\(|fn[ \t]+test_|#\[(?:tokio::)?test|func[ \t]+Test)/;
 
 function isConfigIgnoreOnlyPath(p) {
   const leaf = normPath(p).split('/').at(-1);
@@ -557,7 +623,19 @@ export function evaluatePrSlopGate(input = {}) {
   }
 
   // R01: AI scratch / solution / deliverable / raw patch artifacts
-  if (changedPaths.some(isAiScratchArtifact)) {
+  // W74-T1: only *introduced* artifacts count. Edits or deletions of AI config the repo already tracks (CLAUDE.md,
+  // .claude/, .cursor/ …) are maintenance; new files under AI-config roots the base branch already tracks
+  // (input.known_ai_config_roots, read fork-safely from the default branch) are too.
+  const knownAiRoots = Array.isArray(input.known_ai_config_roots) ? input.known_ai_config_roots.map(r => normPath(r)) : [];
+  const introducesAiArtifact = files.some(f => {
+    const p = f.newPath;
+    if (!p || f.isDeleted || !isAiScratchArtifact(p)) return false;
+    const introduced = f.isNewFile || (f.renamedFrom !== null && !isAiScratchArtifact(f.renamedFrom));
+    if (!introduced) return false;
+    const low = normPath(p);
+    return !knownAiRoots.some(root => (root.endsWith('/') ? low.startsWith(root) : low === root));
+  });
+  if (introducesAiArtifact) {
     addReason('ai_scratch_or_solution_artifact', 75);
   }
 
@@ -594,9 +672,12 @@ export function evaluatePrSlopGate(input = {}) {
   const docFiles = files.filter(f => isDocPath(f.newPath ?? f.oldPath ?? ''));
   const lockFiles = files.filter(f => isLockOrGeneratedPath(f.newPath ?? f.oldPath ?? ''));
   const testFiles = files.filter(f => isTestOrVectorPath(f.newPath ?? f.oldPath ?? ''));
+  // W74-T4b: a rename with no line changes is a structural move (real work), not a cosmetic code edit.
+  const isStructuralMove = f => f.renamedFrom !== null && f.added.length === 0 && f.removed.length === 0;
+  const structuralFiles = files.filter(f => isStructuralMove(f) && !isAiScratchArtifact(f.newPath ?? ''));
   const codeFiles = files.filter(f => {
     const p = f.newPath ?? f.oldPath ?? '';
-    return isCodeFilePath(p) && !isTestOrVectorPath(p) && !isLockOrGeneratedPath(p);
+    return isCodeFilePath(p) && !isTestOrVectorPath(p) && !isLockOrGeneratedPath(p) && !isStructuralMove(f);
   });
   const otherSubstantiveFiles = files.filter(f => {
     const p = f.newPath ?? f.oldPath ?? '';
@@ -608,7 +689,8 @@ export function evaluatePrSlopGate(input = {}) {
   const hasNonCodeNoise = configFiles.length > 0 || docFiles.length > 0 || lockFiles.length > 0;
   const substantiveCodeFiles = codeFiles.filter(f => isSubstantiveCodeChange(f, hasNonCodeNoise, mentionsDocstrings));
   const allCodePureComments = codeFiles.length > 0 && codeFiles.every(f => isPureCodeCommentOrDocstringFile(f, mentionsDocstrings));
-  const hasAnyRealWork = substantiveCodeFiles.length > 0 || testFiles.length > 0 || otherSubstantiveFiles.length > 0;
+  const hasAnyRealWork = substantiveCodeFiles.length > 0 || testFiles.length > 0 || otherSubstantiveFiles.length > 0
+    || structuralFiles.length > 0;
 
   // R05: .gitignore AI-tool ignore lines on code-fix claims, unexplained empty-body .gitignore drive-by, or config-only claiming code fix
   const addsAiIgnore = configFiles.some(f => f.added.some(ln => /^[ \t]*\.(?:aider|cursor|windsurf|claude)/.test(foldForMatch(ln))));
@@ -646,7 +728,11 @@ export function evaluatePrSlopGate(input = {}) {
 
   // R08: Lockfile or compiled/minified artifact-only bloat (exempting explicit chore(deps) security/yanked crate advisories!)
   const isLockSecurityAdvisory = isHygieneScoped && LOCKFILE_ADVISORY_RE.test(combinedMeta);
-  if (!isLockSecurityAdvisory) {
+  // W74-T3: lockfile/generated-only changes are routine maintenance (renovate, dependabot, `cargo update`, tracked
+  // dist/ packaging); they are slop only when they claim to fix a code issue or bounty.
+  const isDepsMaintenance = DEPS_MAINTENANCE_TITLE_RE.test(title) || LOCKFILE_ADVISORY_RE.test(combinedMeta);
+  const lockClaimsFix = (claimsIssueFix || isCodeOrBountyIssue(issue)) && !isHygieneScoped && !isDepsMaintenance;
+  if (!isLockSecurityAdvisory && lockClaimsFix) {
     if (!hasAnyRealWork && lockFiles.length > 0 && codeFiles.length === 0 && docFiles.length === 0 && configFiles.length === 0) {
       addReason('lockfile_or_generated_only_bloat', 65);
     } else if (!hasAnyRealWork && lockFiles.length > 0 && (docFiles.length > 0 || configFiles.length > 0) && (claimsIssueFix || isCodeOrBountyIssue(issue)) && !docsIssueOk) {
@@ -657,15 +743,17 @@ export function evaluatePrSlopGate(input = {}) {
   // R09: Test-skip introduction, assertion deletion sabotage, or tautology-only test farming (even when paired with README/.gitignore decoy!)
   const addedLinesAll = files.flatMap(f => f.added);
   const removedLinesAll = files.flatMap(f => f.removed);
-  const skipAdded = addedLinesAll.some(ln => SKIP_STMT_RE.test(ln));
-  const skipRemoved = removedLinesAll.some(ln => SKIP_STMT_RE.test(ln));
+  const isUnconditionalSkip = ln => SKIP_STMT_RE.test(ln) && !CONDITIONAL_SKIP_RE.test(ln); // W74-T5
+  const skipAdded = addedLinesAll.some(isUnconditionalSkip);
+  const skipRemoved = removedLinesAll.some(isUnconditionalSkip);
   if (skipAdded && !skipRemoved) {
     addReason('test_skip_or_only_introduced', 70);
   }
   if (testFiles.length > 0 && substantiveCodeFiles.length === 0 && otherSubstantiveFiles.length === 0) {
     const addedAsserts = testFiles.flatMap(f => f.added).filter(ln => REAL_ASSERT_RE.test(ln));
     const removedAsserts = testFiles.flatMap(f => f.removed).filter(ln => REAL_ASSERT_RE.test(ln));
-    if (removedAsserts.length > 0 && addedAsserts.length === 0) {
+    const droppedWholeTests = testFiles.some(f => f.isDeleted || f.removed.some(ln => TEST_DEF_RE.test(ln))); // W74-T7
+    if (removedAsserts.length > 0 && addedAsserts.length === 0 && !droppedWholeTests) {
       addReason('test_assertion_deletion_sabotage', 70);
     } else if (addedAsserts.length > 0 && addedAsserts.every(ln => TAUTOLOGY_ASSERT_RE.test(ln))) {
       addReason('tautology_only_test_assertions', 70);
@@ -701,7 +789,18 @@ export function evaluatePrSlopGate(input = {}) {
   }
 
   // R12: Secret leak or Trojan Source Unicode Bidi smuggling in added lines
-  if (addedLinesAll.some(ln => SECRET_LINE_RE.test(ln))) {
+  // W74-T6: obviously fake keys inside test/fixture files are fixtures; real-looking keys anywhere still score 90.
+  // Every key on a line is judged, not just the first, so a fake key cannot shield a real one beside it.
+  const realSecret = files.some(f => {
+    const p = f.newPath ?? f.oldPath ?? '';
+    const inTestFixture = isTestOrVectorPath(p) || normPath(p).includes('fixture');
+    return f.added.some(ln => {
+      if (!inTestFixture) return SECRET_LINE_RE.test(ln);
+      for (const m of ln.matchAll(SECRET_LINE_ALL_RE)) if (!looksLikeFixtureSecret(m[0])) return true;
+      return false;
+    });
+  });
+  if (realSecret) {
     addReason('secret_credential_in_diff', 90);
   }
   if (addedLinesAll.some(ln => BIDI_RE.test(ln))) {

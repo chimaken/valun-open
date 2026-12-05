@@ -25,6 +25,8 @@ _SLOP_BODY_PATTERNS = (
 _ASSERTION_RE = re.compile(r'\b(?:assert(?:\.|Equal|True|False|Raises|In|NotIn|IsNone|IsNotNone)?|expect\s*\(|assert_eq!|assert!|t\.Fatal|t\.Error|test\s*\()')
 _SKIP_TEST_RE = re.compile(r'\.\s*only\s*\(|\b(?:test|describe)\s*\.\s*skip\s*\(|@\s*(?:unittest\s*\.\s*skip(?:If|Unless)?|pytest\s*\.\s*mark\s*\.\s*skip(?:if)?)\b')
 _BIDI_RE = re.compile(r'[\u202a-\u202e\u2066-\u2069\u061c]')
+# CR, U+2028 and U+2029: what JavaScript's `.` does not match once lines are split at LF (Python's `.` matches them).
+_HEADER_LINE_BREAK_RE = re.compile('[' + chr(0x0D) + chr(0x2028) + chr(0x2029) + ']')
 _CODE_TEST_EXT_RE = re.compile(r'\.(?:js|mjs|cjs|ts|mts|cts|jsx|tsx|py|rs|go|rb|java|kt|swift|c|cc|cpp|cxx|cs|php|sh|bash|zsh|lua|ex|exs|erl|hs|ml|zig|nim|dart|scala|clj|pl|r)$', re.I)
 _TEST_PATH_HINT_RE = re.compile(r'(?:^|/)(?:test|tests|__tests__|spec|specs)/|(?:^|/)(?:test_[^/]+|[^/]+\.(?:test|spec)\.[a-z0-9]+|[^/]+_test\.[a-z0-9]+)$', re.I)
 _MAX_SAFE_INT = 9007199254740991
@@ -397,7 +399,11 @@ def _scan_diff_details(diff_text: str) -> dict:
             in_hunk = False
         if line.startswith('diff --git '):
             block_state['in_block'] = False
-            pair = re.match(r'^("(?:\\.|[^"\\])*"|a/.*?) ("(?:\\.|[^"\\])*"|b/.*)$', line[11:])
+            # Wave 74.5 (as the server's microtasks.mjs): a raw line break in the header (git quotes such paths, so never
+            # a real header) is not parsed: there the pattern's `.` stops early (in JavaScript) and every ` b/` before it
+            # re-scans the line (quadratic on a hostile header).
+            header = line[11:]
+            pair = None if _HEADER_LINE_BREAK_RE.search(header) else re.match(r'^("(?:\\.|[^"\\])*"|a/.*?) ("(?:\\.|[^"\\])*"|b/.*)$', header)
             if pair:
                 old_p = _unquote_header_path(pair.group(1), True)
                 new_p = _unquote_header_path(pair.group(2), True)

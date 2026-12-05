@@ -27,10 +27,20 @@ VOUCH_FILE_MAX_CHARS = 120
 _VOUCH_TD_HANDLE_RE = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?')
 _VOUCH_TD_PLATFORM_RE = re.compile(r'[a-z][a-z0-9-]{0,31}')
 _VOUCH_FILE_RE = re.compile(r'[A-Za-z0-9_./-]+')
+# Wave 74.5 (L2-3, as the server's lib/pilot/gate-eval.mjs): the maintenance bots `fast_track_known_bots` passes on a
+# clean diff. Each is a GitHub App login (`<app>[bot]`), which no person can register.
+KNOWN_MAINTENANCE_BOTS = ('dependabot[bot]', 'renovate[bot]', 'github-actions[bot]', 'pre-commit-ci[bot]', 'weblate[bot]',
+                          'changeset-bot[bot]', 'mergify[bot]', 'allcontributors[bot]')
+_KNOWN_MAINTENANCE_BOT_SET = frozenset(KNOWN_MAINTENANCE_BOTS)
+# Wave 74.5 (W74-T1): `known_ai_config_roots` bounds (the slop gate checks each introduced AI-config file against each).
+_MAX_KNOWN_AI_CONFIG_ROOTS = 256
+_MAX_KNOWN_AI_CONFIG_ROOT_CHARS = 256
 # What a VOUCHED.td line is trimmed of, by code point (Unicode White_Space and U+FEFF, a byte-order mark): listed so that
 # both clients trim exactly the same characters, which str.strip and String.prototype.trim do not.
 _TD_WS = ''.join(map(chr, (0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0x85, 0xA0, 0x1680, *range(0x2000, 0x200B), 0x2028, 0x2029,
                            0x202F, 0x205F, 0x3000, 0xFEFF)))
+# What JavaScript's String.prototype.trim removes: the same, but for U+0085 (not ECMAScript white space).
+_JS_TRIM_WS = _TD_WS.replace(chr(0x85), '')
 _ASCII_LOWER = str.maketrans('ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')
 _REMOTE_URL_RE = re.compile(r'(?:https?|ssh|git|git\+ssh|ssh\+git|git\+https)://(?:[^@/?#\x00-\x20\x7f]+@)?(?:www\.|ssh\.)?'
                             r'github\.com(?::[0-9]{1,5})?/([^?#\x00-\x20\x7f]+)', re.I | re.A)
@@ -269,11 +279,35 @@ def evaluate_pr_gate(
     origin: str = 'https://valun.tech',
     now_ms=None,
     vouched_td=None,
+    known_ai_config_roots=None,
+    fast_track_contributors: bool = False,
+    fast_track_known_bots: bool = False,
 ) -> dict:
     if not isinstance(diff, str) or not diff.strip():
         raise GateError('invalid_diff', 'Provide a non-empty unified diff string.')
     if vouched_td is not None and not isinstance(vouched_td, str):
         raise GateError('invalid_vouched_td', 'vouched_td must be the text of a VOUCHED.td file.')
+
+    # Wave 74.5, refused as the server refuses them: the opt-in Layer 2 fast tracks (L2-2, L2-3) are off unless True
+    # (None: off), so every call without them keeps its decision and gate_sha256.
+    def _optional_flag(name, v):
+        if v is None:
+            return False
+        if not isinstance(v, bool):
+            raise GateError('invalid_field', f'{name} must be true or false.')
+        return v
+
+    fast_track_contributors = _optional_flag('fast_track_contributors', fast_track_contributors)
+    fast_track_known_bots = _optional_flag('fast_track_known_bots', fast_track_known_bots)
+    # W74-T1: AI-config paths the repository's default branch already tracks (`.claude/`, `CLAUDE.md`, ...): new files
+    # under them are maintenance, not AI scratch. Read by the caller from the default branch, never from the PR head.
+    known_roots = None
+    if known_ai_config_roots is not None:
+        if (not isinstance(known_ai_config_roots, list) or len(known_ai_config_roots) > _MAX_KNOWN_AI_CONFIG_ROOTS
+                or not all(isinstance(r, str) and 1 <= _js_len(r) <= _MAX_KNOWN_AI_CONFIG_ROOT_CHARS for r in known_ai_config_roots)):
+            raise GateError('invalid_field', f'known_ai_config_roots must be an array of at most {_MAX_KNOWN_AI_CONFIG_ROOTS} paths, '
+                                             f'each a string of 1 to {_MAX_KNOWN_AI_CONFIG_ROOT_CHARS} characters.')
+        known_roots = list(known_ai_config_roots)
     raw_repo = str(repo or '').strip()
     if not _REPO_RE.fullmatch(raw_repo) or any(s in ('.', '..') for s in raw_repo.split('/')):
         raise GateError('invalid_repo', 'Provide repo as owner/repo.')
@@ -281,7 +315,7 @@ def evaluate_pr_gate(
     clean_pr = pr_number if (not isinstance(pr_number, bool) and isinstance(pr_number, int) and pr_number >= 1) else None
     clean_author = re.sub(r'[^a-z0-9_-]', '', pr_author, flags=re.I)[:39] if isinstance(pr_author, str) else ''
     assoc = author_association.strip().upper() if isinstance(author_association, str) else 'NONE'
-    is_bot = (author_is_bot is True) or bool(re.search(r'\[bot\]$', str(pr_author or ''), re.I))
+    is_bot = (author_is_bot is True) or bool(re.search(r'\[bot\]\Z', str(pr_author or ''), re.I))
     clean_valun_handle = valun_handle.strip() if isinstance(valun_handle, str) and _HANDLE_RE.fullmatch(valun_handle.strip()) else None
     clean_origin = clean_gate_origin(origin)
     now_val = int(time.time() * 1000) if now_ms is None else now_ms
@@ -306,6 +340,7 @@ def evaluate_pr_gate(
         'issue': issue if isinstance(issue, dict) else None,
         'zero_dependency_repo': zero_dependency_repo,
         'repo_roots': repo_roots if isinstance(repo_roots, list) else None,
+        'known_ai_config_roots': known_roots,
     })
     integrity_re = re.compile(r'^(?:unsafe_path:|patch_integrity:|change_outside_hunk)')
     slop_reasons = list(grade['slop_reasons']) if resolved_task is not None else [r for r in grade['slop_reasons'] if integrity_re.match(r)]
@@ -371,13 +406,11 @@ def evaluate_pr_gate(
         else {'pass': False}
     )
 
-    # Wave 74: the maintainers' VOUCHED.td (the caller reads it from the default branch, never the PR head). Slop is
-    # still rejected first; a denounced author is rejected before every pass; a vouched author passes only when nothing
-    # else did.
+    # Wave 74: the maintainers' VOUCHED.td (the caller reads it from the default branch, never the PR head).
+    login = _ascii_lower(_td_trim(pr_author)) if isinstance(pr_author, str) else ''
     vouch_td = None
     if isinstance(vouched_td, str):
         vlist = parse_vouched_td(vouched_td)
-        login = _ascii_lower(_td_trim(pr_author)) if isinstance(pr_author, str) else ''
         vouch_td = {
             'protocol': VOUCH_TD_PROTOCOL,
             'status': lookup_vouched_td(vlist, login),
@@ -389,11 +422,21 @@ def evaluate_pr_gate(
             'truncated': vlist['truncated'],
         }
 
+    # The server's order (lib/pilot/gate-eval.mjs), so the decision and gate_sha256 match it. Layer 1 slop is rejected
+    # first, vouched or not. A denouncement then overrides every pass, fail-closed (owners, members, collaborators,
+    # endorsements, passports, bonds, fast tracks), so a compromised account is caught too. A vouch, and then the opt-in
+    # fast tracks (Wave 74.5: returning contributors, known maintenance bots), pass a clean diff only where nothing else did.
+    vouch_status = vouch_td['status'] if vouch_td is not None else None
+    denounced_author = vouch_status == 'denounced'
+    # L2-3 reads the login as GitHub gives it, trimmed and lowercased as JavaScript does (pr_author keeps only
+    # [a-z0-9_-] for the report, which would drop `[bot]`).
+    author_login = pr_author.strip(_JS_TRIM_WS).lower() if isinstance(pr_author, str) else ''
+    known_maintenance_bot = is_bot and author_login in _KNOWN_MAINTENANCE_BOT_SET
     svg_badge_markdown = None
     if slop_detected:
         decision, passed, bond_action = 'reject_slop', False, 'forfeit_recommended'
         headline = 'Rejected (`slop_detected`)'
-    elif vouch_td is not None and vouch_td['status'] == 'denounced':
+    elif denounced_author:
         decision, passed, bond_action = 'reject_denounced_author', False, 'reject_denounced'
         headline = 'Rejected (`denounced_author` in VOUCHED.td)'
     elif resolved_task and not grade['pass']:
@@ -415,9 +458,17 @@ def evaluate_pr_gate(
     elif resolved_task and grade['pass']:
         decision, passed, bond_action = 'pass_microtask_clean', True, 'release_on_ci_pass'
         headline = f'Passed Micro-Task Pre-Flight (`{resolved_task["task_id"]}`)'
-    elif vouch_td is not None and vouch_td['status'] == 'vouched':
+    elif vouch_status == 'vouched' and not is_bot:
         decision, passed, bond_action = 'pass_vouched_td', True, 'waived_vouched_td'
         headline = f'Passed via VOUCHED.td ({safe_markdown_inline("@" + str(vouch_td["author_login"]))})'
+    elif fast_track_contributors and assoc == 'CONTRIBUTOR' and not is_bot:
+        # L2-2: GitHub's CONTRIBUTOR (the author has commits in this repository already); after the explicit vouch.
+        decision, passed, bond_action = 'pass_returning_contributor', True, 'returning_contributor_exempt'
+        headline = 'Passed (Returning Contributor, `returning_contributor_exempt`)'
+    elif fast_track_known_bots and known_maintenance_bot:
+        # L2-3: a well-known maintenance bot (Dependabot, Renovate, ...) with a clean diff.
+        decision, passed, bond_action = 'pass_allowlisted_bot', True, 'allowlisted_bot_exempt'
+        headline = 'Passed (Known Maintenance Bot, `allowlisted_bot_exempt`)'
     else:
         decision, passed, bond_action = 'needs_endorsement_or_bond', False, 'bond_or_vouch_required'
         headline = 'Endorsement or Refundable Bond Required (Clean Diff)'
@@ -493,10 +544,15 @@ def evaluate_pr_gate(
         'svg_badge_markdown': svg_badge_markdown,
         'tracker_mutated': False,
     }
+    # Wave 74.5: with a VOUCHED.td, only its verdict and list digest join the hashed core (the two keys the server's
+    # lib/pilot/gate-eval.mjs hashes), so gate_sha256 is one value across the server and both clients; the full vouch_td
+    # report (counts, ignored lines, truncation) is returned beside it, unhashed. Without one the core is unchanged.
     if vouch_td is not None:
-        core['vouch_td'] = vouch_td   # only with a VOUCHED.td: without one the report and gate_sha256 are unchanged
+        core['vouch_td_status'] = vouch_td['status']
+        core['vouch_td_sha256'] = vouch_td['list_sha256']
     return {
         **core,
+        **({'vouch_td': vouch_td} if vouch_td is not None else {}),
         'gate_sha256': sha256(canonical(core)),
         'pr_comment': '\n'.join(lines),
     }
