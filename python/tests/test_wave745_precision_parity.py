@@ -244,7 +244,9 @@ class Wave745ActionForwardsVouchedTdTests(unittest.TestCase):
         gh = _Gh(self._pr(author, **pr_extra), CLEAN, {self.PATH_MAIN: _contents(td)} if td is not None else {})
         Path(self.ev_path).write_text(json.dumps({'pull_request': gh.pr, 'repository': {'full_name': 'acme/repo', 'default_branch': 'main'}}), encoding='utf-8')
         Path(self.out_path).write_text('', encoding='utf-8')
-        rc = runner.main(env=dict(self.env, **(env or {})), out=io.StringIO(), gh_client=gh, remote_evaluator=evaluator)
+        log = io.StringIO()
+        rc = runner.main(env=dict(self.env, **(env or {})), out=log, gh_client=gh, remote_evaluator=evaluator)
+        self.log = log.getvalue()
         outs = _outputs(self.out_path)
         return rc, outs, json.loads(outs['summary-json'])
 
@@ -287,18 +289,18 @@ class Wave745ActionForwardsVouchedTdTests(unittest.TestCase):
         rc, outs, summary = self.run_action('mitchellh', _server(), user={'login': 'mitchellh', 'type': 'Bot'})
         self.assertEqual([outs['decision'], summary['evaluation_mode'], outs['vouch-td-status']], ['needs_endorsement_or_bond', 'remote', 'vouched'])
 
-    def test_a_truncated_list_is_not_forwarded_and_no_list_sends_none(self):
+    def test_a_truncated_list_is_refused_before_the_server_and_no_list_sends_none(self):
+        # W74-RT-02: a list over the bound is refused (exit 2) before the server or any author is asked about.
         big = '#' * (262_144 - 4) + '\nmitchellh\n'
         server = _server()
         rc, outs, summary = self.run_action('MitchellH', server, td=big)
-        self.assertNotIn('vouched_td', server.calls[0])
-        self.assertEqual([summary['vouch_file']['truncated'], summary['vouch_file']['server_read']], [True, False])
+        self.assertEqual([rc, summary['error'], server.calls], [2, 'vouch_file_too_large', []])
         for env, td in (({'INPUT_VOUCH_FILE': ''}, TD), ({}, None)):     # no vouch-file; a vouch-file with no file (404)
             server = _server()
             self.run_action('MitchellH', server, td=td, env=env)
             self.assertNotIn('vouched_td', server.calls[0])
 
-    def test_a_4xx_on_the_list_asks_again_without_it_and_a_5xx_does_not(self):
+    def test_a_4xx_on_the_list_is_never_retried_without_it_and_a_5xx_falls_back_offline(self):
         calls = []
 
         def strict(server, payload):
@@ -306,10 +308,15 @@ class Wave745ActionForwardsVouchedTdTests(unittest.TestCase):
             if 'vouched_td' in payload:
                 raise urllib.error.HTTPError('https://valun.tech/pilot/v1/gate/evaluate', 400, 'Bad Request', None, None)
             return _server()(server, payload)
+        # W74-RT-01: asking again without the list would decide without the maintainers' denouncements; the offline gate
+        # decides with the list instead, and says so.
         rc, outs, summary = self.run_action('MitchellH', strict)
-        self.assertEqual([len(calls), 'vouched_td' in calls[0], 'vouched_td' in calls[1]], [2, True, False])
-        self.assertEqual([rc, outs['decision'], summary['evaluation_mode'], summary['vouch_file']['server_read']],
-                         [0, 'pass_vouched_td', 'remote+vouch_td', False])
+        self.assertEqual([len(calls), 'vouched_td' in calls[0]], [1, True])
+        self.assertEqual([rc, outs['decision'], summary['evaluation_mode']], [0, 'pass_vouched_td', 'offline_fallback'])
+        self.assertIn('::warning::valun unified-gate: the server refused the request with vouch-file .github/VOUCHED.td (HTTP 400)', self.log)
+        calls.clear()
+        rc, outs, summary = self.run_action('BadGuy', strict)
+        self.assertEqual([len(calls), rc, outs['decision'], summary['evaluation_mode']], [1, 1, 'reject_denounced_author', 'offline_fallback'])
 
         calls.clear()
 

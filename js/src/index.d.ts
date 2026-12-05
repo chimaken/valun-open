@@ -4496,14 +4496,18 @@ export function renderUnifiedGateWorkflow(input?: Record<string, any>): string;
 // Wave 74: mitchellh/vouch VOUCHED.td lists (valun-vouch-td/1) and the Action workflow `valun gate init` writes.
 export const VOUCH_TD_PROTOCOL: 'valun-vouch-td/1';
 export type VouchTdStatus = 'denounced' | 'vouched' | 'unlisted';
+/** A parsed `VOUCHED.td` (valun-vouch-td/1): the server's lib/pilot/vouch-td.mjs result, key for key (W74-RT-01). */
 export interface VouchedTdList {
   protocol: 'valun-vouch-td/1';
-  platform: string;
+  platform: 'github';
   vouched: string[];
   denounced: string[];
   vouched_count: number;
   denounced_count: number;
   ignored_lines: number;
+  other_platform_lines: number;
+  unsafe_lines: number;
+  /** Past 262,144 UTF-8 bytes or 10,000 lines; evaluateUnifiedPrGate refuses such a list (invalid_vouched_td). */
   truncated: boolean;
   list_sha256: string;
 }

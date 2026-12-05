@@ -40,7 +40,6 @@ const TD = [
 const TD_SHUFFLED = '\uFEFF# other comments\r\n  -alice-dev\r\neve\r\n-SlopMaster3000 spam\r\nBOB\r\n-github:BadGuy\r\nMitchellH\r\n';
 const TD_SHA256 = '000f58f1e2c56d3762bc1903d3963652f942c1198a07c0af772969f09c26b005';
 const EMPTY_SHA256 = '960afa41567e8a624e5ccd4d72c7e0f9da8aca885b2e77541423129310f43064';
-const GITLAB_SHA256 = 'de410a71cd22881c9550b1e64e414c246d66dcb29efba205ec64cb76ac0e9db4';
 // gate_sha256 of BASE as valun 0.9.16 (before Wave 74) computes it: omitting vouched_td must not move it.
 const PRE_WAVE74_GATE_SHA256 = '898dc60ae9631bbe699e07dcbc5656deefa3f5c6d731d9384212a18d5b4fc4a0';
 const CLEAN = 'diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n@@ -1 +1,2 @@\n def a(): return 1\n+def b(): return 2\n';
@@ -78,7 +77,9 @@ test('Wave 74 parseVouchedTd: vouch syntax, denouncement always wins, platform f
     denounced: ['alice-dev', 'badguy', 'slopmaster3000'],
     vouched_count: 3,
     denounced_count: 3,
-    ignored_lines: 4,           // gitlab:carol, discord:dave#1234, @not-a-handle, trailing-hyphen-
+    ignored_lines: 3,           // discord:dave#1234, @not-a-handle, trailing-hyphen-
+    other_platform_lines: 1,    // gitlab:carol (W74-RT-01: counted apart, as the server counts it)
+    unsafe_lines: 0,
     truncated: false,
     list_sha256: TD_SHA256,
   });
@@ -87,17 +88,18 @@ test('Wave 74 parseVouchedTd: vouch syntax, denouncement always wins, platform f
   assert.equal(lookupVouchedTd('-carl\ncarl\n', 'carl'), 'denounced');
   assert.equal(lookupVouchedTd('carl\n-carl\n', 'carl'), 'denounced');
   assert.equal(lookupVouchedTd(TD, 'MitchellH'), 'vouched');
+  assert.equal(lookupVouchedTd(TD, '@mitchellh'), 'vouched');     // W74-RT-01: one leading `@`, as the server reads it
   assert.equal(lookupVouchedTd(TD, 'badguy'), 'denounced');
-  for (const who of ['zed', 'carol', 'dependabot[bot]', '', '@mitchellh', 'not-a-handle', null]) {
+  for (const who of ['zed', 'carol', 'dependabot[bot]', '', '@@mitchellh', 'not-a-handle', null]) {
     assert.equal(lookupVouchedTd(TD, who), 'unlisted', String(who));
   }
   // The list hash is of the effective list, not the file: order, case, comments, CRLF and a BOM do not move it.
   assert.equal(parseVouchedTd(TD_SHUFFLED).list_sha256, TD_SHA256);
   assert.equal(parseVouchedTd('').list_sha256, EMPTY_SHA256);
   assert.equal(parseVouchedTd('# nothing\n\n').vouched_count, 0);
-  const gitlab = parseVouchedTd(TD, {platform: 'GitLab'});
-  assert.deepEqual([gitlab.platform, gitlab.vouched, gitlab.denounced, gitlab.ignored_lines, gitlab.list_sha256],
-    ['gitlab', ['carol'], [], 10, GITLAB_SHA256]);
+  // valun-vouch-td/1 reads GitHub entries only (the server refuses any other platform); letter case and spaces aside.
+  assert.throws(() => parseVouchedTd(TD, {platform: 'GitLab'}), e => e.code === 'invalid_platform');
+  assert.deepEqual(parseVouchedTd(TD, {platform: ' GitHub '}), p);
   // Malformed handles never vouch anyone: too long, leading/trailing hyphen, @, tab-joined details, a Kelvin-sign k.
   const odd = parseVouchedTd(`${'a'.repeat(40)}\n${'b'.repeat(39)}\n-x\n-\n--y\nz-\nTAB\tuser\n\u212Aelvin\ngithub:\n:user\n`);
   assert.deepEqual([odd.vouched, odd.denounced, odd.ignored_lines], [['b'.repeat(39)], ['x'], 8]);
@@ -140,7 +142,7 @@ test('Wave 74 evaluateUnifiedPrGate: slop first, denounced rejected, vouched pas
   const vouched = evaluateUnifiedPrGate({...BASE, vouched_td: TD});
   assert.deepEqual([vouched.decision, vouched.pass, vouched.bond_action], ['pass_vouched_td', true, 'waived_vouched_td']);
   assert.deepEqual(vouched.vouch_td, {protocol: VOUCH_TD_PROTOCOL, status: 'vouched', author_login: 'mitchellh', list_sha256: TD_SHA256,
-    vouched_count: 3, denounced_count: 3, ignored_lines: 4, truncated: false});
+    vouched_count: 3, denounced_count: 3, ignored_lines: 3, other_platform_lines: 1, unsafe_lines: 0, truncated: false});
   assert.match(vouched.pr_comment, /^## Valun PR Gate: Passed via VOUCHED\.td \(`@mitchellh`\)$/m);
   assert.match(vouched.pr_comment, /- \*\*VOUCHED\.td:\*\* `vouched` \(3 vouched, 3 denounced; list sha256 `000f58f1e2c56d37…`\)/);
   assert.notEqual(vouched.gate_sha256, before.gate_sha256);
@@ -152,6 +154,7 @@ test('Wave 74 evaluateUnifiedPrGate: slop first, denounced rejected, vouched pas
   const denounced = evaluateUnifiedPrGate({...BASE, pr_author: 'BadGuy', vouched_td: TD});
   assert.deepEqual([denounced.decision, denounced.pass, denounced.bond_action], ['reject_denounced_author', false, 'reject_denounced']);
   assert.match(denounced.pr_comment, /Rejected \(`denounced_author` in VOUCHED\.td\)/);
+  assert.doesNotMatch(denounced.pr_comment, /\/badge\/gate\.svg/);     // W74-RT-06: no DENOUNCED badge on the author's PR
   // A denouncement outranks every pass, a maintainer association included; a vouch outranks none.
   assert.equal(evaluateUnifiedPrGate({...BASE, pr_author: 'badguy', author_association: 'OWNER', vouched_td: TD}).decision, 'reject_denounced_author');
   assert.equal(evaluateUnifiedPrGate({...BASE, author_association: 'OWNER', vouched_td: TD}).decision, 'pass_maintainer');
@@ -236,12 +239,18 @@ test('Wave 74 renderUnifiedGateActionWorkflow: fork-safe Action pin, repository 
   assert.match(yaml, /^ {2}pull_request_target:$/m);
   assert.match(yaml, /^ {2}issue_comment:$/m);
   assert.match(yaml, /contains\(github\.event\.comment\.body, '\/valun vouch'\)/);
-  assert.match(yaml, /^ {4}if: github\.repository == 'acme\/repo' && /m);
+  // W74-RT-03: the repository check is a step (a red check elsewhere), never the job's `if:` (a green skip).
+  assert.match(yaml, /^ {4}if: github\.event_name == 'pull_request_target' \|\| /m);
+  assert.match(yaml, /^ {8}if: github\.repository != 'acme\/repo' && github\.event\.repository\.fork != true$/m);
+  assert.match(yaml, /^ {8}if: github\.repository == 'acme\/repo'$/m);
   assert.match(yaml, /^ {10}vouch-file: '\.github\/VOUCHED\.td'$/m);
   assert.match(yaml, /^ {10}payee: 'alice-backer'$/m);
   assert.match(yaml, /^ {10}min-bond: '1'$/m);
   assert.match(yaml, /^# README badge: \[!\[Valun PR Gate\]/m);
-  assert.doesNotMatch(yaml, /actions\/checkout|run:|pull_request:\n|secrets\./);   // zero checkout, zero shell, zero secrets
+  assert.doesNotMatch(yaml, /actions\/checkout|pull_request:\n|secrets\./);   // zero checkout, zero secrets
+  // The one shell line is the refusal step's, and it carries no expression.
+  assert.equal((yaml.match(/run:/g) || []).length, 1);
+  assert.match(yaml, /^ {8}run: \|\n {10}echo "::error::valun-gate\.yml was generated for acme\/repo; re-run 'valun gate init' in this repository\."\n {10}exit 1$/m);
   assert.match(yaml, /^permissions:\n {2}contents: read\n {2}pull-requests: write\n$/m);
   const plain = renderUnifiedGateActionWorkflow({repo: 'acme/repo', version: '0.9.16'});
   assert.doesNotMatch(plain, /vouch-file|VOUCHED\.td/);
@@ -256,12 +265,21 @@ test('Wave 74 renderUnifiedGateActionWorkflow: fork-safe Action pin, repository 
 
 test('Wave 74 JS CLI gate init: origin remote and worktree auto-detection, VOUCHED.td detection, badge, refusals', async t => {
   const dir = tempDir(t);
-  // Not a git checkout: the placeholder repository, and the notes on stderr keep stdout a pure workflow.
+  // Not a git checkout: action mode refuses the placeholder repository (W74-RT-03: its gate would never run).
   let r = await cli(['gate', 'init'], dir);
+  assert.equal(r.code, 2);
+  assert.equal(r.out, '');
+  assert.match(r.err, /no GitHub origin remote was detected: pass --repo OWNER\/REPO/);
+  // The standalone workflow (which refuses another repository at run time) still renders it, notes on stderr.
+  r = await cli(['gate', 'init', '--standalone'], dir);
   assert.equal(r.code, 0);
-  assert.match(r.out, /github\.repository == 'example-org\/example-repo'/);
+  assert.match(r.out, /const REPO = "example-org\/example-repo";/);
   assert.match(r.err, /^Repository: example-org\/example-repo \(placeholder: no GitHub origin remote found, pass --repo OWNER\/REPO\)$/m);
   assert.match(r.err, /^README badge: \[!\[Valun PR Gate\]/m);
+  // With --repo, the notes keep stdout a pure workflow.
+  r = await cli(['gate', 'init', '--repo', 'acme/widgets'], dir);
+  assert.equal(r.code, 0);
+  assert.match(r.out, /^ {8}if: github\.repository == 'acme\/widgets'$/m);
   assert.match(r.err, /^VOUCHED\.td: none found/m);
 
   // A clone: .git/config names origin; .github/VOUCHED.td is enabled; the folder's own subfolder still finds the remote.

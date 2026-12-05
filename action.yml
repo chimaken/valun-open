@@ -99,7 +99,7 @@ inputs:
     required: false
     default: ''
   vouch-file:
-    description: "unified-gate: optional mitchellh/vouch list (e.g. .github/VOUCHED.td or VOUCHED.td), read through the GitHub API from the repository's default branch, never from the pull request head; a vouched author passes a clean diff, a denounced one is rejected (slop is always rejected first)"
+    description: "unified-gate: optional mitchellh/vouch list (e.g. .github/VOUCHED.td or VOUCHED.td), read through the GitHub API from the repository's default branch, never from the pull request head; a vouched author passes a clean diff, a denounced one is rejected (slop is always rejected first). A list over 262,144 bytes or 10,000 lines, or not UTF-8 text, fails the step (exit 2) rather than being judged in part; a missing one is a warning, and fails the step in enforce mode"
     required: false
     default: ''
 

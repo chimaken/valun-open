@@ -32,7 +32,7 @@ const USAGE = `Usage: valun <command> [options]  (also available as gitbills)
 
 Public / offline commands (no local profile required):
   gate init [--repo OWNER/REPO] [--maintainer HANDLE] [--min-bond N] [--mode action|standalone] [--standalone] [--vouch-file PATH] [--write] [--json]
-    --repo defaults to the git origin remote; action mode (default) pins fitzss/valun-open and reads VOUCHED.td from the default branch
+    --repo defaults to the git origin remote (action mode refuses to run without one); action mode (default) pins fitzss/valun-open and reads VOUCHED.td from the default branch
   gate check (--diff-file FILE | --demo-slop | --demo-clean) [--repo OWNER/REPO] [--pr-number N] [--pr-author U] [--pr-title TEXT] [--pr-body TEXT] [--valun-handle H] [--author-assoc ASSOC] [--task-id ID] [--post URL] [--json]
   bond init [--repo OWNER/REPO] [--maintainer HANDLE] [--min-bond N] [--write] [--json]
   bond gate --input FILE [--min-bond N]
@@ -167,32 +167,84 @@ function readSmallText(file, max) {
   }
 }
 
-// owner/repo of the GitHub `origin` remote of the git checkout holding `cwd` (a worktree's too), or null. The config is
-// read as a file: git is never run, so nothing in the checkout (a git.exe beside it, a hook, core.fsmonitor) executes.
+// W74-RT-04: a `gitdir:` or `commondir` naming a UNC path (\\host\share, //host/share, \\?\, \\.\) is never followed: on
+// Windows, opening one sends this user's NTLM credentials to that host.
+const UNC_PATH_RE = /^(?:\\\\|\/\/)/;
+// The only places a `.git` file may point: a linked worktree's or a submodule's git directory.
+const LINKED_GIT_DIR_RE = /[\\/]\.git[\\/](?:worktrees|modules)[\\/]/;
+
+const samePath = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+const isFsRoot = p => p === path.parse(p).root;
+// POSIX: git's safe.directory rule (CVE-2022-24765). A checkout another user owns is never adopted.
+const ownedByMe = st => typeof process.getuid !== 'function' || st.uid === process.getuid();
+
+// The directory and the origin remote's owner/repo ({root, repo}; repo null when origin is not a GitHub URL) of the
+// git checkout holding `cwd` (a linked worktree's or submodule's too), or null. The config is read as a file: git is
+// never run, so nothing in the checkout (a git.exe beside it, a hook, core.fsmonitor) executes. W74-RT-04, as git's own
+// discovery: the walk stops below the file-system root (a C:\.git or /.git any user can create is never adopted), never
+// climbs above $HOME, and never climbs into a GIT_CEILING_DIRECTORIES entry; on POSIX every git directory it reads must
+// be this user's; a `.git` file's first line must name a worktree or submodule git directory, and a `commondir` must name
+// an ancestor of it, neither of them a UNC path.
 function detectGithubRepo(cwd) {
+  const home = path.resolve(os.homedir());
+  const ceilings = [];   // each entry as written and, as git reads it, with its symbolic links resolved
+  for (const entry of String(process.env.GIT_CEILING_DIRECTORIES || '').split(path.delimiter)) {
+    if (!entry || !path.isAbsolute(entry)) continue;
+    ceilings.push(path.resolve(entry));
+    try { ceilings.push(fs.realpathSync(entry)); } catch { /* not there: the entry as written */ }
+  }
   let dir = path.resolve(cwd);
-  for (let depth = 0; depth < 64; depth++) {
+  for (let depth = 0; depth < 64 && !isFsRoot(dir); depth++) {
     const dotGit = path.join(dir, '.git');
     let st = null;
     try { st = fs.statSync(dotGit); } catch { /* not here: look in the parent */ }
-    if (st) {
-      let gitDir = null;
-      if (st.isDirectory()) gitDir = dotGit;
-      else if (st.isFile()) {
-        const m = /^gitdir:[ \t]*(.+?)[ \t\r]*$/m.exec(readSmallText(dotGit, 4096) ?? '');
-        if (m) gitDir = path.resolve(dir, m[1]);
-      }
-      if (!gitDir) return null;
-      const common = (readSmallText(path.join(gitDir, 'commondir'), 4096) ?? '').trim();
-      const url = parseGitConfigOriginUrl(readSmallText(path.join(common ? path.resolve(gitDir, common) : gitDir, 'config'), 1_048_576));
-      return url === null ? null : parseGithubRemoteUrl(url);
-    }
+    if (st) return readGitCheckout(dir, dotGit, st);
+    if (samePath(dir, home)) return null;
     const parent = path.dirname(dir);
-    if (parent === dir) return null;
+    if (parent === dir || isFsRoot(parent) || ceilings.some(c => samePath(c, parent))) return null;
     dir = parent;
   }
   return null;
 }
+
+function readGitCheckout(dir, dotGit, st) {
+  if (!ownedByMe(st)) return null;
+  let gitDir = null;
+  if (st.isDirectory()) gitDir = dotGit;
+  else if (st.isFile()) {
+    const first = (readSmallText(dotGit, 4096) ?? '').split('\n', 1)[0];   // git reads one `gitdir:` line
+    if (!first.startsWith('gitdir:')) return null;
+    let value = first.slice('gitdir:'.length);
+    let a = 0, b = value.length;
+    while (a < b && (value[a] === ' ' || value[a] === '\t')) a++;
+    while (b > a && (value[b - 1] === ' ' || value[b - 1] === '\t' || value[b - 1] === '\r')) b--;
+    value = value.slice(a, b);
+    if (!value || UNC_PATH_RE.test(value)) return null;
+    const resolved = path.resolve(dir, value);
+    if (UNC_PATH_RE.test(resolved) || !LINKED_GIT_DIR_RE.test(resolved + path.sep)) return null;
+    gitDir = resolved;
+  }
+  if (!gitDir) return null;
+  let configDir = gitDir;
+  const commonRaw = (readSmallText(path.join(gitDir, 'commondir'), 4096) ?? '').trim();
+  if (commonRaw) {
+    if (UNC_PATH_RE.test(commonRaw)) return null;
+    const common = path.resolve(gitDir, commonRaw);
+    const up = path.relative(common, gitDir);   // git writes `../..`: the common directory holds the worktree's
+    if (UNC_PATH_RE.test(common) || !up || path.isAbsolute(up) || up === '..' || up.startsWith(`..${path.sep}`)) return null;
+    configDir = common;
+  }
+  for (const p of new Set([gitDir, configDir])) {
+    let s = null;
+    try { s = fs.statSync(p); } catch { /* gone */ }
+    if (!s || !s.isDirectory() || !ownedByMe(s)) return null;
+  }
+  const url = parseGitConfigOriginUrl(readSmallText(path.join(configDir, 'config'), 1_048_576));
+  return {root: dir, repo: url === null ? null : parseGithubRemoteUrl(url)};
+}
+
+// W74-RT-03: the placeholders a gate must never be generated for (its repository step would refuse every run).
+const PLACEHOLDER_REPOS = new Set(['example-org/example-repo', 'owner/repo']);
 
 // The VOUCHED.td `valun gate init` enables: .github/VOUCHED.td, else VOUCHED.td, as a regular file named in exactly that
 // case (GitHub's paths are case-sensitive even where this file system is not), or null.
@@ -528,11 +580,14 @@ export async function runCli(argv, {client, out = console.log, err = console.err
       if (opts['--mode'] !== undefined && !['action', 'standalone'].includes(opts['--mode'])) throw new Error('--mode must be action or standalone');
       if (opts['--standalone'] && opts['--mode'] === 'action') throw new Error('--standalone conflicts with --mode action');
       const mode = opts['--standalone'] ? 'standalone' : (opts['--mode'] ?? 'action');
+      // W74-RT-13: the checkout's own root (from a subfolder too) is where VOUCHED.td is looked for and the workflow is
+      // written; GitHub runs only the repository root's .github/workflows.
+      const detected = detectGithubRepo(cwd);
+      const root = detected?.root ?? path.resolve(cwd);
       let repoName = opts['--repo'], repoSource = 'flag';
       if (repoName === undefined) {
-        const detected = detectGithubRepo(cwd);
-        repoName = detected ?? 'example-org/example-repo';
-        repoSource = detected ? 'git_remote' : 'default';
+        repoName = detected?.repo ?? 'example-org/example-repo';
+        repoSource = detected?.repo ? 'git_remote' : 'default';
       }
       const maintainer = opts['--maintainer'] ?? 'valun-auditor';
       const minBondUnits = opts['--min-bond'] === undefined ? 1_000_000 : Number(opts['--min-bond']);
@@ -541,10 +596,18 @@ export async function runCli(argv, {client, out = console.log, err = console.err
         if (mode !== 'action') throw new Error('--vouch-file needs --mode action (the standalone workflow does not read VOUCHED.td)');
         vouchFile = cleanVouchFilePath(opts['--vouch-file']);
       } else if (mode === 'action') {
-        vouchFile = detectVouchFile(cwd);
+        vouchFile = detectVouchFile(root);
       }
       if (mode === 'action' && Number.isSafeInteger(minBondUnits) && minBondUnits % 1_000_000 !== 0) {
         throw new Error('--min-bond must be whole Credits (a multiple of 1000000) with --mode action; use --standalone for another amount');
+      }
+      // W74-RT-03: an Action workflow for a placeholder would refuse every pull request in the real repository.
+      if (mode === 'action' && typeof repoName === 'string' && PLACEHOLDER_REPOS.has(repoName.trim().toLowerCase())) {
+        throw new Error(repoSource === 'default'
+          ? 'no GitHub origin remote was detected: pass --repo OWNER/REPO (gate init reads .git/config without running git, '
+            + 'so an SSH host alias such as git@github-work:OWNER/REPO, a url.<base>.insteadOf shorthand, or a .git another '
+            + 'user owns is not used)'
+          : `--repo ${repoName.trim()} is a placeholder: pass your repository's OWNER/REPO`);
       }
       const yaml = mode === 'action'
         ? renderUnifiedGateActionWorkflow({repo: repoName, maintainer, minBondUnits, version: pkgVersion, vouchFile})
@@ -555,8 +618,8 @@ export async function runCli(argv, {client, out = console.log, err = console.err
       const relPath = '.github/workflows/valun-gate.yml';
       if (opts['--write']) {
         // Refuses a symbolic link anywhere on the path (a checkout cannot redirect the write), replacing a regular file.
-        writeInitFiles(cwd, {[relPath]: yaml}, true);
-        const dest = path.resolve(cwd, relPath);
+        writeInitFiles(root, {[relPath]: yaml}, true);
+        const dest = path.resolve(root, relPath);
         out(opts['--json']
           ? JSON.stringify({protocol: 'valun-gate/1', written: relPath, repo: repoName, maintainer, min_bond_units: minBondUnits, ...extra})
           : [`Created fork-safe unified PR gate: ${dest}`, ...notes].join('\n'));

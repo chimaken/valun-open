@@ -1,0 +1,1729 @@
+{
+ "protocol": "valun-spec-vectors/wave74-vouch-td-parity",
+ "vouch_td_protocol": "valun-vouch-td/1",
+ "generated_by": "spec/vectors/generate_wave74_vouch_td.py",
+ "note": "The server (valun-app lib/pilot/vouch-td.mjs with W74-RT-19), js/src/gate.js and python/src/valun/gate.py must give every expect and lookup exactly. `server` is the server's answer recorded by the W74-RT-01 audit.",
+ "report": [
+  {
+   "name": "tab before reason",
+   "finding": "W74-RT-01",
+   "text": "-mallory\tspam bot\nalice\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [
+     "alice"
+    ],
+    "denounced": [
+     "mallory"
+    ],
+    "vouched_count": 1,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "6af05dc2be5d838177f8e5ecc29cb486fb820c55a240c79e33f27fafe1236bfb"
+   },
+   "lookups": [
+    [
+     "mallory",
+     "denounced"
+    ],
+    [
+     "alice",
+     "vouched"
+    ]
+   ],
+   "server": {
+    "vouched": [
+     "alice"
+    ],
+    "denounced": [
+     "mallory"
+    ]
+   }
+  },
+  {
+   "name": "space after dash",
+   "finding": "W74-RT-01",
+   "text": "- mallory\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [
+     "mallory"
+    ],
+    "vouched_count": 0,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "0a381a8bb531539957e88bae08c8917c3fdc77e894eef02fe3d3921db7e66784"
+   },
+   "lookups": [
+    [
+     "mallory",
+     "denounced"
+    ]
+   ],
+   "server": {
+    "vouched": [],
+    "denounced": [
+     "mallory"
+    ]
+   }
+  },
+  {
+   "name": "at sign",
+   "finding": "W74-RT-01",
+   "text": "-@mallory\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [
+     "mallory"
+    ],
+    "vouched_count": 0,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "0a381a8bb531539957e88bae08c8917c3fdc77e894eef02fe3d3921db7e66784"
+   },
+   "lookups": [
+    [
+     "@mallory",
+     "denounced"
+    ]
+   ],
+   "server": {
+    "vouched": [],
+    "denounced": [
+     "mallory"
+    ]
+   }
+  },
+  {
+   "name": "en dash",
+   "finding": "W74-RT-01",
+   "text": "\u2013mallory\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [
+     "mallory"
+    ],
+    "vouched_count": 0,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "0a381a8bb531539957e88bae08c8917c3fdc77e894eef02fe3d3921db7e66784"
+   },
+   "lookups": [
+    [
+     "mallory",
+     "denounced"
+    ]
+   ],
+   "server": {
+    "vouched": [],
+    "denounced": [
+     "mallory"
+    ]
+   }
+  },
+  {
+   "name": "minus sign",
+   "finding": "W74-RT-01",
+   "text": "\u2212mallory\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [
+     "mallory"
+    ],
+    "vouched_count": 0,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "0a381a8bb531539957e88bae08c8917c3fdc77e894eef02fe3d3921db7e66784"
+   },
+   "lookups": [
+    [
+     "mallory",
+     "denounced"
+    ]
+   ],
+   "server": {
+    "vouched": [],
+    "denounced": [
+     "mallory"
+    ]
+   }
+  },
+  {
+   "name": "fullwidth hyphen-minus",
+   "finding": "W74-RT-01",
+   "text": "\uff0dmallory\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [
+     "mallory"
+    ],
+    "vouched_count": 0,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "0a381a8bb531539957e88bae08c8917c3fdc77e894eef02fe3d3921db7e66784"
+   },
+   "lookups": [
+    [
+     "mallory",
+     "denounced"
+    ]
+   ],
+   "server": {
+    "vouched": [],
+    "denounced": [
+     "mallory"
+    ]
+   }
+  },
+  {
+   "name": "zero-width space in handle",
+   "finding": "W74-RT-01",
+   "text": "-mal\u200blory\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [
+     "mallory"
+    ],
+    "vouched_count": 0,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 1,
+    "truncated": false,
+    "list_sha256": "0a381a8bb531539957e88bae08c8917c3fdc77e894eef02fe3d3921db7e66784"
+   },
+   "lookups": [
+    [
+     "mallory",
+     "denounced"
+    ]
+   ],
+   "server": {
+    "vouched": [],
+    "denounced": [
+     "mallory"
+    ]
+   }
+  },
+  {
+   "name": "cyrillic a",
+   "finding": "W74-RT-01",
+   "text": "-m\u0430llory\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [
+     "mallory"
+    ],
+    "vouched_count": 0,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "0a381a8bb531539957e88bae08c8917c3fdc77e894eef02fe3d3921db7e66784"
+   },
+   "lookups": [
+    [
+     "mallory",
+     "denounced"
+    ]
+   ],
+   "server": {
+    "vouched": [],
+    "denounced": [
+     "mallory"
+    ]
+   }
+  },
+  {
+   "name": "fullwidth m",
+   "finding": "W74-RT-01",
+   "text": "-\uff4dallory\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [
+     "mallory"
+    ],
+    "vouched_count": 0,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "0a381a8bb531539957e88bae08c8917c3fdc77e894eef02fe3d3921db7e66784"
+   },
+   "lookups": [
+    [
+     "mallory",
+     "denounced"
+    ]
+   ],
+   "server": {
+    "vouched": [],
+    "denounced": [
+     "mallory"
+    ]
+   }
+  },
+  {
+   "name": "CR-only file",
+   "finding": "W74-RT-01",
+   "text": "alice\r-mallory\r",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [
+     "alice"
+    ],
+    "denounced": [
+     "mallory"
+    ],
+    "vouched_count": 1,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "6af05dc2be5d838177f8e5ecc29cb486fb820c55a240c79e33f27fafe1236bfb"
+   },
+   "lookups": [
+    [
+     "alice",
+     "vouched"
+    ],
+    [
+     "mallory",
+     "denounced"
+    ]
+   ],
+   "server": {
+    "vouched": [
+     "alice"
+    ],
+    "denounced": [
+     "mallory"
+    ]
+   }
+  },
+  {
+   "name": "LS hides an entry",
+   "finding": "W74-RT-01",
+   "text": "alice trusted\u2028-mallory\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [
+     "alice"
+    ],
+    "denounced": [
+     "mallory"
+    ],
+    "vouched_count": 1,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "6af05dc2be5d838177f8e5ecc29cb486fb820c55a240c79e33f27fafe1236bfb"
+   },
+   "lookups": [
+    [
+     "mallory",
+     "denounced"
+    ]
+   ],
+   "server": {
+    "vouched": [
+     "alice"
+    ],
+    "denounced": [
+     "mallory"
+    ]
+   }
+  },
+  {
+   "name": "NEL hides an entry",
+   "finding": "W74-RT-01",
+   "text": "alice trusted\u0085-mallory\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [
+     "alice"
+    ],
+    "denounced": [
+     "mallory"
+    ],
+    "vouched_count": 1,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "6af05dc2be5d838177f8e5ecc29cb486fb820c55a240c79e33f27fafe1236bfb"
+   },
+   "lookups": [
+    [
+     "mallory",
+     "denounced"
+    ]
+   ],
+   "server": {
+    "vouched": [
+     "alice"
+    ],
+    "denounced": [
+     "mallory"
+    ]
+   }
+  },
+  {
+   "name": "VT hides an entry",
+   "finding": "W74-RT-01",
+   "text": "alice trusted\u000b-mallory\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [
+     "alice"
+    ],
+    "denounced": [
+     "mallory"
+    ],
+    "vouched_count": 1,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "6af05dc2be5d838177f8e5ecc29cb486fb820c55a240c79e33f27fafe1236bfb"
+   },
+   "lookups": [
+    [
+     "mallory",
+     "denounced"
+    ]
+   ],
+   "server": {
+    "vouched": [
+     "alice"
+    ],
+    "denounced": [
+     "mallory"
+    ]
+   }
+  },
+  {
+   "name": "no-break space before reason",
+   "finding": "W74-RT-01",
+   "text": "-mallory\u00a0spam\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [
+     "mallory"
+    ],
+    "vouched_count": 0,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "0a381a8bb531539957e88bae08c8917c3fdc77e894eef02fe3d3921db7e66784"
+   },
+   "lookups": [
+    [
+     "mallory",
+     "denounced"
+    ]
+   ],
+   "server": {
+    "vouched": [],
+    "denounced": [
+     "mallory"
+    ]
+   }
+  },
+  {
+   "name": "trailing BOM never vouches",
+   "finding": "W74-RT-01",
+   "text": "alice\ufeff\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [],
+    "vouched_count": 0,
+    "denounced_count": 0,
+    "ignored_lines": 1,
+    "other_platform_lines": 0,
+    "unsafe_lines": 1,
+    "truncated": false,
+    "list_sha256": "960afa41567e8a624e5ccd4d72c7e0f9da8aca885b2e77541423129310f43064"
+   },
+   "lookups": [
+    [
+     "alice",
+     "unlisted"
+    ]
+   ],
+   "server": {
+    "vouched": [],
+    "denounced": []
+   }
+  },
+  {
+   "name": "ideographic space never vouches",
+   "finding": "W74-RT-01",
+   "text": "\u3000alice\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [],
+    "vouched_count": 0,
+    "denounced_count": 0,
+    "ignored_lines": 1,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "960afa41567e8a624e5ccd4d72c7e0f9da8aca885b2e77541423129310f43064"
+   },
+   "lookups": [
+    [
+     "alice",
+     "unlisted"
+    ]
+   ],
+   "server": {
+    "vouched": [],
+    "denounced": []
+   }
+  },
+  {
+   "name": "plain list",
+   "finding": "W74-RT-01",
+   "text": "alice\n-mallory\n# comment\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [
+     "alice"
+    ],
+    "denounced": [
+     "mallory"
+    ],
+    "vouched_count": 1,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "6af05dc2be5d838177f8e5ecc29cb486fb820c55a240c79e33f27fafe1236bfb"
+   },
+   "lookups": [
+    [
+     "Alice",
+     "vouched"
+    ],
+    [
+     "MALLORY",
+     "denounced"
+    ]
+   ],
+   "server": {
+    "vouched": [
+     "alice"
+    ],
+    "denounced": [
+     "mallory"
+    ]
+   }
+  },
+  {
+   "name": "CRLF list",
+   "finding": "W74-RT-01",
+   "text": "alice\r\n-mallory spam\r\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [
+     "alice"
+    ],
+    "denounced": [
+     "mallory"
+    ],
+    "vouched_count": 1,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "6af05dc2be5d838177f8e5ecc29cb486fb820c55a240c79e33f27fafe1236bfb"
+   },
+   "lookups": [
+    [
+     "alice",
+     "vouched"
+    ],
+    [
+     "mallory",
+     "denounced"
+    ]
+   ],
+   "server": {
+    "vouched": [
+     "alice"
+    ],
+    "denounced": [
+     "mallory"
+    ]
+   }
+  },
+  {
+   "name": "leading BOM is dropped",
+   "finding": "W74-RT-01",
+   "text": "\ufeffalice\n-mallory\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [
+     "alice"
+    ],
+    "denounced": [
+     "mallory"
+    ],
+    "vouched_count": 1,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "6af05dc2be5d838177f8e5ecc29cb486fb820c55a240c79e33f27fafe1236bfb"
+   },
+   "lookups": [
+    [
+     "alice",
+     "vouched"
+    ]
+   ],
+   "server": {
+    "vouched": [
+     "alice"
+    ],
+    "denounced": [
+     "mallory"
+    ]
+   }
+  }
+ ],
+ "fold": [
+  {
+   "name": "W74-RT-19 70,000 no-break spaces",
+   "finding": "W74-RT-19",
+   "parts": [
+    [
+     "-",
+     1
+    ],
+    [
+     "\u00a0",
+     70000
+    ],
+    [
+     "mallory\n",
+     1
+    ]
+   ],
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [
+     "mallory"
+    ],
+    "vouched_count": 0,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "0a381a8bb531539957e88bae08c8917c3fdc77e894eef02fe3d3921db7e66784"
+   },
+   "lookups": [
+    [
+     "mallory",
+     "denounced"
+    ]
+   ]
+  },
+  {
+   "name": "W74-RT-19 70,000 spaces",
+   "finding": "W74-RT-19",
+   "parts": [
+    [
+     "-",
+     1
+    ],
+    [
+     " ",
+     70000
+    ],
+    [
+     "mallory\n",
+     1
+    ]
+   ],
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [
+     "mallory"
+    ],
+    "vouched_count": 0,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "0a381a8bb531539957e88bae08c8917c3fdc77e894eef02fe3d3921db7e66784"
+   },
+   "lookups": [
+    [
+     "mallory",
+     "denounced"
+    ]
+   ]
+  },
+  {
+   "name": "W74-RT-19 70,000 tabs",
+   "finding": "W74-RT-19",
+   "parts": [
+    [
+     "-",
+     1
+    ],
+    [
+     "\t",
+     70000
+    ],
+    [
+     "mallory\n",
+     1
+    ]
+   ],
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [
+     "mallory"
+    ],
+    "vouched_count": 0,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "0a381a8bb531539957e88bae08c8917c3fdc77e894eef02fe3d3921db7e66784"
+   },
+   "lookups": [
+    [
+     "mallory",
+     "denounced"
+    ]
+   ]
+  },
+  {
+   "name": "W74-RT-19 70,000 ideographic spaces",
+   "finding": "W74-RT-19",
+   "parts": [
+    [
+     "-",
+     1
+    ],
+    [
+     "\u3000",
+     70000
+    ],
+    [
+     "mallory\n",
+     1
+    ]
+   ],
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [
+     "mallory"
+    ],
+    "vouched_count": 0,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "0a381a8bb531539957e88bae08c8917c3fdc77e894eef02fe3d3921db7e66784"
+   },
+   "lookups": [
+    [
+     "mallory",
+     "denounced"
+    ]
+   ]
+  },
+  {
+   "name": "W74-RT-19 70,000 soft hyphens",
+   "finding": "W74-RT-19",
+   "parts": [
+    [
+     "-",
+     1
+    ],
+    [
+     "\u00ad",
+     70000
+    ],
+    [
+     "mallory\n",
+     1
+    ]
+   ],
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [
+     "mallory"
+    ],
+    "vouched_count": 0,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 1,
+    "truncated": false,
+    "list_sha256": "0a381a8bb531539957e88bae08c8917c3fdc77e894eef02fe3d3921db7e66784"
+   },
+   "lookups": [
+    [
+     "mallory",
+     "denounced"
+    ]
+   ]
+  },
+  {
+   "name": "W74-RT-19 mixed run",
+   "finding": "W74-RT-19",
+   "parts": [
+    [
+     "-",
+     1
+    ],
+    [
+     " \u00a0\t\u2003\u200b",
+     20000
+    ],
+    [
+     "@mallory spam\n",
+     1
+    ]
+   ],
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [
+     "mallory"
+    ],
+    "vouched_count": 0,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 1,
+    "truncated": false,
+    "list_sha256": "0a381a8bb531539957e88bae08c8917c3fdc77e894eef02fe3d3921db7e66784"
+   },
+   "lookups": [
+    [
+     "mallory",
+     "denounced"
+    ]
+   ]
+  },
+  {
+   "name": "long reason after a denouncement",
+   "finding": "W74-RT-01",
+   "parts": [
+    [
+     "-mallory ",
+     1
+    ],
+    [
+     "x",
+     200000
+    ],
+    [
+     "\n",
+     1
+    ]
+   ],
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [
+     "mallory"
+    ],
+    "vouched_count": 0,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "0a381a8bb531539957e88bae08c8917c3fdc77e894eef02fe3d3921db7e66784"
+   },
+   "lookups": [
+    [
+     "mallory",
+     "denounced"
+    ]
+   ]
+  },
+  {
+   "name": "denouncement beats an earlier vouch",
+   "finding": "W74-RT-01",
+   "text": "carl\n-carl\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [
+     "carl"
+    ],
+    "vouched_count": 0,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "f30b76b40f5997cc6048b5acc7351714eb670b733f9e6285ffa5399319bb68d6"
+   },
+   "lookups": [
+    [
+     "carl",
+     "denounced"
+    ]
+   ]
+  },
+  {
+   "name": "denouncement beats a later vouch",
+   "finding": "W74-RT-01",
+   "text": "-carl\ncarl details\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [
+     "carl"
+    ],
+    "vouched_count": 0,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "f30b76b40f5997cc6048b5acc7351714eb670b733f9e6285ffa5399319bb68d6"
+   },
+   "lookups": [
+    [
+     "carl",
+     "denounced"
+    ]
+   ]
+  },
+  {
+   "name": "hidden character never vouches",
+   "finding": "W74-RT-01",
+   "text": "ali\u200bce\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [],
+    "vouched_count": 0,
+    "denounced_count": 0,
+    "ignored_lines": 1,
+    "other_platform_lines": 0,
+    "unsafe_lines": 1,
+    "truncated": false,
+    "list_sha256": "960afa41567e8a624e5ccd4d72c7e0f9da8aca885b2e77541423129310f43064"
+   },
+   "lookups": [
+    [
+     "alice",
+     "unlisted"
+    ]
+   ]
+  },
+  {
+   "name": "bidi override denounces",
+   "finding": "W74-RT-01",
+   "text": "-\u202emallory\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [
+     "mallory"
+    ],
+    "vouched_count": 0,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 1,
+    "truncated": false,
+    "list_sha256": "0a381a8bb531539957e88bae08c8917c3fdc77e894eef02fe3d3921db7e66784"
+   },
+   "lookups": [
+    [
+     "mallory",
+     "denounced"
+    ]
+   ]
+  },
+  {
+   "name": "tag character denounces",
+   "finding": "W74-RT-01",
+   "text": "-mal\udb40\udc41lory\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [
+     "mallory"
+    ],
+    "vouched_count": 0,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 1,
+    "truncated": false,
+    "list_sha256": "0a381a8bb531539957e88bae08c8917c3fdc77e894eef02fe3d3921db7e66784"
+   },
+   "lookups": [
+    [
+     "mallory",
+     "denounced"
+    ]
+   ]
+  },
+  {
+   "name": "mid-file BOM denounces",
+   "finding": "W74-RT-01",
+   "text": "alice\r\n\ufeff-mallory\r\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [
+     "alice"
+    ],
+    "denounced": [
+     "mallory"
+    ],
+    "vouched_count": 1,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 1,
+    "truncated": false,
+    "list_sha256": "6af05dc2be5d838177f8e5ecc29cb486fb820c55a240c79e33f27fafe1236bfb"
+   },
+   "lookups": [
+    [
+     "alice",
+     "vouched"
+    ],
+    [
+     "mallory",
+     "denounced"
+    ]
+   ]
+  },
+  {
+   "name": "NUL in a vouch",
+   "finding": "W74-RT-01",
+   "text": "mal\u0000lory\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [],
+    "vouched_count": 0,
+    "denounced_count": 0,
+    "ignored_lines": 1,
+    "other_platform_lines": 0,
+    "unsafe_lines": 1,
+    "truncated": false,
+    "list_sha256": "960afa41567e8a624e5ccd4d72c7e0f9da8aca885b2e77541423129310f43064"
+   },
+   "lookups": [
+    [
+     "mallory",
+     "unlisted"
+    ]
+   ]
+  },
+  {
+   "name": "Kelvin sign folds into a denouncement",
+   "finding": "W74-RT-01",
+   "text": "-\u212aelvin\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [
+     "kelvin"
+    ],
+    "vouched_count": 0,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "8c06bd05db6b45dd035d60a6c8e9e8ac81a52e1085b2ab427c265040a2c96065"
+   },
+   "lookups": [
+    [
+     "kelvin",
+     "denounced"
+    ]
+   ]
+  },
+  {
+   "name": "Kelvin sign never vouches",
+   "finding": "W74-RT-01",
+   "text": "\u212aelvin\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [],
+    "vouched_count": 0,
+    "denounced_count": 0,
+    "ignored_lines": 1,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "960afa41567e8a624e5ccd4d72c7e0f9da8aca885b2e77541423129310f43064"
+   },
+   "lookups": [
+    [
+     "kelvin",
+     "unlisted"
+    ]
+   ]
+  },
+  {
+   "name": "small em dash and non-breaking hyphen",
+   "finding": "W74-RT-01",
+   "text": "\ufe58eve\n\u2011zed\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [
+     "eve",
+     "zed"
+    ],
+    "vouched_count": 0,
+    "denounced_count": 2,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "c37c685089aea9bdbeb4e37834ec1a9278fcbc7487ead475624178af45727e9c"
+   },
+   "lookups": [
+    [
+     "eve",
+     "denounced"
+    ],
+    [
+     "zed",
+     "denounced"
+    ]
+   ]
+  },
+  {
+   "name": "two denouncements on one line",
+   "finding": "W74-RT-01",
+   "text": "-mallory, -eve\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [],
+    "vouched_count": 0,
+    "denounced_count": 0,
+    "ignored_lines": 1,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "960afa41567e8a624e5ccd4d72c7e0f9da8aca885b2e77541423129310f43064"
+   },
+   "lookups": [
+    [
+     "mallory",
+     "unlisted"
+    ],
+    [
+     "eve",
+     "unlisted"
+    ]
+   ]
+  },
+  {
+   "name": "other platform",
+   "finding": "W74-RT-01",
+   "text": "gitlab:bob\ncodeberg:dave.x\ngithub:Alice\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [
+     "alice"
+    ],
+    "denounced": [],
+    "vouched_count": 1,
+    "denounced_count": 0,
+    "ignored_lines": 0,
+    "other_platform_lines": 2,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "4b09978a3bc811e75e90e2cf6d54723e3fe1476dcd3a32770a6df234afbdb5a6"
+   },
+   "lookups": [
+    [
+     "alice",
+     "vouched"
+    ],
+    [
+     "bob",
+     "unlisted"
+    ]
+   ]
+  },
+  {
+   "name": "other platform behind a hidden character",
+   "finding": "W74-RT-01",
+   "text": "-gitlab:bob\u200b\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [],
+    "vouched_count": 0,
+    "denounced_count": 0,
+    "ignored_lines": 1,
+    "other_platform_lines": 0,
+    "unsafe_lines": 1,
+    "truncated": false,
+    "list_sha256": "960afa41567e8a624e5ccd4d72c7e0f9da8aca885b2e77541423129310f43064"
+   },
+   "lookups": [
+    [
+     "bob",
+     "unlisted"
+    ]
+   ]
+  },
+  {
+   "name": "github prefix behind a hidden character",
+   "finding": "W74-RT-01",
+   "text": "-GitHub:mal\u200blory\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [
+     "mallory"
+    ],
+    "vouched_count": 0,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 1,
+    "truncated": false,
+    "list_sha256": "0a381a8bb531539957e88bae08c8917c3fdc77e894eef02fe3d3921db7e66784"
+   },
+   "lookups": [
+    [
+     "mallory",
+     "denounced"
+    ]
+   ]
+  },
+  {
+   "name": "lone surrogate in a handle",
+   "finding": "W74-RT-01",
+   "text": "-mal\ud800lory\nok-user\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [
+     "ok-user"
+    ],
+    "denounced": [],
+    "vouched_count": 1,
+    "denounced_count": 0,
+    "ignored_lines": 1,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "36da8e00a0907d05a3cee1b53f5f23eeb813170d6cf98e69293f3ff32be92889"
+   },
+   "lookups": [
+    [
+     "ok-user",
+     "vouched"
+    ],
+    [
+     "mallory",
+     "unlisted"
+    ]
+   ]
+  },
+  {
+   "name": "astral character in a vouch",
+   "finding": "W74-RT-01",
+   "text": "\ud83d\ude00alice\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [],
+    "vouched_count": 0,
+    "denounced_count": 0,
+    "ignored_lines": 1,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "960afa41567e8a624e5ccd4d72c7e0f9da8aca885b2e77541423129310f43064"
+   },
+   "lookups": [
+    [
+     "alice",
+     "unlisted"
+    ]
+   ]
+  },
+  {
+   "name": "NFKC expansion",
+   "finding": "W74-RT-01",
+   "text": "-\ufdfa\n\u2474\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [],
+    "vouched_count": 0,
+    "denounced_count": 0,
+    "ignored_lines": 2,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "960afa41567e8a624e5ccd4d72c7e0f9da8aca885b2e77541423129310f43064"
+   },
+   "lookups": []
+  },
+  {
+   "name": "malformed handles",
+   "finding": "W74-RT-01",
+   "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n-x\n-\n--y\nz-\nTAB\tuser\n@not-a-handle\ngithub:\n:user\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [
+     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    ],
+    "denounced": [
+     "x"
+    ],
+    "vouched_count": 1,
+    "denounced_count": 1,
+    "ignored_lines": 8,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "f16c151c800a74022500001729d8907dee50185e450109978d96301afe145f39"
+   },
+   "lookups": [
+    [
+     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vouched"
+    ],
+    [
+     "x",
+     "denounced"
+    ],
+    [
+     "@x",
+     "denounced"
+    ],
+    [
+     "dependabot[bot]",
+     "unlisted"
+    ]
+   ]
+  },
+  {
+   "name": "empty",
+   "finding": "W74-RT-01",
+   "text": "",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [],
+    "vouched_count": 0,
+    "denounced_count": 0,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "960afa41567e8a624e5ccd4d72c7e0f9da8aca885b2e77541423129310f43064"
+   },
+   "lookups": [
+    [
+     "alice",
+     "unlisted"
+    ]
+   ]
+  },
+  {
+   "name": "comments and blanks",
+   "finding": "W74-RT-01",
+   "text": "# trusted\n\n   \n\t# indented comment\n",
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [],
+    "vouched_count": 0,
+    "denounced_count": 0,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "960afa41567e8a624e5ccd4d72c7e0f9da8aca885b2e77541423129310f43064"
+   },
+   "lookups": []
+  }
+ ],
+ "bounds": [
+  {
+   "name": "exactly 262,144 bytes",
+   "finding": "W74-RT-02",
+   "parts": [
+    [
+     "alice\n",
+     1
+    ],
+    [
+     "#",
+     262137
+    ],
+    [
+     "\n",
+     1
+    ]
+   ],
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [
+     "alice"
+    ],
+    "denounced": [],
+    "vouched_count": 1,
+    "denounced_count": 0,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "4b09978a3bc811e75e90e2cf6d54723e3fe1476dcd3a32770a6df234afbdb5a6"
+   },
+   "lookups": [
+    [
+     "alice",
+     "vouched"
+    ]
+   ]
+  },
+  {
+   "name": "one byte over: the cut line is dropped",
+   "finding": "W74-RT-02",
+   "parts": [
+    [
+     "alice\n",
+     1
+    ],
+    [
+     "#",
+     262137
+    ],
+    [
+     "\n-mallory\n",
+     1
+    ]
+   ],
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [
+     "alice"
+    ],
+    "denounced": [],
+    "vouched_count": 1,
+    "denounced_count": 0,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": true,
+    "list_sha256": "4b09978a3bc811e75e90e2cf6d54723e3fe1476dcd3a32770a6df234afbdb5a6"
+   },
+   "lookups": [
+    [
+     "alice",
+     "vouched"
+    ],
+    [
+     "mallory",
+     "unlisted"
+    ]
+   ]
+  },
+  {
+   "name": "a cut never shortens a handle",
+   "finding": "W74-RT-02",
+   "parts": [
+    [
+     "#",
+     262140
+    ],
+    [
+     "\nalice-bob\n",
+     1
+    ]
+   ],
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [],
+    "vouched_count": 0,
+    "denounced_count": 0,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": true,
+    "list_sha256": "960afa41567e8a624e5ccd4d72c7e0f9da8aca885b2e77541423129310f43064"
+   },
+   "lookups": [
+    [
+     "ali",
+     "unlisted"
+    ],
+    [
+     "alice-bob",
+     "unlisted"
+    ]
+   ]
+  },
+  {
+   "name": "multi-byte characters count as UTF-8 bytes",
+   "finding": "W74-RT-02",
+   "parts": [
+    [
+     "\u00e9",
+     131068
+    ],
+    [
+     "\nkept\nlost\n",
+     1
+    ]
+   ],
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [
+     "kept"
+    ],
+    "denounced": [],
+    "vouched_count": 1,
+    "denounced_count": 0,
+    "ignored_lines": 1,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": true,
+    "list_sha256": "48375efd254eec6d1afe078c3e294d212a071b700152929f534b5a2840bd675f"
+   },
+   "lookups": [
+    [
+     "kept",
+     "vouched"
+    ],
+    [
+     "lost",
+     "unlisted"
+    ]
+   ]
+  },
+  {
+   "name": "a cut through a multi-byte character",
+   "finding": "W74-RT-02",
+   "parts": [
+    [
+     "#",
+     262142
+    ],
+    [
+     "\u20ac\n-mallory\n",
+     1
+    ]
+   ],
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [],
+    "denounced": [],
+    "vouched_count": 0,
+    "denounced_count": 0,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": true,
+    "list_sha256": "960afa41567e8a624e5ccd4d72c7e0f9da8aca885b2e77541423129310f43064"
+   },
+   "lookups": [
+    [
+     "mallory",
+     "unlisted"
+    ]
+   ]
+  },
+  {
+   "name": "10,000 lines are read",
+   "finding": "W74-RT-02",
+   "parts": [
+    [
+     "alice\n",
+     9999
+    ],
+    [
+     "-mallory\n",
+     1
+    ]
+   ],
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [
+     "alice"
+    ],
+    "denounced": [
+     "mallory"
+    ],
+    "vouched_count": 1,
+    "denounced_count": 1,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": false,
+    "list_sha256": "6af05dc2be5d838177f8e5ecc29cb486fb820c55a240c79e33f27fafe1236bfb"
+   },
+   "lookups": [
+    [
+     "mallory",
+     "denounced"
+    ]
+   ]
+  },
+  {
+   "name": "the 10,001st line is not",
+   "finding": "W74-RT-02",
+   "parts": [
+    [
+     "alice\n",
+     10000
+    ],
+    [
+     "-mallory\n",
+     1
+    ]
+   ],
+   "expect": {
+    "protocol": "valun-vouch-td/1",
+    "platform": "github",
+    "vouched": [
+     "alice"
+    ],
+    "denounced": [],
+    "vouched_count": 1,
+    "denounced_count": 0,
+    "ignored_lines": 0,
+    "other_platform_lines": 0,
+    "unsafe_lines": 0,
+    "truncated": true,
+    "list_sha256": "4b09978a3bc811e75e90e2cf6d54723e3fe1476dcd3a32770a6df234afbdb5a6"
+   },
+   "lookups": [
+    [
+     "alice",
+     "vouched"
+    ],
+    [
+     "mallory",
+     "unlisted"
+    ]
+   ]
+  }
+ ]
+}

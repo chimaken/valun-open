@@ -7,18 +7,27 @@ export const VOUCH_FILE_MAX_CHARS: 120;
 export const KNOWN_MAINTENANCE_BOTS: readonly ['dependabot[bot]', 'renovate[bot]', 'github-actions[bot]', 'pre-commit-ci[bot]',
   'weblate[bot]', 'changeset-bot[bot]', 'mergify[bot]', 'allcontributors[bot]'];
 export type VouchTdStatus = 'denounced' | 'vouched' | 'unlisted';
+/** A parsed `VOUCHED.td` (valun-vouch-td/1): the server's lib/pilot/vouch-td.mjs result, key for key. */
 export interface VouchedTdList {
   protocol: 'valun-vouch-td/1';
-  platform: string;
+  platform: 'github';
   vouched: string[];
   denounced: string[];
   vouched_count: number;
   denounced_count: number;
+  /** Lines that neither vouch nor denounce (a malformed handle, or a hidden-character line that reads as no denouncement). */
   ignored_lines: number;
+  /** Entries for another platform (`gitlab:bob`). */
+  other_platform_lines: number;
+  /** Lines with control, bidi or invisible characters: never a vouch, still a denouncement where one reads. */
+  unsafe_lines: number;
+  /** Past 262,144 UTF-8 bytes or 10,000 lines; evaluateUnifiedPrGate refuses such a list (invalid_vouched_td). */
   truncated: boolean;
   list_sha256: string;
 }
+/** Only `platform: 'github'` is read (letter case and surrounding spaces aside); anything else throws invalid_platform. */
 export function parseVouchedTd(text: string, options?: {platform?: string}): VouchedTdList;
+/** The login is read as the server reads it: trimmed, one optional leading `@`, case-insensitive. */
 export function lookupVouchedTd(
   list: string | Pick<VouchedTdList, 'vouched' | 'denounced'>,
   login: string,
@@ -35,7 +44,11 @@ export function gateReadmeBadgeMarkdown(input: {repo: string; origin?: string}):
  * strings of 1 to 256 characters, forwarded to evaluatePrSlopGate), and the opt-in fast tracks `fast_track_contributors`
  * (a non-bot CONTRIBUTOR passes a clean diff as pass_returning_contributor) and `fast_track_known_bots` (a
  * KNOWN_MAINTENANCE_BOTS bot passes a clean diff as pass_allowlisted_bot): booleans, false by default, below every other
- * pass. Anything else for those three throws invalid_field.
+ * pass. Anything else for those three throws invalid_field. A `vouched_td` past 262,144 UTF-8 bytes or 10,000 lines throws
+ * invalid_vouched_td (W74-RT-02, as the server answers 400). `vouch_file` (a client-side input the server does not take)
+ * names the path the list was read from: a diff that changes it adds scope reason touches_vouch_list and is never
+ * pass_vouched_td (W74-RT-15); a bad path throws invalid_vouch_file. A bot is never pass_vouched_td, and a denounced
+ * author's pr_comment carries no gate badge.
  */
 export function evaluateUnifiedPrGate(input: Record<string, any>): Record<string, any>;
 export function renderUnifiedGateWorkflow(input?: {

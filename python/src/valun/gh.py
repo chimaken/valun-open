@@ -33,6 +33,7 @@ import ipaddress
 import json
 import os
 import re
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -1077,11 +1078,19 @@ def _init_target(root_real, rel):
     return target
 
 
+def _new_file_mode():
+    """0o666 less this process's umask (POSIX): the mode a new file gets, as JavaScript's writeFileSync gives it."""
+    mask = os.umask(0o022)
+    os.umask(mask)
+    return 0o666 & ~mask
+
+
 def write_repo_init_files(dest_dir, files_dict, *, force=False):
     """Write the files of build_repo_init_files (its `files`: {relative path: text}) under dest_dir, as UTF-8 with LF
     line ends, and return the absolute paths written. Every path is checked before any is written: ValunError
     unsafe_path for one that is not a plain relative path, passes through a symbolic link, or resolves outside
-    realpath(dest_dir); file_exists for one already there, unless force (a link is refused even then)."""
+    realpath(dest_dir); file_exists for one already there, unless force (a link is refused even then). With force, a file
+    already there is replaced by a new one renamed over it (os.replace), never truncated and written through."""
     if not isinstance(dest_dir, (str, os.PathLike)) or not os.path.isdir(dest_dir):
         raise vc.ValunError('bad_arguments', f'{dest_dir!r} is not a folder; nothing was written')
     if not isinstance(files_dict, dict) or not files_dict:
@@ -1101,11 +1110,28 @@ def write_repo_init_files(dest_dir, files_dict, *, force=False):
         plan.append((target, text))
     written = []
     for target, text in plan:
-        os.makedirs(os.path.dirname(target), exist_ok=True)
-        if not _inside(root_real, os.path.realpath(os.path.dirname(target))):
+        folder = os.path.dirname(target)
+        os.makedirs(folder, exist_ok=True)
+        if not _inside(root_real, os.path.realpath(folder)):
             raise vc.ValunError('unsafe_path', f'{target} resolves outside {root_real}; it was not written')
-        with open(target, 'wb') as f:
-            f.write(text.encode('utf-8'))
+        data = text.encode('utf-8')
+        if not force:
+            # Created, never opened over a file that appeared since the check above.
+            with open(target, 'xb') as f:
+                f.write(data)
+        else:
+            # W74-RT-14, as JavaScript's writeInitFiles: a new file renamed over the directory entry, so a file that is
+            # there already (a hard link to another file, say) is replaced, never truncated and written through.
+            fd, tmp = tempfile.mkstemp(dir=folder, prefix='.valun-init-', suffix='.tmp')
+            try:
+                with os.fdopen(fd, 'wb') as f:
+                    if os.name != 'nt':
+                        os.fchmod(f.fileno(), _new_file_mode())    # mkstemp's 0600, made what a new file gets
+                    f.write(data)
+                os.replace(tmp, target)
+            finally:
+                if os.path.lexists(tmp):
+                    os.unlink(tmp)
         written.append(target)
     return written
 

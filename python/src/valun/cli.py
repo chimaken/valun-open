@@ -8992,35 +8992,98 @@ def _read_small_text(path, limit):
         return None
 
 
-def _detect_github_repo(cwd):
-    """owner/repo of the GitHub `origin` remote of the git checkout holding cwd (a worktree's too), or None. The config
-    is read as a file: git is never run, so nothing in the checkout (a git.exe beside it, a hook, core.fsmonitor)
-    executes."""
+# W74-RT-04: a `gitdir:` or `commondir` naming a UNC path (\\host\share, //host/share, \\?\, \\.\) is never followed: on
+# Windows, opening one sends this user's NTLM credentials to that host.
+_UNC_PREFIXES = ('\\\\', '//')
+# The only places a `.git` file may point: a linked worktree's or a submodule's git directory.
+_LINKED_GIT_DIR_RE = re.compile(r'[\\/]\.git[\\/](?:worktrees|modules)[\\/]')
+# W74-RT-03: the placeholders a gate must never be generated for (its repository step would refuse every run).
+_PLACEHOLDER_REPOS = frozenset({'example-org/example-repo', 'owner/repo'})
+
+
+def _same_path(a, b):
+    return os.path.normcase(a) == os.path.normcase(b)
+
+
+def _owned_by_me(st):
+    """POSIX: git's safe.directory rule (CVE-2022-24765). A checkout another user owns is never adopted."""
+    return not hasattr(os, 'getuid') or st.st_uid == os.getuid()
+
+
+def _read_git_checkout(d, dot_git, st):
     import stat as _stat
     from . import gate as vg
+    if not _owned_by_me(st):
+        return None
+    git_dir = None
+    if _stat.S_ISDIR(st.st_mode):
+        git_dir = dot_git
+    elif _stat.S_ISREG(st.st_mode):
+        first = (_read_small_text(dot_git, 4096) or '').split('\n', 1)[0]     # git reads one `gitdir:` line
+        if not first.startswith('gitdir:'):
+            return None
+        value = first[len('gitdir:'):].lstrip(' \t').rstrip(' \t\r')
+        if not value or value.startswith(_UNC_PREFIXES):
+            return None
+        resolved = os.path.abspath(os.path.join(d, value))
+        if resolved.startswith(_UNC_PREFIXES) or not _LINKED_GIT_DIR_RE.search(resolved + os.sep):
+            return None
+        git_dir = resolved
+    if not git_dir:
+        return None
+    config_dir = git_dir
+    common_raw = (_read_small_text(os.path.join(git_dir, 'commondir'), 4096) or '').strip(vg._JS_TRIM_WS)
+    if common_raw:
+        if common_raw.startswith(_UNC_PREFIXES):
+            return None
+        common = os.path.abspath(os.path.join(git_dir, common_raw))
+        try:
+            up = os.path.relpath(git_dir, common)       # git writes `../..`: the common directory holds the worktree's
+        except ValueError:                               # another drive
+            return None
+        if (common.startswith(_UNC_PREFIXES) or up in ('', os.curdir) or os.path.isabs(up) or up == os.pardir
+                or up.startswith(os.pardir + os.sep)):
+            return None
+        config_dir = common
+    for p in dict.fromkeys((git_dir, config_dir)):
+        try:
+            s = os.stat(p)
+        except OSError:
+            return None
+        if not _stat.S_ISDIR(s.st_mode) or not _owned_by_me(s):
+            return None
+    url = vg.parse_git_config_origin_url(_read_small_text(os.path.join(config_dir, 'config'), 1_048_576))
+    return {'root': d, 'repo': None if url is None else vg.parse_github_remote_url(url)}
+
+
+def _detect_github_repo(cwd):
+    """The directory and the origin remote's owner/repo ({'root', 'repo'}; repo None when origin is not a GitHub URL) of
+    the git checkout holding cwd (a linked worktree's or submodule's too), or None. The config is read as a file: git is
+    never run, so nothing in the checkout (a git.exe beside it, a hook, core.fsmonitor) executes. W74-RT-04, as git's own
+    discovery: the walk stops below the file-system root (a C:\\.git or /.git any user can create is never adopted),
+    never climbs above $HOME, and never climbs into a GIT_CEILING_DIRECTORIES entry; on POSIX every git directory it
+    reads must be this user's; a `.git` file's first line must name a worktree or submodule git directory, and a
+    `commondir` must name an ancestor of it, neither of them a UNC path."""
+    home = os.path.abspath(os.path.expanduser('~'))
+    ceilings = []    # each entry as written and, as git reads it, with its symbolic links resolved
+    for entry in os.environ.get('GIT_CEILING_DIRECTORIES', '').split(os.pathsep):
+        if entry and os.path.isabs(entry):
+            ceilings += [os.path.abspath(entry), os.path.realpath(entry)]
     d = os.path.abspath(cwd)
     for _ in range(64):
+        if os.path.dirname(d) == d:      # the file-system root
+            return None
         dot_git = os.path.join(d, '.git')
         try:
             st = os.stat(dot_git)
         except OSError:
             st = None
         if st is not None:
-            git_dir = None
-            if _stat.S_ISDIR(st.st_mode):
-                git_dir = dot_git
-            elif _stat.S_ISREG(st.st_mode):
-                m = re.search(r'^gitdir:[ \t]*(.+?)[ \t\r]*$', _read_small_text(dot_git, 4096) or '', re.M)
-                if m:
-                    git_dir = os.path.normpath(os.path.join(d, m.group(1)))
-            if not git_dir:
-                return None
-            common = (_read_small_text(os.path.join(git_dir, 'commondir'), 4096) or '').strip()
-            config_dir = os.path.normpath(os.path.join(git_dir, common)) if common else git_dir
-            url = vg.parse_git_config_origin_url(_read_small_text(os.path.join(config_dir, 'config'), 1_048_576))
-            return None if url is None else vg.parse_github_remote_url(url)
+            return _read_git_checkout(d, dot_git, st)
+        if _same_path(d, home):
+            return None
         parent = os.path.dirname(d)
-        if parent == d:
+        if parent == d or os.path.dirname(parent) == parent or any(_same_path(c, parent) for c in ceilings):
             return None
         d = parent
     return None
@@ -9070,20 +9133,30 @@ def _cmd_gate_init(args):
         raise ValueError('--standalone conflicts with --mode action')
     mode = 'standalone' if args.standalone else (args.mode or 'action')
     cwd = os.getcwd()
+    # W74-RT-13: the checkout's own root (from a subfolder too) is where VOUCHED.td is looked for and the workflow is
+    # written; GitHub runs only the repository root's .github/workflows.
+    detected = _detect_github_repo(cwd)
+    root = detected['root'] if detected else os.path.abspath(cwd)
     repo_name, repo_source = args.repo, 'flag'
     if repo_name is None:
-        detected = _detect_github_repo(cwd)
-        repo_name = detected or 'example-org/example-repo'
-        repo_source = 'git_remote' if detected else 'default'
+        repo_name = (detected or {}).get('repo') or 'example-org/example-repo'
+        repo_source = 'git_remote' if (detected or {}).get('repo') else 'default'
     vouch_file = None
     if args.vouch_file is not None:
         if mode != 'action':
             raise ValueError('--vouch-file needs --mode action (the standalone workflow does not read VOUCHED.td)')
         vouch_file = vg.clean_vouch_file_path(args.vouch_file)
     elif mode == 'action':
-        vouch_file = _detect_vouch_file(cwd)
+        vouch_file = _detect_vouch_file(root)
     if mode == 'action' and args.min_bond % 1_000_000:
         raise ValueError('--min-bond must be whole Credits (a multiple of 1000000) with --mode action; use --standalone for another amount')
+    # W74-RT-03: an Action workflow for a placeholder would refuse every pull request in the real repository.
+    if mode == 'action' and isinstance(repo_name, str) and repo_name.strip().lower() in _PLACEHOLDER_REPOS:
+        raise ValueError('no GitHub origin remote was detected: pass --repo OWNER/REPO (gate init reads .git/config without '
+                         'running git, so an SSH host alias such as git@github-work:OWNER/REPO, a url.<base>.insteadOf '
+                         'shorthand, or a .git another user owns is not used)'
+                         if repo_source == 'default' else
+                         f"--repo {repo_name.strip()} is a placeholder: pass your repository's OWNER/REPO")
     if mode == 'action':
         yaml_text = vg.render_unified_gate_action_workflow(repo=repo_name, maintainer=args.maintainer,
                                                            min_bond_units=args.min_bond, version=__version__, vouch_file=vouch_file)
@@ -9096,12 +9169,12 @@ def _cmd_gate_init(args):
     rel_path = '.github/workflows/valun-gate.yml'
     if args.write:
         # Refuses a symbolic link anywhere on the path (a checkout cannot redirect the write), replacing a regular file.
-        vgh.write_repo_init_files(cwd, {rel_path: yaml_text}, force=True)
+        vgh.write_repo_init_files(root, {rel_path: yaml_text}, force=True)
         if args.json:
             print(json.dumps({'protocol': vg.GATE_PROTOCOL, 'written': rel_path, 'repo': repo_name, 'maintainer': args.maintainer,
                               'min_bond_units': args.min_bond, **extra}))
         else:
-            print('\n'.join([f'Created fork-safe unified PR gate: {os.path.abspath(os.path.join(cwd, rel_path))}', *notes]))
+            print('\n'.join([f'Created fork-safe unified PR gate: {os.path.abspath(os.path.join(root, rel_path))}', *notes]))
         return 0
     if args.json:
         print(json.dumps({'protocol': vg.GATE_PROTOCOL, 'workflow_path': rel_path, 'workflow_yaml': yaml_text, 'repo': repo_name,
@@ -9621,7 +9694,7 @@ def main(argv=None):
     gt = sub.add_parser('gate', help='Unified 30-second GitHub PR Endorsement & Anti-Slop Gate (valun-gate/1)')
     gts = gt.add_subparsers(dest='action', required=True)
     gti = gts.add_parser('init', help='print or write fork-safe .github/workflows/valun-gate.yml')
-    gti.add_argument('--repo', default=None, help='OWNER/REPO (default: the git origin remote, else example-org/example-repo)')
+    gti.add_argument('--repo', default=None, help='OWNER/REPO (default: the git origin remote; action mode refuses to run without one)')
     gti.add_argument('--maintainer', default='valun-auditor')
     gti.add_argument('--min-bond', type=int, default=1_000_000)
     gti.add_argument('--mode', default=None, metavar='action|standalone',

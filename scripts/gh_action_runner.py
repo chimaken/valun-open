@@ -9,13 +9,19 @@ through `env:` and runs `python "${GITHUB_ACTION_PATH}/scripts/gh_action_runner.
                   With INPUT_VOUCH_FILE (a mitchellh/vouch VOUCHED.td path, checked by gate.clean_vouch_file_path: a bad
                   one is unsafe_path, exit 2), that file is read through the GitHub Contents API from the repository's
                   DEFAULT branch only (event repository / base repository default_branch; never the pull request's head,
-                  so an author cannot vouch for themselves in their own pull request); a missing file (404) is no list.
-                  Slop is still rejected first; a denounced author (other than the repository owner) is
-                  reject_denounced_author (exit 1 in either policy mode); a vouched author with a clean diff that nothing
-                  else passed is pass_vouched_td. A list read whole is also sent to the server as vouched_td, so a server
-                  that reads it (valun >= 0.9.17) decides natively with the same gate_sha256 as the clients; against an
-                  older server (no vouch_td_status in its answer), or where this runner reads a denouncement the server
-                  did not, the offline gate re-decides (evaluation_mode `remote+vouch_td`).
+                  so an author cannot vouch for themselves in their own pull request). A missing file (404) is a
+                  ::warning:: and no list in advisory mode, vouch_file_not_found (exit 2) in enforce mode. A list is
+                  never judged in part (W74-RT-02): over VOUCH_TD_MAX_BYTES bytes or VOUCH_TD_MAX_LINES lines it is
+                  vouch_file_too_large, and one that is not UTF-8 text (a UTF-16 byte-order mark, a NUL byte, invalid
+                  UTF-8) is vouch_file_bad_encoding (exit 2 either way). Slop is still rejected first; a denounced author
+                  (the repository owner included) is reject_denounced_author (exit 1 in either policy mode); a vouched
+                  author with a clean diff that nothing else passed is pass_vouched_td, unless the pull request edits
+                  the list itself (W74-RT-15: scope reason touches_vouch_list). The list is also sent to the server as
+                  vouched_td, so a server that reads it (valun >= 0.9.17) decides natively with the same gate_sha256 as
+                  the clients; against an older server (no vouch_td_status in its answer), or where this runner reads a
+                  denouncement the server did not, the offline gate re-decides (evaluation_mode `remote+vouch_td`). A
+                  server's rejection (reject_*, slop) is final: no re-decision ever turns it into a pass (W74-RT-01), and
+                  a server that refuses the list (HTTP 4xx) is never asked again without it: the offline gate decides.
   gate-pr         the cold pull-request gate (gh.evaluate_pr_gate) with ZERO Valun secrets and ZERO code checkout: the
                   pull request is read from $GITHUB_EVENT_PATH (or the GitHub REST API), a Valun-Presentment line is
                   checked against INPUT_PAYEE through the server's public reads, and with INPUT_POST_COMMENT 'true' one
@@ -71,6 +77,7 @@ _SRC = os.path.join(os.path.dirname(_HERE), 'python', 'src')
 if os.path.isdir(os.path.join(_SRC, 'valun')) and _SRC not in sys.path:
     sys.path.insert(0, _SRC)
 
+from valun import __version__ as VALUN_VERSION  # noqa: E402
 from valun import _engine_common as vec  # noqa: E402
 from valun import client as vc            # noqa: E402
 from valun import endorse as vend         # noqa: E402
@@ -553,10 +560,11 @@ def trusted_default_branch(event, pr, repo):
 def load_vouch_file(gh, repo, vouch_path, ref):
     """(text, info) of the VOUCHED.td at `vouch_path` on the default branch `ref`: GET /repos/{repo}/contents/{path}
     ?ref={ref} (no ref: GitHub's default branch). Never the pull request head. text is None when there is no such file
-    (404: no list, never a crash); otherwise the base64 content, decoded strictly, cut to VOUCH_TD_MAX_BYTES + 1 bytes
-    (gate.parse_vouched_td reads the complete lines of the first VOUCH_TD_MAX_BYTES and flags the rest truncated).
-    ActionError (exit 2) for any other answer: a folder, a file too large to be inlined, content that is not base64, or
-    a GitHub error."""
+    (404, info fetch 'not_found': the caller warns, and refuses in enforce mode); otherwise the whole file, decoded as
+    strict UTF-8. ActionError (exit 2) for any other answer, before any author is judged: a folder, a file too large to be
+    inlined, content that is not base64, a GitHub error, and (W74-RT-02) a file over VOUCH_TD_MAX_BYTES bytes
+    (vouch_file_too_large: a denouncement may sit past any cut, so no part of it is read) or one that is not UTF-8 text:
+    a UTF-16 byte-order mark, a NUL byte or invalid UTF-8 (vouch_file_bad_encoding)."""
     info = {'file': vouch_path, 'ref': ref or 'default_branch', 'fetch': None, 'blob_sha': None, 'bytes': None}
     query = f"?ref={urllib.parse.quote(ref, safe='')}" if ref else ''
     try:
@@ -580,7 +588,26 @@ def load_vouch_file(gh, repo, vouch_path, ref):
         raise ActionError('vouch_file_bad_content', f'vouch-file {vouch_path}: GitHub answered with content that is not base64') from None
     sha = meta.get('sha')
     info.update(fetch='loaded', bytes=len(raw), blob_sha=sha if isinstance(sha, str) and _HEX40_RE.fullmatch(sha) else None)
-    return raw[:vgate.VOUCH_TD_MAX_BYTES + 1].decode('utf-8', 'replace'), info
+    if len(raw) > vgate.VOUCH_TD_MAX_BYTES:
+        raise ActionError('vouch_file_too_large', f'vouch-file {vouch_path} is {len(raw):,} bytes, over the '
+                                                  f'{vgate.VOUCH_TD_MAX_BYTES:,}-byte limit: refusing to judge an author against '
+                                                  'part of the list (a denouncement may sit past the cut)')
+    if raw.startswith((b'\xff\xfe', b'\xfe\xff')):
+        raise ActionError('vouch_file_bad_encoding', f'vouch-file {vouch_path} is UTF-16 (it starts with a UTF-16 byte-order '
+                                                     'mark): save it as UTF-8')
+    if b'\x00' in raw:
+        raise ActionError('vouch_file_bad_encoding', f'vouch-file {vouch_path} holds a NUL byte (UTF-16 without a byte-order '
+                                                     'mark, or not text): save it as UTF-8 text')
+    try:
+        return raw.decode('utf-8'), info
+    except UnicodeDecodeError:
+        raise ActionError('vouch_file_bad_encoding', f'vouch-file {vouch_path} is not valid UTF-8: save it as UTF-8') from None
+
+
+def gate_action_user_agent():
+    """The User-Agent of the unified gate's server calls: this valun release's own version (W74-RT-22), never a stale
+    literal."""
+    return f'valun-gate-action/{VALUN_VERSION}'
 
 
 def _post_remote_unified_gate(server, payload):
@@ -589,7 +616,7 @@ def _post_remote_unified_gate(server, payload):
     req = urllib.request.Request(
         endpoint,
         data=body,
-        headers={'Content-Type': 'application/json', 'Accept': 'application/json', 'User-Agent': 'valun-gate-action/0.9.15'},
+        headers={'Content-Type': 'application/json', 'Accept': 'application/json', 'User-Agent': gate_action_user_agent()},
         method='POST',
     )
     opener = urllib.request.build_opener(_NoRedirect)
@@ -708,12 +735,31 @@ def run_unified_gate(env, out, *, gh_client=None, remote_evaluator=None):
     vouch_text, vouch_info, vouch_status, vouch_list = None, None, '', None
     if vouch_file:
         vouch_text, vouch_info = load_vouch_file(gh, repo, vouch_file, trusted_default_branch(event, pr, repo))
-        if vouch_text is not None:
+        if vouch_text is None:
+            # W74-RT-10: a configured list that is not there (a path typo, a wrong case, or a private repository's token
+            # without contents: read, which GitHub answers 404) is never silently no list.
+            missing = (f"vouch-file {vouch_file} was not found on the default branch ({vouch_info['ref']}): a path typo, or a "
+                       'token without contents: read?')
+            print(f"::warning::{command_text('valun unified-gate: ' + missing + ' No VOUCHED.td list applies.')}", file=out)
+            if policy_mode == 'enforce':
+                raise ActionError('vouch_file_not_found', f'{missing} policy-mode enforce does not gate without the configured list')
+        else:
             vouch_list = vgate.parse_vouched_td(vouch_text)
+            if vouch_list['truncated']:
+                # W74-RT-02 (the byte bound is refused in load_vouch_file): no author is judged against part of a list.
+                raise ActionError('vouch_file_too_large', f'vouch-file {vouch_file} has more than {vgate.VOUCH_TD_MAX_LINES:,} '
+                                                          'lines: refusing to judge an author against part of the list')
             vouch_status = vgate.lookup_vouched_td(vouch_list, pr_author)
             vouch_info.update(status=vouch_status, list_sha256=vouch_list['list_sha256'],
                               vouched_count=vouch_list['vouched_count'], denounced_count=vouch_list['denounced_count'],
-                              ignored_lines=vouch_list['ignored_lines'], truncated=vouch_list['truncated'])
+                              ignored_lines=vouch_list['ignored_lines'], other_platform_lines=vouch_list['other_platform_lines'],
+                              unsafe_lines=vouch_list['unsafe_lines'], truncated=vouch_list['truncated'])
+            if vouch_list['ignored_lines'] or vouch_list['unsafe_lines']:
+                # W74-RT-10: lines that vouch for no one are worth a maintainer's look (`-mallory, -eve` on one line, a
+                # pasted invisible character); a hidden-character line still denounces where it reads as a denouncement.
+                note = (f"vouch-file {vouch_file}: {vouch_list['ignored_lines']} line(s) ignored (not a [-][platform:]login "
+                        f"entry), {vouch_list['unsafe_lines']} line(s) with control, bidi or invisible characters (never a vouch)")
+                print(f"::warning::{command_text('valun unified-gate: ' + note)}", file=out)
 
     def offline_report(vouched_td):
         try:
@@ -731,6 +777,7 @@ def run_unified_gate(env, out, *, gh_client=None, remote_evaluator=None):
                 pr_body=pr_body,
                 origin=server or DEFAULT_SERVER,
                 vouched_td=vouched_td,
+                vouch_file=vouch_file,      # W74-RT-15: a pull request that edits the list is never passed by it
             )
         except vgate.GateError as e:
             raise ActionError(e.code, str(e)) from None
@@ -750,9 +797,9 @@ def run_unified_gate(env, out, *, gh_client=None, remote_evaluator=None):
     if valun_handle:
         req_payload['valun_handle'] = valun_handle
     # Wave 74.5: the list goes to the server too, so a server that reads vouched_td (valun >= 0.9.17) decides with it
-    # natively and its gate_sha256 is the one either client re-derives. Only a list read whole is sent: the server refuses
-    # one past 262,144 bytes or 10,000 lines rather than judge an author against part of it.
-    if vouch_list is not None and not vouch_list['truncated']:
+    # natively and its gate_sha256 is the one either client re-derives. A list is only ever read whole (W74-RT-02 refuses
+    # a truncated one above), so the whole list is what is sent.
+    if vouch_list is not None:
         req_payload['vouched_td'] = vouch_text
 
     def remote(payload):
@@ -767,13 +814,14 @@ def run_unified_gate(env, out, *, gh_client=None, remote_evaluator=None):
             report, sent_list = remote(req_payload), 'vouched_td' in req_payload
         except urllib.error.HTTPError as e:
             e.close()       # release the error response's stream
-            # A server stricter about the list than this runner (or one that refuses the field) answers 4xx: ask again
-            # without it, so forwarding the list never costs the remote evaluation; the checks below then use it.
+            # W74-RT-01: a server that refuses the request with the list (HTTP 4xx: it reads the list as too large or
+            # malformed, or refuses the field) is never asked again without it, which would trade the maintainers'
+            # denouncements for a decision made without them: the deterministic offline gate decides, with the list.
             if 'vouched_td' in req_payload and 400 <= e.code < 500:
-                try:
-                    report = remote({k: v for k, v in req_payload.items() if k != 'vouched_td'})
-                except Exception:
-                    report = None
+                refused = (f'valun unified-gate: the server refused the request with vouch-file {vouch_file} '
+                           f'(HTTP {e.code}); the offline gate decides with the list')
+                print(f'::warning::{command_text(refused)}', file=out)
+            report = None
         except Exception:
             report = None
         evaluation_mode = 'remote' if isinstance(report, dict) else 'offline_fallback'
@@ -788,15 +836,30 @@ def run_unified_gate(env, out, *, gh_client=None, remote_evaluator=None):
         if server_read:
             vouch_info.update(server_status=server_status, server_list_sha256=report.get('vouch_td_sha256'))
         decision_now = str(report.get('decision') or '')
-        # Where the list changes the decision, the deterministic offline gate decides with it (slop the server found
-        # stays rejected). A denouncement read here is always enforced, even against a server that read the list
-        # otherwise; a vouch read here only fills in for a server that did not read the list (one that did and passed
-        # no one keeps its decision, as does a pass it found, such as a live endorsement).
-        if not report.get('slop_detected') and (
+        # W74-RT-01: a server's rejection is final. Slop it found, a denouncement it read, any reject_* decision: no
+        # re-decision here can turn one into a pass, whatever this runner's own reading of the list says.
+        server_rejected = bool(report.get('slop_detected')) or decision_now.startswith('reject_')
+        # Where the list changes the decision, the deterministic offline gate decides with it. A denouncement read here
+        # is always enforced, even against a server that read the list otherwise; a vouch read here only fills in for a
+        # server that did not read the list (one that did and passed no one keeps its decision, as does a pass it found,
+        # such as a live endorsement).
+        if not server_rejected and (
                 (vouch_status == 'denounced' and server_status != 'denounced')
                 or (vouch_status == 'vouched' and not server_read and decision_now not in _UNIFIED_PASS_DECISIONS)):
             report = offline_report(vouch_text)
             evaluation_mode += '+vouch_td'
+
+    # W74-RT-15: a pull request that edits the configured list is flagged, and never passes on that list: the vouches it
+    # adds or keeps are its own author's to grant. The offline gate already decided so (vouch_file); a server's
+    # pass_vouched_td is re-decided offline, which leaves the maintainers' `/valun vouch` comment as the way through.
+    if vouch_file and vouch_file in [p for p in (report.get('changed_paths') or []) if isinstance(p, str)]:
+        if str(report.get('decision') or '') == 'pass_vouched_td':
+            report = offline_report(vouch_text)
+            if not evaluation_mode.endswith('+vouch_td'):
+                evaluation_mode += '+vouch_td'
+        sr = list(report.get('scope_reasons') or [])
+        if 'touches_vouch_list' not in sr:
+            report = dict(report, scope_reasons=sr + ['touches_vouch_list'])
 
     if truncated_diff:
         sr = list(report.get('scope_reasons') or [])

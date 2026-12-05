@@ -44,7 +44,6 @@ TD = '\n'.join([
 TD_SHUFFLED = '\ufeff# other comments\r\n  -alice-dev\r\neve\r\n-SlopMaster3000 spam\r\nBOB\r\n-github:BadGuy\r\nMitchellH\r\n'
 TD_SHA256 = '000f58f1e2c56d3762bc1903d3963652f942c1198a07c0af772969f09c26b005'
 EMPTY_SHA256 = '960afa41567e8a624e5ccd4d72c7e0f9da8aca885b2e77541423129310f43064'
-GITLAB_SHA256 = 'de410a71cd22881c9550b1e64e414c246d66dcb29efba205ec64cb76ac0e9db4'
 # gate_sha256 of BASE as valun 0.9.16 (before Wave 74) computes it: omitting vouched_td must not move it.
 PRE_WAVE74_GATE_SHA256 = '898dc60ae9631bbe699e07dcbc5656deefa3f5c6d731d9384212a18d5b4fc4a0'
 CLEAN = ('diff --git a/src/util.py b/src/util.py\n--- a/src/util.py\n+++ b/src/util.py\n'
@@ -90,7 +89,9 @@ class Wave74VouchedTdParserTests(unittest.TestCase):
             'denounced': ['alice-dev', 'badguy', 'slopmaster3000'],
             'vouched_count': 3,
             'denounced_count': 3,
-            'ignored_lines': 4,
+            'ignored_lines': 3,           # discord:dave#1234, @not-a-handle, trailing-hyphen-
+            'other_platform_lines': 1,    # gitlab:carol (W74-RT-01: counted apart, as the server counts it)
+            'unsafe_lines': 0,
             'truncated': False,
             'list_sha256': TD_SHA256,
         })
@@ -99,14 +100,17 @@ class Wave74VouchedTdParserTests(unittest.TestCase):
         self.assertEqual(gate.lookup_vouched_td('-carl\ncarl\n', 'carl'), 'denounced')
         self.assertEqual(gate.lookup_vouched_td('carl\n-carl\n', 'carl'), 'denounced')
         self.assertEqual(gate.lookup_vouched_td(TD, 'MitchellH'), 'vouched')
+        self.assertEqual(gate.lookup_vouched_td(TD, '@mitchellh'), 'vouched')    # W74-RT-01: one leading `@`, as the server
         self.assertEqual(gate.lookup_vouched_td(TD, 'badguy'), 'denounced')
-        for who in ('zed', 'carol', 'dependabot[bot]', '', '@mitchellh', 'not-a-handle', None):
+        for who in ('zed', 'carol', 'dependabot[bot]', '', '@@mitchellh', 'not-a-handle', None):
             self.assertEqual(gate.lookup_vouched_td(TD, who), 'unlisted', who)
         self.assertEqual(gate.parse_vouched_td(TD_SHUFFLED)['list_sha256'], TD_SHA256)
         self.assertEqual(gate.parse_vouched_td('')['list_sha256'], EMPTY_SHA256)
-        gitlab = gate.parse_vouched_td(TD, platform='GitLab')
-        self.assertEqual([gitlab['platform'], gitlab['vouched'], gitlab['denounced'], gitlab['ignored_lines'],
-                          gitlab['list_sha256']], ['gitlab', ['carol'], [], 10, GITLAB_SHA256])
+        # valun-vouch-td/1 reads GitHub entries only (the server refuses any other platform); letter case and spaces aside.
+        with self.assertRaises(gate.GateError) as ctx:
+            gate.parse_vouched_td(TD, platform='GitLab')
+        self.assertEqual(ctx.exception.code, 'invalid_platform')
+        self.assertEqual(gate.parse_vouched_td(TD, platform=' GitHub '), p)
         odd = gate.parse_vouched_td('a' * 40 + '\n' + 'b' * 39 + '\n-x\n-\n--y\nz-\nTAB\tuser\n\u212aelvin\ngithub:\n:user\n')
         self.assertEqual([odd['vouched'], odd['denounced'], odd['ignored_lines']], [['b' * 39], ['x'], 8])
         with self.assertRaises(gate.GateError) as ctx:
@@ -145,7 +149,8 @@ class Wave74UnifiedGateTests(unittest.TestCase):
         self.assertEqual([vouched['decision'], vouched['pass'], vouched['bond_action']], ['pass_vouched_td', True, 'waived_vouched_td'])
         self.assertEqual(vouched['vouch_td'], {'protocol': 'valun-vouch-td/1', 'status': 'vouched', 'author_login': 'mitchellh',
                                                'list_sha256': TD_SHA256, 'vouched_count': 3, 'denounced_count': 3,
-                                               'ignored_lines': 4, 'truncated': False})
+                                               'ignored_lines': 3, 'other_platform_lines': 1, 'unsafe_lines': 0,
+                                               'truncated': False})
         self.assertIn('## Valun PR Gate: Passed via VOUCHED.td (`@mitchellh`)', vouched['pr_comment'])
         # Wave 74.5: the hashed core carries vouch_td_status and vouch_td_sha256 (not the vouch_td report), as the
         # server's gate-eval.mjs does, so these are the server's gate_sha256 too.
@@ -160,6 +165,7 @@ class Wave74UnifiedGateTests(unittest.TestCase):
         self.assertEqual([denounced['decision'], denounced['pass'], denounced['bond_action']],
                          ['reject_denounced_author', False, 'reject_denounced'])
         self.assertEqual(denounced['gate_sha256'], 'c6f6718f886ec16028afaff677683eb054b8367f1be28279131278b0f56cd8ef')
+        self.assertNotIn('/badge/gate.svg', denounced['pr_comment'])     # W74-RT-06: no DENOUNCED badge on the author's PR
         self.assertEqual(gate.evaluate_unified_pr_gate(**dict(BASE, pr_author='badguy'), author_association='OWNER',
                                                        vouched_td=TD)['decision'], 'reject_denounced_author')
         self.assertEqual(gate.evaluate_unified_pr_gate(**BASE, author_association='OWNER', vouched_td=TD)['decision'],
@@ -232,9 +238,14 @@ class Wave74GateInitTests(unittest.TestCase):
 
     def test_cli_detects_origin_remote_worktree_and_vouched_td(self):
         with tempfile.TemporaryDirectory() as tmp:
+            # Not a git checkout: action mode refuses the placeholder repository (W74-RT-03: its gate would never run).
             code, out, err = _cli(['gate', 'init'], tmp)
+            self.assertEqual([code, out], [2, ''])
+            self.assertIn('no GitHub origin remote was detected: pass --repo OWNER/REPO', err)
+            # The standalone workflow (which refuses another repository at run time) still renders it.
+            code, out, err = _cli(['gate', 'init', '--standalone'], tmp)
             self.assertEqual(code, 0)
-            self.assertIn("github.repository == 'example-org/example-repo'", out)
+            self.assertIn('const REPO = "example-org/example-repo";', out)
             self.assertIn('Repository: example-org/example-repo (placeholder: no GitHub origin remote found, pass --repo OWNER/REPO)', err)
             self.assertRegex(err, r'(?m)^README badge: \[!\[Valun PR Gate\]')
 
@@ -533,12 +544,12 @@ class Wave74ActionVouchFileTests(unittest.TestCase):
             self.assertEqual([rc, json.loads(outs['summary-json'])['error']], [2, code], code)
 
     def test_truncated_list_and_remote_evaluation_overlay(self):
-        big = '#' * (262_144 - 4) + '\nmitchellh\n'      # the limit cuts mitchellh: never vouched
+        # W74-RT-02: a list over the bound is refused (exit 2) before any author is judged against part of it.
+        big = '#' * (262_144 - 4) + '\nmitchellh\n'
         gh = _VouchGh(self._pr('mitchellh'), CLEAN, {self.PATH_MAIN: _contents(big)})
-        rc, outs, _ = self.run_action(gh)
-        summary = json.loads(outs['summary-json'])
-        self.assertEqual([rc, outs['vouch-td-status'], summary['vouch_file']['truncated'], summary['vouch_file']['bytes']],
-                         [0, 'unlisted', True, 262_151])
+        rc, outs, log = self.run_action(gh)
+        self.assertEqual([rc, json.loads(outs['summary-json'])['error']], [2, 'vouch_file_too_large'])
+        self.assertIn('262,151 bytes, over the 262,144-byte limit', log)
 
         def remote(decision, **extra):
             def evaluate(server, payload):

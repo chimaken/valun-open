@@ -4,7 +4,7 @@ import {utf8} from './bytes.js';
 import {evaluateBondGate} from './bond.js';
 import {verifyEndorsementHop} from './endorse.js';
 import {CURATED_VALUN_MICROTASKS, detectMicrotaskId, gradeMicrotaskSubmission} from './microtask.js';
-import {SLOP_GATE_PROTOCOL, evaluatePrSlopGate, safeMarkdownInline, cleanGateOrigin} from './slop_gate.js';
+import {SLOP_GATE_PROTOCOL, evaluatePrSlopGate, safeMarkdownInline, cleanGateOrigin, foldForMatch} from './slop_gate.js';
 
 export const GATE_PROTOCOL = 'valun-gate/1';
 const REPO_RE = /^[a-z0-9_.-]{1,39}\/[a-z0-9_.-]{1,100}$/i;
@@ -14,14 +14,46 @@ const CLAIM_FIX_RE = /\b(?:fixes|closes|resolves|bounty)\s*#?\d+\b/i;
 const DOC_ONLY_RE = /\.(?:md|markdown|txt|rst)$/i;
 const AI_ARTIFACT_LEAF = new Set(['.gitignore', '.ds_store']);
 
-// Wave 74: mitchellh/vouch `VOUCHED.td` (Trustdown) lists, read the same way by both clients (valun-vouch-td/1).
+// Wave 74: mitchellh/vouch `VOUCHED.td` (Trustdown) lists (valun-vouch-td/1). W74-RT-01: parseVouchedTd and
+// lookupVouchedTd are the server's own algorithm (valun-app lib/pilot/vouch-td.mjs, W74-RT-19 included), ported rule for
+// rule here and in Python's parse_vouched_td, so one list gives one verdict and one list_sha256 in all three. The shared
+// vectors are spec/vectors/wave74-vouch-td-parity.json.
 export const VOUCH_TD_PROTOCOL = 'valun-vouch-td/1';
 export const VOUCH_TD_MAX_BYTES = 262_144;
 export const VOUCH_TD_MAX_LINES = 10_000;
 export const VOUCH_FILE_MAX_CHARS = 120;
-const VOUCH_TD_HANDLE_RE = /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
-const VOUCH_TD_PLATFORM_RE = /^[a-z][a-z0-9-]{0,31}$/;
+const VOUCH_TD_PLATFORM = 'github';
+const TD_GITHUB_LOGIN_RE = /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const TD_ASCII_LOGIN_RE = /^[A-Za-z0-9-]{1,39}$/;
+const TD_PLATFORM_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
+const TD_OTHER_LOGIN_RE = /^[A-Za-z0-9._-]{1,95}$/;   // another platform's handle (`gitlab:bob.smith`); not a URL
+const TD_MAX_HANDLE_CHARS = 128;
+// W74-RT-19: the most code points of a line the denouncement fold reads. A dash, one space, an `@` and the longest
+// handle readHandle reads all fit, so the cut can never shorten a handle into another one it reads.
+const TD_MAX_FOLD_CODE_POINTS = 256;
+// Character classes are built from code points, as the server builds them, so that this file stays plain ASCII.
+const cp = String.fromCodePoint;
+const charClass = ranges => `[${ranges.map(([a, b = a]) => (a === b ? cp(a) : `${cp(a)}-${cp(b)}`)).join('')}]`;
+// A line ends at CRLF, LF, VT, FF, CR, NEL, LS or PS, so a Unicode line separator cannot tuck an entry into another's details.
+const TD_LINE_BREAK_RE = new RegExp(`${cp(0x0d)}${cp(0x0a)}|${charClass([[0x0a, 0x0d], [0x85], [0x2028, 0x2029]])}`);
+// Characters that can hide or reorder text: C0 controls but TAB, DEL, C1 controls, bidi controls and invisible format
+// characters (the set valun-slop-gate/2 strips), plus Hangul and Khmer fillers and tag characters.
+const TD_UNSAFE_RANGES = [
+  [0x00, 0x08], [0x0a, 0x1f], [0x7f, 0x9f], [0xad], [0x34f], [0x61c], [0x115f, 0x1160], [0x17b4, 0x17b5], [0x180e],
+  [0x200b, 0x200f], [0x202a, 0x202e], [0x2060, 0x206f], [0x3164], [0xfeff], [0xffa0], [0xfff9, 0xfffb], [0xe0000, 0xe007f],
+];
+const TD_UNSAFE_RE = new RegExp(charClass(TD_UNSAFE_RANGES), 'u');
+const TD_UNSAFE_ALL_RE = new RegExp(charClass(TD_UNSAFE_RANGES), 'gu');
+// Hyphen, non-breaking hyphen, figure dash, en and em dashes, horizontal bar, minus sign, small and fullwidth
+// hyphen-minus: each reads as `-`.
+const TD_DASHES_RE = new RegExp(charClass([[0x2010, 0x2015], [0x2212], [0xfe58], [0xfe63], [0xff0d]]), 'g');
+const TD_WHITESPACE_RUN_RE = /\s+/g;
+const TD_FOLD_HEAD_RE = new RegExp(`^[\\s\\S]{0,${TD_MAX_FOLD_CODE_POINTS}}`, 'u');
+const TD_DENOUNCE_RE = /^-\s*@?(\S+)/;
+const TD_BOM = cp(0xfeff);
 const VOUCH_FILE_RE = /^[A-Za-z0-9_./-]+$/;
+// W74-RT-12: a git config line longer than this is skipped unread (no remote URL is that long).
+const GIT_CONFIG_MAX_LINE_CHARS = 8192;
 // Wave 74.5 (L2-3, as the server's lib/pilot/gate-eval.mjs): the maintenance bots `fast_track_known_bots` passes on a
 // clean diff. Each is a GitHub App login (`<app>[bot]`), which no person can register.
 export const KNOWN_MAINTENANCE_BOTS = Object.freeze(['dependabot[bot]', 'renovate[bot]', 'github-actions[bot]',
@@ -30,8 +62,9 @@ const KNOWN_MAINTENANCE_BOT_SET = new Set(KNOWN_MAINTENANCE_BOTS);
 // Wave 74.5 (W74-T1): `known_ai_config_roots` bounds (the slop gate checks each introduced AI-config file against each).
 const MAX_KNOWN_AI_CONFIG_ROOTS = 256;
 const MAX_KNOWN_AI_CONFIG_ROOT_CHARS = 256;
-// What a VOUCHED.td line is trimmed of, by code point (Unicode White_Space and U+FEFF, a byte-order mark): listed so that
-// both clients trim exactly the same characters, which String.prototype.trim and Python's str.strip do not.
+// What a repository name, URL or version is trimmed of, by code point (Unicode White_Space and U+FEFF, a byte-order
+// mark): listed so that both clients trim exactly the same characters, which String.prototype.trim and Python's
+// str.strip do not.
 const TD_WS = new Set([0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0x85, 0xa0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005,
   0x2006, 0x2007, 0x2008, 0x2009, 0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff].map(c => String.fromCharCode(c)));
 const UTF8_DECODER = new TextDecoder('utf-8', {ignoreBOM: true});   // keep a leading U+FEFF, as Python's decode does
@@ -52,83 +85,149 @@ function tdTrim(s) {
   return s.slice(a, b);
 }
 
+// Trims the characters of `lead` from the start and of `trail` from the end with a scan, not a regular expression:
+// `/[ \t]+$/` backtracks quadratically on a long run of blanks that does not end the text (W74-RT-12).
+function scanTrim(s, lead, trail = lead) {
+  let a = 0, b = s.length;
+  while (a < b && lead.includes(s[a])) a++;
+  while (b > a && trail.includes(s[b - 1])) b--;
+  return s.slice(a, b);
+}
+
+// `[platform:]login` -> {login} for a GitHub login, {other: true} for another platform's entry, or null.
+function readHandle(handle, platform) {
+  if (!handle || handle.length > TD_MAX_HANDLE_CHARS) return null;
+  const colon = handle.indexOf(':');
+  let entryPlatform = VOUCH_TD_PLATFORM;   // a bare login is a GitHub login
+  let login = handle;
+  if (colon >= 0) {
+    const prefix = handle.slice(0, colon);
+    login = handle.slice(colon + 1);
+    if (!TD_PLATFORM_RE.test(prefix) || !login || login.includes(':')) return null;
+    entryPlatform = prefix.toLowerCase();
+  }
+  if (entryPlatform !== platform) return TD_OTHER_LOGIN_RE.test(login) ? {other: true} : null;
+  if (!TD_ASCII_LOGIN_RE.test(login)) return null;   // ASCII first: no Unicode case mapping reaches a login
+  login = login.toLowerCase();
+  return TD_GITHUB_LOGIN_RE.test(login) ? {login} : null;
+}
+
+// A line that does not vouch as written may still denounce: drop the characters that hide or reorder text, read each
+// whitespace run as one space (a leading one dropped), fold the first TD_MAX_FOLD_CODE_POINTS code points for NFKC and
+// confusables as valun-slop-gate/2 does, read dashes as `-`, and accept `- login` and `-@login`. W74-RT-19: `-`, then
+// 70,000 no-break spaces, then `mallory` denounces `mallory` (foldForMatch's 65,536-unit cut no longer drops the handle),
+// and the fold costs the same on any line.
+function foldedDenouncement(line, platform) {
+  const compact = line.replace(TD_UNSAFE_ALL_RE, '').replace(TD_WHITESPACE_RUN_RE, ' ');
+  const head = TD_FOLD_HEAD_RE.exec(compact.startsWith(' ') ? compact.slice(1) : compact)[0];
+  const folded = foldForMatch(head).replace(TD_UNSAFE_ALL_RE, '').replace(TD_DASHES_RE, '-').trim();
+  const m = TD_DENOUNCE_RE.exec(folded);
+  return (m && readHandle(m[1], platform)?.login) || null;
+}
+
+// A GitHub login as lookupVouchedTd reads one (trimmed, an optional leading `@`, ASCII, case-insensitive, GitHub's login
+// syntax), or null: `dependabot[bot]` or a Valun handle with `_` is never on a list.
+function tdLogin(value) {
+  let login = typeof value === 'string' ? value.trim() : '';
+  if (login.startsWith('@')) login = login.slice(1);
+  if (!TD_ASCII_LOGIN_RE.test(login)) return null;
+  login = login.toLowerCase();
+  return TD_GITHUB_LOGIN_RE.test(login) ? login : null;
+}
+
 /**
- * Parse a mitchellh/vouch `VOUCHED.td` list (valun-vouch-td/1), deterministically and identically to Python's
- * parse_vouched_td. One entry per line: `[-][platform:]handle[ details]`; a leading `-` denounces, a missing platform is
- * `github`, and lines for another platform are skipped. Blank lines and `#` comments are ignored; a malformed handle (not
- * /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/ after ASCII lowercasing) is counted in ignored_lines. A denouncement always
- * overrides a vouch for the same handle, wherever it appears in the file. Bounded: past 262,144 UTF-8 bytes only the
- * complete lines in the first 262,144 bytes are read, and only the first 10,000 lines (truncated: true when either cut).
- * list_sha256 is the SHA-256 of the canonical {protocol, platform, vouched, denounced}: the same list in another order,
- * with other comments, hashes alike.
+ * Parse a mitchellh/vouch `VOUCHED.td` list (valun-vouch-td/1): the server's lib/pilot/vouch-td.mjs rule for rule, and
+ * Python's parse_vouched_td, in linear time. The free text is never stored, hashed or echoed.
+ * - Bounds: at most 262,144 UTF-8 bytes and 10,000 lines. Past either, only the whole lines inside it are kept and
+ *   `truncated` is true (the line the byte bound cuts is dropped, never parsed). evaluateUnifiedPrGate refuses such a
+ *   list, as the server does: a denouncement may sit past the cut.
+ * - Lines end at LF, CRLF, CR, VT, FF, NEL, LS or PS; a byte-order mark that starts the file is dropped. Blank lines, and
+ *   lines whose first character after spaces and tabs is `#`, are skipped.
+ * - Entry: `[-][platform:]login[ details]`; the handle ends at the first space. A bare login is a GitHub login; another
+ *   platform's entry (`gitlab:bob`) is counted in other_platform_lines. Logins are ASCII, case-insensitive.
+ * - Vouches fail closed: a line with control, bidi or invisible characters (counted in unsafe_lines), or one that does
+ *   not parse as written, never vouches. It still denounces when it reads as a denouncement once those characters are
+ *   dropped, NFKC and confusables are folded and dashes read as `-` (`-mal<U+200B>lory`, `- mallory`, `-@mallory` and
+ *   `<U+2013>mallory` all denounce `mallory`); any other such line is counted in ignored_lines.
+ * - A denouncement anywhere in the file beats every vouch for the same login.
+ * - list_sha256 is the SHA-256 of the canonical {protocol, platform, vouched, denounced}: order, comments, details and
+ *   letter case never change it.
+ * Only `platform: 'github'` is read (anything else throws invalid_platform).
  */
-export function parseVouchedTd(text, {platform = 'github'} = {}) {
+export function parseVouchedTd(text, {platform = VOUCH_TD_PLATFORM} = {}) {
   if (typeof text !== 'string') fail('invalid_vouched_td', 'VOUCHED.td must be text.');
-  const want = typeof platform === 'string' ? asciiLower(tdTrim(platform)) : '';
-  if (!VOUCH_TD_PLATFORM_RE.test(want)) fail('invalid_platform', 'platform must be a platform name such as github.');
-  // At most MAX + 1 UTF-16 units are encoded: each is at least one byte, so a longer text still reads as too long, and the
-  // first MAX bytes are the same bytes the whole text would give.
-  let bytes = utf8(text.length > VOUCH_TD_MAX_BYTES ? text.slice(0, VOUCH_TD_MAX_BYTES + 1) : text);
+  const target = typeof platform === 'string' ? platform.trim().toLowerCase() : '';
+  if (target !== VOUCH_TD_PLATFORM) fail('invalid_platform', `${VOUCH_TD_PROTOCOL} reads GitHub entries only (platform "github").`);
+  let body = text;
   let truncated = false;
-  if (bytes.length > VOUCH_TD_MAX_BYTES) {
-    const head = bytes.subarray(0, VOUCH_TD_MAX_BYTES);
-    bytes = head.subarray(0, head.lastIndexOf(0x0a) + 1);
+  if (body.length > VOUCH_TD_MAX_BYTES || utf8(body).length > VOUCH_TD_MAX_BYTES) {
+    body = UTF8_DECODER.decode(utf8(body.slice(0, VOUCH_TD_MAX_BYTES)).subarray(0, VOUCH_TD_MAX_BYTES));
     truncated = true;
   }
-  let lines = UTF8_DECODER.decode(bytes).split('\n');
-  if (lines[lines.length - 1] === '') lines.pop();
+  const lines = body.split(TD_LINE_BREAK_RE);
+  // The last piece is the line the byte bound cut (dropped, never parsed) or the empty rest after a final line break.
+  if (truncated || lines[lines.length - 1] === '') lines.pop();
   if (lines.length > VOUCH_TD_MAX_LINES) {
-    lines = lines.slice(0, VOUCH_TD_MAX_LINES);
+    lines.length = VOUCH_TD_MAX_LINES;
     truncated = true;
   }
+  if (lines.length && lines[0].startsWith(TD_BOM)) lines[0] = lines[0].slice(1);
+
   const vouched = new Set(), denounced = new Set();
-  let ignored = 0;
+  let ignored = 0, otherPlatform = 0, unsafe = 0;
   for (const raw of lines) {
-    const line = tdTrim(raw);
+    const line = scanTrim(raw, ' \t');
     if (!line || line.startsWith('#')) continue;
-    const deny = line.startsWith('-');
-    const rest = deny ? line.slice(1) : line;
-    const space = rest.indexOf(' ');
-    const handle = asciiLower(space >= 0 ? rest.slice(0, space) : rest);
-    const colon = handle.indexOf(':');
-    const linePlatform = colon >= 0 ? handle.slice(0, colon) : 'github';
-    const user = colon >= 0 ? handle.slice(colon + 1) : handle;
-    if (linePlatform !== want || !VOUCH_TD_HANDLE_RE.test(user)) {
-      ignored++;
-      continue;
+    if (TD_UNSAFE_RE.test(line)) {
+      unsafe++;
+    } else {
+      const denounce = line.startsWith('-');
+      const entry = readHandle((denounce ? line.slice(1) : line).split(' ', 1)[0], target);
+      if (entry?.login) {
+        (denounce ? denounced : vouched).add(entry.login);
+        continue;
+      }
+      if (entry?.other) {
+        otherPlatform++;
+        continue;
+      }
     }
-    (deny ? denounced : vouched).add(user);
+    const login = foldedDenouncement(line, target);
+    if (login) denounced.add(login);
+    else ignored++;
   }
-  for (const user of denounced) vouched.delete(user);
-  const v = [...vouched].sort(), d = [...denounced].sort();
+  const d = [...denounced].sort();
+  const v = [...vouched].filter(login => !denounced.has(login)).sort();
   return {
     protocol: VOUCH_TD_PROTOCOL,
-    platform: want,
+    platform: target,
     vouched: v,
     denounced: d,
     vouched_count: v.length,
     denounced_count: d.length,
     ignored_lines: ignored,
+    other_platform_lines: otherPlatform,
+    unsafe_lines: unsafe,
     truncated,
-    list_sha256: sha256(canonical({protocol: VOUCH_TD_PROTOCOL, platform: want, vouched: v, denounced: d})),
+    list_sha256: sha256(canonical({protocol: VOUCH_TD_PROTOCOL, platform: target, vouched: v, denounced: d})),
   };
 }
 
 /**
  * Where `login` stands in a VOUCHED.td list: 'denounced', 'vouched' or 'unlisted' (a denouncement wins). `list` is the
- * file's text or a parseVouchedTd result; a login that is not a GitHub handle is 'unlisted'.
+ * file's text or a parseVouchedTd result. As the server reads it, the login is trimmed, may carry one leading `@`, and is
+ * case-insensitive; a value that is not a GitHub login (`dependabot[bot]`) is 'unlisted'.
  */
-export function lookupVouchedTd(list, login, {platform = 'github'} = {}) {
+export function lookupVouchedTd(list, login, {platform = VOUCH_TD_PLATFORM} = {}) {
   const parsed = typeof list === 'string' ? parseVouchedTd(list, {platform}) : list;
   if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.vouched) || !Array.isArray(parsed.denounced)) {
     fail('invalid_vouched_td', 'Provide the VOUCHED.td text or a parseVouchedTd result.');
   }
-  const who = typeof login === 'string' ? asciiLower(tdTrim(login)) : '';
-  if (!VOUCH_TD_HANDLE_RE.test(who)) return 'unlisted';
+  const who = tdLogin(login);
+  if (who === null) return 'unlisted';
   const has = arr => arr.some(x => typeof x === 'string' && asciiLower(x) === who);
   if (has(parsed.denounced)) return 'denounced';
-  if (has(parsed.vouched)) return 'vouched';
-  return 'unlisted';
+  return has(parsed.vouched) ? 'vouched' : 'unlisted';
 }
 
 /**
@@ -155,7 +254,7 @@ export function parseGithubRemoteUrl(url) {
   const m = /^(?:https?|ssh|git|git\+ssh|ssh\+git|git\+https):\/\/(?:[^@/?#\x00-\x20\x7f]+@)?(?:www\.|ssh\.)?github\.com(?::[0-9]{1,5})?\/([^?#\x00-\x20\x7f]+)$/i.exec(s)
     || /^(?:[A-Za-z0-9._-]+@)?(?:ssh\.)?github\.com:(?!\/\/)\/?([^?#\x00-\x20\x7f]+)$/i.exec(s);
   if (!m) return null;
-  let p = m[1].replace(/\/+$/, '');
+  let p = scanTrim(m[1], '', '/');
   if (asciiLower(p).endsWith('.git')) p = p.slice(0, -4);
   const parts = p.split('/');
   if (parts.length !== 2) return null;
@@ -177,15 +276,19 @@ function gitConfigValue(raw) {
     if (!quoted && (c === '#' || c === ';')) break;
     out += c;
   }
-  return out.replace(/^[ \t]+|[ \t]+$/g, '');
+  return scanTrim(out, ' \t');
 }
 
-/** The first `url` of `[remote "origin"]` in the text of a git config file, or null. */
+/**
+ * The first `url` of `[remote "origin"]` in the text of a git config file, or null. Linear time (W74-RT-12): every trim
+ * is a scan, and a line longer than 8,192 characters is skipped unread.
+ */
 export function parseGitConfigOriginUrl(text) {
   if (typeof text !== 'string') return null;
   let inOrigin = false;
   for (const raw of text.split('\n').slice(0, 100_000)) {
-    const line = raw.replace(/^[ \t]+|[ \t\r]+$/g, '');
+    if (raw.length > GIT_CONFIG_MAX_LINE_CHARS) continue;
+    const line = scanTrim(raw, ' \t', ' \t\r');
     if (!line || line[0] === '#' || line[0] === ';') continue;
     if (line[0] === '[') {
       const h = /^\[[ \t]*([A-Za-z0-9.-]+)(?:[ \t]+"((?:[^"\\]|\\[\s\S])*)")?[ \t]*\]/.exec(line);
@@ -241,6 +344,7 @@ export function evaluateUnifiedPrGate({
   origin = 'https://valun.tech',
   now_ms = Date.now(),
   vouched_td = null,
+  vouch_file = null,
   known_ai_config_roots = undefined,
   fast_track_contributors = false,
   fast_track_known_bots = false,
@@ -249,6 +353,16 @@ export function evaluateUnifiedPrGate({
   if (vouched_td !== null && vouched_td !== undefined && typeof vouched_td !== 'string') {
     fail('invalid_vouched_td', 'vouched_td must be the text of a VOUCHED.td file.');
   }
+  // W74-RT-02, refused as the server refuses it (HTTP 400): an author is never judged against part of a list, since a
+  // denouncement may sit past the cut.
+  const vouchList = typeof vouched_td === 'string' ? parseVouchedTd(vouched_td) : null;
+  if (vouchList?.truncated) {
+    fail('invalid_vouched_td', 'vouched_td exceeds maximum size; refusing to judge an author against a partial list '
+      + `(at most ${VOUCH_TD_MAX_BYTES} UTF-8 bytes and ${VOUCH_TD_MAX_LINES} lines).`);
+  }
+  // W74-RT-15: the path the list was read from (a client-side input the server does not take; null: nothing changes).
+  // A pull request that changes that file is flagged touches_vouch_list and is never passed by the list itself.
+  const vouchFile = vouch_file === null || vouch_file === undefined || vouch_file === '' ? null : cleanVouchFilePath(vouch_file);
   // Wave 74.5, refused as the server refuses them: the opt-in Layer 2 fast tracks (L2-2, L2-3) are off unless `true`
   // (null or undefined: off), so every call without them keeps its decision and gate_sha256.
   const optionalFlag = (name, v) => {
@@ -312,6 +426,8 @@ export function evaluateUnifiedPrGate({
     String(p).replace(/ at line \d+$/, '').replace(/^binary_patch$/, 'binary_diff'),
   );
   const paths = grade.changed_paths || [];
+  const touchesVouchList = vouchFile !== null && paths.includes(vouchFile);
+  if (touchesVouchList) scopeReasons.push('touches_vouch_list');
   if (slopGate.slop_detected) {
     for (const rc of slopGate.reason_codes) {
       if (!slopReasons.includes(rc)) slopReasons.push(rc);
@@ -366,20 +482,21 @@ export function evaluateUnifiedPrGate({
       })
     : {pass: false};
 
-  // Wave 74: the maintainers' VOUCHED.td (the caller reads it from the default branch, never the PR head).
-  const login = typeof pr_author === 'string' ? asciiLower(tdTrim(pr_author)) : '';
+  // Wave 74: the maintainers' VOUCHED.td (the caller reads it from the default branch, never the PR head). W74-RT-01: the
+  // author is looked up as the server looks them up, from pr_author as given (trimmed, one leading `@` allowed).
   let vouchTd = null;
-  if (typeof vouched_td === 'string') {
-    const list = parseVouchedTd(vouched_td);
+  if (vouchList) {
     vouchTd = {
       protocol: VOUCH_TD_PROTOCOL,
-      status: lookupVouchedTd(list, login),
-      author_login: VOUCH_TD_HANDLE_RE.test(login) ? login : null,
-      list_sha256: list.list_sha256,
-      vouched_count: list.vouched_count,
-      denounced_count: list.denounced_count,
-      ignored_lines: list.ignored_lines,
-      truncated: list.truncated,
+      status: lookupVouchedTd(vouchList, pr_author),
+      author_login: tdLogin(pr_author),
+      list_sha256: vouchList.list_sha256,
+      vouched_count: vouchList.vouched_count,
+      denounced_count: vouchList.denounced_count,
+      ignored_lines: vouchList.ignored_lines,
+      other_platform_lines: vouchList.other_platform_lines,
+      unsafe_lines: vouchList.unsafe_lines,
+      truncated: vouchList.truncated,
     };
   }
 
@@ -439,7 +556,8 @@ export function evaluateUnifiedPrGate({
     pass = true;
     bondAction = 'release_on_ci_pass';
     headline = `Passed Micro-Task Pre-Flight (\`${resolvedTask.task_id}\`)`;
-  } else if (vouchStatus === 'vouched' && !isBot) {
+  } else if (vouchStatus === 'vouched' && !isBot && !touchesVouchList) {
+    // W74-RT-16: a bot is never waived by a vouch, as on the server. W74-RT-15: nor is a pull request that edits the list.
     decision = 'pass_vouched_td';
     pass = true;
     bondAction = 'waived_vouched_td';
@@ -469,20 +587,17 @@ export function evaluateUnifiedPrGate({
   const scorecardUrl = prNumber ? `${cleanOrigin}/gate?pr=${encodeURIComponent(targetRef)}` : `${cleanOrigin}/gate?repo=${encodeURIComponent(cleanRepo)}`;
   const gateBadgeUrl = `${cleanOrigin}/badge/gate.svg?decision=${encodeURIComponent(decision)}&score=${slopGate.score}&repo=${encodeURIComponent(cleanRepo)}${prNumber ? `&pr=${prNumber}` : ''}`;
 
-  const lines = [
-    '<!-- valun-gate -->',
-    `## Valun PR Gate: ${headline}`,
-    '',
-    `[![Valun PR Gate](${gateBadgeUrl})](${scorecardUrl})`,
-    '',
-  ];
+  const lines = ['<!-- valun-gate -->', `## Valun PR Gate: ${headline}`, ''];
+  // W74-RT-06, as the server: a denounced author's comment carries no gate badge, so no red DENOUNCED shield is ever
+  // minted on the contributor's own pull request.
+  if (decision !== 'reject_denounced_author') lines.push(`[![Valun PR Gate](${gateBadgeUrl})](${scorecardUrl})`, '');
   if (svgBadgeMarkdown) lines.push(svgBadgeMarkdown, '');
   lines.push(
     `- **Decision:** \`${decision}\` · **Bond action:** \`${bondAction}\``,
     `- **Diff audit:** ${paths.length ? paths.map(p => safeMarkdownInline(p)).join(', ') : 'none'} (+${grade.lines_added}/-${grade.lines_removed}, ${grade.added_test_assertions} test assertion(s), sha256 \`${grade.diff_sha256.slice(0, 16)}…\`)`,
   );
   if (vouchTd) {
-    lines.push(`- **VOUCHED.td:** \`${vouchTd.status}\` (${vouchTd.vouched_count} vouched, ${vouchTd.denounced_count} denounced${vouchTd.truncated ? ', truncated' : ''}; list sha256 \`${vouchTd.list_sha256.slice(0, 16)}…\`)`);
+    lines.push(`- **VOUCHED.td:** \`${vouchTd.status}\` (${vouchTd.vouched_count} vouched, ${vouchTd.denounced_count} denounced; list sha256 \`${vouchTd.list_sha256.slice(0, 16)}…\`)`);
   }
   if (slopReasons.length) lines.push(`- **Slop flags:** ${slopReasons.map(r => safeMarkdownInline(r)).join(', ')}`);
   if (scopeReasons.length) lines.push(`- **Scope flags:** ${scopeReasons.map(r => safeMarkdownInline(r)).join(', ')}`);
@@ -494,7 +609,11 @@ export function evaluateUnifiedPrGate({
       `2. **Clean-PR Passport (\`0\` bond):** ${cleanOrigin}/tasks`,
       `3. **Refundable PR Bond:** ${cleanOrigin}/bond`,
     );
-    if (vouchTd) lines.push('4. **VOUCHED.td:** a maintainer adds your GitHub handle to VOUCHED.td on the default branch (or comments `/valun vouch` to pass this commit)');
+    if (vouchTd) {
+      lines.push(touchesVouchList
+        ? `4. **VOUCHED.td:** this pull request edits ${safeMarkdownInline(vouchFile)}, so the list cannot pass it: a maintainer comments \`/valun vouch\` to pass this commit`
+        : '4. **VOUCHED.td:** a maintainer adds your GitHub handle to VOUCHED.td on the default branch (or comments `/valun vouch` to pass this commit)');
+    }
   }
   lines.push('', `<sub>Fork-safe deterministic check (zero untrusted code execution) · [Live Scorecard](${scorecardUrl}) · [Install in 30s](${cleanOrigin}/gate)</sub>`);
   const core = {
@@ -695,9 +814,11 @@ jobs:
  * The canonical fork-safe `.github/workflows/valun-gate.yml` (Wave 74, `valun gate init` default): this repository's
  * composite Action pinned at fitzss/valun-open@v{version} in mode unified-gate, on pull_request_target and on
  * `/valun vouch` pull-request comments. Zero checkout of pull-request code and zero Valun secrets; every value goes
- * through `with:` (the Action hands each to its runner through `env:`), and the job runs only in `repo` itself. With
- * vouchFile, the Action reads that VOUCHED.td from the default branch through the GitHub API, never the PR head.
- * minBondUnits must be whole Credits (the Action's min-bond input). version is required: the pin is never guessed.
+ * through `with:` (the Action hands each to its runner through `env:`). The gate step runs only in `repo` itself
+ * (W74-RT-03): in a fork both steps skip, and in any other repository the first step fails, so a workflow generated for
+ * the wrong repository is a red check, never a skipped job GitHub reports as Success. With vouchFile, the Action reads
+ * that VOUCHED.td from the default branch through the GitHub API, never the PR head. minBondUnits must be whole Credits
+ * (the Action's min-bond input). version is required: the pin is never guessed.
  */
 export function renderUnifiedGateActionWorkflow({
   repo = 'example-org/example-repo',
@@ -730,6 +851,8 @@ export function renderUnifiedGateActionWorkflow({
     `# Fork-safe pull-request gate: fitzss/valun-open@v${cleanVersion} (mode unified-gate) on pull_request_target and on`,
     '# `/valun vouch` pull-request comments. Zero checkout of pull-request code, zero Valun secrets: every value below',
     '# reaches the Action through `with:` and its runner through `env:`, never a shell line.',
+    `# The gate runs in ${cleanRepo} only: a fork skips it, and any other repository fails the first step (a skipped job`,
+    '# would report Success and pass a required check without gating anything).',
   ];
   if (cleanVouch) {
     lines.push(`# VOUCHED.td (${cleanVouch}) is read from the default branch through the GitHub API, never from the pull request head.`);
@@ -748,14 +871,20 @@ export function renderUnifiedGateActionWorkflow({
     '',
     'jobs:',
     '  valun-gate:',
-    `    if: github.repository == '${cleanRepo}' && (github.event_name == 'pull_request_target' || (github.event.issue.pull_request && contains(github.event.comment.body, '/valun vouch')))`,
+    "    if: github.event_name == 'pull_request_target' || (github.event.issue.pull_request && contains(github.event.comment.body, '/valun vouch'))",
     '    runs-on: ubuntu-24.04',
     '    timeout-minutes: 5',
     '    concurrency:',
     '      group: valun-gate-${{ github.event.pull_request.number || github.event.issue.number }}',
     '      cancel-in-progress: false',
     '    steps:',
+    '      - name: Refuse a gate generated for another repository',
+    `        if: github.repository != '${cleanRepo}' && github.event.repository.fork != true`,
+    '        run: |',
+    `          echo "::error::valun-gate.yml was generated for ${cleanRepo}; re-run 'valun gate init' in this repository."`,
+    '          exit 1',
     '      - name: Valun unified PR gate',
+    `        if: github.repository == '${cleanRepo}'`,
     `        uses: fitzss/valun-open@v${cleanVersion}`,
     '        with:',
     "          mode: 'unified-gate'",
