@@ -77,3 +77,16 @@ from . import slop_gate  # noqa: E402,F401
 from .slop_gate import (  # noqa: E402,F401
     SLOP_GATE_PROTOCOL, SLOP_SCORE_THRESHOLD, evaluate_pr_slop_gate, parse_unified_diff,
 )
+# Wave 75: the standalone 14-rule static security scan (the server's runDeepStaticSignals, byte for byte), the local Diff
+# X-Ray (/check run offline) and the GitHub PR queue triage (valun-triage/1, `valun triage`, MCP valun_triage_repo)
+from . import security_scan, triage  # noqa: E402,F401
+from .security_scan import (  # noqa: E402,F401
+    DEEP_STATIC_RULE_IDS, DEEP_STATIC_RULE_SEVERITIES, DEEP_STATIC_RULE_REMEDIATIONS, DEEP_STATIC_SEVERITY_SCORE,
+    run_deep_static_signals, CHECK_PROTOCOL, CHECK_VERDICTS, SecurityScanError, check_diff_local, format_diff_check_terminal,
+)
+from .triage import (  # noqa: E402,F401
+    TRIAGE_PROTOCOL, TRIAGE_BUCKETS, TRIAGE_DEFAULT_LIMIT, TRIAGE_MAX_LIMIT, TRIAGE_MCP_MAX_LIMIT, TriageError,
+    triage_github_repo, format_triage_terminal, format_triage_markdown, parse_codeowners_logins, triage_display_text,
+    resolve_github_token,
+)
+from .flagship_mcp import triage_repo_mcp_tool  # noqa: E402,F401

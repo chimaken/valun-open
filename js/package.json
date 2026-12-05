@@ -67,6 +67,14 @@
       "types": "./src/slop_gate.d.ts",
       "default": "./src/slop_gate.js"
     },
+    "./security-scan": {
+      "types": "./src/security_scan.d.ts",
+      "default": "./src/security_scan.js"
+    },
+    "./triage": {
+      "types": "./src/triage.d.ts",
+      "default": "./src/triage.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [

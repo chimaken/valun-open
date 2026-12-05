@@ -25,6 +25,8 @@ import {CURATED_VALUN_MICROTASKS, evaluateReputationTier, simulateMicrotaskEcono
 import {signEndorsementHop, endorseHopDigest, signPrOutcome, prOutcomeDigest, HOUSES_DEFAULT_SERVER, housesServerOrigin, underwriterBadgeMarkdown, formatScorecardSummary} from './endorse.js';
 import {evaluateUnifiedPrGate, renderUnifiedGateWorkflow, renderUnifiedGateActionWorkflow, gateReadmeBadgeMarkdown, cleanVouchFilePath, parseGitConfigOriginUrl, parseGithubRemoteUrl} from './gate.js';
 import {cleanGateOrigin} from './slop_gate.js';
+import {checkDiffLocal, formatDiffCheckTerminal} from './security_scan.js';
+import {triageGithubRepo, formatTriageTerminal, formatTriageMarkdown, TriageError, TRIAGE_MAX_LIMIT} from './triage.js';
 import {canonical, sha256} from './engine_common.js';
 
 const PACKAGE_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -33,7 +35,11 @@ const USAGE = `Usage: valun <command> [options]  (also available as gitbills)
 Public / offline commands (no local profile required):
   gate init [--repo OWNER/REPO] [--maintainer HANDLE] [--min-bond N] [--mode action|standalone] [--standalone] [--vouch-file PATH] [--write] [--json]
     --repo defaults to the git origin remote (action mode refuses to run without one); action mode (default) pins fitzss/valun-open and reads VOUCHED.td from the default branch
-  gate check (--diff-file FILE | --demo-slop | --demo-clean) [--repo OWNER/REPO] [--pr-number N] [--pr-author U] [--pr-title TEXT] [--pr-body TEXT] [--valun-handle H] [--author-assoc ASSOC] [--task-id ID] [--post URL] [--json]
+  gate check (--diff-file FILE | --demo-slop | --demo-clean) [--repo OWNER/REPO] [--pr-number N] [--pr-author U] [--pr-title TEXT] [--pr-body TEXT] [--valun-handle H] [--author-assoc ASSOC] [--task-id ID] [--post URL] [--security] [--json]
+    --security: also run the local Diff X-Ray (14 static security rules, secrets, Trojan Source bidi, Layer 1 slop); exit 1 when it blocks on security
+  triage OWNER/REPO [--limit 1..50] [--markdown | --json] [--token TOKEN]  (also: gate triage OWNER/REPO)
+    triage the open PR queue offline: 14-rule security scan, anti-slop gate, VOUCHED.td, maintainers from merges and CODEOWNERS,
+    micro-PR bursts and vendor listings; reads https://api.github.com only (GITHUB_TOKEN or GH_TOKEN: 5,000 requests/hour; anonymous: 60)
   bond init [--repo OWNER/REPO] [--maintainer HANDLE] [--min-bond N] [--write] [--json]
   bond gate --input FILE [--min-bond N]
   tab demo [--json]    (live zero-network 3-call Zero-Card Agent Tab + mandate-cap demo)
@@ -466,12 +472,12 @@ function issueOption(value) {
 }
 
 // The command runner accepts a client so applications can embed it and test without network access.
-export async function runCli(argv, {client, out = console.log, err = console.error, cwd = process.cwd(), fetchImpl = globalThis.fetch, pkgVersion = PACKAGE_VERSION} = {}) {
+export async function runCli(argv, {client, out = console.log, err = console.error, cwd = process.cwd(), fetchImpl = globalThis.fetch, pkgVersion = PACKAGE_VERSION, env = process.env} = {}) {
   let errorExitCode;
   try {
     const args = [...argv], positional = [], opts = {};
-    const flags = new Set(['--wait', '--deep', '--ephemeral', '--json', '--markdown', '--allow-late', '--force', '--include-operator', '--exclude-operator', '--preview', '--write', '--demo-diff', '--demo-slop', '--demo-clean', '--passport', '--fail-on-slop', '--badge', '--standalone', '--version', '-V', '--help', '-h']);
-    const values = new Set(['--timeout', '--output', '-o', '--service', '--description', '--description-file', '--origin-deal', '--issuer', '--credits', '--repo', '--payee', '--counter-handle', '--min-bond', '--min-credits', '--limit', '--dir', '--state', '--issue', '--server', '--claimant', '--github-author', '--now-ms', '--diff-file', '--format', '--ref', '--base-url', '--kind', '--url', '--pack', '--invariants', '--handle', '--id', '--spec-file', '--manifest-file', '--maintainer', '--input', '--price', '--cap', '--offer', '--want', '--members-file', '--address', '--zatoshi', '--ref-id', '--commitment', '--label', '--zcash-address', '--task-id', '--class', '--pr-title', '--pr-body', '--pr-author', '--pr-number', '--reserve-usd', '--verified', '--forfeits', '--rail', '--txid', '--viewing-key', '--memo', '--disclosure', '--network', '--min-confirmations', '--rpc-url', '--rpc-user', '--rpc-pass', '--to', '--from', '--purpose', '--target', '--origin-ref', '--amount', '--chain-id', '--chain', '--hop', '--prev-hash', '--post', '--poll-seconds', '--focus', '--valun-handle', '--author-assoc', '--secret-key', '--profile-dir', '--outcome', '--evidence-sha', '--head-sha', '--revert-commit-sha', '--claim-id', '--claim-kind', '--backer', '--consideration', '--max-price', '--pr', '--mode', '--vouch-file']);
+    const flags = new Set(['--wait', '--deep', '--ephemeral', '--json', '--markdown', '--security', '--allow-late', '--force', '--include-operator', '--exclude-operator', '--preview', '--write', '--demo-diff', '--demo-slop', '--demo-clean', '--passport', '--fail-on-slop', '--badge', '--standalone', '--version', '-V', '--help', '-h']);
+    const values = new Set(['--timeout', '--output', '-o', '--service', '--description', '--description-file', '--origin-deal', '--issuer', '--credits', '--repo', '--payee', '--counter-handle', '--min-bond', '--min-credits', '--limit', '--dir', '--state', '--issue', '--server', '--claimant', '--github-author', '--now-ms', '--diff-file', '--format', '--ref', '--base-url', '--kind', '--url', '--pack', '--invariants', '--handle', '--id', '--spec-file', '--manifest-file', '--maintainer', '--input', '--price', '--cap', '--offer', '--want', '--members-file', '--address', '--zatoshi', '--ref-id', '--commitment', '--label', '--zcash-address', '--task-id', '--class', '--pr-title', '--pr-body', '--pr-author', '--pr-number', '--reserve-usd', '--verified', '--forfeits', '--rail', '--txid', '--viewing-key', '--memo', '--disclosure', '--network', '--min-confirmations', '--rpc-url', '--rpc-user', '--rpc-pass', '--to', '--from', '--purpose', '--target', '--origin-ref', '--amount', '--chain-id', '--chain', '--hop', '--prev-hash', '--post', '--poll-seconds', '--focus', '--valun-handle', '--author-assoc', '--secret-key', '--profile-dir', '--outcome', '--evidence-sha', '--head-sha', '--revert-commit-sha', '--claim-id', '--claim-kind', '--backer', '--consideration', '--max-price', '--pr', '--mode', '--vouch-file', '--token']);
     while (args.length) {
       const a = args.shift();
       if (flags.has(a)) opts[a] = true;
@@ -574,6 +580,36 @@ export async function runCli(argv, {client, out = console.log, err = console.err
         }
       }
       return report.grade === 'ready' ? 0 : 1;
+    }
+    // Wave 75: the standalone PR queue triage (`gate triage` is the same command). Python twin: cmd_triage. Reads only
+    // https://api.github.com; never reads or creates a profile (VALUN_HOME).
+    if (positional[0] === 'triage' || (positional[0] === 'gate' && positional[1] === 'triage')) {
+      errorExitCode = 2;
+      const label = positional[0] === 'gate' ? 'gate triage' : 'triage';
+      const rest = positional.slice(positional[0] === 'gate' ? 2 : 1);
+      const allowed = new Set(['--limit', '--markdown', '--json', '--token']);
+      for (const key of Object.keys(opts)) if (!allowed.has(key)) throw new Error(`${label}: unknown option ${key}`);
+      if (rest.length !== 1) throw new Error(`${label} needs exactly one OWNER/REPO (or https://github.com/OWNER/REPO)`);
+      if (opts['--markdown'] && opts['--json']) throw new Error(`${label}: --markdown and --json cannot be combined`);
+      let limit;
+      if (opts['--limit'] !== undefined) {
+        if (!/^[1-9][0-9]?$/.test(opts['--limit']) || Number(opts['--limit']) > TRIAGE_MAX_LIMIT) {
+          throw new Error(`${label}: --limit must be a whole number from 1 to ${TRIAGE_MAX_LIMIT}`);
+        }
+        limit = Number(opts['--limit']);
+      }
+      let result;
+      try {
+        result = await triageGithubRepo({repo: rest[0], limit, token: opts['--token'], fetchImpl, env});
+      } catch (e) {
+        if (e instanceof TriageError) {
+          errorExitCode = ['invalid_repo', 'invalid_limit', 'invalid_token'].includes(e.code) ? 2 : 1;
+          throw new Error(`${label}: ${e.message}`);
+        }
+        throw e;
+      }
+      out(opts['--json'] ? asciiJson(result) : opts['--markdown'] ? formatTriageMarkdown(result) : formatTriageTerminal(result));
+      return 0;
     }
     if (positional[0] === 'gate' && positional[1] === 'init' && positional.length === 2) {
       errorExitCode = 2;
@@ -680,12 +716,21 @@ export async function runCli(argv, {client, out = console.log, err = console.err
       } else {
         res = evaluateUnifiedPrGate(reqPayload);
       }
+      // Wave 75: --security adds the local Diff X-Ray beside the gate (its gate_sha256 unchanged); a security block fails.
+      if (opts['--security']) {
+        try {
+          res = {...res, diff_check: checkDiffLocal({diff: diffText, title: prTitle, body: prBody})};
+        } catch (e) {
+          throw new Error(`gate check --security: ${e?.message ?? e}`);
+        }
+      }
       if (opts['--json']) out(JSON.stringify(res));
       else {
         out(res.pr_comment);
         out(`Gate SHA-256: ${res.gate_sha256}`);
+        if (res.diff_check) out(formatDiffCheckTerminal(res.diff_check));
       }
-      return res.pass ? 0 : 1;
+      return res.pass && res.diff_check?.overall_verdict !== 'blocked_security' ? 0 : 1;
     }
     if (positional[0] === 'gate' && positional[1] === 'scan' && positional.length === 2) {
       errorExitCode = 2;

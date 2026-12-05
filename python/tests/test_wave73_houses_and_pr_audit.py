@@ -507,10 +507,11 @@ class Wave73HousesAndPrAuditTest(unittest.TestCase):
 
     # ---------- MCP ----------
     def test_mcp_houses_scorecard_schema_gate_toolset_and_execution(self):
+        # Wave 75: valun_triage_repo follows it as the sixth gate tool.
         self.assertEqual(flagship_mcp.GATE_TOOL_NAMES, ('valun_pr_gate_evaluate', 'valun_endorse_verify', 'valun_bond_check',
-                                                        'gitbills_audit_pr', 'valun_houses_scorecard'))
+                                                        'gitbills_audit_pr', 'valun_houses_scorecard', 'valun_triage_repo'))
         tool = flagship_mcp.houses_scorecard_mcp_tool()
-        self.assertEqual(flagship_mcp.gate_mcp_tools()[-1], tool)
+        self.assertEqual(flagship_mcp.gate_mcp_tools()[-2], tool)
         self.assertEqual(tool['name'], 'valun_houses_scorecard')
         self.assertEqual(tool['annotations'], {'readOnlyHint': True, 'destructiveHint': False, 'idempotentHint': True,
                                                'openWorldHint': True})

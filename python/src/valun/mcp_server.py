@@ -172,7 +172,7 @@ PROMPTED_ALL = CLIENT_PROMPTED + FORUM_SIGNING_TOOLS + PRESENTMENT_SIGNING_TOOLS
 OFFLINE_TOOLS = ('valun_verify_bundle',)
 # The read-only flagship and gate tools (flagship_mcp), answered in every toolset without the agent or its profile.
 FLAGSHIP_DISPATCHED = ('valun_pr_gate_evaluate', 'valun_endorse_verify', 'valun_bond_check', 'valun_tab_verify',
-                       'valun_coop_match', 'gitbills_audit_pr', 'valun_houses_scorecard')
+                       'valun_coop_match', 'gitbills_audit_pr', 'valun_houses_scorecard', 'valun_triage_repo')
 APPROVAL_STATE_TTL_S = 600  # 2026-07-28: an approval's requestState is accepted once, within 10 minutes (audit AI-2)
 # 2025-11-25 and earlier (fix inbox #149): how long a tools/call waits for the answer to its approval form before it gives
 # up, as long as a 2026-07-28 approval stays valid; and the requests answered at once while it waits (ask_owner).
