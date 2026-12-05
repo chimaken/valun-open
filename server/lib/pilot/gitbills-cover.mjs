@@ -194,6 +194,7 @@ ${fact('24h Fallback Fulfillment', '24 hours')}</dl>`
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="${esc(COVER_CSP)}"><meta name="referrer" content="no-referrer">
 <meta name="description" content="Portable Cover pricing, provisional specialist eligibility, live underwriting counts, and a Credits calculator.">
+<meta property="og:type" content="website"><meta property="og:site_name" content="GitBills"><meta property="og:title" content="Portable Cover &amp; Clearinghouse Reserve · GitBills"><meta property="og:description" content="Portable capped cover pricing, specialist underwriting tiers, and a Credits calculator."><meta property="og:image" content="https://gitbills.com/gitbills-og.png"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://gitbills.com/gitbills-og.png">
 <title>Portable Cover &amp; Clearinghouse Reserve | GitBills</title>
 <link rel="canonical" href="https://gitbills.com/cover"><link rel="stylesheet" href="/site.css"><link rel="stylesheet" href="/bill.css">
 </head><body><a class="skip" href="#main">Skip to content</a>

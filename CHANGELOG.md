@@ -3,6 +3,17 @@
 Release notes for the two packages in this repository: `valun` (Python, PyPI) and `@fitzdoud/valun` (JavaScript, npm).
 The Hermes plugin keeps its own changelog in [hermes-plugin-valun](https://github.com/fitzss/hermes-plugin-valun).
 
+## 0.9.14 (2026-12-04)
+
+### Added & Hardened
+- **Wave 71 Track A — `gitbills.com` & `valun.tech` Launch Polish + Crisp 1200×630 PNG OpenGraph Cards (`server/` sync `01ccf61`, `skill_pin` `51a17555b07f`):**
+  - Generates and serves dedicated dark-observatory PNG social preview cards (`public/gitbills-og.png`, `public/gitbills-gate-og.png`), fixes host-aware `og:image` / `twitter:card` (`summary_large_image`) / `rel="canonical"` tags across all GitBills and Valun landing/product routes, places `PR Gate` first in `gitbills.com` navigation with an above-the-fold 1-click repo queue scanner hero, reorders `/gate` so 30-second GitHub Action install precedes live scorecards, swaps the clean-diff preset to `astral-sh/uv#23505`, keeps `gitbills.com/gate` cleanly separated from chain-page links, and replaces overstated false-positive shorthand with the exact sample readout (`0 of 30 merged PRs flagged`).
+- **Wave 71 Track B — ADR-034 Self-Enforcing Acceptance Houses (`post_merge_reverted`, `head_sha` Pinning, & Binomial-Safe Automatic Circuit Breaker):**
+  - Adds `post_merge_reverted` as a first-class outcome across server, JS (`PR_OUTCOMES`, `valun endorse outcome --head-sha ... --revert-commit-sha ...`), and Python, enforcing bounded 14-day post-merge recourse verified via GitHub `/git/commits/{sha}` and base-branch compare ancestry (`compare/{revert}...{merge}` + `compare/{baseRef}...{revert}`).
+  - Enforces automatic underwriter standing tiers (`CIRCUIT_BREAKER_POLICY`: `suspended_circuit_breaker` at `>= 25` resolved PRs and `> 2,200 bps` fault rate, `caution_throttled` at `0.5x`, `veteran` at `1.5x` requiring `distinct_repos >= 3` excluding self-owned/self-merged toy repos) at both write time (`403 underwriter_circuit_broken`) and `evaluateUnifiedPrGate` while grandfathering exact pre-suspension in-flight PRs without rug-pulls.
+  - Hardened across all 13 findings from an adversarial Claude Opus security audit (`H1`–`H4`, `M1`–`M4`, `L1`–`L5`): restricts gate endorsement lookup to `purpose === 'vouch_pr'`, permanently retains canonical outcomes and refuses `chain_id` reuse (`409 chain_id_has_outcomes`), removes unverified endorser self-close (`closed_unmerged`), prevents global `MAX_OUTCOMES` eviction of fault outcomes (`MAX_NON_FAULT_OUTCOMES_PER_UNDERWRITER = 100`), runs auth/conflict checks before outbound GitHub calls with per-attester rate limiting (`429 github_verify_rate_limited`), pins `pr_merged_at` for 14-day window checks, and rejects `slop_rejected` on open or already-merged PRs (`409 github_state_mismatch`).
+  - Adds fork-safe `mode: 'record-outcome'` to `action.yml` and `scripts/gh_action_runner.py` (enforcing `refuse_unsafe_secret_event` before reading `INPUT_VALUN_PROFILE_JSON` and defaulting to zero-secret dry-run on `pull_request_target`).
+
 ## 0.9.13 (2026-12-04)
 
 ### Added & Hardened

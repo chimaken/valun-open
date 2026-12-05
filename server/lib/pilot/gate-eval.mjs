@@ -5,7 +5,7 @@
 import {PilotError, canonical, sha256, NETWORK} from './core.mjs';
 import {auditPrDiff} from './gitbills-audit.mjs';
 import {buildContributorPassport, listPrBonds} from './bonds.mjs';
-import {buildEndorsementStats} from './endorse.mjs';
+import {buildEndorsementStats, getUnderwriterCircuitStatus} from './endorse.mjs';
 import {CURATED_VALUN_MICROTASKS, detectMicrotaskId, gradeMicrotaskSubmission} from './microtasks.mjs';
 import {SLOP_GATE_PROTOCOL, evaluatePrSlopGate, safeMarkdownInline, cleanGateOrigin} from './slop-gate.mjs';
 
@@ -22,7 +22,7 @@ const fail = (code, message, status = 400) => { throw new PilotError(code, messa
 const plain = v => v !== null && typeof v === 'object' && [Object.prototype, null].includes(Object.getPrototypeOf(v));
 const canonicalAscii = v => canonical(v).replace(/[\x7f-\uffff]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
-function findMatchingEndorsement(pilot, {repo, prNumber, valunHandle, nowMs, origin}) {
+function findMatchingEndorsement(pilot, {repo, prNumber, prCreatedMs = NaN, valunHandle, nowMs, origin}) {
   const stats = buildEndorsementStats(pilot, {origin});
   const allChains = [
     ...(stats.independent.chains || []),
@@ -32,6 +32,8 @@ function findMatchingEndorsement(pilot, {repo, prNumber, valunHandle, nowMs, ori
   const rawMap = pilot?.s?.endorse_chains ?? {};
   const targetExact = prNumber ? `${repo}#${prNumber}`.toLowerCase() : null;
   const targetRepo = repo.toLowerCase();
+  const circuitBrokenUnderwriters = [];
+  const cbCache = new Map();
 
   for (const chain of allChains) {
     const raw = Object.hasOwn(rawMap, chain.chain_id) ? rawMap[chain.chain_id] : null;
@@ -40,34 +42,62 @@ function findMatchingEndorsement(pilot, {repo, prNumber, valunHandle, nowMs, ori
     if (!lastRaw) continue;
     const expMs = Date.parse(lastRaw.expires_at);
     if (!Number.isFinite(expMs) || expMs <= nowMs) continue;
-    if (!['vouch_pr', 'relay_bounty'].includes(lastRaw.purpose)) continue;
+    // H1: Only vouch_pr hops may fast-track PR gate evaluation (blocks relay_bounty circuit-breaker bypass).
+    if (lastRaw.purpose !== 'vouch_pr') continue;
     if (valunHandle && lastRaw.endorser_handle === valunHandle) continue; // No self-vouching.
     const hopTarget = String(lastRaw.target_ref || '').toLowerCase();
     const matchesExactPr = Boolean(targetExact && hopTarget === targetExact);
     const matchesRepoAndHolder = Boolean(
-      lastRaw.purpose === 'vouch_pr'
-      && hopTarget === targetRepo
+      hopTarget === targetRepo
       && valunHandle
       && lastRaw.endorsee_handle === valunHandle,
     );
     if (matchesExactPr || matchesRepoAndHolder) {
+      // Wave 71 (H1 + M3 + CPU cache): Enforce automatic circuit breaker on all PR vouches.
+      // Only exact-PR vouches recorded before suspension for an already-existing PR keep in-flight exemption.
+      let cb = cbCache.get(lastRaw.endorser_handle);
+      if (!cb) {
+        cb = getUnderwriterCircuitStatus(pilot, lastRaw.endorser_handle, {now: nowMs});
+        cbCache.set(lastRaw.endorser_handle, cb);
+      }
+      if (cb.circuit_breaker_status === 'suspended_circuit_breaker') {
+        const hopRecMs = Date.parse(lastRaw.recorded_at || '');
+        const suspMs = Date.parse(cb.suspended_at || '');
+        const prExistedWhenVouched = !Number.isFinite(prCreatedMs) || prCreatedMs <= hopRecMs;
+        const signedBeforeSuspension = matchesExactPr
+          && Number.isFinite(hopRecMs)
+          && Number.isFinite(suspMs)
+          && hopRecMs < suspMs
+          && prExistedWhenVouched;
+        if (!signedBeforeSuspension) {
+          if (!circuitBrokenUnderwriters.includes(lastRaw.endorser_handle)) {
+            circuitBrokenUnderwriters.push(lastRaw.endorser_handle);
+          }
+          continue;
+        }
+      }
       return {
-        chain_id: chain.chain_id,
-        purpose: lastRaw.purpose,
-        endorser_handle: lastRaw.endorser_handle,
-        endorsee_handle: lastRaw.endorsee_handle,
-        hop_count: chain.hop_count,
-        velocity_multiplier: chain.velocity_multiplier,
-        current_display: chain.current_display,
-        target_ref: chain.latest_target,
-        evidence_group: chain.evidence_group,
-        badge_url: chain.badge_url,
-        page_url: chain.page_url,
-        markdown_badge: chain.markdown_badge,
+        endorsement: {
+          chain_id: chain.chain_id,
+          purpose: lastRaw.purpose,
+          endorser_handle: lastRaw.endorser_handle,
+          endorsee_handle: lastRaw.endorsee_handle,
+          hop_count: chain.hop_count,
+          velocity_multiplier: chain.velocity_multiplier,
+          current_display: chain.current_display,
+          target_ref: chain.latest_target,
+          evidence_group: chain.evidence_group,
+          circuit_breaker_status: cb.circuit_breaker_status,
+          vouch_capacity_multiplier: cb.vouch_capacity_multiplier,
+          badge_url: chain.badge_url,
+          page_url: chain.page_url,
+          markdown_badge: chain.markdown_badge,
+        },
+        circuitBrokenUnderwriters,
       };
     }
   }
-  return null;
+  return {endorsement: null, circuitBrokenUnderwriters};
 }
 
 function findMatchingBond(pilot, {repo, prNumber, diffSha, valunHandle, maintainerHandle, minBondUnits, nowMs}) {
@@ -192,9 +222,14 @@ export function evaluateUnifiedPrGate(pilot, input = {}, {origin = 'https://valu
       }
     } catch { /* no passport */ }
   }
-  const endorsement = pilot
-    ? findMatchingEndorsement(pilot, {repo, prNumber, valunHandle, nowMs, origin: cleanOrigin})
-    : null;
+  const prCreatedMs = typeof input.pr_created_at === 'string' ? Date.parse(input.pr_created_at) : NaN;
+  const endorseLookup = pilot
+    ? findMatchingEndorsement(pilot, {repo, prNumber, prCreatedMs, valunHandle, nowMs, origin: cleanOrigin})
+    : {endorsement: null, circuitBrokenUnderwriters: []};
+  const endorsement = endorseLookup.endorsement;
+  if (endorseLookup.circuitBrokenUnderwriters.length > 0 && !endorsement && !scopeReasons.includes('underwriter_circuit_broken')) {
+    scopeReasons.push('underwriter_circuit_broken');
+  }
   const bond = pilot
     ? findMatchingBond(pilot, {repo, prNumber, diffSha: grade.diff_sha256, valunHandle, maintainerHandle, minBondUnits, nowMs})
     : null;
@@ -489,10 +524,10 @@ export async function fetchPublicGithubPr(parsed, {
   maxDiffBytes = MAX_DIFF_BYTES,
   maxMetaBytes = MAX_PR_META_BYTES,
   timeoutMs = 8000,
-  client = 'valun==0.9.13',
+  client = 'valun==0.9.14',
 } = {}) {
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
-  const version = versionMatch ? versionMatch[1] : '0.9.13';
+  const version = versionMatch ? versionMatch[1] : '0.9.14';
   const apiUrl = `${GITHUB_API_ORIGIN}/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo_name)}/pulls/${parsed.pr_number}`;
   const baseHeaders = {
     'User-Agent': `valun-gate/${version}`,
@@ -548,6 +583,7 @@ export async function fetchPublicGithubPr(parsed, {
     author_association: typeof meta.author_association === 'string' ? meta.author_association : 'NONE',
     pr_title: typeof meta.title === 'string' ? meta.title : '',
     pr_body: typeof meta.body === 'string' ? meta.body : '',
+    pr_created_at: typeof meta.created_at === 'string' ? meta.created_at : undefined,
     diff: diffRead.text,
     diff_bytes: diffRead.bytes,
     truncated_diff: diffRead.truncated,
@@ -559,7 +595,7 @@ export async function evaluatePublicGithubPrUrl(pilot, input = {}, {
   now,
   fetchImpl = globalThis.fetch,
   githubToken,
-  client = 'valun==0.9.13',
+  client = 'valun==0.9.14',
   cache = null,
   cacheTtlMs = 60_000,
   cacheMaxEntries = 256,
@@ -604,13 +640,14 @@ export async function evaluatePublicGithubPrUrl(pilot, input = {}, {
     min_bond_units: input.min_bond_units,
     pr_title: fetched.pr_title,
     pr_body: fetched.pr_body,
+    pr_created_at: fetched.pr_created_at,
     diff: fetched.diff,
     task_id: input.task_id,
     tests_passed: input.tests_passed,
   }, {origin, now});
 
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
-  const version = versionMatch ? versionMatch[1] : '0.9.13';
+  const version = versionMatch ? versionMatch[1] : '0.9.14';
   const maint = typeof input.maintainer_handle === 'string' && HANDLE_RE.test(input.maintainer_handle.trim())
     ? input.maintainer_handle.trim()
     : 'valun-auditor';
@@ -670,7 +707,7 @@ export async function scanPublicGithubRepoQueue(pilot, input = {}, {
   now,
   fetchImpl = globalThis.fetch,
   githubToken,
-  client = 'valun==0.9.13',
+  client = 'valun==0.9.14',
   timeoutMs = 8000,
   cache = null,
   cacheTtlMs = 60_000,
@@ -712,7 +749,7 @@ export async function scanPublicGithubRepoQueue(pilot, input = {}, {
     }
   }
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
-  const version = versionMatch ? versionMatch[1] : '0.9.13';
+  const version = versionMatch ? versionMatch[1] : '0.9.14';
   const baseHeaders = {
     'User-Agent': `valun-gate/${version}`,
     'X-GitHub-Api-Version': '2022-11-28',
@@ -803,6 +840,7 @@ export async function scanPublicGithubRepoQueue(pilot, input = {}, {
           author_is_bot: authorIsBot,
           pr_title: prTitle,
           pr_body: prBody,
+          pr_created_at: typeof pr.created_at === 'string' ? pr.created_at : undefined,
           diff: diffRead.text,
         }, {origin: cleanOrigin, now});
         const scopeReasons = [...ev.scope_reasons];

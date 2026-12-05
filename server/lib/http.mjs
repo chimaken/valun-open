@@ -81,6 +81,8 @@ const STATIC = new Map([['/', 'index.html'], ['/app.js', 'app.js'], ['/styles.cs
   // three files).
   ['/verify', 'verify.html'], ['/verify/', 'verify.html'], ['/verify.css', 'verify.css'], ['/verify.js', 'verify.js'],
   ['/og.png', 'og.png'],   // the link-preview image (Open Graph) of the landing and the loop cards
+  ['/gitbills-og.png', 'gitbills-og.png'],   // 1200x630 PNG social card for gitbills.com (zero chain jargon)
+  ['/gitbills-gate-og.png', 'gitbills-gate-og.png'],   // 1200x630 PNG social card for /gate PR Gate
   ['/favicon.svg', 'favicon.svg'],   // the mark (every public page links it)
   // For agents: the one-file onboarding any agent can follow ("Read valun.tech/skill.md and follow it"), the same file
   // at /agents.md; the llms.txt index of what is here is served apart (llmsText).

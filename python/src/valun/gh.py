@@ -42,7 +42,7 @@ from . import harness as vharness
 from . import presentment as vpr
 
 MARKER_SCAN_MAX = vpr.MARKER_SCAN_MAX
-CLIENT_PIN = 'valun==0.9.13'
+CLIENT_PIN = 'valun==0.9.14'
 GITHUB_API = 'https://api.github.com'
 GITHUB_HOST = 'api.github.com'
 GITHUB_ANSWER_MAX = 4_000_000          # bytes of a GitHub answer read at most

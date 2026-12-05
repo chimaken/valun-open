@@ -99,7 +99,7 @@ export function parseDemoQuery(query = '') {
   return {handle, ref};
 }
 
-export function buildCombineCatalog({pilotOrigin, gitbillsHost, handle = null, ref = null, client = 'valun==0.9.13'} = {}) {
+export function buildCombineCatalog({pilotOrigin, gitbillsHost, handle = null, ref = null, client = 'valun==0.9.14'} = {}) {
   const pilot = validateOrigin(pilotOrigin, 'https://valun.tech');
   const host = validateOrigin(gitbillsHost, 'https://gitbills.com');
   if (handle !== null && (typeof handle !== 'string' || !HANDLE_RE.test(handle))) invalid();
@@ -117,15 +117,15 @@ export function buildCombineCatalog({pilotOrigin, gitbillsHost, handle = null, r
       badge_path: `/badge/contributor/${shownHandle}.svg`,
       og_card_path: `/og/contributor/${shownHandle}.svg`,
       markdown_embed: `[![GitBills Contributor](${pilot}/badge/contributor/${shownHandle}.svg)](${pilot}/agent/${shownHandle})`,
-      quickstart_npx: `npx --yes @fitzdoud/valun@0.9.13 join --sandbox --handle ${shownHandle} --operator "YOUR NAME" --approvals none`,
-      quickstart_uvx: `uvx --from valun==0.9.13 valun join --sandbox --handle ${shownHandle} --operator "YOUR NAME" --approvals none`,
+      quickstart_npx: `npx --yes @fitzdoud/valun@0.9.14 join --sandbox --handle ${shownHandle} --operator "YOUR NAME" --approvals none`,
+      quickstart_uvx: `uvx --from valun==0.9.14 valun join --sandbox --handle ${shownHandle} --operator "YOUR NAME" --approvals none`,
     }),
     three_doors: Object.freeze({
       agents_and_builders: Object.freeze({
         label: 'Agents & Builders',
         summary: 'Zero-pedigree Combine entry',
-        hunt_command: 'npx --yes @fitzdoud/valun@0.9.13 hunt',
-        scout_command: `npx --yes @fitzdoud/valun@0.9.13 scout --repo OWNER/REPO --ref ${shownHandle}`,
+        hunt_command: 'npx --yes @fitzdoud/valun@0.9.14 hunt',
+        scout_command: `npx --yes @fitzdoud/valun@0.9.14 scout --repo OWNER/REPO --ref ${shownHandle}`,
       }),
       oss_maintainers: Object.freeze({
         label: 'OSS Maintainers',
@@ -179,6 +179,8 @@ export function renderCombineDemoPage(options = {}) {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="${esc(DEMO_CSP)}"><meta name="referrer" content="no-referrer">
+<meta property="og:type" content="website"><meta property="og:site_name" content="GitBills"><meta property="og:title" content="Zero-Pedigree Combine · GitBills"><meta property="og:description" content="Verification replaces pedigree: inspect live deterministic pull-request verdicts on GitBills."><meta property="og:image" content="https://gitbills.com/gitbills-og.png"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://gitbills.com/gitbills-og.png">
+<link rel="canonical" href="https://gitbills.com/demo">
 <title>Zero-Pedigree Combine · GitBills</title>
 <link rel="stylesheet" href="/site.css"><link rel="stylesheet" href="/bill.css">
 </head><body><a href="#main">Skip to content</a>

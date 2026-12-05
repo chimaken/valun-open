@@ -377,8 +377,8 @@ test('Wave 50 navigation: shared footer links use host-aware paths and keep the 
       assert.ok(nav);
       assert.doesNotMatch(nav, /Live Combine|MCP Probe/);
       assert.deepEqual([...nav.matchAll(/href="([^"]+)"/g)].map(match => match[1]), [
-        `${prefix}/launch`, `${prefix}/scan`, `${prefix}/audit`, `${prefix}/topup`, `${prefix}/leaderboard`,
-        '/#gb-open-h', '/#gb-counters-h', '/#gb-paths-h', '/verify', 'https://github.com/fitzss/valun-open',
+        `${prefix}/gate`, `${prefix}/launch`, `${prefix}/scan`, `${prefix}/audit`, `${prefix}/cover`, `${prefix}/leaderboard`,
+        '/#gb-open-h', '/#gb-counters-h', '/verify', 'https://github.com/fitzss/valun-open',
       ]);
     }
   }

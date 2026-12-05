@@ -248,6 +248,7 @@ function page(payload) {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="${esc(CASES_CSP)}"><meta name="referrer" content="no-referrer">
+<meta property="og:type" content="website"><meta property="og:site_name" content="GitBills"><meta property="og:title" content="GitBills Case Studies &amp; Maintainer ROI Calculator"><meta property="og:description" content="Measure maintainer review hours saved by deterministic anti-slop PR gating and signed bearer bills."><meta property="og:image" content="https://gitbills.com/gitbills-og.png"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://gitbills.com/gitbills-og.png">
 <title>GitBills Case Studies &amp; Maintainer ROI Calculator</title>
 <link rel="canonical" href="${esc(catalog.canonical_url)}">
 <link rel="stylesheet" href="/site.css"><link rel="stylesheet" href="/bill.css">

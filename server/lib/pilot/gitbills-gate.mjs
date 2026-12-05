@@ -135,10 +135,10 @@ function parseGateQuery(query) {
   return {repo, payee, ref, pr, scan};
 }
 
-export function buildGatePayload({query, client = 'valun==0.9.13'} = {}) {
+export function buildGatePayload({query, client = 'valun==0.9.14'} = {}) {
   const {repo, payee, ref, pr, scan} = parseGateQuery(query);
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(client);
-  const version = versionMatch ? versionMatch[1] : '0.9.13';
+  const version = versionMatch ? versionMatch[1] : '0.9.14';
   const effectiveRepo = repo ?? 'example-org/example-repo';
   const effectivePayee = payee ?? 'valun-auditor';
 
@@ -526,7 +526,14 @@ export function renderGatePage(payload, {isGitBillsHost = false, valunShell = fa
   } else if (payload.repo && payload.repo !== 'example-org/example-repo') {
     ogParams.set('repo', payload.repo);
   }
-  const ogImageUrl = `${cleanOrigin}/og/gate.svg${ogParams.toString() ? `?${ogParams.toString()}` : ''}`;
+  const ogImageUrl = isGitBillsHost
+    ? `${cleanOrigin}/gitbills-gate-og.png`
+    : `${cleanOrigin}/og/gate.svg${ogParams.toString() ? `?${ogParams.toString()}` : ''}`;
+  const twitterImageUrl = `${cleanOrigin}/gitbills-gate-og.png`;
+  const brandName = valun ? 'Valun' : 'GitBills';
+  const canonicalUrl = `${cleanOrigin}${pagePath}`;
+  const ogTitle = `${brandName} PR Gate — Block AI PR Slop in 0.41ms Median (0 of 30 Merged PRs Flagged)`;
+  const ogDesc = 'Fork-safe zero-checkout PR gate benchmarked on 60 real PRs across 20 OSS repos: 0 of 30 merged PRs flagged, 0.41ms median, commit-pinned /valun vouch, and closed-loop underwriter scorecards.';
 
   const exhibitsHtml = payload.caught_in_the_wild.map(ex => `
     <li>
@@ -545,14 +552,14 @@ export function renderGatePage(payload, {isGitBillsHost = false, valunShell = fa
     ? `${underwriterScorecard.summary.underwriter_count} underwriters · ${underwriterScorecard.summary.total_vouches} vouches · ${underwriterScorecard.summary.total_merged}/${underwriterScorecard.summary.total_resolved} merged · ${underwriterScorecard.summary.total_verified_slop_defaults} verified slop defaults`
     : 'Live JSON scorecard at /pilot/v1/endorse/scorecard';
   const scorecardRowsHtml = scorecardRows.length
-    ? scorecardRows.map(u => `<tr><td><code>@${esc(u.underwriter_handle)}</code></td><td>${esc(u.evidence_group)}</td><td>${u.vouch_count} (${u.active_vouch_count} active)</td><td>${u.merge_rate_pct === null ? 'unrated' : `${esc(u.merge_rate_pct)}% (${u.outcomes.merged}/${u.outcomes.resolved})`}</td><td>${u.verified_default_rate_pct === null ? 'unrated' : `${esc(u.verified_default_rate_pct)}%`}</td><td>${u.par_pricing?.face_weighted_pct_display ? `${esc(u.par_pricing.face_weighted_pct_display)} (${esc(u.par_pricing.par_status)})` : 'unpriced'}</td></tr>`).join('')
-    : '<tr><td colspan="6">No PR underwriters recorded yet. Every signed vouch closes the loop when a PR merges or fails a verified diff check.</td></tr>';
+    ? scorecardRows.map(u => `<tr><td><code>@${esc(u.underwriter_handle)}</code></td><td>${esc(u.evidence_group)}</td><td>${u.vouch_count} (${u.active_vouch_count} active)</td><td>${u.merge_rate_pct === null ? 'unrated' : `${esc(u.merge_rate_pct)}% (${u.outcomes.merged}/${u.outcomes.resolved} · ${u.distinct_repos ?? 0} repos)`}</td><td>${u.verified_default_rate_pct === null ? 'unrated' : `${esc(u.verified_default_rate_pct)}% (${u.realized_default_bps ?? 0} bps)`}</td><td><code>${esc(u.circuit_breaker_status || 'active')}</code> (${esc(u.vouch_capacity_multiplier ?? 1)}x)</td>${valun ? `<td>${u.par_pricing?.face_weighted_pct_display ? `${esc(u.par_pricing.face_weighted_pct_display)} (${esc(u.par_pricing.par_status)})` : 'unpriced'}</td>` : ''}</tr>`).join('')
+    : `<tr><td colspan="${valun ? 7 : 6}">No PR underwriters recorded yet. Every signed vouch closes the loop when a PR merges, closes neutrally, or fails a verified diff check.</td></tr>`;
   const scorecardHtml = `
     <section class="card" aria-labelledby="underwriter-scorecard-head">
-      <h2 id="underwriter-scorecard-head">Closed-Loop PR Underwriter Scorecards (Agent Acceptance Houses)</h2>
-      <p>Every signed PR vouch tracks its live outcome (<code>merged</code>, <code>closed_unmerged</code>, or verified <code>slop_rejected</code>) alongside secondary par-discount pricing. Self-attestation of merged outcomes is refused. ${esc(scorecardSummary)}.</p>
-      <div class="table-wrap"><table class="plain"><thead><tr><th scope="col">Underwriter</th><th scope="col">Group</th><th scope="col">Vouches</th><th scope="col">Merge Rate</th><th scope="col">Verified Default Rate</th><th scope="col">Par Pricing</th></tr></thead><tbody>${scorecardRowsHtml}</tbody></table></div>
-      <p>Live JSON API: <a href="/pilot/v1/endorse/scorecard"><code>/pilot/v1/endorse/scorecard</code></a> · Record signed outcome: <code>POST /pilot/v1/endorse/outcome</code> · Full ledger at <a href="/circulate">/circulate</a>.</p>
+      <h2 id="underwriter-scorecard-head">${valun ? 'Closed-Loop PR Underwriter Scorecards (Agent Acceptance Houses)' : 'Closed-Loop PR Underwriter Scorecards (Reviewer Track Record)'}</h2>
+      <p>Every signed PR vouch tracks its live outcome (<code>merged</code>, <code>closed_unmerged</code>, verified <code>slop_rejected</code>, or 14-day <code>post_merge_reverted</code>). Self-attestation of merged outcomes is refused, and an automatic circuit breaker suspends underwriters exceeding <code>2,200 bps</code> faults at <code>&gt;= 25</code> resolved PRs. ${esc(scorecardSummary)}.</p>
+      <div class="table-wrap"><table class="plain"><thead><tr><th scope="col">Underwriter</th><th scope="col">Group</th><th scope="col">Vouches</th><th scope="col">Merge Rate</th><th scope="col">Fault Rate (bps)</th><th scope="col">Circuit Breaker</th>${valun ? '<th scope="col">Par Pricing</th>' : ''}</tr></thead><tbody>${scorecardRowsHtml}</tbody></table></div>
+      <p>Live JSON API: <a href="/pilot/v1/endorse/scorecard"><code>/pilot/v1/endorse/scorecard</code></a> · Record signed outcome: <code>POST /pilot/v1/endorse/outcome</code>${valun ? ' · Full ledger at <a href="/circulate">/circulate</a>' : ''}.</p>
     </section>`;
 
   return `<!doctype html>
@@ -562,10 +569,22 @@ export function renderGatePage(payload, {isGitBillsHost = false, valunShell = fa
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="${esc(GATE_CSP)}">
   <meta name="referrer" content="no-referrer">
-  <meta property="og:title" content="Valun PR Gate — Block AI PR Slop in &lt;1.2ms (0% OSS False Positives)">
-  <meta property="og:description" content="Fork-safe zero-checkout PR gate benchmarked on 60 real PRs across 20 OSS repos: 30/30 merged PRs pass cleanly (0.00% FPR), 30/30 rejected PRs covered across 2 layers in 0.41ms median.">
+  <meta name="description" content="${esc(ogDesc)}">
+  <link rel="canonical" href="${esc(canonicalUrl)}">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="${brandName}">
+  <meta property="og:url" content="${esc(canonicalUrl)}">
+  <meta property="og:title" content="${esc(ogTitle)}">
+  <meta property="og:description" content="${esc(ogDesc)}">
   <meta property="og:image" content="${esc(ogImageUrl)}">
-  <title>Block AI PR Slop in &lt;1.2ms · ${valun ? 'Valun' : 'GitBills'} PR Gate</title>
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="${esc(brandName)} PR Gate: deterministic anti-slop pre-flight, commit-pinned /valun vouch, and live underwriter scorecards.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="${esc(ogTitle)}">
+  <meta name="twitter:description" content="${esc(ogDesc)}">
+  <meta name="twitter:image" content="${esc(twitterImageUrl)}">
+  <title>Block AI PR Slop in &lt;1.2ms · ${brandName} PR Gate</title>
   <link rel="stylesheet" href="/site.css">
   <link rel="stylesheet" href="/loop.css">
 </head>
@@ -573,24 +592,23 @@ export function renderGatePage(payload, {isGitBillsHost = false, valunShell = fa
   <a class="skip" href="#main">Skip to content</a>
   ${header}
   <main id="main" class="wrap">
-    <p class="eyebrow">Fork-Safe GitHub Action · Zero Untrusted Code Execution · Portable PR Endorsements</p>
-    <h1>Block AI PR Slop in &lt;1.2ms. Fast-Track Endorsed &amp; Passported Pioneers.</h1>
-    <p class="lede">Catch <code>.gitignore +1</code> bot PRs, <code>.aider*</code> history dumps, and <code>SALADIN_SOLUTION_*</code> stubs automatically — while letting trusted peers vouch good newcomer PRs at <code>$0</code> cash with live Bill-of-Exchange SVG cards.</p>
+    <p class="eyebrow">Fork-Safe GitHub Action · Zero Untrusted Code Execution · Commit-Pinned Vouching</p>
+    <h1>Block AI PR Slop in &lt;1.2ms. Fast-Track Vouched Newcomers.</h1>
+    <p class="lede">Flag <code>.gitignore +1</code> bot PRs, <code>.aider*</code> history dumps, and root stub files without running untrusted code — while letting collaborators fast-track clean newcomers with a 1-click <strong>Vouch This PR ($0)</strong> link or commit-pinned <code>/valun vouch</code> comment.</p>
 
     <section class="card" aria-labelledby="live-try-head">
       <h2 id="live-try-head">Test Any Public GitHub PR Live (&lt;1s, Zero Checkout)</h2>
-      <p>Paste any public pull request URL or <code>owner/repo#number</code> below (or link directly via <code>?pr=owner/repo#123</code>) to run deterministic <code>valun-slop-gate/2</code> scoring and inspect its ready-to-post scorecard. Benchmarked read-only on 60 real PRs across 20 OSS repos: <strong>30/30 merged PRs pass (0.00% false positives)</strong>, <strong>100% static precision in 0.41ms median</strong>, and <strong>30/30 rejected PRs gated</strong> with Layer-2 peer vouch or Clean-PR Passport; <strong>160/160</strong> byte-identical <code>gate_sha256</code> digests across server, JS and Python (the 60 PRs plus the 100-PR corpus). A clean PR without a vouch gets a 1-click <strong>Vouch This PR ($0)</strong> link, and on repos running <code>fitzss/valun-open@v0.9.13</code> a collaborator can comment <code>/valun vouch</code> to fast-track its exact head commit: a new push expires the vouch, and a slop block can never be vouched past.</p>
+      <p>Paste any public pull request URL or <code>owner/repo#number</code> below (or link via <code>?pr=owner/repo#123</code>) to run deterministic <code>valun-slop-gate/2</code> scoring. Benchmarked read-only on 60 real PRs across 20 OSS repos: <strong>0 of 30 merged PRs flagged</strong>, <strong>0.41ms median</strong>, <strong>160/160</strong> byte-identical <code>gate_sha256</code> across server, JS, and Python.</p>
       <form id="pr-url-form" method="GET" action="${pagePath}">
         <label for="pr-url-input">Public GitHub Pull Request URL or owner/repo#number</label>
-        <input id="pr-url-input" name="pr_url" type="text" maxlength="320" placeholder="https://github.com/owner/repo/pull/123 or owner/repo#123" value="${esc(payload.initial_pr ?? 'https://github.com/fitzss/valun-open/pull/52')}">
+        <input id="pr-url-input" name="pr_url" type="text" maxlength="320" placeholder="https://github.com/owner/repo/pull/123 or owner/repo#123" value="${esc(payload.initial_pr ?? '')}">
         <button id="pr-url-btn" class="btn" type="submit">Run Live Anti-Slop Check</button>
       </form>
       <p>Instant live examples:
-        <button class="btn" type="button" data-pr-preset="fitzss/valun-open#52">PR #52 (Wild Bot Slop)</button>
-        <button class="btn" type="button" data-pr-preset="crewAIInc/crewAI#5951">crewAI #5951 (CLAUDE.md Slop)</button>
-        <button class="btn" type="button" data-pr-preset="ZcashFoundation/zebra#12741">zebra #12741 (Cargo.lock Fix · Clean)</button>
+        <button class="btn" type="button" data-pr-preset="crewAIInc/crewAI#5951">crewAI #5951 (CLAUDE md Slop)</button>
+        <button class="btn" type="button" data-pr-preset="astral-sh/uv#23505">astral-sh/uv #23505 (Outside Newcomer · Clean)</button>
         <button class="btn" type="button" data-pr-preset="modelcontextprotocol/typescript-sdk#3065">MCP TS SDK #3065 (69.6 KiB · Clean)</button>
-        <button class="btn" type="button" data-pr-preset="fitzss/valun-open#14">PR #14 (Pioneer Parity Fix)</button>
+        <button class="btn" type="button" data-pr-preset="fitzss/valun-open#52">valun-open #52 (Wild Bot Slop)</button>
       </p>
       <div id="gate-live-result" aria-live="polite"></div>
     </section>
@@ -600,7 +618,7 @@ export function renderGatePage(payload, {isGitBillsHost = false, valunShell = fa
       <p>Enter any public <code>owner/repo</code> (or share <code>?scan=owner/repo</code>) to score its latest open pull requests in parallel with zero fork code execution and zero login.</p>
       <form id="repo-scan-form" method="GET" action="${pagePath}">
         <label for="repo-scan-input">Public GitHub Repository (owner/repo)</label>
-        <input id="repo-scan-input" name="scan" type="text" maxlength="140" placeholder="owner/repo" value="${esc(payload.initial_scan ?? 'fitzss/valun-open')}">
+        <input id="repo-scan-input" name="scan" type="text" maxlength="140" placeholder="owner/repo" value="${esc(payload.initial_scan ?? '')}">
         <button id="repo-scan-btn" class="btn" type="submit">Scan Open PR Queue</button>
       </form>
       <p>Instant live queues:
@@ -612,14 +630,8 @@ export function renderGatePage(payload, {isGitBillsHost = false, valunShell = fa
       <div id="gate-scan-result" aria-live="polite"></div>
     </section>
 
-    <section class="card" aria-labelledby="wild-head">
-      <h2 id="wild-head">Caught Live on fitzss/valun-open</h2>
-      <ul>${exhibitsHtml}</ul>
-    </section>
-${scorecardHtml}
-
     <section class="card" aria-labelledby="gen-head">
-      <h2 id="gen-head">Generate Your 30-Second PR Gate</h2>
+      <h2 id="gen-head">Add the PR Gate to Your Repo in 30 Seconds</h2>
       <form method="GET" action="${pagePath}">
         <label for="gate-repo">GitHub Repository (owner/repo)</label>
         <input id="gate-repo" name="repo" type="text" maxlength="140" value="${esc(payload.repo)}" required>
@@ -636,7 +648,13 @@ ${scorecardHtml}
       <pre><code>${esc(payload.readme_badge_markdown)}</code></pre>
       <h3>Generated <code>${esc(payload.workflow_path)}</code></h3>
       <pre><code>${esc(payload.workflow_yaml)}</code></pre>
-      <p>Live evaluation API: <code>${esc(payload.evaluate_endpoint)}</code> · <code>${esc(payload.evaluate_url_endpoint)}</code> · <code>${esc(payload.scan_repo_endpoint)}</code> · <code>${esc(payload.badge_svg_endpoint)}</code> · <a href="/circulate">Endorse &amp; Circulate</a> · <a href="/bond">Bonded PRs</a> · <a href="/tasks">Micro-Tasks</a></p>
+      <p>Live evaluation API: <code>${esc(payload.evaluate_endpoint)}</code> · <code>${esc(payload.evaluate_url_endpoint)}</code> · <code>${esc(payload.scan_repo_endpoint)}</code> · <code>${esc(payload.badge_svg_endpoint)}</code>${valun ? ' · <a href="/circulate">Endorse &amp; Circulate</a> · <a href="/bond">Bonded PRs</a> · <a href="/tasks">Micro-Tasks</a>' : ''}</p>
+    </section>
+${scorecardHtml}
+
+    <section class="card" aria-labelledby="wild-head">
+      <h2 id="wild-head">Caught Live on fitzss/valun-open</h2>
+      <ul>${exhibitsHtml}</ul>
     </section>
     <p class="provenance">${GATE_PROTOCOL}</p>
   </main>
@@ -645,7 +663,7 @@ ${scorecardHtml}
 </html>`;
 }
 
-export function createGateResponse(query, {isGitBillsHost = false, valunShell = false, origin, format = 'html', client = 'valun==0.9.13', underwriterScorecard = null} = {}) {
+export function createGateResponse(query, {isGitBillsHost = false, valunShell = false, origin, format = 'html', client = 'valun==0.9.14', underwriterScorecard = null} = {}) {
   try {
     if (!['html', 'json'].includes(format)) invalidQuery();
     const payload = buildGatePayload({query, client});
@@ -746,8 +764,8 @@ export function renderGateOgSvg(query) {
     + `<text x="96" y="232" fill="#f8fafc" font-family="system-ui,-apple-system,sans-serif" font-size="54" font-weight="700">${esc(clippedTarget)}</text>`
     + `<rect x="96" y="276" width="440" height="72" rx="14" fill="${meta.color}"/>`
     + `<text x="316" y="323" text-anchor="middle" fill="#ffffff" font-family="system-ui,-apple-system,sans-serif" font-size="34" font-weight="700">${esc(meta.label)} · ${score}/100</text>`
-    + `<text x="96" y="424" fill="#cbd5e1" font-family="system-ui,-apple-system,sans-serif" font-size="28">Benchmarked on 60 real PRs across 20 OSS repos: 0.00% false positives · 0.41ms median</text>`
-    + `<text x="96" y="518" fill="#64748b" font-family="monospace" font-size="24">valun.tech/gate · valun-slop-gate/2 + valun-gate/1 · Zero untrusted code execution</text>`
+    + `<text x="96" y="424" fill="#cbd5e1" font-family="system-ui,-apple-system,sans-serif" font-size="28">Benchmarked on 60 real PRs across 20 OSS repos: 0 of 30 merged PRs flagged · 0.41ms median</text>`
+    + `<text x="96" y="518" fill="#64748b" font-family="monospace" font-size="24">gitbills.com/gate · valun-slop-gate/2 + valun-gate/1 · Zero untrusted code execution</text>`
     + `</svg>`;
 }
 

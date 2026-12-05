@@ -49,9 +49,9 @@ test('Wave 67 RT65-02: /gate?pr=, ?scan=, ?repo=, and /og/gate.svg accept legiti
     'scan=huggingface/tokenizers',
     'pr=https://github.com/huggingface/tokenizers/pull/12',
   ]) {
-    const html = createGateResponse(q, {format: 'html', client: 'valun==0.9.13'});
+    const html = createGateResponse(q, {format: 'html', client: 'valun==0.9.14'});
     assert.equal(html.status, 200, `expected 200 for ${q}`);
-    const js = createGateResponse(q, {format: 'json', client: 'valun==0.9.13'});
+    const js = createGateResponse(q, {format: 'json', client: 'valun==0.9.14'});
     assert.equal(js.status, 200, `expected 200 json for ${q}`);
   }
   const b = createGateBadgeResponse('decision=needs_endorsement_or_bond&score=0&repo=huggingface/tokenizers&pr=12');
@@ -62,7 +62,7 @@ test('Wave 67 RT65-02: /gate?pr=, ?scan=, ?repo=, and /og/gate.svg accept legiti
   assert.match(og.body, /60 real PRs across 20 OSS repos/);
 
   // Default /gate & /og/gate.svg prose must remain 100% free of FORBIDDEN jargon and show 60 PRs / 20 repos.
-  const defGate = createGateResponse('', {format: 'html', client: 'valun==0.9.13'});
+  const defGate = createGateResponse('', {format: 'html', client: 'valun==0.9.14'});
   assert.equal(defGate.status, 200);
   assert.match(defGate.body, /60 real PRs across 20 OSS repos/);
   assert.doesNotMatch(defGate.body, FORBIDDEN_RE);

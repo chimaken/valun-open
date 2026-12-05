@@ -39,7 +39,7 @@ Public / offline commands (no local profile required):
   tab challenge --payee HANDLE [--price N] [--cap N]
   tab call <URL> [--diff-file FILE | --demo-diff] [--deep] [--wait] [--poll-seconds N] [--payee H] [--focus TEXT] [--handle H] [--claim-id ID --issuer A [--claim-kind K] [--backer G] [--amount N] [--consideration N]] [--zcash-address ADDR] [--json]
   endorse --to HANDLE --target REF [--from HANDLE] [--purpose relay_bounty|vouch_pr|pay_peer|redeem_compute] [--origin-ref REF] [--amount N] [--chain-id ID] [--hop N] [--prev-hash HEX] [--post URL] [--json]
-  endorse outcome --chain ID --target REF --outcome merged|closed_unmerged|slop_rejected [--from HANDLE] [--hop N] [--evidence-sha HEX] [--diff-file FILE] [--post URL] [--json]
+  endorse outcome --chain ID --target REF --outcome merged|closed_unmerged|slop_rejected|post_merge_reverted [--from HANDLE] [--hop N] [--evidence-sha HEX] [--head-sha HEX40] [--revert-commit-sha HEX40] [--diff-file FILE] [--post URL] [--json]
   endorse scorecard [--handle HANDLE] [--server URL] [--json]
   loop [--server URL] [--json]  (inspect the live closed-loop economy: open GitHub micro-tasks, endorsement chains, & 402 Opus audits)
   zcash uri --address ADDR --zatoshi N --ref-id ID --commitment HEX [--kind K] [--label TEXT] [--json]
@@ -296,7 +296,7 @@ export async function runCli(argv, {client, out = console.log, err = console.err
   try {
     const args = [...argv], positional = [], opts = {};
     const flags = new Set(['--wait', '--deep', '--ephemeral', '--json', '--markdown', '--allow-late', '--force', '--include-operator', '--exclude-operator', '--preview', '--write', '--demo-diff', '--demo-slop', '--demo-clean', '--passport', '--fail-on-slop', '--version', '-V', '--help', '-h']);
-    const values = new Set(['--timeout', '--output', '-o', '--service', '--description', '--description-file', '--origin-deal', '--issuer', '--credits', '--repo', '--payee', '--counter-handle', '--min-bond', '--min-credits', '--limit', '--dir', '--state', '--issue', '--server', '--claimant', '--github-author', '--now-ms', '--diff-file', '--format', '--ref', '--base-url', '--kind', '--url', '--pack', '--invariants', '--handle', '--id', '--spec-file', '--manifest-file', '--maintainer', '--input', '--price', '--cap', '--offer', '--want', '--members-file', '--address', '--zatoshi', '--ref-id', '--commitment', '--label', '--zcash-address', '--task-id', '--class', '--pr-title', '--pr-body', '--pr-author', '--pr-number', '--reserve-usd', '--verified', '--forfeits', '--rail', '--txid', '--viewing-key', '--memo', '--disclosure', '--network', '--min-confirmations', '--rpc-url', '--rpc-user', '--rpc-pass', '--to', '--from', '--purpose', '--target', '--origin-ref', '--amount', '--chain-id', '--chain', '--hop', '--prev-hash', '--post', '--poll-seconds', '--focus', '--valun-handle', '--author-assoc', '--secret-key', '--profile-dir', '--outcome', '--evidence-sha', '--claim-id', '--claim-kind', '--backer', '--consideration', '--max-price']);
+    const values = new Set(['--timeout', '--output', '-o', '--service', '--description', '--description-file', '--origin-deal', '--issuer', '--credits', '--repo', '--payee', '--counter-handle', '--min-bond', '--min-credits', '--limit', '--dir', '--state', '--issue', '--server', '--claimant', '--github-author', '--now-ms', '--diff-file', '--format', '--ref', '--base-url', '--kind', '--url', '--pack', '--invariants', '--handle', '--id', '--spec-file', '--manifest-file', '--maintainer', '--input', '--price', '--cap', '--offer', '--want', '--members-file', '--address', '--zatoshi', '--ref-id', '--commitment', '--label', '--zcash-address', '--task-id', '--class', '--pr-title', '--pr-body', '--pr-author', '--pr-number', '--reserve-usd', '--verified', '--forfeits', '--rail', '--txid', '--viewing-key', '--memo', '--disclosure', '--network', '--min-confirmations', '--rpc-url', '--rpc-user', '--rpc-pass', '--to', '--from', '--purpose', '--target', '--origin-ref', '--amount', '--chain-id', '--chain', '--hop', '--prev-hash', '--post', '--poll-seconds', '--focus', '--valun-handle', '--author-assoc', '--secret-key', '--profile-dir', '--outcome', '--evidence-sha', '--head-sha', '--revert-commit-sha', '--claim-id', '--claim-kind', '--backer', '--consideration', '--max-price']);
     while (args.length) {
       const a = args.shift();
       if (flags.has(a)) opts[a] = true;
@@ -843,9 +843,10 @@ export async function runCli(argv, {client, out = console.log, err = console.err
         for (const grp of ['independent', 'operator_and_team', 'unknown']) {
           for (const u of (data[grp]?.underwriters || [])) {
             const mr = u.merge_rate_pct === null || u.merge_rate_pct === undefined ? 'unrated' : `${u.merge_rate_pct}%`;
-            const dr = u.verified_default_rate_pct === null || u.verified_default_rate_pct === undefined ? 'unrated' : `${u.verified_default_rate_pct}%`;
+            const dr = u.verified_default_rate_pct === null || u.verified_default_rate_pct === undefined ? 'unrated' : `${u.verified_default_rate_pct}% (${u.realized_default_bps ?? 0} bps)`;
+            const cb = `${u.circuit_breaker_status ?? 'active'} (${u.vouch_capacity_multiplier ?? 1}x)`;
             const par = u.par_pricing?.face_weighted_pct_display ? `${u.par_pricing.face_weighted_pct_display} (${u.par_pricing.par_status})` : 'unpriced';
-            out(terminalText(`  [${grp}] @${u.underwriter_handle} · vouches=${u.vouch_count} · merge=${mr} · default=${dr} · par=${par} · tier=${u.advisory_underwriting_tier}`));
+            out(terminalText(`  [${grp}] @${u.underwriter_handle} · vouches=${u.vouch_count} · repos=${u.distinct_repos ?? 0} · merge=${mr} · default=${dr} · breaker=${cb} · par=${par} · tier=${u.advisory_underwriting_tier}`));
           }
         }
       }
@@ -855,7 +856,7 @@ export async function runCli(argv, {client, out = console.log, err = console.err
       errorExitCode = 2;
       const chainId = opts['--chain'] ?? opts['--chain-id'];
       if (!chainId || !opts['--target'] || !opts['--outcome']) {
-        throw new Error('endorse outcome requires --chain ID, --target REF, and --outcome merged|closed_unmerged|slop_rejected');
+        throw new Error('endorse outcome requires --chain ID, --target REF, and --outcome merged|closed_unmerged|slop_rejected|post_merge_reverted');
       }
       let secret = opts['--secret-key'] || process.env.VALUN_SIGNING_SECRET || null;
       let keySource = opts['--secret-key'] ? 'flag' : (process.env.VALUN_SIGNING_SECRET ? 'env' : null);
@@ -891,7 +892,15 @@ export async function runCli(argv, {client, out = console.log, err = console.err
         if (st.isSymbolicLink() || !st.isFile() || st.size > 262_144) throw new Error('--diff-file must be a regular file <= 262144 bytes');
         proofDiff = fs.readFileSync(fp, 'utf8');
       }
-      const evidenceSha = opts['--evidence-sha'] ?? (proofDiff ? sha256(proofDiff) : '0'.repeat(64));
+      const headSha = opts['--head-sha'] ? String(opts['--head-sha']).trim().toLowerCase() : null;
+      if (headSha !== null && !/^[0-9a-f]{40}$/.test(headSha)) {
+        throw new Error('--head-sha must be 40 hex characters');
+      }
+      const revertCommitSha = opts['--revert-commit-sha'] ? String(opts['--revert-commit-sha']).trim().toLowerCase() : null;
+      if (revertCommitSha !== null && !/^[0-9a-f]{40}$/.test(revertCommitSha)) {
+        throw new Error('--revert-commit-sha must be 40 hex characters');
+      }
+      const evidenceSha = opts['--evidence-sha'] ?? (proofDiff ? sha256(proofDiff) : (revertCommitSha ? sha256(revertCommitSha) : '0'.repeat(64)));
       const outcomeObj = signPrOutcome({
         network: opts['--network'] ?? 'valun-testnet-1',
         chain_id: chainId,
@@ -906,7 +915,12 @@ export async function runCli(argv, {client, out = console.log, err = console.err
       if (opts['--post']) {
         const postBase = new URL(opts['--post']);
         if (!['http:', 'https:'].includes(postBase.protocol)) throw new Error('--post must be an HTTP(S) URL');
-        const bodyObj = proofDiff ? {...outcomeObj, proof_diff: proofDiff} : outcomeObj;
+        const bodyObj = {
+          ...outcomeObj,
+          ...(proofDiff ? {proof_diff: proofDiff} : {}),
+          ...(headSha ? {head_sha: headSha} : {}),
+          ...(revertCommitSha ? {revert_commit_sha: revertCommitSha} : {}),
+        };
         const r = await fetchImpl(`${postBase.href.replace(/\/+$/, '')}/pilot/v1/endorse/outcome`, {
           method: 'POST', redirect: 'error',
           headers: {'content-type': 'application/json', accept: 'application/json'},

@@ -7,7 +7,7 @@ import {text, integer, hex, expiry, statement, signed, verified, sha256} from '.
 export const ENDORSE_PROTOCOL = 'valun-endorse/1';
 export const PR_OUTCOME_PROTOCOL = 'valun-pr-outcome/1';
 export const ENDORSE_PURPOSES = Object.freeze(['relay_bounty', 'vouch_pr', 'pay_peer', 'redeem_compute']);
-export const PR_OUTCOMES = Object.freeze(['merged', 'closed_unmerged', 'slop_rejected']);
+export const PR_OUTCOMES = Object.freeze(['merged', 'closed_unmerged', 'slop_rejected', 'post_merge_reverted']);
 export const ENDORSE_ID_RE = /^vend_[0-9a-f]{16}$/;
 const OUTCOME_FIELDS = new Set([
   'protocol', 'network', 'chain_id', 'hop_index', 'target_ref', 'outcome',

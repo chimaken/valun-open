@@ -13,7 +13,7 @@ from ._engine_common import text, integer, hex_value, expiry, statement, signed,
 ENDORSE_PROTOCOL = 'valun-endorse/1'
 PR_OUTCOME_PROTOCOL = 'valun-pr-outcome/1'
 ENDORSE_PURPOSES = ('relay_bounty', 'vouch_pr', 'pay_peer', 'redeem_compute')
-PR_OUTCOMES = ('merged', 'closed_unmerged', 'slop_rejected')
+PR_OUTCOMES = ('merged', 'closed_unmerged', 'slop_rejected', 'post_merge_reverted')
 ENDORSE_ID_RE = re.compile(r'^vend_[0-9a-f]{16}$')
 _OUTCOME_FIELDS = frozenset({
     'protocol', 'network', 'chain_id', 'hop_index', 'target_ref', 'outcome',

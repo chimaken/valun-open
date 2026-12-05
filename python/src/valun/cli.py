@@ -8716,10 +8716,11 @@ def cmd_endorse(args):
                 for grp in ('independent', 'operator_and_team', 'unknown'):
                     for u in ((data.get(grp) or {}).get('underwriters') or []):
                         mr = 'unrated' if u.get('merge_rate_pct') is None else f"{u['merge_rate_pct']}%"
-                        dr = 'unrated' if u.get('verified_default_rate_pct') is None else f"{u['verified_default_rate_pct']}%"
+                        dr = 'unrated' if u.get('verified_default_rate_pct') is None else f"{u['verified_default_rate_pct']}% ({u.get('realized_default_bps', 0)} bps)"
+                        cb = f"{u.get('circuit_breaker_status', 'active')} ({u.get('vouch_capacity_multiplier', 1)}x)"
                         pp = u.get('par_pricing') or {}
                         par = f"{pp['face_weighted_pct_display']} ({pp.get('par_status')})" if pp.get('face_weighted_pct_display') else 'unpriced'
-                        print(_safe_term(f"  [{grp}] @{u.get('underwriter_handle')} · vouches={u.get('vouch_count')} · merge={mr} · default={dr} · par={par} · tier={u.get('advisory_underwriting_tier')}"))
+                        print(_safe_term(f"  [{grp}] @{u.get('underwriter_handle')} · vouches={u.get('vouch_count')} · repos={u.get('distinct_repos', 0)} · merge={mr} · default={dr} · breaker={cb} · par={par} · tier={u.get('advisory_underwriting_tier')}"))
             return 0
         # RT61-17: Load persistent enrolled signing key from --secret-key, VALUN_SIGNING_SECRET, or --profile-dir.
         secret = getattr(args, 'secret_key', None) or os.environ.get('VALUN_SIGNING_SECRET') or None
@@ -8749,7 +8750,7 @@ def cmd_endorse(args):
         if subcmd == 'outcome':
             chain_id = getattr(args, 'chain', None) or args.chain_id
             if not chain_id or not args.target or not getattr(args, 'outcome', None):
-                print('valun endorse outcome: requires --chain ID, --target REF, and --outcome merged|closed_unmerged|slop_rejected', file=sys.stderr)
+                print('valun endorse outcome: requires --chain ID, --target REF, and --outcome merged|closed_unmerged|slop_rejected|post_merge_reverted', file=sys.stderr)
                 return 2
             proof_diff = None
             if getattr(args, 'diff_file', None):
@@ -8758,7 +8759,21 @@ def cmd_endorse(args):
                     print('valun endorse outcome: --diff-file must be a regular file <= 262144 bytes', file=sys.stderr)
                     return 2
                 proof_diff = p.read_text(encoding='utf-8')
-            ev_sha = getattr(args, 'evidence_sha', None) or (ec.sha256(proof_diff) if proof_diff else '0' * 64)
+            head_sha = getattr(args, 'head_sha', None)
+            if head_sha is not None:
+                head_sha = head_sha.strip().lower()
+                if not re.fullmatch(r'[0-9a-f]{40}', head_sha):
+                    print('valun endorse outcome: --head-sha must be 40 hex characters', file=sys.stderr)
+                    return 2
+            revert_commit_sha = getattr(args, 'revert_commit_sha', None)
+            if revert_commit_sha is not None:
+                revert_commit_sha = revert_commit_sha.strip().lower()
+                if not re.fullmatch(r'[0-9a-f]{40}', revert_commit_sha):
+                    print('valun endorse outcome: --revert-commit-sha must be 40 hex characters', file=sys.stderr)
+                    return 2
+            ev_sha = getattr(args, 'evidence_sha', None) or (
+                ec.sha256(proof_diff) if proof_diff else (ec.sha256(revert_commit_sha) if revert_commit_sha else '0' * 64)
+            )
             outcome_obj = ve.sign_pr_outcome({
                 'network': args.network,
                 'chain_id': chain_id,
@@ -8777,7 +8792,13 @@ def cmd_endorse(args):
                 class _NoRedir(urllib.request.HTTPRedirectHandler):
                     def redirect_request(self, req, fp, code, msg, headers, newurl):
                         raise urllib.error.HTTPError(req.full_url, code, 'Redirect blocked', headers, fp)
-                post_body = dict(outcome_obj, proof_diff=proof_diff) if proof_diff else outcome_obj
+                post_body = dict(outcome_obj)
+                if proof_diff:
+                    post_body['proof_diff'] = proof_diff
+                if head_sha:
+                    post_body['head_sha'] = head_sha
+                if revert_commit_sha:
+                    post_body['revert_commit_sha'] = revert_commit_sha
                 req = urllib.request.Request(
                     args.post.rstrip('/') + '/pilot/v1/endorse/outcome',
                     data=json.dumps(post_body).encode('utf-8'),
@@ -9342,8 +9363,10 @@ def main(argv=None):
     en.add_argument('--chain', default=None, help='outcome: chain_id (vend_<16hex>)')
     en.add_argument('--hop', type=int, default=1)
     en.add_argument('--prev-hash', default='0' * 64)
-    en.add_argument('--outcome', default=None, choices=['merged', 'closed_unmerged', 'slop_rejected'])
+    en.add_argument('--outcome', default=None, choices=['merged', 'closed_unmerged', 'slop_rejected', 'post_merge_reverted'])
     en.add_argument('--evidence-sha', default=None, help='outcome: 64-hex SHA-256 of merge commit or gate digest')
+    en.add_argument('--head-sha', default=None, help='outcome: optional 40-hex PR head SHA pin checked against GitHub')
+    en.add_argument('--revert-commit-sha', default=None, help='outcome: optional 40-hex revert commit SHA for post_merge_reverted')
     en.add_argument('--diff-file', default=None, help='outcome: optional unified diff proof for slop_rejected')
     en.add_argument('--handle', default=None, help='scorecard: optional underwriter handle filter')
     en.add_argument('--network', default='valun-testnet-1')

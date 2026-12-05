@@ -59,14 +59,16 @@ _SRC = os.path.join(os.path.dirname(_HERE), 'python', 'src')
 if os.path.isdir(os.path.join(_SRC, 'valun')) and _SRC not in sys.path:
     sys.path.insert(0, _SRC)
 
+from valun import _engine_common as vec  # noqa: E402
 from valun import client as vc            # noqa: E402
+from valun import endorse as vend         # noqa: E402
 from valun import gate as vgate           # noqa: E402
 from valun import gh as vgh               # noqa: E402
 from valun import harness as vharness     # noqa: E402
 from valun import payout_watch as vpw     # noqa: E402
 from valun import presentment as vpr      # noqa: E402
 
-MODES = ('gate-pr', 'unified-gate', 'audit-pr', 'verify-bundles', 'payout-watch', 'claim-status')
+MODES = ('gate-pr', 'unified-gate', 'audit-pr', 'verify-bundles', 'payout-watch', 'claim-status', 'record-outcome')
 STICKY_MARKER = '<!-- valun-pr-gate -->'
 STICKY_UNIFIED_MARKER = '<!-- valun-gate -->'
 STICKY_AUDIT_MARKER = '<!-- valun-pr-audit -->'
@@ -509,7 +511,7 @@ def _post_remote_unified_gate(server, payload):
     req = urllib.request.Request(
         endpoint,
         data=body,
-        headers={'Content-Type': 'application/json', 'Accept': 'application/json', 'User-Agent': 'valun-gate-action/0.9.13'},
+        headers={'Content-Type': 'application/json', 'Accept': 'application/json', 'User-Agent': 'valun-gate-action/0.9.14'},
         method='POST',
     )
     opener = urllib.request.build_opener(_NoRedirect)
@@ -1376,6 +1378,192 @@ def run_claim_status(env, out, *, gh_client=None):
     return 0
 
 
+def _http_json_no_redirect(url, *, method='GET', body=None, timeout=15):
+    class _NoRedir(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            raise urllib.error.HTTPError(req.full_url, code, 'Redirect blocked', headers, fp)
+
+    data = json.dumps(body).encode('utf-8') if body is not None else None
+    headers = {'Accept': 'application/json', 'User-Agent': 'valun-action-record-outcome/1'}
+    if data is not None:
+        headers['Content-Type'] = 'application/json'
+    req = urllib.request.Request(url, data=data, method=method, headers=headers)
+    with urllib.request.build_opener(_NoRedir()).open(req, timeout=timeout) as r:
+        return json.loads(r.read(1_048_576).decode('utf-8'))
+
+
+def run_record_outcome(env, out, *, gh_client=None, http_get=None, http_post=None):
+    """Closed-loop PR outcome reporter (ADR-034 / Wave 71).
+
+    - Zero-secret mode (no INPUT_VALUN_PROFILE_JSON): safe on pull_request_target (closed) or workflow_dispatch.
+      Reads the closed PR, scores closed-unmerged diffs with valun-slop-gate/2, discovers active vouch_pr chains on
+      `server`, and emits ready-to-sign `valun endorse outcome` commands in outputs and step summary.
+    - Signed posting mode (INPUT_VALUN_PROFILE_JSON set): calls refuse_unsafe_secret_event(env) BEFORE reading the
+      secret (refusing pull_request / pull_request_target with exit 2), signs valun-pr-outcome/1 with pinned head_sha,
+      and POSTs to /pilot/v1/endorse/outcome.
+    """
+    raw_profile = env.get('INPUT_VALUN_PROFILE_JSON') or ''
+    profile = None
+    secret_values = [env.get('INPUT_GITHUB_TOKEN'), env.get('GITHUB_TOKEN')]
+    if raw_profile.strip():
+        refuse_unsafe_secret_event(env)
+        profile = decode_profile(raw_profile)
+        secret_values.extend(_profile_secrets(profile))
+        secret_values.append(raw_profile.strip())
+
+    network = _network(env)
+    server = _server(env)
+    event = read_event(env)
+    repo = env.get('INPUT_REPO') or env.get('GITHUB_REPOSITORY') or ''
+    if not vpr.repo_ok(repo):
+        base = event.get('pull_request') if isinstance(event.get('pull_request'), dict) else {}
+        base = base.get('base') if isinstance(base.get('base'), dict) else {}
+        base = base.get('repo') if isinstance(base.get('repo'), dict) else {}
+        repo = base.get('full_name') if isinstance(base.get('full_name'), str) else ''
+    if not vpr.repo_ok(repo):
+        raise ActionError('bad_input', 'repo (or GITHUB_REPOSITORY) is not owner/repo')
+
+    gh = _gh_client(env, gh_client)
+    pr = event.get('pull_request') if isinstance(event.get('pull_request'), dict) else None
+    if pr is not None and vc.js_safe_int(pr.get('number')) is not None:
+        number = vc.js_safe_int(pr.get('number'))
+    else:
+        number = _pr_number(env, event)
+        try:
+            pr = gh.get_pull_request(repo, number)
+        except vgh.GitHubError as e:
+            raise ActionError(f'github_{e.code}', f'the pull request could not be read: {e}') from None
+
+    is_merged = pr.get('merged') is True or bool(pr.get('merged_at'))
+    is_closed = str(pr.get('state') or '').lower() == 'closed' or is_merged
+    if not is_closed:
+        summary = {'protocol': 'valun-action-record-outcome/1', 'ok': True, 'repo': repo, 'pr_number': number,
+                   'outcome': 'open_skipped', 'matched_chains': [], 'recorded': []}
+        summary_text = redact(json.dumps(summary, sort_keys=True, ensure_ascii=True), secret_values)
+        write_outputs(env.get('GITHUB_OUTPUT'), {'ok': 'true', 'mode': 'record-outcome', 'verdict': 'open_skipped',
+                                                 'summary-json': summary_text})
+        print(f'valun record-outcome: {repo}#{number} is still open; skipped', file=out)
+        return 0
+
+    head_sha = None
+    head_obj = pr.get('head') if isinstance(pr.get('head'), dict) else {}
+    raw_sha = head_obj.get('sha')
+    if isinstance(raw_sha, str) and re.fullmatch(r'[0-9a-fA-F]{40}', raw_sha.strip()):
+        head_sha = raw_sha.strip().lower()
+
+    proof_diff = None
+    if is_merged:
+        outcome = 'merged'
+    else:
+        try:
+            diff_text = gh.get_pull_request_diff(repo, number)
+        except vgh.GitHubError:
+            diff_text = ''
+        slop = vgate.evaluate_pr_slop_gate({'diff': diff_text}) if diff_text else {'slop_detected': False, 'score': 0}
+        if slop.get('slop_detected') and int(slop.get('score') or 0) >= 50:
+            outcome = 'slop_rejected'
+            proof_diff = diff_text
+        else:
+            outcome = 'closed_unmerged'
+
+    get_fn = http_get or (lambda u: _http_json_no_redirect(u, method='GET'))
+    post_fn = http_post or (lambda u, b: _http_json_no_redirect(u, method='POST', body=b))
+    target_ref = f'{repo}#{number}'
+    target_low = target_ref.lower()
+
+    matched = []
+    try:
+        endorse_data = get_fn(f"{server.rstrip('/')}/pilot/v1/endorse")
+    except Exception:  # noqa: BLE001
+        endorse_data = {}
+    for grp in ('independent', 'operator_and_team', 'unknown'):
+        for ch in ((endorse_data.get(grp) or {}).get('chains') or []):
+            if not isinstance(ch, dict):
+                continue
+            cid = ch.get('chain_id')
+            if not isinstance(cid, str) or not vend.ENDORSE_ID_RE.fullmatch(cid):
+                continue
+            for hop in (ch.get('hops') or []):
+                if not isinstance(hop, dict):
+                    continue
+                hidx = vc.js_safe_int(hop.get('hop_index'))
+                if hidx is None or not (1 <= hidx <= 32):
+                    continue
+                hop_target = hop.get('target_ref')
+                if hop.get('purpose') == 'vouch_pr' and isinstance(hop_target, str) and hop_target.lower() == target_low:
+                    uhandle = hop.get('endorser_handle')
+                    matched.append({
+                        'chain_id': cid,
+                        'hop_index': hidx,
+                        'target_ref': target_ref,
+                        'underwriter_handle': uhandle if isinstance(uhandle, str) and vpr.HANDLE_RE.fullmatch(uhandle) else None,
+                    })
+
+    recorded = []
+    commands = []
+    for item in matched:
+        cid = item['chain_id']
+        hidx = int(item['hop_index'])
+        tref = item['target_ref']
+        head_flag = f' --head-sha {head_sha}' if head_sha else ''
+        commands.append(f'valun endorse outcome --chain {cid} --hop {hidx} --target {tref} --outcome {outcome}{head_flag} --post {server}')
+        if profile is not None:
+            handle = profile.get('handle')
+            secret_hex = profile.get('secret')
+            if not (isinstance(handle, str) and vpr.HANDLE_RE.fullmatch(handle)):
+                raise ActionError('bad_profile', 'the profile is missing a valid handle for signing PR outcomes')
+            ev_sha = vec.sha256(proof_diff) if proof_diff else (vec.sha256(head_sha) if head_sha else '0' * 64)
+            signed_outcome = vend.sign_pr_outcome({
+                'network': network,
+                'chain_id': cid,
+                'hop_index': hidx,
+                'target_ref': tref,
+                'outcome': outcome,
+                'attester_handle': handle,
+                'evidence_sha256': ev_sha,
+            }, secret_hex)
+            body = dict(signed_outcome)
+            if proof_diff:
+                body['proof_diff'] = proof_diff
+            if head_sha:
+                body['head_sha'] = head_sha
+            resp = post_fn(f"{server.rstrip('/')}/pilot/v1/endorse/outcome", body)
+            recorded.append({'chain_id': cid, 'hop_index': hidx, 'canonical': bool(resp.get('canonical')), 'ok': bool(resp.get('ok'))})
+
+    summary = {
+        'protocol': 'valun-action-record-outcome/1',
+        'ok': True,
+        'repo': repo,
+        'pr_number': number,
+        'head_sha': head_sha,
+        'outcome': outcome,
+        'matched_chains': matched,
+        'recorded': recorded,
+        'commands': commands,
+        'mode_used': 'signed_post' if profile is not None else 'dry_run_no_secret',
+    }
+    summary_text = redact(json.dumps(summary, sort_keys=True, ensure_ascii=True), secret_values)
+    outputs = {
+        'ok': 'true',
+        'mode': 'record-outcome',
+        'verdict': _sanitize_line(outcome),
+        'next-command': _sanitize_line(commands[0]) if commands else '',
+        'summary-json': summary_text,
+    }
+    write_outputs(env.get('GITHUB_OUTPUT'), outputs)
+    md_lines = [
+        f'## Valun Action: record-outcome ({vgh.md_code(outcome, 32)})',
+        '',
+        f'- **Pull Request:** {vgh.md_code(target_ref, 120)} · **Head SHA:** {vgh.md_code(head_sha or "unknown", 44)}',
+        f'- **Matched `vouch_pr` chains:** {len(matched)} · **Posted:** {len(recorded)} ({summary["mode_used"]})',
+    ]
+    if commands and not recorded:
+        md_lines.extend(['', 'Run with an enrolled attester key to record on the live scorecard:', '', f'```bash\n{commands[0]}\n```'])
+    append_summary(env.get('GITHUB_STEP_SUMMARY'), '\n'.join(md_lines) + '\n', secret_values)
+    print(f'valun record-outcome: {target_ref} -> {outcome} (matched={len(matched)}, posted={len(recorded)})', file=out)
+    return 0
+
+
 # ---------- entry point ----------
 def main(env=None, out=None, **deps):
     env = os.environ if env is None else env
@@ -1393,6 +1581,8 @@ def main(env=None, out=None, **deps):
             return run_audit_pr(env, out, **{k: v for k, v in deps.items() if k in ('gh_client',)})
         if mode == 'claim-status':
             return run_claim_status(env, out, **{k: v for k, v in deps.items() if k in ('gh_client',)})
+        if mode == 'record-outcome':
+            return run_record_outcome(env, out, **{k: v for k, v in deps.items() if k in ('gh_client', 'http_get', 'http_post')})
         if mode == 'verify-bundles':
             return run_verify_bundles(env, out)
         return run_payout_watch(env, out, **{k: v for k, v in deps.items() if k in ('gh_client', 'client_factory')})

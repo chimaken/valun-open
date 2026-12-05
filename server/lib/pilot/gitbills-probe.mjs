@@ -191,18 +191,18 @@ const ERROR_MESSAGES = Object.freeze({
 });
 
 export function renderGitBillsProbePage({probe = null, error = null, summary = null, canonicalUrl = 'https://gitbills.com/probe',
-  isGitBillsHost = false, ref = null, targetKind = null, targetUrl = null, client = 'valun==0.9.13'} = {}) {
+  isGitBillsHost = false, ref = null, targetKind = null, targetUrl = null, client = 'valun==0.9.14'} = {}) {
   const path = isGitBillsHost ? '/probe' : '/gitbills/probe', home = isGitBillsHost ? '/' : '/gitbills';
   const previewPath = `${path}/preview`;
   const canonical = publicLink(canonicalUrl);
   const scout = exact(ref, HANDLE_RE) && publicProbeText(ref) === ref ? ref : '';
   const selectedKind = TARGET_KINDS.includes(targetKind) ? targetKind : 'openapi_url';
   const prefilledUrl = typeof targetUrl === 'string' && publicLink(targetUrl) ? targetUrl : '';
-  const pin = exact(client, /^valun==[0-9]+\.[0-9]+\.[0-9]+$/) ? client : 'valun==0.9.13';
+  const pin = exact(client, /^valun==[0-9]+\.[0-9]+\.[0-9]+$/) ? client : 'valun==0.9.14';
   const mcpHtml = renderMcpInstallSectionHtml({version: pin.slice(7), ref: scout || null, origin: 'https://gitbills.com'});
   const count = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
   const totalRequests = count(summary?.total_requests), fulfilledCount = count(summary?.fulfilled_count);
-  const probeCommand = 'npx --yes @fitzdoud/valun@0.9.13 probe --kind mcp_endpoint --url https://example.com/mcp --pack starter_20 --invariants "Tools validate inputs and reject malformed JSON"';
+  const probeCommand = 'npx --yes @fitzdoud/valun@0.9.14 probe --kind mcp_endpoint --url https://example.com/mcp --pack starter_20 --invariants "Tools validate inputs and reject malformed JSON"';
   const validProbe = probe && exact(probe.probe_id, PROBE_ID_RE);
   const checkout = validProbe ? publicLink(probe.checkout_url) : null;
   const fulfilled = validProbe && probe.status === 'fulfilled' && exact(probe.fulfillment_deal_id, DEAL_ID_RE);
@@ -234,6 +234,7 @@ ${probe.disclosure ? `<p class="honesty">${html(probe.disclosure)}</p>` : ''}
 <meta name="theme-color" content="#050608">
 <title>Stress-Test Your Public API, MCP Server, or Spec · GitBills</title>
 <meta name="description" content="Keep your source private. Define pass/fail invariants and purchase GitBills Credits for deterministic API, MCP and specification reproducers.">
+<meta property="og:type" content="website"><meta property="og:site_name" content="GitBills"><meta property="og:title" content="Stress-Test Your Public API, MCP Server, or Spec · GitBills"><meta property="og:description" content="Keep your source private. Define pass/fail invariants for deterministic API, MCP and specification probes."><meta property="og:image" content="https://gitbills.com/gitbills-og.png"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://gitbills.com/gitbills-og.png">
 <meta name="referrer" content="no-referrer">
 ${validProbe ? '<meta name="robots" content="noindex, nofollow">' : ''}
 ${canonical ? `<link rel="canonical" href="${html(canonical)}">` : ''}
