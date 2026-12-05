@@ -46,7 +46,7 @@ from . import harness as vharness
 from . import presentment as vpr
 
 MARKER_SCAN_MAX = vpr.MARKER_SCAN_MAX
-CLIENT_PIN = 'valun==0.9.18'
+CLIENT_PIN = 'valun==0.9.19'
 GITHUB_API = 'https://api.github.com'
 GITHUB_HOST = 'api.github.com'
 GITHUB_ANSWER_MAX = 4_000_000          # bytes of a GitHub answer read at most
@@ -1838,20 +1838,20 @@ def gate_doctor_report(*, repo=None, repo_source='not_a_checkout', workflows=(),
             else:
                 add('workflow.pin', 'pass', f"fitzss/valun-open@{st['ref'][:12]}... is pinned by full commit SHA (v{st['release']})", at)
         else:
-            known = vg.GATE_ACTION_RELEASE_COMMITS.get(st['release']) if st['pin'] == 'tag' and st['release'] else None
+            known_pin = vg.gate_action_release_pin(st['release']) if st['pin'] == 'tag' and st['release'] else None
             if st['pin'] == 'tag':
                 why = (f"fitzss/valun-open@{st['ref']} is a tag pin: a tag can be moved, and the Diff X-Ray grades it B "
                        '(unpinned_github_action)')
             else:
                 why = f"fitzss/valun-open@{st['ref']} follows a branch: each run takes whatever it holds then"
-            fix = (f"; pin the release's commit: uses: fitzss/valun-open@{known} # v{st['release']}" if known else
+            fix = (f"; pin the release's commit: uses: fitzss/valun-open@{known_pin['sha']} # v{known_pin['version']}" if known_pin else
                    "; pin a release's full 40-hex commit SHA (git ls-remote https://github.com/fitzss/valun-open "
                    'refs/tags/vX.Y.Z^{})')
             add('workflow.pin', 'warn', why + fix, at)
             if _read_only_flavor(st):
                 commands.append(_init_command(True, repo_known))
-            elif known:
-                commands.append(_init_command(False, repo_known, known))
+            elif known_pin:
+                commands.append(_init_command(False, repo_known, known_pin['sha']))
         status, detail = _check_permissions(st)
         add('workflow.permissions', status, detail, at)
         if status != 'pass':

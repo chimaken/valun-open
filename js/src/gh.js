@@ -28,12 +28,12 @@ import {
 } from './presentment.js';
 import {NETWORKS, TESTNET} from './protocol.js';
 import {cpLength, cpSlice, splitWords, strip} from './py.js';
-import {GATE_ACTION_RELEASE_COMMITS, VOUCH_TD_MAX_BYTES, VOUCH_TD_MAX_LINES, gateActionReleaseOf, parseVouchedTd} from './gate.js';
+import {GATE_ACTION_RELEASE_COMMITS, VOUCH_TD_MAX_BYTES, VOUCH_TD_MAX_LINES, gateActionReleaseOf, gateActionReleasePin, parseVouchedTd} from './gate.js';
 import {parseCodeownersLogins, triageDisplayText} from './triage.js';
 import {DEEP_STATIC_RULE_REMEDIATIONS} from './security_scan.js';
 
 export const MARKER_SCAN_MAX = 65_536;
-export const CLIENT_PIN = 'valun==0.9.18';
+export const CLIENT_PIN = 'valun==0.9.19';
 export const GITHUB_API = 'https://api.github.com';
 export const GITHUB_HOST = 'api.github.com';
 export const GITHUB_ANSWER_MAX = 4_000_000;
@@ -1796,17 +1796,16 @@ export function gateDoctorReport({repo = null, repoSource = 'not_a_checkout', wo
         add('workflow.pin', 'pass', `fitzss/valun-open@${cpSlice(st.ref, 12)}... is pinned by full commit SHA (v${st.release})`, at);
       }
     } else {
-      const known = st.pin === 'tag' && st.release && Object.hasOwn(GATE_ACTION_RELEASE_COMMITS, st.release)
-        ? GATE_ACTION_RELEASE_COMMITS[st.release] : null;
+      const knownPin = st.pin === 'tag' && st.release ? gateActionReleasePin(st.release) : null;
       const why = st.pin === 'tag'
         ? `fitzss/valun-open@${st.ref} is a tag pin: a tag can be moved, and the Diff X-Ray grades it B (unpinned_github_action)`
         : `fitzss/valun-open@${st.ref} follows a branch: each run takes whatever it holds then`;
-      const fix = known
-        ? `; pin the release's commit: uses: fitzss/valun-open@${known} # v${st.release}`
+      const fix = knownPin
+        ? `; pin the release's commit: uses: fitzss/valun-open@${knownPin.sha} # v${knownPin.version}`
         : "; pin a release's full 40-hex commit SHA (git ls-remote https://github.com/fitzss/valun-open refs/tags/vX.Y.Z^{})";
       add('workflow.pin', 'warn', why + fix, at);
       if (readOnlyFlavor(st)) commands.push(initCommand(true, repoKnown));
-      else if (known) commands.push(initCommand(false, repoKnown, known));
+      else if (knownPin) commands.push(initCommand(false, repoKnown, knownPin.sha));
     }
     let [status, detail] = checkPermissions(st);
     add('workflow.permissions', status, detail, at);
