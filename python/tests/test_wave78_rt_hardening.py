@@ -222,7 +222,7 @@ class M1PreflightGitRunsNothingTests(_Tmp):
 
     def test_the_fixed_git_options_and_environment(self):
         self.assertEqual(cli._PREFLIGHT_GIT_PRE, (
-            '-c', 'core.fsmonitor=', '-c', 'core.hooksPath=' + ('NUL' if os.name == 'nt' else '/dev/null'),
+            '-c', 'core.fsmonitor=', '-c', 'core.hooksPath=' + ('//./NUL' if os.name == 'nt' else '/dev/null'),
             '-c', 'diff.autoRefreshIndex=false', '-c', 'diff.submodule=short', '-c', 'diff.external='))
         self.assertEqual(cli._PREFLIGHT_GIT_ENV, {'GIT_TERMINAL_PROMPT': '0', 'GIT_OPTIONAL_LOCKS': '0', 'GIT_NO_LAZY_FETCH': '1',
                                                   'GIT_ALLOW_PROTOCOL': 'none'})

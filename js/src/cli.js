@@ -706,7 +706,7 @@ function findGit(env, untrustedDirs = []) {
 // hooks are looked for in the null device, the index is never refreshed, a submodule is one short line, and an external
 // diff is unset in any git this one starts (-c reaches it through GIT_CONFIG_PARAMETERS). GIT_ALLOW_PROTOCOL=none stops a
 // lazy fetch on a git older than 2.45 as well, which ignores GIT_NO_LAZY_FETCH. cli.py _PREFLIGHT_GIT_PRE is the same.
-const PREFLIGHT_GIT_PRE = Object.freeze(['-c', 'core.fsmonitor=', '-c', `core.hooksPath=${process.platform === 'win32' ? 'NUL' : '/dev/null'}`,
+const PREFLIGHT_GIT_PRE = Object.freeze(['-c', 'core.fsmonitor=', '-c', `core.hooksPath=${process.platform === 'win32' ? '//./NUL' : '/dev/null'}`,
   '-c', 'diff.autoRefreshIndex=false', '-c', 'diff.submodule=short', '-c', 'diff.external=']);
 const PREFLIGHT_GIT_ENV = Object.freeze({GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'none'});
 
