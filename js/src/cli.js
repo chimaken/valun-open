@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {Client, PAYOUT_PAID_STATES} from './client.js';
@@ -29,7 +30,11 @@ import {signEndorsementHop, endorseHopDigest, signPrOutcome, prOutcomeDigest, HO
 import {evaluateUnifiedPrGate, renderUnifiedGateWorkflow, renderUnifiedGateActionWorkflow, gateReadmeBadgeMarkdown, cleanVouchFilePath, parseGitConfigOriginUrl, parseGithubRemoteUrl, gateActionReleasePin, gateActionReleaseOf, VOUCH_TD_MAX_BYTES} from './gate.js';
 import {cleanGateOrigin} from './slop_gate.js';
 import {checkDiffLocal, formatDiffCheckTerminal} from './security_scan.js';
-import {triageGithubRepo, formatTriageTerminal, formatTriageMarkdown, TriageError, TRIAGE_MAX_LIMIT} from './triage.js';
+import {triageGithubRepo, formatTriageTerminal, formatTriageMarkdown, TriageError, TRIAGE_MAX_LIMIT, triageDisplayText} from './triage.js';
+import {
+  evaluatePrPreflight, formatPreflightTerminal, renderClaudePreflightRule, cleanPreflightRepo, PreflightError,
+  PREFLIGHT_MAX_DIFF_BYTES,
+} from './preflight.js';
 import {canonical, sha256} from './engine_common.js';
 
 const PACKAGE_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -44,6 +49,9 @@ Public / offline commands (no local profile required):
     check this checkout's Valun gate: fitzss/valun-open workflows (commit-SHA pin, least-privilege permissions), VOUCHED.td, CODEOWNERS; offline unless --server
   gate check (--diff-file FILE | --demo-slop | --demo-clean) [--repo OWNER/REPO] [--pr-number N] [--pr-author U] [--pr-title TEXT] [--pr-body TEXT] [--valun-handle H] [--author-assoc ASSOC] [--task-id ID] [--post URL] [--security] [--json]
     --security: also run the local Diff X-Ray (14 static security rules, secrets, Trojan Source bidi, Layer 1 slop); exit 1 when it blocks on security
+  preflight [--diff FILE|-] [--base REF] [--title TEXT] [--body TEXT] [--repo OWNER/REPO] [--pr N] [--cwd DIR] [--json | --markdown]  (also: gate preflight)
+    check your own change before you open a pull request, offline: AI scratch files, comment-only fixes, weakened tests,
+    secrets, Trojan Source bidi, downloads piped to a shell, unpinned actions, prompt injection; exit 1 when blocked. --claude-rule: the CLAUDE.md rule
   triage OWNER/REPO [--limit 1..50] [--markdown | --json] [--token TOKEN]  (also: gate triage OWNER/REPO)
     triage the open PR queue offline: 14-rule security scan, anti-slop gate, VOUCHED.td, maintainers from merges and CODEOWNERS,
     micro-PR bursts and vendor listings; reads https://api.github.com only (GITHUB_TOKEN or GH_TOKEN: 5,000 requests/hour; anonymous: 60)
@@ -482,6 +490,243 @@ async function runGateDoctor(args, {out, err, cwd, fetchImpl}) {
   return report.grade === 'misconfigured' ? 1 : 0;
 }
 
+// ---------- Wave 77: `valun preflight` and `valun gate preflight` (Python twin: cli.py preflight_cli) ----------
+// The diff comes from --diff FILE (a regular file, never through a symbolic link), --diff - (standard input), or git:
+// `git diff BASE...HEAD` with --base, else `git diff HEAD`. git is found on PATH by absolute path only (never the
+// current folder: a git.exe a checkout holds is never run), run without a shell, with --no-ext-diff --no-textconv
+// --no-color and standard a/ b/ prefixes, no optional locks, a 120 s deadline and at most 262,144 bytes read. --base
+// must name one revision: no leading -, no range. The AI-config roots the base tree tracks at its root become the
+// engine's knownAiConfigRoots (as the server reads them from a default branch). Nothing is written or sent.
+const PREFLIGHT_USAGE = [
+  'Usage: valun preflight [--diff FILE|-] [--base REF] [--title TEXT] [--body TEXT] [--repo OWNER/REPO] [--pr N] [--cwd DIR]',
+  '                       [--json | --markdown]',
+  '       valun preflight --claude-rule [--repo OWNER/REPO] [--cwd DIR]',
+  'Check your own change before you open a pull request, offline (nothing is sent): AI scratch files, comment-only fixes,',
+  'weakened tests, leaked secrets, Trojan Source bidi, downloads piped to a shell, unpinned GitHub Actions and prompt',
+  'injection.',
+  '  --diff FILE|-    a unified diff file, or - for standard input (at most 262,144 bytes)',
+  '  --base REF       check git diff REF...HEAD (your branch against its base, such as origin/main)',
+  '                   (without --diff or --base: git diff HEAD, the uncommitted changes)',
+  '  --title, --body  the pull request title and body (Layer 1 reads them too)',
+  '  --repo, --pr     for the GitBills receipt URLs (default repository: the git origin remote)',
+  '  --json           the valun-preflight/1 report; --markdown: the receipt for the pull request description',
+  '  --claude-rule    print the CLAUDE.md / AGENTS.md rule that runs this before every pull request',
+  'Exit 0: ready, review recommended or nothing to check; 1: blocked (slop or security); 2: a bad option or input.',
+  'Also: valun gate preflight.',
+].join('\n');
+const PREFLIGHT_VALUE_FLAGS = new Set(['--diff', '--base', '--title', '--body', '--repo', '--pr', '--cwd']);
+const PREFLIGHT_BOOL_FLAGS = new Set(['--json', '--markdown', '--claude-rule']);
+const PREFLIGHT_BASE_RE = /^[A-Za-z0-9_@][A-Za-z0-9._/@{}~^+-]{0,254}$/;
+const PREFLIGHT_GIT_TIMEOUT_MS = 120_000;
+const PREFLIGHT_ROOT_NAME_RE = /^[A-Za-z0-9._-]{1,100}$/;
+const PREFLIGHT_MAX_AI_ROOTS = 32;
+const PREFLIGHT_UNTRACKED_SHOWN = 5;
+const PREFLIGHT_DIFF_READ_ERRORS = {
+  missing: 'no such file',
+  symlink: 'a symbolic link is not read: pass the file itself, or - for standard input',
+  not_regular: 'not a regular file: use - to read standard input',
+  unreadable: 'the file cannot be read',
+};
+const lenientUtf8 = bytes => new TextDecoder('utf-8', {ignoreBOM: true}).decode(bytes);
+
+// {opts} or {help: true} or {error}: `--flag value` (a value may not start with --) or `--flag=value`.
+function parsePreflightArgs(args) {
+  const opts = {};
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === '--help' || a === '-h') return {help: true};
+    if (PREFLIGHT_BOOL_FLAGS.has(a)) { opts[a] = true; continue; }
+    const eq = a.startsWith('--') ? a.indexOf('=') : -1;
+    const name = eq > 0 ? a.slice(0, eq) : a;
+    if (PREFLIGHT_VALUE_FLAGS.has(name)) {
+      if (eq > 0) opts[name] = a.slice(eq + 1);
+      else {
+        const v = args[i + 1];
+        if (v === undefined || v.startsWith('--')) return {error: `missing value for ${name}`};
+        opts[name] = v;
+        i++;
+      }
+      continue;
+    }
+    if (PREFLIGHT_BOOL_FLAGS.has(name)) return {error: `${name} takes no value`};
+    return {error: `${a.startsWith('-') ? 'unknown option' : 'unexpected argument'} ${triageDisplayText(a, 80)}`};
+  }
+  return {opts};
+}
+
+// git by absolute path from PATH, never from the current folder or a relative PATH entry (where Windows would look
+// first), or null.
+function findGit(env) {
+  const win = process.platform === 'win32';
+  for (const raw of String(env?.PATH ?? env?.Path ?? '').split(path.delimiter)) {
+    const dir = raw.replace(/^"|"$/g, '');
+    if (!dir || !path.isAbsolute(dir)) continue;
+    const candidate = path.join(dir, win ? 'git.exe' : 'git');
+    try {
+      if (!fs.statSync(candidate).isFile()) continue;
+      if (!win) fs.accessSync(candidate, fs.constants.X_OK);
+      return candidate;
+    } catch { /* not here */ }
+  }
+  return null;
+}
+
+// {ok: true, bytes} | {ok: false, over: true} (more than maxBytes) | {ok: false}: no shell, stdin and stderr closed.
+function runPreflightGit(git, args, {cwd, env, maxBytes}) {
+  try {
+    const bytes = execFileSync(git, args, {
+      cwd, env: {...env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0'}, stdio: ['ignore', 'pipe', 'ignore'],
+      maxBuffer: maxBytes, timeout: PREFLIGHT_GIT_TIMEOUT_MS, windowsHide: true, shell: false,
+    });
+    return {ok: true, bytes};
+  } catch (e) {
+    return e?.code === 'ENOBUFS' ? {ok: false, over: true} : {ok: false};
+  }
+}
+
+// The AI-config roots the tree of `ref` holds at its root (the server's fetchDefaultBranchAiConfigRoots): folders
+// .claude, .cursor*, .windsurf* and .aider* as `name/`, such files and CLAUDE.md by name.
+function preflightBaseAiRoots(git, ref, opts) {
+  const r = runPreflightGit(git, ['ls-tree', '-z', '--full-tree', ref], {...opts, maxBytes: 4_194_304});
+  if (!r.ok) return [];
+  const roots = new Set();
+  for (const entry of lenientUtf8(r.bytes).split('\0')) {
+    const tab = entry.indexOf('\t');
+    if (tab < 0) continue;
+    const type = entry.slice(0, tab).split(' ')[1];
+    const name = entry.slice(tab + 1);
+    if (!PREFLIGHT_ROOT_NAME_RE.test(name)) continue;
+    const low = name.toLowerCase();
+    const aiName = low === '.claude' || low.startsWith('.cursor') || low.startsWith('.windsurf') || low.startsWith('.aider');
+    if (type === 'tree' && aiName) roots.add(`${name}/`);
+    else if (type === 'blob' && (aiName || low === 'claude.md')) roots.add(name);
+  }
+  return [...roots].sort().slice(0, PREFLIGHT_MAX_AI_ROOTS);
+}
+
+// What `git diff HEAD` leaves out: untracked files that are not ignored (an agent's new CLAUDE.md, say).
+function preflightUntrackedNote(git, opts, label) {
+  const r = runPreflightGit(git, ['ls-files', '-z', '--others', '--exclude-standard', '--full-name', '--', ':/'], {...opts, maxBytes: 1_048_576});
+  const tail = 'are not in git diff HEAD: git add the ones the pull request needs, so that they are checked too';
+  if (r.over) return `${label}: note: many untracked files ${tail}`;
+  const names = r.ok ? lenientUtf8(r.bytes).split('\0').filter(Boolean) : [];
+  if (!names.length) return null;
+  const shown = names.slice(0, PREFLIGHT_UNTRACKED_SHOWN).map(n => triageDisplayText(n, 120)).join(', ');
+  const more = names.length > PREFLIGHT_UNTRACKED_SHOWN ? `, and ${names.length - PREFLIGHT_UNTRACKED_SHOWN} more` : '';
+  return `${label}: note: ${names.length} untracked file(s) ${tail} (${shown}${more})`;
+}
+
+// Standard input, at most max + 1 bytes read: {bytes} or {over: true}.
+function readStdinBounded(max) {
+  const chunks = [];
+  let total = 0;
+  const buf = Buffer.alloc(65_536);
+  for (;;) {
+    let n;
+    try {
+      n = fs.readSync(0, buf, 0, buf.length, null);
+    } catch (e) {
+      if (e?.code === 'EAGAIN') continue;
+      if (e?.code === 'EOF') break;
+      throw e;
+    }
+    if (!n) break;
+    chunks.push(Buffer.from(buf.subarray(0, n)));
+    total += n;
+    if (total > max) return {over: true};
+  }
+  return {bytes: Buffer.concat(chunks, total)};
+}
+
+async function runPreflight(args, label, {out, err, cwd, env, pkgVersion, readStdin}) {
+  const parsed = parsePreflightArgs(args);
+  if (parsed.help) { out(PREFLIGHT_USAGE); return 0; }
+  const bad = message => { err(`${label}: ${message}`); return 2; };
+  if (parsed.error) return bad(`${parsed.error}\n${PREFLIGHT_USAGE.split('\n').slice(0, 3).join('\n')}`);
+  const o = parsed.opts;
+  const has = flag => Object.hasOwn(o, flag);
+  if (has('--json') && has('--markdown')) return bad('--json and --markdown cannot be combined');
+  if (has('--claude-rule') && ['--json', '--markdown', '--diff', '--base', '--title', '--body', '--pr'].some(has)) {
+    return bad('--claude-rule takes only --repo and --cwd');
+  }
+  if (has('--diff') && has('--base')) return bad('--diff and --base cannot be combined (--base checks git diff BASE...HEAD)');
+  const workDir = path.resolve(cwd, has('--cwd') ? o['--cwd'] : '.');
+  if (!fs.statSync(workDir, {throwIfNoEntry: false})?.isDirectory()) return bad('--cwd is not a folder');
+  let prNumber = null;
+  if (has('--pr')) {
+    if (!/^[1-9][0-9]{0,6}$/.test(o['--pr'])) return bad('--pr must be a whole number from 1 to 9999999');
+    prNumber = Number(o['--pr']);
+  }
+  let repo = null;
+  if (has('--repo')) {
+    try { repo = cleanPreflightRepo(o['--repo']); } catch (e) { return bad(e.message); }
+  } else {
+    const detected = detectGithubRepo(workDir)?.repo ?? null;
+    try { repo = detected === null ? null : cleanPreflightRepo(detected); } catch { repo = null; }
+  }
+  if (has('--claude-rule')) {
+    let rule;
+    try { rule = renderClaudePreflightRule({version: pkgVersion, repo}); } catch { rule = renderClaudePreflightRule({repo}); }
+    out(rule);
+    return 0;
+  }
+
+  let diff, roots = [], note = null;
+  if (has('--diff')) {
+    const src = o['--diff'];
+    if (src === '') return bad('--diff needs a file path, or - for standard input');
+    let bytes;
+    if (src === '-') {
+      const r = readStdin(PREFLIGHT_MAX_DIFF_BYTES);
+      if (r.over) return bad(`the diff is over ${PREFLIGHT_MAX_DIFF_BYTES} bytes (UTF-8): check it in smaller parts`);
+      bytes = r.bytes;
+    } else {
+      const abs = path.resolve(cwd, src);
+      const r = doctorRead(path.dirname(abs), path.basename(abs), PREFLIGHT_MAX_DIFF_BYTES);
+      if (r.error === 'too_large') return bad(`the diff is over ${PREFLIGHT_MAX_DIFF_BYTES} bytes (UTF-8): check it in smaller parts`);
+      if (r.error) return bad(`--diff ${triageDisplayText(src, 200)}: ${PREFLIGHT_DIFF_READ_ERRORS[r.error] ?? PREFLIGHT_DIFF_READ_ERRORS.unreadable}`);
+      bytes = r.bytes;
+    }
+    diff = lenientUtf8(bytes);
+  } else {
+    const git = findGit(env);
+    if (git === null) return bad('git was not found on PATH: pass --diff FILE, or - for standard input');
+    const gitOpts = {cwd: workDir, env};
+    let base = null;
+    if (has('--base')) {
+      base = o['--base'];
+      if (!PREFLIGHT_BASE_RE.test(base) || base.includes('..')) {
+        return bad('--base must name one git revision, such as origin/main or HEAD~1 (not an option, and not a range)');
+      }
+      if (!runPreflightGit(git, ['rev-parse', '--verify', '--quiet', `${base}^{commit}`], {...gitOpts, maxBytes: 4096}).ok) {
+        return bad(`--base ${base} is not a commit in this checkout (fetch it first, or name another base)`);
+      }
+    }
+    const range = base === null ? 'HEAD' : `${base}...HEAD`;
+    const r = runPreflightGit(git, ['--no-pager', 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--src-prefix=a/',
+      '--dst-prefix=b/', range], {...gitOpts, maxBytes: PREFLIGHT_MAX_DIFF_BYTES});
+    if (r.over) return bad(`git diff ${range} is over ${PREFLIGHT_MAX_DIFF_BYTES} bytes: check it in smaller parts with --diff`);
+    if (!r.ok) {
+      return bad(base === null ? 'git diff HEAD failed: run this in a git checkout with at least one commit, or pass --diff FILE'
+        : `git diff ${range} failed: run this in the checkout of the pull request's branch, or pass --diff FILE`);
+    }
+    diff = lenientUtf8(r.bytes);
+    roots = preflightBaseAiRoots(git, base ?? 'HEAD', gitOpts);
+    if (base === null) note = preflightUntrackedNote(git, gitOpts, label);
+  }
+  let report;
+  try {
+    report = evaluatePrPreflight({diff, title: o['--title'] ?? '', body: o['--body'] ?? '', repo, prNumber,
+      knownAiConfigRoots: roots, allowEmpty: true});
+  } catch (e) {
+    if (e instanceof PreflightError) return bad(e.message);
+    throw e;
+  }
+  out(has('--json') ? asciiJson(report) : has('--markdown') ? report.markdown_receipt : formatPreflightTerminal(report));
+  if (note !== null) err(note);
+  return report.ok ? 0 : 1;
+}
+
 const GATE_REPO_SOURCES = {
   flag: 'from --repo',
   git_remote: 'detected from git remote origin',
@@ -701,10 +946,20 @@ function issueOption(value) {
 }
 
 // The command runner accepts a client so applications can embed it and test without network access.
-export async function runCli(argv, {client, out = console.log, err = console.error, cwd = process.cwd(), fetchImpl = globalThis.fetch, pkgVersion = PACKAGE_VERSION, env = process.env} = {}) {
+export async function runCli(argv, {client, out = console.log, err = console.error, cwd = process.cwd(), fetchImpl = globalThis.fetch, pkgVersion = PACKAGE_VERSION, env = process.env, readStdin = readStdinBounded} = {}) {
   if (Array.isArray(argv) && argv[0] === 'quickstart') {
     const {runQuickstartCli} = await import('./quickstart.js');
     return runQuickstartCli(argv.slice(1), {out, err, fetchImpl});
+  }
+  // Wave 77: `preflight` (and `gate preflight`) parses its own flags; it never reads or creates a profile.
+  if (Array.isArray(argv) && (argv[0] === 'preflight' || (argv[0] === 'gate' && argv[1] === 'preflight'))) {
+    const label = argv[0] === 'gate' ? 'gate preflight' : 'preflight';
+    try {
+      return await runPreflight(argv.slice(argv[0] === 'gate' ? 2 : 1), label, {out, err, cwd, env, pkgVersion, readStdin});
+    } catch (e) {
+      err(probeText(`${label}: ${e?.message ?? e}`));
+      return 2;
+    }
   }
   // Wave 76: `gate doctor` parses its own flags (--cwd, --offline), so they never reach the other commands' parser.
   if (Array.isArray(argv) && argv[0] === 'gate' && argv[1] === 'doctor') {

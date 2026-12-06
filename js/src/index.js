@@ -261,3 +261,11 @@ export {
   QUICKSTART_SPECIMENS, QuickstartError, quickstartServerOrigin, runQuickstart, quickstartJson,
   formatQuickstartText, runQuickstartCli,
 } from './quickstart.js';
+// Wave 77: the contributor and coding-agent pre-flight (valun-preflight/1, `valun preflight`, `valun gate preflight`,
+// MCP valun_pr_preflight in the gate toolset)
+export * as preflight from './preflight.js';
+export {
+  PREFLIGHT_PROTOCOL, PREFLIGHT_DEFAULT_ORIGIN, PREFLIGHT_VERDICTS, PreflightError, evaluatePrPreflight,
+  formatPreflightTerminal, renderClaudePreflightRule, cleanPreflightRepo, cleanPreflightOrigin,
+} from './preflight.js';
+export {prPreflightMcpTool} from './flagship_mcp.js';

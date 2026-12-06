@@ -79,6 +79,10 @@
       "types": "./src/quickstart.d.ts",
       "default": "./src/quickstart.js"
     },
+    "./preflight": {
+      "types": "./src/preflight.d.ts",
+      "default": "./src/preflight.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [

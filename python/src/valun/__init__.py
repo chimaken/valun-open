@@ -96,3 +96,11 @@ from .quickstart import (  # noqa: E402,F401
     QUICKSTART_SPECIMENS, QuickstartError, quickstart_server_origin, run_quickstart, quickstart_json,
     format_quickstart_text, quickstart_cli,
 )
+# Wave 77: the contributor and coding-agent pre-flight (valun-preflight/1, `valun preflight`, `valun gate preflight`,
+# MCP valun_pr_preflight in the gate toolset)
+from . import preflight  # noqa: E402,F401
+from .preflight import (  # noqa: E402,F401
+    PREFLIGHT_PROTOCOL, PREFLIGHT_DEFAULT_ORIGIN, PREFLIGHT_VERDICTS, PreflightError, evaluate_pr_preflight,
+    format_preflight_terminal, render_claude_preflight_rule, clean_preflight_repo, clean_preflight_origin,
+)
+from .flagship_mcp import pr_preflight_mcp_tool  # noqa: E402,F401

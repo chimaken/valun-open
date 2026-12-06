@@ -533,10 +533,10 @@ test('Wave 75 CLI: gate check --security adds the local Diff X-Ray and fails on 
 
 test('Wave 75 MCP: valun_triage_repo joins the gate toolset (read-only, public repositories, limit at most 20)', async () => {
   assert.deepEqual([...GATE_TOOL_NAMES], ['valun_pr_gate_evaluate', 'valun_endorse_verify', 'valun_bond_check', 'gitbills_audit_pr',
-    'valun_houses_scorecard', 'valun_triage_repo']);
+    'valun_houses_scorecard', 'valun_triage_repo', 'valun_pr_preflight']);   // Wave 77: valun_pr_preflight follows it
   const tool = triageRepoMcpTool();
   assert.deepEqual(gateMcpTools().map(t => t.name), [...GATE_TOOL_NAMES]);
-  assert.deepEqual(gateMcpTools().at(-1), tool);
+  assert.deepEqual(gateMcpTools().find(t => t.name === 'valun_triage_repo'), tool);
   assert.deepEqual(tool.annotations, {readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true});
   assert.deepEqual(Object.keys(tool.inputSchema.properties), ['repo', 'limit']);
   assert.deepEqual([tool.inputSchema.required, tool.inputSchema.additionalProperties, tool.inputSchema.properties.limit.maximum], [['repo'], false, 20]);
