@@ -58,13 +58,13 @@ export const GITBILLS_PAGE_PATHS = deepFreeze({
 // The public GitHub App (https://github.com/apps/gitbills-pr-gate) and the standalone repository's CLI and Action, at
 // its release: the CLI runs the release tag, as the repository's README does (its npm and PyPI names are not published,
 // so never by name), and the Action is pinned to the tag's commit (`git ls-remote https://github.com/fitzss/gitbills
-// refs/tags/v0.1.0`) by full SHA, as its docs/github-action.md says: a moved tag never runs in an adopter's
+// refs/tags/v0.1.1`) by full SHA, as its docs/github-action.md says: a moved tag never runs in an adopter's
 // pull_request_target job, and the site's own Diff X-Ray grades the workflow clean.
 export const GITBILLS_APP_SLUG = 'gitbills-pr-gate';
 export const GITBILLS_APP_INSTALL_URL = `https://github.com/apps/${GITBILLS_APP_SLUG}/installations/new`;
 export const GITBILLS_REPO_URL = 'https://github.com/fitzss/gitbills';
-export const GITBILLS_RELEASE = 'v0.1.0';
-export const GITBILLS_RELEASE_COMMIT = '74eb37e87770df653d1223518f49b6dc4dfa1dd1';
+export const GITBILLS_RELEASE = 'v0.1.1';
+export const GITBILLS_RELEASE_COMMIT = '263786337136bb5fc91f9bd2285243a109854278';
 export const GITBILLS_CLI = `npx --yes github:fitzss/gitbills#${GITBILLS_RELEASE}`;
 export const GITBILLS_PREFLIGHT_COMMAND = `${GITBILLS_CLI} preflight`;
 export const GITBILLS_ACTION_USES = `fitzss/gitbills@${GITBILLS_RELEASE_COMMIT}`;

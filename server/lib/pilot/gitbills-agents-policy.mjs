@@ -6,11 +6,21 @@
 //   agents                   welcome | allowed_with_preflight | vouch_required | maintainers_only   (allowed_with_preflight)
 //   max_open_prs_per_author  1..20 or null                                                        (null: no limit)
 //   max_diff_lines           10..10000 or null                                                    (null)
-//   require_linked_issue     true | false (or yes | no)                                           (false)
+//   require_linked_issue     true | false (or yes | no, required... | optional...)                (false)
 //   require_disclosure       true | false                                                         (false)
 //   require_tests_for_code   true | false                                                         (false)
 //   commercial_vendor_prs    allow | require_vouch | require_bond                                 (require_vouch)
 //   scout_vouches            allow | disabled                                                     (allow)
+//
+// W81 (#279): the dialect the standalone fitzss/gitbills CLI and Action write (`- Max lines changed: 800`, `- Tests:
+// required for code changes`, `- Preflight: run ...`) reads the same: its key names (DIALECT_KEYS) set the directive they
+// name, a key may be several words (`Max lines changed`, read as max_lines_changed) when they name a directive or one of
+// those keys, a boolean takes a value that starts with required, must or always (true) or optional, not required, never
+// or off (false) beside true, false, yes and no, and agents and scout_vouches take gitbills' names for their choices.
+// gitbills' preflight and vouch (first_time_contributors) rules set agents when no agents line does: a required vouch
+// gives vouch_required, else a preflight turned off welcome, else allowed_with_preflight. The rules only gitbills
+// enforces (files changed, protected paths, dependencies) are read without a warning and set nothing here. The eight
+// directives and policy_sha256 are unchanged.
 //
 // parseAgentsMdPolicy is the parser: deterministic, linear in its input, and never thrown off by what a file holds. It
 // reads at most AGENTS_POLICY_MAX_BYTES (262,144) bytes of UTF-8 (truncated: true past them) and skips HTML comments (a
@@ -112,6 +122,33 @@ const KEY_SET = new Set(AGENTS_POLICY_KEYS);
 const HEADING_SET = new Set(AGENTS_POLICY_HEADINGS);
 // The words an integer directive takes for "no limit".
 const NULL_WORDS = new Set(['null', 'none', 'unlimited', '~']);
+// W81 (#279): the standalone fitzss/gitbills CLI and Action (src/policy.js KEYS, v0.1.1) write the same rules under
+// other names (`Max lines changed: 800`, `Tests: required for code changes`). Each name, as directiveOf writes a key, is
+// read as the directive it sets; preflight and vouch are gitbills' own rules, which set agents here; null marks a rule
+// only gitbills enforces (files changed, protected paths, dependencies): read without a warning, never a rule here.
+const DIALECT_KEYS = Object.freeze({
+  agent_prs: 'agents', ai_prs: 'agents', max_open_prs: 'max_open_prs_per_author',
+  max_lines_changed: 'max_diff_lines', max_changed_lines: 'max_diff_lines', max_lines: 'max_diff_lines',
+  tests: 'require_tests_for_code', tests_required: 'require_tests_for_code', require_tests: 'require_tests_for_code',
+  issue_link: 'require_linked_issue', linked_issue: 'require_linked_issue',
+  ai_disclosure: 'require_disclosure', disclose_ai: 'require_disclosure', disclosure: 'require_disclosure',
+  vendor_prs: 'commercial_vendor_prs',
+  preflight: 'preflight', vouch: 'vouch', first_time_contributors: 'vouch',
+  max_files_changed: null, max_changed_files: null, max_files: null, protected_paths: null, forbidden_paths: null, do_not_touch: null,
+  dependencies: null, new_dependencies: null, runtime_dependencies: null,
+});
+// The choices gitbills names otherwise (its agents allowed and vouched_only, its scout_vouches maintainers_only).
+const CHOICE_ALIASES = deepFreeze({
+  agents: {allowed: 'welcome', vouched_only: 'vouch_required'},
+  scout_vouches: {maintainers_only: 'disabled'},
+});
+// A boolean is true when its value starts with one of these words and false when it starts with the others, as gitbills
+// writes them (`required for code changes`); anything else is no boolean. gitbills' own rules read as it reads them:
+// preflight is expected unless the value starts with a negative word, and a vouch is required when one of its required
+// words appears and no negative word leads.
+const TRUE_WORDS_RE = /^(?:required|must|always|yes|true)\b/i;
+const NEGATIVE_WORDS_RE = /^(?:optional|not[ \t]+required|no|never|off|false)\b/i;
+const REQUIRED_WORD_RE = /\b(?:required|require|must|yes|always|on|true)\b/i;
 export const AGENTS_POLICY_HINTS = Object.freeze(['single_open_pr', 'link_issue', 'disclose_ai', 'run_tests', 'maintainers_only_prose']);
 export const AGENTS_POLICY_SOURCES = Object.freeze(['default', 'prose_only', 'inferred_prose', 'explicit_section']);
 export const AGENTS_POLICY_STATUSES = Object.freeze(['pass', 'needs_vouch', 'needs_bond', 'blocked_policy']);
@@ -190,7 +227,7 @@ const REASON_TEXT = deepFreeze({
   unknown_key: 'not a GitBills directive',
   empty_value: 'no value given',
   invalid_choice: 'not one of the values this directive takes',
-  not_a_boolean: 'not true, false, yes or no',
+  not_a_boolean: 'not true, false, yes, no, required or optional',
   not_an_integer: 'not a whole number',
   out_of_range: 'outside the range this directive takes',
   duplicate_key: 'given again: the first valid value applies',
@@ -214,18 +251,23 @@ const SOURCE_INFO = deepFreeze({
 // ------------------------------------------------------------------------------------------------ values
 const formatValue = v => (v === null ? 'null' : String(v));
 
-// A value as a line gives it (cleaned, case kept) for one directive: {ok: true, value} or {ok: false, reason}.
+// A value as a line gives it (cleaned, case kept) for one directive: {ok: true, value} or {ok: false, reason}. key is a
+// directive, or a DIALECT_KEYS target: preflight and vouch (true when the rule applies), null (any value; no rule here).
 function readValue(key, value) {
   if (value === '') return {ok: false, reason: 'empty_value'};
   if (value.length > MAX_VALUE_CHARS) return {ok: false, reason: 'value_too_long'};
+  if (key === null) return {ok: true, value: null};
+  if (key === 'preflight') return {ok: true, value: !NEGATIVE_WORDS_RE.test(value)};
+  if (key === 'vouch') return {ok: true, value: !NEGATIVE_WORDS_RE.test(value) && REQUIRED_WORD_RE.test(value)};
   const lower = value.toLowerCase();
   if (Object.hasOwn(AGENTS_POLICY_CHOICES, key)) {
-    const choice = lower.replace(/[\s-]+/g, '_');
+    const written = lower.replace(/[\s-]+/g, '_');
+    const choice = Object.hasOwn(CHOICE_ALIASES, key) && Object.hasOwn(CHOICE_ALIASES[key], written) ? CHOICE_ALIASES[key][written] : written;
     return AGENTS_POLICY_CHOICES[key].includes(choice) ? {ok: true, value: choice} : {ok: false, reason: 'invalid_choice'};
   }
   if (BOOLEAN_KEYS.has(key)) {
-    if (lower === 'true' || lower === 'yes') return {ok: true, value: true};
-    if (lower === 'false' || lower === 'no') return {ok: true, value: false};
+    if (TRUE_WORDS_RE.test(value)) return {ok: true, value: true};
+    if (NEGATIVE_WORDS_RE.test(value)) return {ok: true, value: false};
     return {ok: false, reason: 'not_a_boolean'};
   }
   if (NULL_WORDS.has(lower)) return {ok: true, value: null};
@@ -442,7 +484,9 @@ function cleanValue(raw) {
 
 // A directive line: its indentation (a tab to the next multiple of 4), an optional "- " or "* " marker, the key (a
 // letter, then letters, digits, _ and -; at most 64), optionally in backticks or ** / __ with the colon inside or
-// outside (or the whole directive inside), then ":" and the value. Anything else is no directive.
+// outside (or the whole directive inside), then ":" and the value. Anything else is no directive. A key of several such
+// words with blanks between them (64 characters in all), as gitbills writes its rules (`Max lines changed`), reads as
+// the words joined by _ and counts only when that names a directive or a DIALECT_KEYS rule: any other is prose.
 function directiveOf(line) {
   const n = line.length;
   let i = 0;
@@ -462,12 +506,21 @@ function directiveOf(line) {
   else if (line[i] === '`') wrap = '`';
   i += wrap.length;
   const start = i;
-  if (!isLetter(line.charCodeAt(i))) return null;
-  while (i < n && i - start < 64 && isKeyChar(line.charCodeAt(i))) i++;
-  if (i < n && isKeyChar(line.charCodeAt(i))) return null;
+  let last = i;
+  for (;;) {
+    if (!isLetter(line.charCodeAt(i))) return null;
+    last = i;
+    while (i < n && i - start < 64 && isKeyChar(line.charCodeAt(i))) i++;
+    if (i < n && isKeyChar(line.charCodeAt(i))) return null;
+    let k = i;
+    while (k < n && k - start < 64 && isBlank(line.charCodeAt(k))) k++;
+    if (k === i || !isLetter(line.charCodeAt(k))) break;
+    i = k;
+  }
   // _ is a key character, so __key__ reads its closing __ as part of the key: give it back.
-  if (wrap === '__' && i - start > 2 && line.startsWith('__', i - 2)) i -= 2;
-  const key = line.slice(start, i).toLowerCase().replace(/-/g, '_');
+  if (wrap === '__' && i - last > 2 && line.startsWith('__', i - 2)) i -= 2;
+  const key = line.slice(start, i).toLowerCase().replace(/[ \t]+|-/g, '_');
+  if (last > start && !KEY_SET.has(key) && !Object.hasOwn(DIALECT_KEYS, key)) return null;
   let j = i;
   while (j < n && isBlank(line.charCodeAt(j))) j++;
   let colon = false;
@@ -537,29 +590,43 @@ function scanAgentsMd(text) {
     if (warnings.length === MAX_PARSE_WARNINGS - 1) warnings.push({key: null, value: null, reason: 'too_many_warnings', line: null});
     else warnings.push({key, value: shownValue(value), reason, line});
   };
+  // gitbills' preflight and vouch rules, each its first valid value: they set agents when no agents line does.
+  const agentsFrom = {};
   const directive = (line, lineNo) => {
     const d = directiveOf(line);
     if (!d) return;
-    const known = KEY_SET.has(d.key);
+    // The directive a line sets: its own key, or what DIALECT_KEYS reads it as (undefined: no directive).
+    const target = KEY_SET.has(d.key) ? d.key : Object.hasOwn(DIALECT_KEYS, d.key) ? DIALECT_KEYS[d.key] : undefined;
     if (d.indent >= 4) {
-      if (known) warn(d.key, d.value, 'indented_too_deep', lineNo);
+      if (target !== undefined) warn(d.key, d.value, 'indented_too_deep', lineNo);
       return;
     }
-    if (!known) {
+    if (target === undefined) {
       if (d.key.includes('_')) warn(d.key, d.value, 'unknown_key', lineNo);
       return;
     }
-    const r = readValue(d.key, d.value);
-    if (explicit.has(d.key)) {
-      if (!r.ok || r.value !== rules[d.key]) warn(d.key, d.value, 'duplicate_key', lineNo);
+    const r = readValue(target, d.value);
+    if (target === null) {
+      if (!r.ok) warn(d.key, d.value, r.reason, lineNo);
+      return;
+    }
+    if (target === 'preflight' || target === 'vouch') {
+      if (Object.hasOwn(agentsFrom, target)) {
+        if (!r.ok || r.value !== agentsFrom[target]) warn(d.key, d.value, 'duplicate_key', lineNo);
+      } else if (!r.ok) warn(d.key, d.value, r.reason, lineNo);
+      else agentsFrom[target] = r.value;
+      return;
+    }
+    if (explicit.has(target)) {
+      if (!r.ok || r.value !== rules[target]) warn(d.key, d.value, 'duplicate_key', lineNo);
       return;
     }
     if (!r.ok) {
       warn(d.key, d.value, r.reason, lineNo);
       return;
     }
-    rules[d.key] = r.value;
-    explicit.add(d.key);
+    rules[target] = r.value;
+    explicit.add(target);
   };
   const n = text.length;
   // Whether a --> ends at or after a position: the file's last one is enough to know.
@@ -610,6 +677,12 @@ function scanAgentsMd(text) {
     paragraph.push(visible);
   }
   flush();
+  // An agents line wins. Else a required vouch holds pull requests for one, a preflight turned off welcomes them, and a
+  // preflight expected (or a vouch made optional) asks for a preflight first.
+  if (!explicit.has('agents') && (Object.hasOwn(agentsFrom, 'preflight') || Object.hasOwn(agentsFrom, 'vouch'))) {
+    rules.agents = agentsFrom.vouch === true ? 'vouch_required' : agentsFrom.preflight === false ? 'welcome' : 'allowed_with_preflight';
+    explicit.add('agents');
+  }
   return {rules, explicit, hints, warnings, sectionFound};
 }
 
@@ -1269,7 +1342,7 @@ function snippetSection(text, note) {
 }
 
 const valuesWords = d => (d.type === 'choice' ? d.values.map(code).join(' | ')
-  : d.type === 'boolean' ? `${code('true')} | ${code('false')} (or ${code('yes')} | ${code('no')})`
+  : d.type === 'boolean' ? `${code('true')} | ${code('false')} (or ${code('yes')} | ${code('no')}, ${code('required')} | ${code('optional')})`
     : `${code(`${d.range.min}..${d.range.max}`)} or ${code('null')}`);
 
 function directivesTable(rows) {
@@ -1289,6 +1362,7 @@ function howSection() {
 <li><strong>Only the section counts.</strong> Directives are read under a level-2 or level-3 heading named ${esc(HEADING_WORDS)}, in any case, up to the next heading of the same or a higher level.</li>
 <li><strong>Examples stay examples.</strong> Fenced code blocks (${code('```')} or ${code('~~~')}) and HTML comments are skipped, so a sample section inside a code block, or a line commented out, never applies.</li>
 <li><strong>Strict values.</strong> A value a directive does not take is ignored and listed as a warning, and the directive keeps its default. When a directive is given twice, its first valid value applies.</li>
+<li><strong>The gitbills CLI's lines count too.</strong> The standalone gitbills CLI and Action write the same rules their own way: ${code('Max lines changed: 800')}, ${code('Tests: required for code changes')} and ${code('Preflight: ...')}. GitBills reads each as the directive it names. Its preflight and vouch lines set ${code('agents')} when no ${code('agents')} line does, and the rules only gitbills itself checks (files changed, protected paths, dependencies) are read without a warning.</li>
 <li><strong>Prose is advice.</strong> Without a section, GitBills notes the rules the file states in prose (one PR at a time, an issue first, disclosing AI help, running the tests, no AI-generated pull requests) and suggests lines for them. It never enforces prose.</li>
 <li><strong>Maintainers pass.</strong> Owners, members and collaborators pass every rule, unless the account is a bot.</li>
 <li><strong>Read-only.</strong> The file comes from the default branch, never from a pull request, so a pull request cannot loosen the rules it is checked against. Nothing is written anywhere.</li>

@@ -224,9 +224,9 @@ test('the page states every exact figure: the first edition\'s 60 PRs (15, 0, 7 
 });
 
 test('the install pins the client release, publishes /gate\'s own workflow, and ?repo=&payee= tailor it', () => {
-  const r = createStudyResponse('', {client: 'valun==0.9.21'});
-  const gate = buildGatePayload({query: {}, client: 'valun==0.9.21'});
-  assert.equal(r.payload.client_version, '0.9.21');
+  const r = createStudyResponse('', {client: 'valun==0.9.22'});
+  const gate = buildGatePayload({query: {}, client: 'valun==0.9.22'});
+  assert.equal(r.payload.client_version, '0.9.22');
   assert.equal(r.payload.install.workflow_yaml, gate.workflow_yaml, 'the same YAML /gate publishes');
   assert.equal(r.payload.install.init_command, gate.init_command);
   assert.equal(r.payload.install.workflow_path, '.github/workflows/valun-gate.yml');
@@ -234,20 +234,20 @@ test('the install pins the client release, publishes /gate\'s own workflow, and 
   assert.equal(r.payload.install.action_ref, `fitzss/valun-open@${ACTION_COMMIT_SHA}`);
   assert.equal(r.payload.install.customized, false);
   const text = words(r.body);
-  assert.ok(text.includes(`uses: fitzss/valun-open@${ACTION_COMMIT_SHA} # v0.9.21`));
-  assert.ok(text.includes('pinned to fitzss/valun-open v0.9.21 by its full commit SHA'));
+  assert.ok(text.includes(`uses: fitzss/valun-open@${ACTION_COMMIT_SHA} # v0.9.22`));
+  assert.ok(text.includes('pinned to fitzss/valun-open v0.9.22 by its full commit SHA'));
   assert.ok(text.includes("policy-mode: 'advisory'"));
   // W74-RT-03: no placeholder --repo; the CLI reads the repository's own git origin.
-  assert.ok(text.includes('npx --yes @fitzdoud/valun@0.9.21 gate init --maintainer valun-auditor --write'));
+  assert.ok(text.includes('npx --yes @fitzdoud/valun@0.9.22 gate init --maintainer valun-auditor --write'));
   assert.ok(!text.includes('gate init --repo example-org/example-repo'));
   assert.ok(text.includes('The snippet uses example values'));
 
   const v = createStudyResponse('', {client: 'valun==1.2.3'});
   assert.ok(v.body.includes(`fitzss/valun-open@${ACTION_COMMIT_SHA} # v1.2.3`) && v.body.includes('@fitzdoud/valun@1.2.3'));
-  for (const client of ['valun==0.9', 'valun==01.2.3', 'valun==0.9.21\n', 'pip install valun', 'valun==0.9.21"><b>x</b>', '', null, 42]) {
+  for (const client of ['valun==0.9', 'valun==01.2.3', 'valun==0.9.22\n', 'pip install valun', 'valun==0.9.22"><b>x</b>', '', null, 42]) {
     const f = createStudyResponse('', {client});
-    assert.equal(f.payload.client_version, '0.9.21', String(client));
-    assert.ok(f.body.includes(`fitzss/valun-open@${ACTION_COMMIT_SHA} # v0.9.21`), String(client));
+    assert.equal(f.payload.client_version, '0.9.22', String(client));
+    assert.ok(f.body.includes(`fitzss/valun-open@${ACTION_COMMIT_SHA} # v0.9.22`), String(client));
     assert.doesNotMatch(f.body, /<b>/);
   }
 
@@ -256,7 +256,7 @@ test('the install pins the client release, publishes /gate\'s own workflow, and 
     assert.equal(t.payload.install.customized, true);
     assert.equal(t.payload.install.repo, 'acme/widgets');
     assert.equal(t.payload.install.payee, 'alice-dev');
-    assert.equal(t.payload.install.workflow_yaml, buildGatePayload({query: {repo: 'acme/widgets', payee: 'alice-dev'}, client: 'valun==0.9.21'}).workflow_yaml);
+    assert.equal(t.payload.install.workflow_yaml, buildGatePayload({query: {repo: 'acme/widgets', payee: 'alice-dev'}, client: 'valun==0.9.22'}).workflow_yaml);
     const tt = words(t.body);
     assert.ok(tt.includes("payee: 'alice-dev'") && tt.includes('(acme/widgets)'));
     assert.ok(tt.includes('gate init --repo acme/widgets --maintainer alice-dev --write'));
@@ -350,7 +350,7 @@ test('an origin that is not a bare https origin (or http on a loopback name) is 
 test('no forbidden word reaches any page or JSON: both hosts, both formats, example and tailored snippets, any client pin', () => {
   for (const h of HOSTS) {
     for (const q of ['', 'repo=acme/widgets&payee=alice-dev', 'payee=vp_0123456789ab', 'format=json', 'format=json&repo=acme/widgets&payee=alice-dev']) {
-      for (const client of ['valun==0.9.21', 'valun==0.9.19', 'valun==10.20.300', 'nonsense']) {
+      for (const client of ['valun==0.9.22', 'valun==0.9.19', 'valun==10.20.300', 'nonsense']) {
         const r = createStudyResponse(q, {...h.opts, client});
         const body = checkedText(r.body, h);
         const hit = FORBIDDEN_RE.exec(body);

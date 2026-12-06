@@ -648,7 +648,7 @@ const TRACKING_PARAM_RE = /^(?:utm_[a-z_]{1,32}|fbclid|gclid|msclkid|mc_[ce]id|r
 const FORMATS = new Set(['html', 'json']);
 const QUERY_MAX = 512;
 const QUERY_HELP = 'Use only format=html or format=json and preset=<one of the four preset names>, each at most once.';
-const DEFAULT_VERSION = '0.9.21';
+const DEFAULT_VERSION = '0.9.22';
 const CLIENT_RE = /^valun==((?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,3}))$/;
 const WORKFLOW_PATH = '.github/workflows/valun-gate.yml';
 const invalidQuery = (message = QUERY_HELP) => { throw new PilotError('invalid_query', message, 400); };
@@ -900,7 +900,7 @@ ${preset ? fieldText(preset.body) : ''}</textarea>
 // page (W74-RT-11); when it asked for JSON (format=json in the query or the format option), it throws PilotError
 // invalid_query (400), as lib/http.mjs answers any PilotError. An invalid format or origin option throws the same.
 // actionSha overrides the SHA the install workflow pins (tests); left out, it is the release's (buildGatePayload).
-export function createCheckResponse(query, {origin = 'https://gitbills.com', isGitBillsHost = true, format = 'html', client = 'valun==0.9.21', actionSha} = {}) {
+export function createCheckResponse(query, {origin = 'https://gitbills.com', isGitBillsHost = true, format = 'html', client = 'valun==0.9.22', actionSha} = {}) {
   const gitBills = isGitBillsHost === true;
   let q;
   try {

@@ -48,7 +48,8 @@ const deepFreeze = o => {
 //   honesty: what the records are worth and what the gate never does.
 //   scope: all three cohorts: 452 evaluations of 449 distinct PRs in 88 repos. Cohorts 1 and 2, which the gate was tuned
 //     on, hold 352 evaluations of 349 distinct PRs (3 merged PRs were drawn by both) in 63 repos; the *_in_both_cohorts
-//     fields name that overlap. Cohort 3 shares no PR and no repo with them.
+//     fields name that overlap. Cohort 3 shares no PR and no repo with them. later_rule_changes: each check changed after
+//     scoring (v0.9.22's unpinned_github_action, #278) and what re-running it on every cohort's frozen diffs changed.
 //   cohort1_balanced_benchmark: 100 merged and 100 maintainer-rejected PRs in 51 repos, 7 languages; v0.9.16 and v0.9.17.
 //   cohort2_live_queues: 93 open and 59 recently merged PRs from 20 live queues; v0.9.16 at scan time and v0.9.17.
 //   cohort3_blind_holdout: 50 merged and 50 maintainer-rejected PRs from 25 repos that no earlier edition used, chosen by
@@ -115,6 +116,11 @@ export const EMPIRICAL_STUDY_DATA = deepFreeze({
     gate_versions: ['0.9.16', '0.9.17', '0.9.18'],
     first_edition_fields: ['sample', 'layer1_diff_only', 'layer2_standing', 'determinism'],
     measured_by: 'the team that builds the gate',
+    // A check changed after scoring, re-run on the frozen diffs of all 452 evaluations (the static checks behind the
+    // Diff X-Ray, which neither layer of the gate reads).
+    later_rule_changes: [{version: '0.9.22', checks: 'diff_xray_static', rule: 'unpinned_github_action',
+      change: 'also catches a tag or branch pin followed by a YAML comment, a quoted pin, and an action or reusable workflow below its repository',
+      rescanned_evaluations: 452, results_changed: 0}],
   },
   cohort1_balanced_benchmark: {
     total_prs: 200,
@@ -290,7 +296,7 @@ export const EMPIRICAL_STUDY_DATA = deepFreeze({
 const HEADLINE = '452 Real Pull-Request Evaluations, 88 Open-Source Repos: 91% of Rejected PRs Passed a Diff-Only Check, and 50 of 50 in a Blind Holdout.';
 const SHORT_TITLE = '452 PR Evaluations, 88 OSS Repos: Rejected PRs Passed a Diff-Only Check, 50 of 50 in a Blind Holdout';
 const WORKFLOW_PATH = '.github/workflows/valun-gate.yml';
-const DEFAULT_VERSION = '0.9.21';
+const DEFAULT_VERSION = '0.9.22';
 const SCAN_EXAMPLE_REPO = 'fitzss/valun-open';
 // The gate's live-PR circuit breaker (lib/pilot/endorse.mjs CIRCUIT_BREAKER_POLICY: more than 2,200 bps of faults at
 // 25 or more judged outcomes); the page names the judged-outcome floor next to the model's 22% threshold. Kept here so
@@ -734,7 +740,7 @@ ${tr('PRs too large to read', [`${c2.too_large_not_evaluated}, dropped silently`
 <section class="section" aria-labelledby="holdout-head">
 <p class="eyebrow">Section 4 · Cohort 3</p>
 <h2 id="holdout-head">Cohort 3: a blind holdout of ${c3.total_prs} PRs from ${c3.distinct_oss_repos} repos the gate had never seen, scored once</h2>
-<p class="measure">Every fix in v0.9.17 was written from Cohorts 1 and 2, so its results there are in-sample. For this edition we fixed ${c3.distinct_oss_repos} new repos and a sampling rule before fetching a single PR from them, and recorded both by hash. None of the ${tuned.distinct_oss_repos} earlier repos is among them, and they span ${listWords(c3Languages, 'and')}: ${listWords(c3.repos.map(esc), 'and')}. From each we took the 2 newest merged PRs and the 2 newest rejected ones created from December 2025 through November 2026, by authors outside the repo's owners and members, skipping bots, drafts and diffs of 250,000 bytes or more. <strong>Rejected</strong> is stricter here than in Cohort 1: GitHub's record shows that a person other than the author closed the PR without merging it, and not by a commit; a label or a bot close alone does not count. ${esc(c3Replaced.repo)} had ${esc(c3Replaced.reason)}, so the rule replaced it with ${esc(c3Replaced.replaced_by)} before anything was scored. Then we ran v${esc(c3l1.version)} once, in three runtimes. Its detection rules are v${esc(c3.detection_rules_as_of)}'s, and no rule was changed after scoring.</p>
+<p class="measure">Every fix in v0.9.17 was written from Cohorts 1 and 2, so its results there are in-sample. For this edition we fixed ${c3.distinct_oss_repos} new repos and a sampling rule before fetching a single PR from them, and recorded both by hash. None of the ${tuned.distinct_oss_repos} earlier repos is among them, and they span ${listWords(c3Languages, 'and')}: ${listWords(c3.repos.map(esc), 'and')}. From each we took the 2 newest merged PRs and the 2 newest rejected ones created from December 2025 through November 2026, by authors outside the repo's owners and members, skipping bots, drafts and diffs of 250,000 bytes or more. <strong>Rejected</strong> is stricter here than in Cohort 1: GitHub's record shows that a person other than the author closed the PR without merging it, and not by a commit; a label or a bot close alone does not count. ${esc(c3Replaced.repo)} had ${esc(c3Replaced.reason)}, so the rule replaced it with ${esc(c3Replaced.replaced_by)} before anything was scored. Then we ran v${esc(c3l1.version)} once, in three runtimes. Its detection rules are v${esc(c3.detection_rules_as_of)}'s, and no rule was changed after scoring.${scope.later_rule_changes.map(ch => ` Since then, v${esc(ch.version)} has widened <code>${esc(ch.rule)}</code>, one of the ${c2.deep_checks.rules} static checks behind the Diff X-Ray, so it also catches a tag or branch pin followed by a YAML comment. Re-run on the frozen diffs of all ${commas(ch.rescanned_evaluations)} evaluations, it changes ${ch.results_changed === 0 ? 'no result in any cohort' : `${commas(ch.results_changed)} results`}; neither layer of the gate reads it.`).join('')}</p>
 <div class="table-wrap"><table class="plain">
 <caption>Blind holdout · v${esc(c3l1.version)} · scored once · 95% Wilson intervals</caption>
 <thead><tr><th scope="col">Measure</th><th scope="col" class="num">Result</th><th scope="col" class="num">95% interval</th></tr></thead>
@@ -859,7 +865,7 @@ ${tr('Model vs. study', [`The ${commas(sim.total_synthetic_prs)}-PR comparison (
 // GET /study and GET /gitbills/study. The query's format=html|json, when given, decides; else the format option. An
 // invalid query, format or origin throws PilotError invalid_query (400), as lib/http.mjs answers any PilotError.
 // actionSha overrides the SHA the install workflow pins (tests); left out, it is the release's (buildGatePayload).
-export function createStudyResponse(query, {origin = 'https://gitbills.com', isGitBillsHost = true, format = 'html', client = 'valun==0.9.21', actionSha} = {}) {
+export function createStudyResponse(query, {origin = 'https://gitbills.com', isGitBillsHost = true, format = 'html', client = 'valun==0.9.22', actionSha} = {}) {
   const q = parseStudyQuery(query);
   const fmt = q.format ?? format;
   if (!FORMATS.has(fmt)) invalidQuery();

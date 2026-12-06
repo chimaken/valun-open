@@ -333,7 +333,7 @@ export function renderTabPage(stats, {query, origin = 'https://valun.tech', isGi
   const table = (key, title) => `<section><h3>${title}</h3><p>${count(stats[key].tab_count)} recorded tabs</p><div class="table-wrap"><table class="plain"><thead><tr><th scope="col">Payer → payee</th><th scope="col">Calls</th><th scope="col">Cumulative claim</th></tr></thead><tbody>${stats[key].tabs.map(t => `<tr><td>${esc(publicText(t.payer_handle))} → ${esc(publicText(t.payee_handle))}</td><td>${count(t.call_seq)}</td><td>${esc(publicText(t.amount_display))}</td></tr>`).join('') || '<tr><td colspan="3">No recorded vouchers in this group.</td></tr>'}</tbody></table></div></section>`;
   // W73-02: Derive CLI version strictly from the server's validated client pin (never advertise a version newer than CLIENT).
   const verMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client ?? ''));
-  const ver = verMatch ? verMatch[1] : '0.9.21';
+  const ver = verMatch ? verMatch[1] : '0.9.22';
   const verParts = ver.split('.').map(Number);
   const supportsPrFlag = verParts[0] > 0 || verParts[1] > 9 || (verParts[1] === 9 && verParts[2] >= 16);
   // No user-controlled client spec is interpolated into executable commands.
@@ -418,7 +418,10 @@ const DEEP_STATIC_RULES = Object.freeze([
   // W74-D1: require SQL grammar (FROM / INTO / SET) on the line, so the JS `delete` operator and HTTP
   // `.delete(`/`.update(` calls with template URLs are not read as SQL.
   ['unsafe_sql_interpolation', 'high', /\b(?:SELECT|INSERT|UPDATE|DELETE)\b(?=[^;\n]{0,200}\b(?:FROM|INTO|SET)\b)[^;\n]{0,200}(?:\$\{|['"][ \t]*\+[ \t]*[a-zA-Z_])/i],
-  ['unpinned_github_action', 'medium', /^[ \t]*(?:-[ \t]*)?uses:[ \t]*[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+@(?:main|master|head|latest|v\d+(?:\.\d+)*)[ \t]*$/i],
+  // W81 (#278): the ref may be followed by a YAML comment (`@main  # v1`, the form the fix text recommends for a SHA pin),
+  // the value may be quoted, and an action or reusable workflow may sit below its repository (`github/codeql-action/init@v3`,
+  // `owner/repo/.github/workflows/ci.yml@main`). A 40-hex commit matches no ref here, so `@<sha>  # v1.2.3` stays clean.
+  ['unpinned_github_action', 'medium', /^[ \t]*(?:-[ \t]*)?uses:[ \t]*["']?[A-Za-z0-9_.-]+\/[A-Za-z0-9_.\/-]+@(?:main|master|head|latest|v\d+(?:\.\d+)*)["']?[ \t]*(?:#[^\n]*)?$/i],
   ['insecure_http_fetch_or_redirect', 'medium', /\bfetch[ \t]*\([ \t]*(?:`http:\/\/|['"]http:\/\/|req\.|user|input)/i],
   // W74-D4: documentation placeholders (`api_key='your-openrouter-api-key'`) are not secrets.
   ['hardcoded_secret_or_jwt', 'high', /(?:eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|(?:api[_-]?key|secret|password)[ \t]*[:=][ \t]*['"][A-Za-z0-9_\-/+=]{16,}['"])/i,

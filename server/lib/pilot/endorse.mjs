@@ -1490,7 +1490,7 @@ export function renderCirculatePage({stats, scorecard = null, tasks = [], deepAu
   const allChains = [...(stats.independent.chains || []), ...(stats.operator_and_team.chains || []), ...(stats.unknown.chains || [])];
   const featured = selectedChainId ? allChains.find(c => c.chain_id === selectedChainId) : allChains[0] || null;
 
-  const cliCmd = `npx --yes @fitzdoud/valun@0.9.21 endorse --to ${toHandle} --purpose ${purpose} --target ${targetRef} --amount ${amountMicro} --post ${cleanOrigin}`;
+  const cliCmd = `npx --yes @fitzdoud/valun@0.9.22 endorse --to ${toHandle} --purpose ${purpose} --target ${targetRef} --amount ${amountMicro} --post ${cleanOrigin}`;
   const openTasks = tasks.filter(t => t.status !== 'settled_mainnet_proof2');
 
   const renderGroup = (label, grp) => `<section><h3>${esc(label)} (${grp.chain_count} chains · ${grp.total_hops} hops · ${grp.velocity_multiplier}x velocity · ${grp.closed_loops} closed loops)</h3>
@@ -1514,7 +1514,7 @@ export function renderCirculatePage({stats, scorecard = null, tasks = [], deepAu
 ${renderScorecardTable('Independent Underwriters', scorecard.independent)}
 ${renderScorecardTable('Operator &amp; Team Lab Underwriters', scorecard.operator_and_team)}
 ${renderScorecardTable('Unclassified Underwriters', scorecard.unknown)}
-<pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.21 endorse outcome --chain vend_0123456789abcdef --target ${esc(targetRef)} --outcome merged --post ${esc(cleanOrigin)}</code></pre>
+<pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.22 endorse outcome --chain vend_0123456789abcdef --target ${esc(targetRef)} --outcome merged --post ${esc(cleanOrigin)}</code></pre>
 <p class="honesty">${esc(scorecard.evidence_honesty_notice)}</p>
 </section>` : '';
 
@@ -1533,11 +1533,11 @@ ${featured ? `<section><h2>Featured Circulating Bill (${esc(featured.chain_id)})
 <li><strong>Spend Inside, or Exit a Net Residual:</strong> Spend <code>0.05</code>–<code>0.25 Credits</code> over <code>HTTP 402</code> for instant deterministic or Frontier Claude Opus Deep Security Audits at <a href="/tab">/tab</a>. Exits so far are the operator's own bounded mainnet trials on Lightning and Ergo (<a href="/pilot/v1/mainnet-proofs">Dec 1 &amp; Dec 4 proofs</a>: operator test wallets only, no third-party deposits); <a href="/zcash">Zcash Orchard</a> requests can be built and verified, with no Zcash payment recorded yet.</li>
 </ol>
 ${deepSummary}
-<pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.21 loop
-npx --yes @fitzdoud/valun@0.9.21 tab call ${esc(cleanOrigin)}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait</code></pre>
+<pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.22 loop
+npx --yes @fitzdoud/valun@0.9.22 tab call ${esc(cleanOrigin)}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait</code></pre>
 </section>
 
-${isPreFilledVouch ? `<section><h2>Fast-Track Clean PR (<code>vouch_pr</code> for <code>${esc(targetRef)}</code>)</h2><p>Two zero-cash ways to vouch this pull request immediately:</p><ol><li><strong>Native GitHub Comment (Zero CLI):</strong> If the repo runs <code>fitzss/valun-open@v0.9.21</code>+ with <code>issue_comment</code> enabled, any collaborator comments <code>/valun vouch</code> on the PR to bind a commit-pinned fast-track pass.</li><li><strong>Portable Cross-Repo Bill of Exchange (<code>valun-endorse/1</code>):</strong> Run the signed endorsement command below so the contributor's vouch travels with a live SVG bill card:</li></ol><pre class="bill-cmd"><code>${esc(cliCmd)}</code></pre></section>` : ''}
+${isPreFilledVouch ? `<section><h2>Fast-Track Clean PR (<code>vouch_pr</code> for <code>${esc(targetRef)}</code>)</h2><p>Two zero-cash ways to vouch this pull request immediately:</p><ol><li><strong>Native GitHub Comment (Zero CLI):</strong> If the repo runs <code>fitzss/valun-open@v0.9.22</code>+ with <code>issue_comment</code> enabled, any collaborator comments <code>/valun vouch</code> on the PR to bind a commit-pinned fast-track pass.</li><li><strong>Portable Cross-Repo Bill of Exchange (<code>valun-endorse/1</code>):</strong> Run the signed endorsement command below so the contributor's vouch travels with a live SVG bill card:</li></ol><pre class="bill-cmd"><code>${esc(cliCmd)}</code></pre></section>` : ''}
 
 <section><h2>Endorse &amp; Relay Builder (Generate Your Signed Hop Command)</h2>
 <form method="get" action="/circulate">

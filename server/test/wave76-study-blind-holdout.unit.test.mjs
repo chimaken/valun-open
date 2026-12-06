@@ -76,6 +76,11 @@ test('the third edition holds exactly the blind holdout\'s verified figures and 
     gate_versions: ['0.9.16', '0.9.17', '0.9.18'],
     first_edition_fields: ['sample', 'layer1_diff_only', 'layer2_standing', 'determinism'],
     measured_by: 'the team that builds the gate',
+    // W81 (#278): re-run on the frozen diffs of Cohorts 1 to 3 (200, 152 and 100), the widened rule changed no static
+    // check's answer: Cohort 2 still has 4 PRs with scored signals, 2 of them unpinned_github_action.
+    later_rule_changes: [{version: '0.9.22', checks: 'diff_xray_static', rule: 'unpinned_github_action',
+      change: 'also catches a tag or branch pin followed by a YAML comment, a quoted pin, and an action or reusable workflow below its repository',
+      rescanned_evaluations: 452, results_changed: 0}],
   });
   assert.deepEqual(C3, {
     total_prs: 100,
@@ -314,6 +319,8 @@ test('the page states the third edition and its blind holdout on both hosts, in 
       'Rejected is stricter here than in Cohort 1: GitHub\'s record shows that a person other than the author closed the PR without merging it, and not by a commit; a label or a bot close alone does not count.',
       'netty/netty had only one qualifying rejected PR among its 500 newest closed PRs, so the rule replaced it with mockito/mockito before anything was scored.',
       'Then we ran v0.9.18 once, in three runtimes. Its detection rules are v0.9.17\'s, and no rule was changed after scoring.',
+      'Since then, v0.9.22 has widened unpinned_github_action, one of the 14 static checks behind the Diff X-Ray, so it also catches a tag or branch pin followed by a YAML comment.',
+      'Re-run on the frozen diffs of all 452 evaluations, it changes no result in any cohort; neither layer of the gate reads it.',
       `Blind holdout ${MID} v0.9.18 ${MID} scored once ${MID} 95% Wilson intervals Measure Result 95% interval`,
       `Merged PRs flagged by Layer 1 (false flags) 0 of 50 0${EN_DASH}7.1%`,
       `Rejected PRs caught by Layer 1 (recall) 0 of 50 0${EN_DASH}7.1%`,
