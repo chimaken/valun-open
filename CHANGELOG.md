@@ -3,6 +3,14 @@
 Release notes for the two packages in this repository: `valun` (Python, PyPI) and `@fitzdoud/valun` (JavaScript, npm).
 The Hermes plugin keeps its own changelog in [hermes-plugin-valun](https://github.com/fitzss/hermes-plugin-valun).
 
+## 0.9.23 (2026-12-06)
+
+### Added & Hardened
+- **Wave 82 — Public GitHub `ETag` / App-Metadata Fetch Layer, Live Cross-Repo OSS Standing (`/contributors/<login>`, `/api/v1/standing/<login>`, `/og/standing/<login>.png`), Pure-GitBills Receipt & Install UX, & Full Red-Team Hardening (`W82-RT`, `server/` sync `8174c2c`):**
+  - **Public GitHub Fetch Layer (`server/lib/pilot/github-public-fetch.mjs`):** Bounded LRU HTTP `ETag` (`If-None-Match` -> `304 Not Modified`) conditional-GET cache with stale-on-429/5xx resilience, in-flight deduplication, and zero-private-access GitHub App `metadata: read` token minting (`RT-1`..`RT-5` hardened against private-repo existence oracles and W73-01 metadata-before-diff ordering).
+  - **Live Day-0 Cross-Repo GitHub Standing (`server/lib/pilot/gitbills-standing.mjs`, `gitbills-png-og.mjs`):** Computes public external merged vs. closed-unmerged PR counts, external merge rate, 7-day PR burst velocity (`high_volume_low_merge` / `burst_warning`), and standing tiers alongside webhook-verified receipts on `/contributors/<login>`, `/api/v1/standing/<login>`, and `1200x630` PNG cards.
+  - **Pure-GitBills UX & `0.9.22` Action Pin (`js/src/gate.js`, `python/src/valun/gate.py`):** Switches `gitbills.com` PR receipts to `/gitbills vouch <head_sha>` + copyable `contributor_markdown` verification snippets, showcases `uvx gitbills` (`0.2.0` on PyPI), `uvx gitbills mcp` (`io.github.fitzss/gitbills` on the Official MCP Registry), and `fitzss/hermes-plugin-gitbills`, and pins `0.9.22` (`f01a21ab826d1d47649562c462f1af309f0f4625`) in `GATE_ACTION_RELEASE_COMMITS`.
+
 ## 0.9.22 (2026-12-06)
 
 ### Added & Hardened
