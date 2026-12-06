@@ -29,6 +29,7 @@ const SHA_0918 = '554369ee8a1ab948be6f591c238dcd65d574cf79';
 const SHA_0919 = '2635df2b07c05760a7f2aaff901f3f6931019ef2';
 const SHA_0920 = '0326e0c1d841488f1aa69bb26e642189006b0408';
 const SHA_0921 = '5fd775e1b95e53bf236e8766fa16838ceca8a61c';
+const SHA_0922 = 'f01a21ab826d1d47649562c462f1af309f0f4625';
 const ch = String.fromCharCode;
 const ESC = ch(0x1b), BEL = ch(0x07), RLO = ch(0x202e), CSI8 = ch(0x9b);
 const HOSTILE_TITLE = `feat: <img src=x onerror=alert(1)> [pwn](https://evil.example/p) @octocat \`tick\` | pipe ${ESC}[31mred `
@@ -315,14 +316,16 @@ test('Wave 76 gate init --read-only: pull_request, no write permission, commit-p
   assert.equal(old.code, 2);
   assert.match(old.err, /knows no release commit at or below it: pass --action-sha/);
   assert.deepEqual(GATE_ACTION_RELEASE_COMMITS, {'0.9.17': '2ab4b3cf9a5a002b8f1db7f65a9e5a8df2bdd6fb', '0.9.18': SHA_0918, '0.9.19': SHA_0919,
-    '0.9.20': SHA_0920, '0.9.21': SHA_0921});
+    '0.9.20': SHA_0920, '0.9.21': SHA_0921, '0.9.22': SHA_0922});
   assert.equal(gateActionReleaseOf(SHA_0918), '0.9.18');
   assert.equal(gateActionReleaseOf(SHA_0919), '0.9.19');
   assert.equal(gateActionReleaseOf(SHA_0920), '0.9.20');
   assert.equal(gateActionReleaseOf(SHA_0921), '0.9.21');
+  assert.equal(gateActionReleaseOf(SHA_0922), '0.9.22');
   assert.deepEqual(gateActionReleasePin('0.9.21'), {version: '0.9.21', sha: SHA_0921});
-  // The 0.9.22 release (which cannot name its own commit) pins 0.9.21 by commit.
-  assert.deepEqual(gateActionReleasePin('0.9.22'), {version: '0.9.21', sha: SHA_0921});
+  assert.deepEqual(gateActionReleasePin('0.9.22'), {version: '0.9.22', sha: SHA_0922});
+  // The 0.9.23 release (which cannot name its own commit) pins 0.9.22 by commit.
+  assert.deepEqual(gateActionReleasePin('0.9.23'), {version: '0.9.22', sha: SHA_0922});
 });
 
 test('Wave 76 parity: the Python CLI prints the same read-only workflow', async t => {
@@ -384,8 +387,8 @@ test('Wave 76 gate doctor: uninitialized, clean SHA-pinned, tag-pinned and VOUCH
   const pin = report.checks.find(c => c.id === 'workflow.pin');
   assert.equal(pin.status, 'warn');
   assert.ok(pin.detail.includes(`fitzss/valun-open@v${PKG_VERSION} is a tag pin`));
-  assert.ok(pin.detail.includes(`uses: fitzss/valun-open@${SHA_0921} # v0.9.21`));
-  assert.deepEqual(report.next_commands, [`valun gate init --action-sha ${SHA_0921} --write`]);
+  assert.ok(pin.detail.includes(`uses: fitzss/valun-open@${SHA_0922} # v0.9.22`));
+  assert.deepEqual(report.next_commands, [`valun gate init --action-sha ${SHA_0922} --write`]);
 
   // A VOUCHED.td the Action would refuse fails the doctor (exit 1).
   fs.writeFileSync(path.join(clean, '.github', 'VOUCHED.td'), Buffer.alloc(262_145, 0x23));
