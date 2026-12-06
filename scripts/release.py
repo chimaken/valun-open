@@ -171,7 +171,12 @@ def vendor_plugin(plugin_dir, plugin_version=None, root=ROOT):
                  ('tests/test_manifest_040.py', f'^version: {dots(old)}$', f'^version: {dots(plugin_version)}$'),
                  ('tests/test_manifest_040.py', f"valun_core.__version__, '{core_old.group(1) if core_old else ''}'", f"valun_core.__version__, '{v}'"),
                  ('README.md', re.compile(r'the `valun` package \d+\.\d+\.\d+,'), f'the `valun` package {v},'),
-                 ('README.md', re.compile(r'## Known limits \(\d+\.\d+\.\d+\)'), f'## Known limits ({plugin_version})')]
+                 ('README.md', re.compile(r'with valun \d+\.\d+\.\d+: `uvx --from valun==\d+\.\d+\.\d+ gitbills preflight'), f'with valun {v}: `uvx --from valun=={v} gitbills preflight'),
+                 ('README.md', re.compile(r'## Known limits \(\d+\.\d+\.\d+\)'), f'## Known limits ({plugin_version})'),
+                 ('gitbills_guard.py', re.compile(r"^DEFAULT_VALUN_VERSION = '\d+\.\d+\.\d+'", re.M), f"DEFAULT_VALUN_VERSION = '{v}'"),
+                 ('skills/gitbills/SKILL.md', re.compile(r'ships in valun \d+\.\d+\.\d+'), f'ships in valun {v}'),
+                 ('skills/gitbills/SKILL.md', re.compile(r'valun==\d+\.\d+\.\d+'), f'valun=={v}'),
+                 ('skills/gitbills/SKILL.md', re.compile(r'@fitzdoud/valun@\d+\.\d+\.\d+'), f'@fitzdoud/valun@{v}')]
         for rel, a, b in edits:
             path = plugin / rel
             text = path.read_text(encoding='utf-8')

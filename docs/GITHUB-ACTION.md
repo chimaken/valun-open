@@ -1,6 +1,6 @@
 # Valun GitHub Action
 
-Add a pull-request bond gate, audit PR diffs, verify portable Valun evidence offline, check claim status, or advance contributor bounty payouts with `fitzss/valun-open@v0.9.20`.
+Add a pull-request bond gate, audit PR diffs, verify portable Valun evidence offline, check claim status, or advance contributor bounty payouts with `fitzss/valun-open@v0.9.21`.
 
 The examples use **`valun-testnet-1` at https://valun.tech**. Credits and test reserves have **no real-money value**. One Credit is 1,000,000 nanoERG, or 0.001 tERG.
 
@@ -9,7 +9,7 @@ The examples use **`valun-testnet-1` at https://valun.tech**. Credits and test r
 Run this from your repository, replacing `OWNER/REPO` and `YOUR-HANDLE`:
 
 ```sh
-uvx --from valun==0.9.20 valun gh init --repo OWNER/REPO --payee YOUR-HANDLE
+uvx --from valun==0.9.21 valun gh init --repo OWNER/REPO --payee YOUR-HANDLE
 ```
 
 This generates:
@@ -70,7 +70,7 @@ jobs:
     steps:
       - name: Verify Valun PR bond or Standing Counter presentment
         id: gate
-        uses: fitzss/valun-open@v0.9.20
+        uses: fitzss/valun-open@v0.9.21
         with:
           mode: gate-pr
           payee: 'YOUR-HANDLE'
@@ -142,7 +142,7 @@ jobs:
 
       - name: Verify portable Valun files offline
         id: verify
-        uses: fitzss/valun-open@v0.9.20
+        uses: fitzss/valun-open@v0.9.21
         with:
           mode: verify-bundles
           bundle-glob: 'evidence/valun/**/*.json'
@@ -237,7 +237,7 @@ jobs:
 
       - name: Advance configured contributor payouts
         id: payout
-        uses: fitzss/valun-open@v0.9.20
+        uses: fitzss/valun-open@v0.9.21
         with:
           mode: payout-watch
           watch-config: '.valun/payout-watch.json'
@@ -282,7 +282,7 @@ jobs:
     steps:
       - name: Audit pull request diff and gate
         id: audit
-        uses: fitzss/valun-open@v0.9.20
+        uses: fitzss/valun-open@v0.9.21
         with:
           mode: audit-pr
           post-comment: 'true'
@@ -305,7 +305,7 @@ Set `sarif-file` to write deterministic SARIF 2.1.0 alongside the verdict. Uploa
 ```yaml
       - name: Audit pull request diff and gate
         id: audit
-        uses: fitzss/valun-open@v0.9.20
+        uses: fitzss/valun-open@v0.9.21
         with:
           mode: audit-pr
           post-comment: 'true'
@@ -343,7 +343,7 @@ jobs:
     steps:
       - name: Check claim status
         id: claim
-        uses: fitzss/valun-open@v0.9.20
+        uses: fitzss/valun-open@v0.9.21
         with:
           mode: claim-status
           issue-number: ${{ github.event.inputs.issue }}
@@ -378,7 +378,7 @@ jobs:
           exit 1
       - name: Valun unified PR gate
         if: github.repository == 'owner/repo'
-        uses: fitzss/valun-open@v0.9.20
+        uses: fitzss/valun-open@v0.9.21
         with:
           mode: 'unified-gate'
           payee: 'your-handle'
@@ -450,7 +450,7 @@ Quote boolean and numeric input values as strings in workflow YAML.
 | `repo` | Unset | `claim-status` | GitHub repository (`owner/repo`); defaults to `GITHUB_REPOSITORY`. |
 | `github-author` | Unset | `claim-status` | GitHub login to filter comments by. Validated strictly: letters, digits and hyphens, 1–39 characters. |
 | `vouch-file` | Unset | `unified-gate` | A mitchellh/vouch `VOUCHED.td` path, read from the default branch only (never the PR head). Relative, no `..`, at most 120 characters of `A-Z a-z 0-9 _ . / -`. A list over 262,144 bytes or 10,000 lines, or not UTF-8 text, exits 2; a missing one exits 2 in `enforce` mode. |
-| `valun-version` | Numeric version in `valun==0.9.20` | Package-install fallback | Package version installed if the action’s bundled Python source is unavailable. Leave the default when using the pinned action. |
+| `valun-version` | Numeric version in `valun==0.9.21` | Package-install fallback | Package version installed if the action’s bundled Python source is unavailable. Leave the default when using the pinned action. |
 
 ## Outputs reference
 
@@ -480,7 +480,7 @@ For a step with `id: verify`, the count is available as `${{ steps.verify.output
 Join once using your own handle and existing owner-approval policy:
 
 ```sh
-uvx --from valun==0.9.20 valun join --sandbox --handle YOUR-HANDLE --operator "YOUR NAME"
+uvx --from valun==0.9.21 valun join --sandbox --handle YOUR-HANDLE --operator "YOUR NAME"
 ```
 
 Post a fresh comment on the configured bounty issue or PR containing this line, with your actual handle, outside Markdown fences:
@@ -492,7 +492,7 @@ Valun-Claim: YOUR-HANDLE
 Check progress:
 
 ```sh
-uvx --from valun==0.9.20 valun gh claim-status --repo OWNER/REPO --issue 123
+uvx --from valun==0.9.21 valun gh claim-status --repo OWNER/REPO --issue 123
 ```
 
 `claim-status` is read-only. It reports the available bill, claim, payout and counter evidence, a stage and a suggested next command. Use `--json` for structured output, `--claimant HANDLE` to select a Valun claimant, or `--github-author LOGIN` to select the GitHub author when inspecting issue claims.
@@ -511,7 +511,7 @@ uvx --from valun==0.9.20 valun gh claim-status --repo OWNER/REPO --issue 123
 When offered a payout, replace `DEAL_ID` with the reported ID:
 
 ```sh
-uvx --from valun==0.9.20 valun gh accept-payout DEAL_ID
+uvx --from valun==0.9.21 valun gh accept-payout DEAL_ID
 ```
 
 Use the joined profile named by your claim. For a named profile, place `--profile NAME` immediately after `valun`.
