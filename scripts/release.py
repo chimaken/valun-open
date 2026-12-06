@@ -179,6 +179,8 @@ def vendor_plugin(plugin_dir, plugin_version=None, root=ROOT):
                  ('skills/gitbills/SKILL.md', re.compile(r'@fitzdoud/valun@\d+\.\d+\.\d+'), f'@fitzdoud/valun@{v}')]
         for rel, a, b in edits:
             path = plugin / rel
+            if not path.is_file():
+                continue
             text = path.read_text(encoding='utf-8')
             new = a.sub(b, text) if isinstance(a, re.Pattern) else text.replace(a, b)
             if new == text and (a.pattern if isinstance(a, re.Pattern) else a) and b not in text:
