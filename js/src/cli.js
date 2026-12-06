@@ -554,14 +554,23 @@ function parsePreflightArgs(args) {
   return {opts};
 }
 
-// git by absolute path from PATH, never from the current folder or a relative PATH entry (where Windows would look
-// first), or null.
-function findGit(env) {
+// git by absolute path from PATH, never from a folder of the checkout, the current folder, node_modules or a relative PATH
+// entry (W77-RT M2: npx prepends <cwd>/node_modules/.bin), or null.
+function findGit(env, untrustedDirs = []) {
   const win = process.platform === 'win32';
+  const real = p => { try { return fs.realpathSync.native(p); } catch { return null; } };
+  const norm = p => (win ? p.toLowerCase() : p);
+  const inside = (d, root) => {
+    const rel = path.relative(norm(root), norm(d));
+    return rel === '' || !(rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel));
+  };
+  const roots = untrustedDirs.map(real).filter(Boolean);
   for (const raw of String(env?.PATH ?? env?.Path ?? '').split(path.delimiter)) {
     const dir = raw.replace(/^"|"$/g, '');
     if (!dir || !path.isAbsolute(dir)) continue;
-    const candidate = path.join(dir, win ? 'git.exe' : 'git');
+    const r = real(dir);
+    if (!r || r.split(/[\\/]/).includes('node_modules') || roots.some(root => inside(r, root))) continue;
+    const candidate = path.join(r, win ? 'git.exe' : 'git');
     try {
       if (!fs.statSync(candidate).isFile()) continue;
       if (!win) fs.accessSync(candidate, fs.constants.X_OK);
@@ -571,17 +580,36 @@ function findGit(env) {
   return null;
 }
 
-// {ok: true, bytes} | {ok: false, over: true} (more than maxBytes) | {ok: false}: no shell, stdin and stderr closed.
-function runPreflightGit(git, args, {cwd, env, maxBytes}) {
+const PREFLIGHT_GIT_ENV = Object.freeze({GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1'});
+
+// {ok: true, bytes} | {ok: false, over: true} (more than maxBytes) | {ok: false}: no shell, stdin and stderr closed,
+// core.fsmonitor off and lazy fetches off (W77-RT M1 & L2).
+function runPreflightGit(git, args, {cwd, env, maxBytes, pre = [], extraEnv = {}}) {
   try {
-    const bytes = execFileSync(git, args, {
-      cwd, env: {...env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0'}, stdio: ['ignore', 'pipe', 'ignore'],
+    const bytes = execFileSync(git, ['-c', 'core.fsmonitor=', ...pre, ...args], {
+      cwd, env: {...env, ...PREFLIGHT_GIT_ENV, ...extraEnv}, stdio: ['ignore', 'pipe', 'ignore'],
       maxBuffer: maxBytes, timeout: PREFLIGHT_GIT_TIMEOUT_MS, windowsHide: true, shell: false,
     });
     return {ok: true, bytes};
   } catch (e) {
     return e?.code === 'ENOBUFS' ? {ok: false, over: true} : {ok: false};
   }
+}
+
+// Local or worktree filter drivers defined by this checkout's own git config, switched off while global/system drivers stay.
+function localFilterNeutralizers(git, opts) {
+  const r = runPreflightGit(git, ['config', '--show-scope', '--includes', '--null', '--name-only', '--get-regexp', '^filter\\.'],
+    {...opts, maxBytes: 65_536});
+  if (!r.ok) return {pre: []};
+  const f = lenientUtf8(r.bytes).split('\0'), names = new Set();
+  for (let i = 0; i + 1 < f.length; i += 2) {
+    if (f[i] !== 'local' && f[i] !== 'worktree') continue;
+    const m = /^filter\.(.+)\.[^.]+$/s.exec(f[i + 1]);
+    if (m) names.add(m[1]);
+  }
+  if ([...names].some(n => !/^[A-Za-z0-9._-]{1,100}$/.test(n))) return {refuse: true};
+  return {pre: [...names].sort().flatMap(n => ['-c', `filter.${n}.clean=`, '-c', `filter.${n}.smudge=`, '-c', `filter.${n}.process=`,
+    '-c', `filter.${n}.required=false`])};
 }
 
 // The AI-config roots the tree of `ref` holds at its root (the server's fetchDefaultBranchAiConfigRoots): folders
@@ -689,22 +717,29 @@ async function runPreflight(args, label, {out, err, cwd, env, pkgVersion, readSt
     }
     diff = lenientUtf8(bytes);
   } else {
-    const git = findGit(env);
+    const repoRoot = detectGithubRepo(workDir)?.root ?? workDir;
+    const git = findGit(env, [workDir, repoRoot, cwd, process.cwd()]);
     if (git === null) return bad('git was not found on PATH: pass --diff FILE, or - for standard input');
-    const gitOpts = {cwd: workDir, env};
-    let base = null;
+    const baseOpts = {cwd: workDir, env};
+    const neut = localFilterNeutralizers(git, baseOpts);
+    if (neut.refuse) return bad("this checkout's git config names a filter driver preflight cannot switch off: pass --diff FILE");
+    const gitOpts = {...baseOpts, pre: neut.pre};
+    let base = null, attrSource = 'HEAD';
     if (has('--base')) {
       base = o['--base'];
       if (!PREFLIGHT_BASE_RE.test(base) || base.includes('..')) {
         return bad('--base must name one git revision, such as origin/main or HEAD~1 (not an option, and not a range)');
       }
-      if (!runPreflightGit(git, ['rev-parse', '--verify', '--quiet', `${base}^{commit}`], {...gitOpts, maxBytes: 4096}).ok) {
+      const rev = runPreflightGit(git, ['rev-parse', '--verify', '--quiet', `${base}^{commit}`], {...gitOpts, maxBytes: 4096});
+      if (!rev.ok) {
         return bad(`--base ${base} is not a commit in this checkout (fetch it first, or name another base)`);
       }
+      const resolved = lenientUtf8(rev.bytes).trim();
+      if (/^[0-9a-f]{40}$/i.test(resolved)) attrSource = resolved;
     }
     const range = base === null ? 'HEAD' : `${base}...HEAD`;
-    const r = runPreflightGit(git, ['--no-pager', 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--src-prefix=a/',
-      '--dst-prefix=b/', range], {...gitOpts, maxBytes: PREFLIGHT_MAX_DIFF_BYTES});
+    const r = runPreflightGit(git, ['--no-pager', 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--ignore-submodules=dirty',
+      '--src-prefix=a/', '--dst-prefix=b/', range, '--'], {...gitOpts, extraEnv: {GIT_ATTR_SOURCE: attrSource}, maxBytes: PREFLIGHT_MAX_DIFF_BYTES});
     if (r.over) return bad(`git diff ${range} is over ${PREFLIGHT_MAX_DIFF_BYTES} bytes: check it in smaller parts with --diff`);
     if (!r.ok) {
       return bad(base === null ? 'git diff HEAD failed: run this in a git checkout with at least one commit, or pass --diff FILE'

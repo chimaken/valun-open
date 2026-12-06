@@ -2,7 +2,7 @@
   "mcpServers": {
     "valun": {
       "command": "uvx",
-      "args": ["--from", "valun==0.9.19", "valun", "mcp"]
+      "args": ["--from", "valun==0.9.20", "valun", "mcp"]
     }
   }
 }

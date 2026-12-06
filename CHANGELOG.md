@@ -3,6 +3,14 @@
 Release notes for the two packages in this repository: `valun` (Python, PyPI) and `@fitzdoud/valun` (JavaScript, npm).
 The Hermes plugin keeps its own changelog in [hermes-plugin-valun](https://github.com/fitzss/hermes-plugin-valun).
 
+## 0.9.20 (2026-12-05)
+
+### Added & Hardened
+- **Wave 77 — `"Replace hub with bills"` Viral Distribution (`/<owner>/<repo>`, `/<owner>/<repo>/pull/<number>`, `/og/pr/...svg`), 88-Repo Open-Source PR Weather Radar (`/radar`), Contributor & Coding-Agent Pre-Flight (`valun preflight`, `valun_pr_preflight` MCP), & Full Red-Team Hardening (`W77-RT`, `server/` sync `7962efa`, `skill_pin` `0e5f183e9e54`):**
+  - **Contributor & Coding-Agent Local Pre-Flight (`valun preflight`, `valun gate preflight`, `valun_pr_preflight` MCP, `valun-preflight/1`):** Offline `<1 ms` typical-PR local diff check in both `@fitzdoud/valun` (`js/src/preflight.js`, browser-safe) and `valun` (`python/src/valun/preflight.py`) with 100% byte-identical JSON, sanitized terminal output, paste-ready two-line Markdown receipts (`--markdown`), version-pinned `CLAUDE.md`/`AGENTS.md` agent rules (`--claude-rule`), exit codes `0`/`1`/`2`, and pure zero-I/O `valun_pr_preflight` MCP dispatch (`41` pinned vectors in `spec/vectors/wave77-preflight.json`).
+  - **3-Letter Address-Bar Swap (`github.com` -> `gitbills.com`, `gitbills-pr-receipt/1`) & 88-Repo PR Weather Radar (`/radar`, `gitbills-radar/1`):** Changing `hub` to `bills` on any public GitHub repo (`/<owner>/<repo>`) or pull request (`/<owner>/<repo>/pull/<number>`) opens its live queue triage cockpit or zero-JS shareable PR receipt + sandboxed `1200x630` card (`/og/pr/<owner>/<repo>/<number>.svg`), backed by `/radar`'s 88-repo / 11-language empirical observatory and zero-CI `PULL_REQUEST_TEMPLATE.md` & `AGENTS.md` drop-in snippets.
+  - **Action Release Pin (`0.9.19` -> `2635df2b07c05760a7f2aaff901f3f6931019ef2`) & Opus Adversarial Red-Team Hardening (`W77-RT-APP` & `W77-RT-OPEN`):** Pins `valun gate init --read-only` to `v0.9.19` (`2635df2`, with full `$GITHUB_STEP_SUMMARY` scorecard), binds PR receipt diff reads to `compare/{base.sha}...{head.sha}` (`F-2`), blocks webhook checks on `symlink_mode`/`unsafe_path`/`trojan_source_bidi`, adds per-IP (`4/min`) + global (`10/min`) + hourly (`2,400/h`) anonymous GitHub receipt caps (`F-3`), neutralizes `github_token` rule IDs on `gitbills.com` (`F-5`), adds `noindex` + policy-blocked author redaction (`F-6`), rejects checkout/in-tree `node_modules/.bin` planted `git` binaries (`M2`), neutralizes `core.fsmonitor`, local `filter.*.clean`, lazy partial-clone fetches (`GIT_NO_LAZY_FETCH=1`), `.gitattributes -diff` masking (`GIT_ATTR_SOURCE`), and `HEAD` filename ambiguity (`M1`, `L1`, `L2`, `L5`), restores exact `> 2^53` line-number JSON parity (`L3`), fails closed on exit `2` in `--claude-rule` (`L4`), and detects Windows junctions via `FILE_ATTRIBUTE_REPARSE_POINT` on Python 3.10/3.11.
+
 ## 0.9.19 (2026-12-05)
 
 ### Added & Hardened

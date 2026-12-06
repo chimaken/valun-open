@@ -756,7 +756,10 @@ def _js_number_out(x):
     if not math.isfinite(x):
         return None
     if x == int(x) and abs(x) < 1e21:
-        return int(x)
+        if abs(x) <= 2 ** 53:
+            return int(x)
+        from decimal import Decimal
+        return int(Decimal(repr(x)))
     return x
 
 

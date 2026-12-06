@@ -26,6 +26,7 @@ const PYTHON_SRC = path.join(ROOT, 'python', 'src');
 const PKG_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'js', 'package.json'), 'utf8')).version;
 const HEAD = '0123456789abcdef0123456789abcdef01234567';
 const SHA_0918 = '554369ee8a1ab948be6f591c238dcd65d574cf79';
+const SHA_0919 = '2635df2b07c05760a7f2aaff901f3f6931019ef2';
 const ch = String.fromCharCode;
 const ESC = ch(0x1b), BEL = ch(0x07), RLO = ch(0x202e), CSI8 = ch(0x9b);
 const HOSTILE_TITLE = `feat: <img src=x onerror=alert(1)> [pwn](https://evil.example/p) @octocat \`tick\` | pipe ${ESC}[31mred `
@@ -311,8 +312,9 @@ test('Wave 76 gate init --read-only: pull_request, no write permission, commit-p
   const old = await cli(['gate', 'init', '--read-only'], dir, {pkgVersion: '0.9.16'});
   assert.equal(old.code, 2);
   assert.match(old.err, /knows no release commit at or below it: pass --action-sha/);
-  assert.deepEqual(GATE_ACTION_RELEASE_COMMITS, {'0.9.17': '2ab4b3cf9a5a002b8f1db7f65a9e5a8df2bdd6fb', '0.9.18': SHA_0918});
+  assert.deepEqual(GATE_ACTION_RELEASE_COMMITS, {'0.9.17': '2ab4b3cf9a5a002b8f1db7f65a9e5a8df2bdd6fb', '0.9.18': SHA_0918, '0.9.19': SHA_0919});
   assert.equal(gateActionReleaseOf(SHA_0918), '0.9.18');
+  assert.equal(gateActionReleaseOf(SHA_0919), '0.9.19');
 });
 
 test('Wave 76 parity: the Python CLI prints the same read-only workflow', async t => {
@@ -374,8 +376,8 @@ test('Wave 76 gate doctor: uninitialized, clean SHA-pinned, tag-pinned and VOUCH
   const pin = report.checks.find(c => c.id === 'workflow.pin');
   assert.equal(pin.status, 'warn');
   assert.ok(pin.detail.includes(`fitzss/valun-open@v${PKG_VERSION} is a tag pin`));
-  assert.ok(pin.detail.includes(`uses: fitzss/valun-open@${SHA_0918} # v0.9.18`));
-  assert.deepEqual(report.next_commands, [`valun gate init --action-sha ${SHA_0918} --write`]);
+  assert.ok(pin.detail.includes(`uses: fitzss/valun-open@${SHA_0919} # v0.9.19`));
+  assert.deepEqual(report.next_commands, [`valun gate init --action-sha ${SHA_0919} --write`]);
 
   // A VOUCHED.td the Action would refuse fails the doctor (exit 1).
   fs.writeFileSync(path.join(clean, '.github', 'VOUCHED.td'), Buffer.alloc(262_145, 0x23));

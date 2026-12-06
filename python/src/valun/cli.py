@@ -9673,31 +9673,54 @@ def _parse_preflight_args(args):
     return {'opts': opts}
 
 
-def _find_git(env):
-    """git by absolute path from PATH, never from the current folder or a relative PATH entry (where Windows would look
-    first), or None."""
+def _find_git(env, untrusted_dirs=()):
+    """git by absolute path from PATH, never from a folder of the checkout, the current folder, node_modules or a relative PATH
+    entry (W77-RT M2: npx prepends <cwd>/node_modules/.bin), or None."""
     win = os.name == 'nt'
+
+    def real(p):
+        try:
+            return os.path.realpath(p, strict=True)
+        except (OSError, ValueError):
+            return None
+
+    def inside(d, root):
+        try:
+            rel = os.path.relpath(os.path.normcase(d), os.path.normcase(root))
+        except ValueError:
+            return False
+        return rel == os.curdir or not (rel == os.pardir or rel.startswith(os.pardir + os.sep) or os.path.isabs(rel))
+
+    roots = [r for r in map(real, untrusted_dirs) if r]
     path_value = env.get('PATH') if env.get('PATH') is not None else env.get('Path')
     for raw in (path_value or '').split(os.pathsep):
         d = re.sub(r'^"|"\Z', '', raw)
         if not d or not os.path.isabs(d):
             continue
-        candidate = os.path.join(d, 'git.exe' if win else 'git')
+        r = real(d)
+        if r is None or 'node_modules' in re.split(r'[\\/]', r) or any(inside(r, root) for root in roots):
+            continue
+        candidate = os.path.join(r, 'git.exe' if win else 'git')
         if os.path.isfile(candidate) and (win or os.access(candidate, os.X_OK)):
             return candidate
     return None
 
 
-def _run_preflight_git(git, args, cwd, env, max_bytes):
+_PREFLIGHT_GIT_ENV = {'GIT_TERMINAL_PROMPT': '0', 'GIT_OPTIONAL_LOCKS': '0', 'GIT_NO_LAZY_FETCH': '1'}
+
+
+def _run_preflight_git(git, args, cwd, env, max_bytes, pre=(), extra_env=None):
     """{'ok': True, 'bytes'} | {'ok': False, 'over': True} (more than max_bytes) | {'ok': False}: no shell, standard input
-    and standard error closed, killed past the deadline."""
+    and standard error closed, core.fsmonitor and lazy fetches off, killed past the deadline."""
     import subprocess
     import threading
     git_env = dict(env)
-    git_env.update(GIT_TERMINAL_PROMPT='0', GIT_OPTIONAL_LOCKS='0')
+    git_env.update(_PREFLIGHT_GIT_ENV)
+    if extra_env:
+        git_env.update(extra_env)
     try:
-        proc = subprocess.Popen([git, *args], cwd=cwd, env=git_env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, shell=False)
+        proc = subprocess.Popen([git, '-c', 'core.fsmonitor=', *pre, *args], cwd=cwd, env=git_env, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, shell=False)
     except (OSError, ValueError):
         return {'ok': False}
     timer = threading.Timer(_PREFLIGHT_GIT_TIMEOUT_S, proc.kill)
@@ -9715,10 +9738,30 @@ def _run_preflight_git(git, args, cwd, env, max_bytes):
     return {'ok': True, 'bytes': data} if code == 0 else {'ok': False}
 
 
-def _preflight_base_ai_roots(git, ref, cwd, env):
+def _preflight_local_filter_neutralizers(git, cwd, env):
+    """Local or worktree filter drivers defined by this checkout's own git config, switched off while global/system drivers stay."""
+    r = _run_preflight_git(git, ['config', '--show-scope', '--includes', '--null', '--name-only', '--get-regexp', r'^filter\.'],
+                           cwd, env, 65_536)
+    if not r['ok']:
+        return [], False
+    f = r['bytes'].decode('utf-8', 'replace').split('\0')
+    names = set()
+    for scope, key in zip(f[0::2], f[1::2]):
+        m = re.fullmatch(r'filter\.(.+)\.[^.]+', key, re.S)
+        if scope in ('local', 'worktree') and m:
+            names.add(m.group(1))
+    if any(not re.fullmatch(r'[A-Za-z0-9._-]{1,100}', n) for n in names):
+        return [], True
+    pre = []
+    for n in sorted(names):
+        pre += ['-c', f'filter.{n}.clean=', '-c', f'filter.{n}.smudge=', '-c', f'filter.{n}.process=', '-c', f'filter.{n}.required=false']
+    return pre, False
+
+
+def _preflight_base_ai_roots(git, ref, cwd, env, pre=()):
     """The AI-config roots the tree of ref holds at its root (the server's fetchDefaultBranchAiConfigRoots): folders
     .claude, .cursor*, .windsurf* and .aider* as `name/`, such files and CLAUDE.md by name."""
-    r = _run_preflight_git(git, ['ls-tree', '-z', '--full-tree', ref], cwd, env, 4_194_304)
+    r = _run_preflight_git(git, ['ls-tree', '-z', '--full-tree', ref], cwd, env, 4_194_304, pre=pre)
     if not r['ok']:
         return []
     roots = set()
@@ -9740,11 +9783,11 @@ def _preflight_base_ai_roots(git, ref, cwd, env):
     return sorted(roots)[:_PREFLIGHT_MAX_AI_ROOTS]
 
 
-def _preflight_untracked_note(git, cwd, env, label):
+def _preflight_untracked_note(git, cwd, env, label, pre=()):
     """What `git diff HEAD` leaves out: untracked files that are not ignored (an agent's new CLAUDE.md, say)."""
     from .triage import triage_display_text
     r = _run_preflight_git(git, ['ls-files', '-z', '--others', '--exclude-standard', '--full-name', '--', ':/'], cwd, env,
-                           1_048_576)
+                           1_048_576, pre=pre)
     tail = 'are not in git diff HEAD: git add the ones the pull request needs, so that they are checked too'
     if r.get('over'):
         return f'{label}: note: many untracked files {tail}'
@@ -9837,19 +9880,31 @@ def preflight_cli(argv, label='preflight', read_stdin=None, env=None):
             data = r['bytes']
         diff = data.decode('utf-8', 'replace')
     else:
-        git = _find_git(env)
+        repo_root = (_detect_github_repo(work_dir) or {}).get('root') or work_dir
+        git = _find_git(env, [work_dir, repo_root, os.getcwd()])
         if git is None:
             return bad('git was not found on PATH: pass --diff FILE, or - for standard input')
+        neut_pre, neut_refuse = _preflight_local_filter_neutralizers(git, work_dir, env)
+        if neut_refuse:
+            return bad("this checkout's git config names a filter driver preflight cannot switch off: pass --diff FILE")
         base = None
+        attr_source = 'HEAD'
         if '--base' in o:
             base = o['--base']
             if not _PREFLIGHT_BASE_RE.fullmatch(base) or '..' in base:
                 return bad('--base must name one git revision, such as origin/main or HEAD~1 (not an option, and not a range)')
-            if not _run_preflight_git(git, ['rev-parse', '--verify', '--quiet', base + '^{commit}'], work_dir, env, 4096)['ok']:
+            rev = _run_preflight_git(git, ['rev-parse', '--verify', '--quiet', base + '^{commit}'], work_dir, env, 4096,
+                                     pre=neut_pre)
+            if not rev['ok']:
                 return bad(f'--base {base} is not a commit in this checkout (fetch it first, or name another base)')
+            resolved = rev['bytes'].decode('utf-8', 'replace').strip()
+            if re.fullmatch(r'[0-9a-fA-F]{40}', resolved):
+                attr_source = resolved
         rng = 'HEAD' if base is None else f'{base}...HEAD'
-        r = _run_preflight_git(git, ['--no-pager', 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--src-prefix=a/',
-                                     '--dst-prefix=b/', rng], work_dir, env, vp.PREFLIGHT_MAX_DIFF_BYTES)
+        r = _run_preflight_git(git, ['--no-pager', 'diff', '--no-ext-diff', '--no-textconv', '--no-color',
+                                     '--ignore-submodules=dirty', '--src-prefix=a/', '--dst-prefix=b/', rng, '--'],
+                               work_dir, env, vp.PREFLIGHT_MAX_DIFF_BYTES, pre=neut_pre,
+                               extra_env={'GIT_ATTR_SOURCE': attr_source})
         if r.get('over'):
             return bad(f'git diff {rng} is over {vp.PREFLIGHT_MAX_DIFF_BYTES} bytes: check it in smaller parts with --diff')
         if not r['ok']:
@@ -9857,14 +9912,19 @@ def preflight_cli(argv, label='preflight', read_stdin=None, env=None):
                        if base is None else
                        f"git diff {rng} failed: run this in the checkout of the pull request's branch, or pass --diff FILE")
         diff = r['bytes'].decode('utf-8', 'replace')
-        roots = _preflight_base_ai_roots(git, base or 'HEAD', work_dir, env)
+        roots = _preflight_base_ai_roots(git, base or 'HEAD', work_dir, env, pre=neut_pre)
         if base is None:
-            note = _preflight_untracked_note(git, work_dir, env, label)
+            note = _preflight_untracked_note(git, work_dir, env, label, pre=neut_pre)
     try:
         report = vp.evaluate_pr_preflight(diff=diff, title=o.get('--title', ''), body=o.get('--body', ''), repo=repo,
                                           pr_number=pr_number, known_ai_config_roots=roots, allow_empty=True)
     except vp.PreflightError as e:
         return bad(e.message)
+    if hasattr(sys.stdout, 'reconfigure'):
+        try:
+            sys.stdout.reconfigure(newline='\n')
+        except Exception:
+            pass
     if '--json' in o:
         print(json.dumps(report, ensure_ascii=True, separators=(',', ':')))
     elif '--markdown' in o:

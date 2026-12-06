@@ -532,8 +532,8 @@ export function renderClaudePreflightRule(options = {}) {
     'Before you open or update any pull request, run '
       + `\`${npx}\` from the repository root (use the pull request's base `
       + `branch; \`${uvx}\` is the same check). It reads only the local diff and sends nothing.`,
-    'If it exits 1 (`blocked_slop` or `blocked_security`), fix every finding it lists and run it again: never open or '
-      + 'update a pull request while it is blocked.',
+    'If it exits with any status other than 0 (1: `blocked_slop` or `blocked_security`; 2: it could not check the change), '
+      + 'fix what it reports and run it again: never open or update a pull request until it exits 0.',
     `Paste what \`${npx} --markdown\` prints into the pull request description, and explain there any finding that `
       + `remains.${page}`,
   ].join('\n');

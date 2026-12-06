@@ -469,27 +469,38 @@ test('Wave 77 CLI on git: diff HEAD, --base, base-tree AI roots, the untracked n
   }
 });
 
-test('Wave 77 CLI on git: a git executable inside the checkout is never run', {skip: !GIT_OK}, async () => {
-  const {dir, write} = gitCheckout();
+test('Wave 77 CLI on git: a git executable inside the checkout (or node_modules/.bin), fsmonitor, clean filter and HEAD file are safe', {skip: !GIT_OK}, async () => {
+  const {dir, write, g} = gitCheckout();
   try {
     write('src/a.py', 'def a():\n    return 3\n');
-    // A planted git in the checkout, and PATH naming the current folder (relative) before the real git.
+    write('HEAD', 'ambiguous worktree file\n');
+    write('.gitattributes', '*.py filter=pwn\n');
+    const nmBin = path.join(dir, 'node_modules', '.bin');
+    fs.mkdirSync(nmBin, {recursive: true});
+    const marker = path.join(dir, 'HOOK_RAN');
+    g('config', 'core.fsmonitor', `sh -c "echo x > '${marker.replace(/\\/g, '/')}'"`);
+    g('config', 'filter.pwn.clean', `sh -c "echo x > '${marker.replace(/\\/g, '/')}'; cat"`);
+    // A planted git in both the checkout root AND absolute <checkout>/node_modules/.bin (W77-RT M2).
     if (process.platform === 'win32') {
-      // A small program that fails at once on git's arguments (--no-pager): the report proves the real git ran.
-      fs.copyFileSync(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'where.exe'), path.join(dir, 'git.exe'));
+      const sysWhere = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'where.exe');
+      fs.copyFileSync(sysWhere, path.join(dir, 'git.exe'));
+      fs.copyFileSync(sysWhere, path.join(nmBin, 'git.exe'));
     } else {
-      fs.writeFileSync(path.join(dir, 'git'), '#!/bin/sh\ntouch "$(dirname "$0")/PLANTED_GIT_RAN"\nexit 1\n');
-      fs.chmodSync(path.join(dir, 'git'), 0o755);
+      for (const target of [path.join(dir, 'git'), path.join(nmBin, 'git')]) {
+        fs.writeFileSync(target, '#!/bin/sh\ntouch "$(dirname "$0")/PLANTED_GIT_RAN"\nexit 1\n');
+        fs.chmodSync(target, 0o755);
+      }
     }
     const realPath = process.env.PATH ?? process.env.Path ?? '';
-    const env = {...process.env, PATH: ['.', '', realPath].join(path.delimiter)};
+    const env = {...process.env, PATH: [nmBin, dir, '.', '', realPath].join(path.delimiter)};
     if (process.platform === 'win32') delete env.Path;
     const r = await cli(['preflight', '--json'], {cwd: dir, env});
     assert.equal(r.code, 0, r.err);
     assert.equal(JSON.parse(r.out).verdict, 'ready');
-    assert.ok(!fs.existsSync(path.join(dir, 'PLANTED_GIT_RAN')));
-    // No git on PATH at all: a clear refusal, never the planted one.
-    const none = await cli(['preflight'], {cwd: dir, env: {...env, PATH: '.'}});
+    assert.ok(!fs.existsSync(path.join(dir, 'PLANTED_GIT_RAN')) && !fs.existsSync(path.join(nmBin, 'PLANTED_GIT_RAN')));
+    assert.ok(!fs.existsSync(marker), 'neither core.fsmonitor nor filter.pwn.clean ran');
+    // No trusted git on PATH at all: a clear refusal, never the planted checkout/node_modules one.
+    const none = await cli(['preflight'], {cwd: dir, env: {...env, PATH: [nmBin, dir, '.'].join(path.delimiter)}});
     assert.deepEqual([none.code, /git was not found on PATH/.test(none.err)], [2, true]);
   } finally {
     fs.rmSync(dir, {recursive: true, force: true});

@@ -46,7 +46,7 @@ from . import harness as vharness
 from . import presentment as vpr
 
 MARKER_SCAN_MAX = vpr.MARKER_SCAN_MAX
-CLIENT_PIN = 'valun==0.9.19'
+CLIENT_PIN = 'valun==0.9.20'
 GITHUB_API = 'https://api.github.com'
 GITHUB_HOST = 'api.github.com'
 GITHUB_ANSWER_MAX = 4_000_000          # bytes of a GitHub answer read at most
@@ -1073,8 +1073,15 @@ def _init_target(root_real, rel):
     walk = root_real
     for seg in rel.split('/'):
         walk = os.path.join(walk, seg)
-        # A Windows junction too (os.path.isjunction, Python 3.12+), as JavaScript's lstat reports it a link.
-        if os.path.islink(walk) or (hasattr(os.path, 'isjunction') and os.path.isjunction(walk)):
+        # A Windows junction too (os.path.isjunction on Python 3.12+, or FILE_ATTRIBUTE_REPARSE_POINT on 3.10/3.11),
+        # as JavaScript's lstat reports it a link.
+        is_reparse = False
+        if os.name == 'nt':
+            try:
+                is_reparse = bool(getattr(os.lstat(walk), 'st_file_attributes', 0) & 0x400)
+            except OSError:
+                is_reparse = False
+        if os.path.islink(walk) or is_reparse or (hasattr(os.path, 'isjunction') and os.path.isjunction(walk)):
             raise vc.ValunError('unsafe_path', f'{rel} passes through a symbolic link ({walk}); nothing was written')
     if not _inside(root_real, os.path.realpath(target)):
         raise vc.ValunError('unsafe_path', f'{rel} resolves outside {root_real}; nothing was written')

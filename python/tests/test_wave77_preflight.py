@@ -447,31 +447,43 @@ class Wave77CliTests(unittest.TestCase):
 
     @unittest.skipUnless(GIT, 'git is not installed')
     def test_a_git_executable_inside_the_checkout_is_never_run(self):
-        _git_checkout(self.tmp)
+        g = _git_checkout(self.tmp)
         _write(self.tmp, 'src/a.py', 'def a():\n    return 3\n')
+        _write(self.tmp, 'HEAD', 'ambiguous worktree file\n')
+        _write(self.tmp, '.gitattributes', '*.py filter=pwn\n')
+        nm_bin = os.path.join(self.tmp, 'node_modules', '.bin')
+        os.makedirs(nm_bin, exist_ok=True)
+        marker = os.path.join(self.tmp, 'HOOK_RAN').replace('\\', '/')
+        g('config', 'core.fsmonitor', f"sh -c \"echo x > '{marker}'\"")
+        g('config', 'filter.pwn.clean', f"sh -c \"echo x > '{marker}'; cat\"")
         if os.name == 'nt':
             # A small program that fails at once on git's arguments (and needs no DLL beside it, so no loader dialog).
             planted = os.path.join(os.environ.get('SystemRoot', 'C:\\Windows'), 'System32', 'where.exe')
             if not os.path.isfile(planted):
                 self.skipTest('no where.exe to plant')
             shutil.copyfile(planted, os.path.join(self.tmp, 'git.exe'))
+            shutil.copyfile(planted, os.path.join(nm_bin, 'git.exe'))
         else:
-            _write(self.tmp, 'git', '#!/bin/sh\ntouch "$(dirname "$0")/PLANTED_GIT_RAN"\nexit 1\n')
-            os.chmod(os.path.join(self.tmp, 'git'), 0o755)
+            for target in (os.path.join(self.tmp, 'git'), os.path.join(nm_bin, 'git')):
+                with open(target, 'w', encoding='utf-8') as fh:
+                    fh.write('#!/bin/sh\ntouch "$(dirname "$0")/PLANTED_GIT_RAN"\nexit 1\n')
+                os.chmod(target, 0o755)
         env = {k: v for k, v in os.environ.items() if k.upper() != 'PATH'}
-        env['PATH'] = os.pathsep.join(['.', '', os.environ.get('PATH', '')])
+        env['PATH'] = os.pathsep.join([nm_bin, self.tmp, '.', '', os.environ.get('PATH', '')])
         out, err = io.StringIO(), io.StringIO()
         here = os.getcwd()
         os.chdir(self.tmp)
         try:
             with redirect_stdout(out), redirect_stderr(err):
                 code = cli.preflight_cli(['--json'], env=env)
-                none = cli.preflight_cli([], env={**env, 'PATH': '.'})
+                none = cli.preflight_cli([], env={**env, 'PATH': os.pathsep.join([nm_bin, self.tmp, '.'])})
         finally:
             os.chdir(here)
         self.assertEqual(code, 0, err.getvalue())
         self.assertEqual(json.loads(out.getvalue().splitlines()[0])['verdict'], 'ready')
         self.assertFalse(os.path.exists(os.path.join(self.tmp, 'PLANTED_GIT_RAN')))
+        self.assertFalse(os.path.exists(os.path.join(nm_bin, 'PLANTED_GIT_RAN')))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, 'HOOK_RAN')))
         self.assertEqual(none, 2)
         self.assertIn('git was not found on PATH', err.getvalue())
 
