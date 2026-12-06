@@ -55,6 +55,12 @@ What is checked
                         signatures of tracker requests; and the decisions of the client signing firewall
                         (novation.evaluate_consent / evaluate_payer_template / evaluate_bound_template: sign exactly
                         these slots, or refuse with this code; PROTOCOL.md 15.3).
+- wave78-agents-policy.json  (Wave 78, tier `policy`) the executable AGENTS.md policy, gitbills-agents-policy/1: every
+                        parse_agents_md_policy policy and its terminal text, every evaluate_pr_against_agents_policy check
+                        (its terminal, brief and Markdown texts), render_agents_md_snippet block,
+                        summarize_diff_for_agents_policy summary and refusal ({code, message}), byte for byte as JSON,
+                        against the client's agents_policy module; n/a for a client that has none (the Hermes plugin's
+                        valun_core carries no such module) and for an options shape only JavaScript can pass.
 
 Protocol features: the circulation checks (tiers `circulation` and `consent`) count for a client that declares
 'circulation/1' in PROTOCOL_FEATURES (its client or novation module), or for a run given --require circulation/1;
@@ -65,7 +71,7 @@ otherwise each is n/a, so a client released before circulating credit is not fai
   --vectors-dir DIR         read the vector files from DIR (default: next to this script)
 
 Outcomes: agree | differ | python_error | n/a. Exit status 1 when any `core`/`terms`/`client_path`/`replay`/
-`circulation`/`consent` check does not agree (n/a never fails); `wire`, `refused`, `edge` and `generic` results are
+`circulation`/`consent`/`policy` check does not agree (n/a never fails); `wire`, `refused`, `edge` and `generic` results are
 informative and never fail the run. Exit status 2 when the client cannot be found or imported, when the vectors folder
 lacks one of the six files every vector set has, or when --require names a feature the vectors do not cover.
 """
@@ -203,9 +209,9 @@ def feature_tier(feature):
 
 
 RESULTS = []          # (file, name, check, tier, outcome, detail)
-FAILING_TIERS = {'core', 'terms', 'client_path', 'replay', 'circulation', 'consent'}  # 'wire': the Python clients refuse float-written numbers (a safe refusal)
+FAILING_TIERS = {'core', 'terms', 'client_path', 'replay', 'circulation', 'consent', 'policy'}  # 'wire': the Python clients refuse float-written numbers (a safe refusal)
 # 'circulation' and 'consent' (release v16) are recorded only when the client declares circulation/1 or the run requires
-# it (supports()); otherwise each such check is n/a.
+# it (supports()); otherwise each such check is n/a. 'policy' (Wave 78) is n/a for a client without agents_policy.
 
 
 def record(file, name, check, tier, outcome, detail=''):
@@ -980,6 +986,101 @@ def check_circulation():
 
 
 # ---------------------------------------------------------------------------------------------------------------------
+# Wave 78: the executable AGENTS.md policy (gitbills-agents-policy/1).
+AGENTS_POLICY_FILE = 'wave78-agents-policy.json'
+AGENTS_POLICY_GROUPS = ('parse', 'evaluate', 'snippet', 'diff_summary', 'errors')
+
+
+def agents_policy_module():
+    """The client's agents_policy module (valun.agents_policy, or valun_core.agents_policy), imported from the client's
+    own folder; None when the client has none (the Hermes plugin's valun_core carries no such module)."""
+    pkg = 'valun' if CLIENT.get('name') == 'package' else 'valun_core'
+    if pkg not in sys.modules or not getattr(sys.modules[pkg], '__file__', None):
+        return None
+    base = os.path.dirname(os.path.abspath(sys.modules[pkg].__file__))
+    if not os.path.isfile(os.path.join(base, 'agents_policy.py')):
+        return None
+    m = importlib.import_module(pkg + '.agents_policy')
+    if not os.path.abspath(m.__file__).startswith(base + os.sep):
+        fail(f'{m.__name__} was imported from {m.__file__}, not from {base}')
+    return m
+
+
+def check_agents_policy():
+    path = os.path.join(VECTORS, AGENTS_POLICY_FILE)
+    if not os.path.isfile(path):
+        return
+    data, file = vec(AGENTS_POLICY_FILE), AGENTS_POLICY_FILE
+    ap = agents_policy_module()
+    if ap is None:
+        for group in AGENTS_POLICY_GROUPS:
+            for v in data[group]:
+                record(file, v['name'], group, 'policy', 'n/a', 'the client has no agents_policy module')
+        return
+
+    def same(got, want):
+        return json.dumps(got, ensure_ascii=True, separators=(',', ':')) == json.dumps(want, ensure_ascii=True, separators=(',', ':'))
+
+    def markdown_of(inp):
+        return ''.join(f * n for f, n in inp['markdown_parts']) if 'markdown_parts' in inp else inp.get('markdown')
+
+    def path_kw(inp):
+        return {k: inp[k] for k in ('path', 'truncated') if k in inp}
+
+    def refusal(fn):
+        try:
+            fn()
+        except ap.AgentsPolicyError as e:
+            return {'code': e.code, 'message': e.message}
+        return 'no refusal'
+
+    def put(name, check, got, err, want):
+        ok = not err and same(got, want)
+        record(file, name, check, 'policy', 'python_error' if err else ('agree' if ok else 'differ'),
+               err or ('' if ok else f'python {json.dumps(got)[:300]}'))
+
+    for v in data['parse']:
+        p, err = attempt(lambda: ap.parse_agents_md_policy(markdown_of(v['input']), **path_kw(v['input'])))
+        put(v['name'], 'parse_agents_md_policy', p, err, v['expect'])
+        if not err:
+            t, err2 = attempt(lambda: ap.format_agents_policy_terminal(p))
+            put(v['name'], 'format_agents_policy_terminal', t, err2, v['expect_terminal'])
+    for v in data['evaluate']:
+        inp = v['input']
+        p, err = attempt(lambda: inp['policy'] if 'policy' in inp else ap.parse_agents_md_policy(inp.get('markdown'), **path_kw(inp)))
+        e, err = (None, err) if err else attempt(lambda: ap.evaluate_pr_against_agents_policy(p, inp['pr']))
+        put(v['name'], 'evaluate_pr_against_agents_policy', e, err, v['expect'])
+        if not err:
+            texts, err2 = attempt(lambda: [ap.format_agents_policy_terminal(p, e, command='gitbills'),
+                                           ap.format_agents_policy_terminal(p, e, command='gitbills', brief=True),
+                                           ap.agents_policy_markdown_line(p, e)])
+            put(v['name'], 'terminal, brief and Markdown texts', texts, err2,
+                [v['expect_terminal'], v['expect_brief'], v['expect_markdown']])
+    for v in data['snippet']:
+        want = v['expect']
+        if isinstance(want, str):
+            got, err = attempt(lambda: ap.render_agents_md_snippet(v['input']))
+        else:
+            got, err = attempt(lambda: refusal(lambda: ap.render_agents_md_snippet(v['input'])))
+        put(v['name'], 'render_agents_md_snippet', got, err, want)
+    for v in data['diff_summary']:
+        got, err = attempt(lambda: ap.summarize_diff_for_agents_policy(v['input']))
+        put(v['name'], 'summarize_diff_for_agents_policy', got, err, v['expect'])
+    calls = {
+        'parse': lambda i: ap.parse_agents_md_policy(i['markdown'], **path_kw(i)),
+        'evaluate': lambda i: ap.evaluate_pr_against_agents_policy(i['policy'], i['pr']),
+        'snippet': lambda i: ap.render_agents_md_snippet(i['overrides']),
+        'summarize': lambda i: ap.summarize_diff_for_agents_policy(i['diff']),
+    }
+    for v in data['errors']:
+        if v.get('js_only'):
+            record(file, v['name'], 'refusal', 'policy', 'n/a', 'an options shape only JavaScript can pass')
+            continue
+        got, err = attempt(lambda: refusal(lambda: calls[v['input']['fn']](v['input'])))
+        put(v['name'], 'refusal', got, err, v['expect'])
+
+
+# ---------------------------------------------------------------------------------------------------------------------
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description='Check the valun-deal/1 conformance vectors against a Python client.')
     p.add_argument('--client', choices=('plugin', 'package'), default=os.environ.get('VALUN_CLIENT') or 'plugin',
@@ -1022,7 +1123,8 @@ def main(argv=None):
     held = [f for f in ('circulation/1',) if supports(f) and not missing]
     print(f'protocol features: declared {list(CLIENT["features"]) or "none"}; required {list(CLIENT["required"]) or "none"}; '
           + (f'checked: {", ".join(held)}' if held else 'circulation/1 checks are n/a'))
-    for f in (check_canonical, check_statements, check_notes, check_signatures, check_validation, check_transcript, check_circulation):
+    for f in (check_canonical, check_statements, check_notes, check_signatures, check_validation, check_transcript, check_circulation,
+              check_agents_policy):
         f()
     by = {}
     for file, _n, _c, tier, outcome, _d in RESULTS:

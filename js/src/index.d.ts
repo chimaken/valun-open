@@ -4765,7 +4765,7 @@ export namespace preflight {
     constructor(code: import('./preflight.js').PreflightErrorCode, message: string);
   }
   function evaluatePrPreflight(options?: import('./preflight.js').PreflightOptions): import('./preflight.js').PreflightReport;
-  function formatPreflightTerminal(report: import('./preflight.js').PreflightReport | unknown): string;
+  function formatPreflightTerminal(report: import('./preflight.js').PreflightReport | unknown, options?: {command?: 'valun' | 'gitbills'} | null): string;
   function renderClaudePreflightRule(options?: {version?: string | null; repo?: string | null}): string;
   function cleanPreflightRepo(repo: string | null | undefined): string | null;
   function cleanPreflightOrigin(origin: unknown): string;
@@ -4780,10 +4780,82 @@ export class PreflightError extends Error {
 /** The pre-flight report (valun-preflight/1) of one unified diff: the local Diff X-Ray and Layer 1 anti-slop, offline. */
 export function evaluatePrPreflight(options?: import('./preflight.js').PreflightOptions): import('./preflight.js').PreflightReport;
 /** The report as sanitized terminal lines, ending with the "replace hub with bills" URL when the repository is known. */
-export function formatPreflightTerminal(report: import('./preflight.js').PreflightReport | unknown): string;
+export function formatPreflightTerminal(report: import('./preflight.js').PreflightReport | unknown, options?: {command?: 'valun' | 'gitbills'} | null): string;
 /** The four-line CLAUDE.md / AGENTS.md rule: run `npx --yes @fitzdoud/valun@<version> preflight` before every pull request. */
 export function renderClaudePreflightRule(options?: {version?: string | null; repo?: string | null}): string;
 export function cleanPreflightRepo(repo: string | null | undefined): string | null;
 export function cleanPreflightOrigin(origin: unknown): string;
 /** MCP valun_pr_preflight ({diff, title?, body?, repo?, pr_number?, known_ai_config_roots?}; pure, offline), in the gate toolset. */
 export function prPreflightMcpTool(): Record<string, any>;
+
+// Wave 78: the executable AGENTS.md policy (gitbills-agents-policy/1, `valun policy` / `gitbills policy`, MCP valun_repo_policy).
+export type {
+  AgentsPolicyAgents, AgentsPolicyVendorPrs, AgentsPolicyScoutVouches, AgentsPolicyRuleKey, AgentsPolicyHint, AgentsPolicySource,
+  AgentsPolicyStatus, AgentsPolicyWarningReason, AgentsPolicyViolationCode, AgentsPolicyErrorCode, AgentsPolicyRules,
+  AgentsPolicyWarning, AgentsPolicy, AgentsPolicyPullRequest, AgentsPolicyViolation, AgentsPolicyEvaluation, AgentsPolicyDiffSummary,
+  AgentsPolicyOverrides,
+} from './agents_policy.js';
+export namespace agentsPolicy {
+  const AGENTS_POLICY_PROTOCOL: 'gitbills-agents-policy/1';
+  const AGENTS_POLICY_MAX_BYTES: 262144;
+  const AGENTS_POLICY_MAX_WARNINGS: 50;
+  const AGENTS_POLICY_MAX_VALUE_CHARS: 200;
+  const AGENTS_POLICY_WARNING_VALUE_CHARS: 80;
+  const AGENTS_POLICY_MAX_TITLE_CHARS: 1024;
+  const AGENTS_POLICY_MAX_BODY_CHARS: 65536;
+  const AGENTS_POLICY_FILE_PATHS: readonly ['AGENTS.md', '.github/AGENTS.md'];
+  const AGENTS_POLICY_PATH_PATTERN: string;
+  const AGENTS_POLICY_MAX_PATH_CHARS: 504;
+  const AGENTS_POLICY_HEADINGS: readonly ['pull requests from agents', 'agent pull requests', 'gitbills', 'gitbills policy'];
+  const AGENTS_POLICY_RULE_KEYS: readonly import('./agents_policy.js').AgentsPolicyRuleKey[];
+  const AGENTS_POLICY_AGENTS_VALUES: readonly import('./agents_policy.js').AgentsPolicyAgents[];
+  const AGENTS_POLICY_VENDOR_VALUES: readonly import('./agents_policy.js').AgentsPolicyVendorPrs[];
+  const AGENTS_POLICY_SCOUT_VALUES: readonly import('./agents_policy.js').AgentsPolicyScoutVouches[];
+  const AGENTS_POLICY_DEFAULT_RULES: Readonly<import('./agents_policy.js').AgentsPolicyRules>;
+  const AGENTS_POLICY_LIMITS: Readonly<{max_open_prs_per_author: readonly [1, 20]; max_diff_lines: readonly [10, 10000]}>;
+  const AGENTS_POLICY_NULL_WORDS: readonly ['null', 'none', 'unlimited', '~'];
+  const AGENTS_POLICY_HINTS: readonly import('./agents_policy.js').AgentsPolicyHint[];
+  const AGENTS_POLICY_SOURCES: readonly import('./agents_policy.js').AgentsPolicySource[];
+  const AGENTS_POLICY_STATUSES: readonly import('./agents_policy.js').AgentsPolicyStatus[];
+  const AGENTS_POLICY_WARNING_REASONS: readonly import('./agents_policy.js').AgentsPolicyWarningReason[];
+  const AGENTS_POLICY_MAINTAINER_ASSOCIATIONS: readonly ['OWNER', 'MEMBER', 'COLLABORATOR'];
+  const AGENTS_POLICY_VIOLATIONS: Readonly<Record<import('./agents_policy.js').AgentsPolicyViolationCode, Readonly<Omit<import('./agents_policy.js').AgentsPolicyViolation, 'code'>>>>;
+  const AGENTS_POLICY_VIOLATION_CODES: readonly import('./agents_policy.js').AgentsPolicyViolationCode[];
+  const AGENTS_POLICY_SNIPPET_STARTER: Readonly<Partial<import('./agents_policy.js').AgentsPolicyRules>>;
+  const AGENTS_POLICY_SNIPPET_HEADING: '## Pull requests from agents';
+  class AgentsPolicyError extends Error {
+    code: import('./agents_policy.js').AgentsPolicyErrorCode;
+    constructor(code: import('./agents_policy.js').AgentsPolicyErrorCode, message: string);
+  }
+  function parseAgentsMdPolicy(markdownText: string | null | undefined, options?: {path?: string | null; truncated?: boolean} | null): import('./agents_policy.js').AgentsPolicy;
+  function evaluatePrAgainstAgentsPolicy(policy: import('./agents_policy.js').AgentsPolicy | Partial<import('./agents_policy.js').AgentsPolicy> | Record<string, unknown> | null | undefined,
+    pr?: import('./agents_policy.js').AgentsPolicyPullRequest | Record<string, unknown> | null): import('./agents_policy.js').AgentsPolicyEvaluation;
+  function renderAgentsMdSnippet(overrides?: import('./agents_policy.js').AgentsPolicyOverrides | null): string;
+  function agentsPolicyOverridesFromHints(hints: readonly string[] | unknown): Partial<import('./agents_policy.js').AgentsPolicyRules>;
+  function summarizeDiffForAgentsPolicy(diff: string): import('./agents_policy.js').AgentsPolicyDiffSummary;
+  function formatAgentsPolicyTerminal(policy: unknown, evaluation?: unknown, options?: {command?: 'valun' | 'gitbills'; brief?: boolean}): string;
+  function agentsPolicyMarkdownLine(policy: unknown, evaluation: unknown): string;
+}
+export const AGENTS_POLICY_PROTOCOL: 'gitbills-agents-policy/1';
+export const AGENTS_POLICY_DEFAULT_RULES: Readonly<import('./agents_policy.js').AgentsPolicyRules>;
+export const AGENTS_POLICY_RULE_KEYS: readonly import('./agents_policy.js').AgentsPolicyRuleKey[];
+export const AGENTS_POLICY_HINTS: readonly import('./agents_policy.js').AgentsPolicyHint[];
+export const AGENTS_POLICY_STATUSES: readonly import('./agents_policy.js').AgentsPolicyStatus[];
+export class AgentsPolicyError extends Error {
+  code: import('./agents_policy.js').AgentsPolicyErrorCode;
+  constructor(code: import('./agents_policy.js').AgentsPolicyErrorCode, message: string);
+}
+/** The gitbills-agents-policy/1 policy of an AGENTS.md text ("## Pull requests from agents"); null for no file. */
+export function parseAgentsMdPolicy(markdownText: string | null | undefined, options?: {path?: string | null; truncated?: boolean} | null): import('./agents_policy.js').AgentsPolicy;
+/** One pull request against a policy: compliant, status (pass, needs_vouch, needs_bond, blocked_policy) and violations. */
+export function evaluatePrAgainstAgentsPolicy(policy: import('./agents_policy.js').AgentsPolicy | Partial<import('./agents_policy.js').AgentsPolicy> | Record<string, unknown> | null | undefined,
+  pr?: import('./agents_policy.js').AgentsPolicyPullRequest | Record<string, unknown> | null): import('./agents_policy.js').AgentsPolicyEvaluation;
+/** The six-line "## Pull requests from agents" block for AGENTS.md. */
+export function renderAgentsMdSnippet(overrides?: import('./agents_policy.js').AgentsPolicyOverrides | null): string;
+/** The rule values a policy's prose hints suggest, as overrides for renderAgentsMdSnippet. */
+export function agentsPolicyOverridesFromHints(hints: readonly string[] | unknown): Partial<import('./agents_policy.js').AgentsPolicyRules>;
+export function summarizeDiffForAgentsPolicy(diff: string): import('./agents_policy.js').AgentsPolicyDiffSummary;
+export function formatAgentsPolicyTerminal(policy: unknown, evaluation?: unknown, options?: {command?: 'valun' | 'gitbills'; brief?: boolean}): string;
+export function agentsPolicyMarkdownLine(policy: unknown, evaluation: unknown): string;
+/** MCP valun_repo_policy ({agents_md, path?, title?, body?, diff_lines?, touches_code?, touches_tests?}; pure, offline), in the gate toolset. */
+export function repoPolicyMcpTool(): Record<string, any>;

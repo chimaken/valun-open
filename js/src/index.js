@@ -269,3 +269,12 @@ export {
   formatPreflightTerminal, renderClaudePreflightRule, cleanPreflightRepo, cleanPreflightOrigin,
 } from './preflight.js';
 export {prPreflightMcpTool} from './flagship_mcp.js';
+// Wave 78: the executable AGENTS.md policy (gitbills-agents-policy/1, `valun policy` / `gitbills policy`, preflight's
+// AGENTS.md check, MCP valun_repo_policy in the gate toolset)
+export * as agentsPolicy from './agents_policy.js';
+export {
+  AGENTS_POLICY_PROTOCOL, AGENTS_POLICY_DEFAULT_RULES, AGENTS_POLICY_RULE_KEYS, AGENTS_POLICY_HINTS, AGENTS_POLICY_STATUSES,
+  AgentsPolicyError, parseAgentsMdPolicy, evaluatePrAgainstAgentsPolicy, renderAgentsMdSnippet, agentsPolicyOverridesFromHints,
+  summarizeDiffForAgentsPolicy, formatAgentsPolicyTerminal, agentsPolicyMarkdownLine,
+} from './agents_policy.js';
+export {repoPolicyMcpTool} from './flagship_mcp.js';

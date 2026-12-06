@@ -20,6 +20,7 @@ test('Wave 68 JS MCP: --toolset gate exposes valun_endorse_verify and 256 KiB va
     'valun_houses_scorecard', // Wave 73: the Acceptance House scorecard read joins the gate toolset
     'valun_triage_repo', // Wave 75: the read-only PR queue triage joins it too
     'valun_pr_preflight', // Wave 77: the offline contributor pre-flight joins it as well
+    'valun_repo_policy', // Wave 78: the offline AGENTS.md policy read joins it last
   ]);
   const tools = gateMcpTools();
   assert.deepEqual(tools.map(t => t.name), [...GATE_TOOL_NAMES]);

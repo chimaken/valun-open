@@ -509,10 +509,10 @@ test('Wave 77 CLI on git: a git executable inside the checkout (or node_modules/
 
 // ------------------------------------------------------------------------------------------------------------------
 test('Wave 77 MCP: valun_pr_preflight joins the gate toolset, pure and offline', async () => {
-  assert.equal(GATE_TOOL_NAMES.at(-1), 'valun_pr_preflight');
+  assert.equal(GATE_TOOL_NAMES.at(-2), 'valun_pr_preflight');   // Wave 78: valun_repo_policy follows it
   const tool = prPreflightMcpTool();
   assert.deepEqual(gateMcpTools().map(t => t.name), [...GATE_TOOL_NAMES]);
-  assert.deepEqual(gateMcpTools().at(-1), tool);
+  assert.deepEqual(gateMcpTools().at(-2), tool);
   assert.deepEqual(tool.annotations, {readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false});
   assert.deepEqual(Object.keys(tool.inputSchema.properties), ['diff', 'title', 'body', 'repo', 'pr_number', 'known_ai_config_roots']);
   assert.deepEqual([tool.inputSchema.required, tool.inputSchema.additionalProperties, tool.inputSchema.properties.diff.maxLength],

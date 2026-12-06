@@ -491,9 +491,9 @@ class Wave77CliTests(unittest.TestCase):
 # ------------------------------------------------------------------------------------------------------------------
 class Wave77McpTests(unittest.TestCase):
     def test_pr_preflight_tool_dispatch_and_stdio_server(self):
-        self.assertEqual(flagship_mcp.GATE_TOOL_NAMES[-1], 'valun_pr_preflight')
+        self.assertEqual(flagship_mcp.GATE_TOOL_NAMES[-2], 'valun_pr_preflight')    # Wave 78: valun_repo_policy follows it
         tool = flagship_mcp.pr_preflight_mcp_tool()
-        self.assertEqual(flagship_mcp.gate_mcp_tools()[-1], tool)
+        self.assertEqual(flagship_mcp.gate_mcp_tools()[-2], tool)
         self.assertEqual(list(tool['inputSchema']['properties']), ['diff', 'title', 'body', 'repo', 'pr_number', 'known_ai_config_roots'])
         self.assertEqual(tool['annotations'], {'readOnlyHint': True, 'destructiveHint': False, 'idempotentHint': True,
                                                'openWorldHint': False})

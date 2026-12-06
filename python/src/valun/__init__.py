@@ -104,3 +104,12 @@ from .preflight import (  # noqa: E402,F401
     format_preflight_terminal, render_claude_preflight_rule, clean_preflight_repo, clean_preflight_origin,
 )
 from .flagship_mcp import pr_preflight_mcp_tool  # noqa: E402,F401
+# Wave 78: the executable AGENTS.md policy (gitbills-agents-policy/1, `valun policy` / `gitbills policy`, preflight's
+# AGENTS.md check, MCP valun_repo_policy in the gate toolset)
+from . import agents_policy  # noqa: E402,F401
+from .agents_policy import (  # noqa: E402,F401
+    AGENTS_POLICY_PROTOCOL, AGENTS_POLICY_DEFAULT_RULES, AGENTS_POLICY_RULE_KEYS, AGENTS_POLICY_HINTS, AGENTS_POLICY_STATUSES,
+    AgentsPolicyError, parse_agents_md_policy, evaluate_pr_against_agents_policy, render_agents_md_snippet,
+    agents_policy_overrides_from_hints, summarize_diff_for_agents_policy, format_agents_policy_terminal, agents_policy_markdown_line,
+)
+from .flagship_mcp import repo_policy_mcp_tool  # noqa: E402,F401

@@ -521,12 +521,14 @@ _ADVICE = {
 }
 
 
-def format_preflight_terminal(report) -> str:
+def format_preflight_terminal(report, command='valun') -> str:
     """A pre-flight report as terminal lines: the verdict, the grade and scores, each signal with its fix, what to do
     next, and last the "replace hub with bills" URL when the repository is known. Every text is one line with control,
     bidi and other hidden characters shown as [U+XXXX] (valun triage's display text). JavaScript's
-    formatPreflightTerminal gives the same text."""
+    formatPreflightTerminal gives the same text. command ('valun', the default, or 'gitbills': Wave 78) names the CLI in
+    the advice."""
     r = report if isinstance(report, dict) else {}
+    cmd = 'gitbills' if command == 'gitbills' else 'valun'
 
     def t(v, max_points=300):
         return triage_display_text(_str(v), max_points)
@@ -547,9 +549,9 @@ def format_preflight_terminal(report) -> str:
         lines.append(f"  - {t(s.get('severity'), 12) or '?'} {t(s.get('source'), 12) or '?'} {t(s.get('rule'), 80) or '?'}"
                      f"{where}: {t(s.get('remediation'), 300)}")
     if len(signals) > _TERMINAL_SIGNALS_SHOWN:
-        lines.append(f'  - {len(signals) - _TERMINAL_SIGNALS_SHOWN} more signal(s): valun preflight --json lists every one')
+        lines.append(f'  - {len(signals) - _TERMINAL_SIGNALS_SHOWN} more signal(s): {cmd} preflight --json lists every one')
     if verdict in _ADVICE:
-        lines.append(f'  {_ADVICE[verdict]}')
+        lines.append('  ' + _ADVICE[verdict].replace('valun preflight', cmd + ' preflight'))
     urls = r.get('urls') if isinstance(r.get('urls'), dict) else {}
     url = t(urls.get('pr_receipt_url'), 300) or t(urls.get('repo_triage_url'), 300)
     if url:

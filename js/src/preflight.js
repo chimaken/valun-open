@@ -481,10 +481,11 @@ const ADVICE = Object.freeze({
  * A pre-flight report as terminal lines: the verdict, the grade and scores, each signal with its fix, what to do next,
  * and last the "replace hub with bills" URL when the repository is known. Every text is one line with control, bidi
  * and other hidden characters shown as [U+XXXX] (valun triage's display text). Python's format_preflight_terminal
- * gives the same text.
+ * gives the same text. options.command ('valun', the default, or 'gitbills': Wave 78) names the CLI in the advice.
  */
-export function formatPreflightTerminal(report) {
+export function formatPreflightTerminal(report, options = {}) {
   const r = isObj(report) ? report : {};
+  const cmd = isObj(options) && options.command === 'gitbills' ? 'gitbills' : 'valun';
   const t = (v, max = 300) => triageDisplayText(str(v), max);
   const verdict = t(r.verdict, 40) || '?';
   const lines = [`Valun pre-flight (${t(r.protocol, 40) || '?'}): ${verdict}, nothing sent`];
@@ -500,9 +501,9 @@ export function formatPreflightTerminal(report) {
     lines.push(`  - ${t(s.severity, 12) || '?'} ${t(s.source, 12) || '?'} ${t(s.rule, 80) || '?'}${where}: ${t(s.remediation, 300)}`);
   }
   if (signals.length > TERMINAL_SIGNALS_SHOWN) {
-    lines.push(`  - ${signals.length - TERMINAL_SIGNALS_SHOWN} more signal(s): valun preflight --json lists every one`);
+    lines.push(`  - ${signals.length - TERMINAL_SIGNALS_SHOWN} more signal(s): ${cmd} preflight --json lists every one`);
   }
-  if (Object.hasOwn(ADVICE, verdict)) lines.push(`  ${ADVICE[verdict]}`);
+  if (Object.hasOwn(ADVICE, verdict)) lines.push(`  ${ADVICE[verdict].replaceAll('valun preflight', `${cmd} preflight`)}`);
   const urls = isObj(r.urls) ? r.urls : {};
   const url = t(urls.pr_receipt_url, 300) || t(urls.repo_triage_url, 300);
   if (url) lines.push(`  Replace "hub" with "bills": ${url}`);

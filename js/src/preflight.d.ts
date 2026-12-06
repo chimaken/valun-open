@@ -75,7 +75,7 @@ export interface PreflightReport {
 /** The pre-flight report of one unified diff; throws PreflightError for arguments it cannot read. */
 export function evaluatePrPreflight(options?: PreflightOptions): PreflightReport;
 /** The report as sanitized terminal lines, ending with the "replace hub with bills" URL when the repository is known. */
-export function formatPreflightTerminal(report: PreflightReport | unknown): string;
+export function formatPreflightTerminal(report: PreflightReport | unknown, options?: {command?: 'valun' | 'gitbills'} | null): string;
 /** The four-line CLAUDE.md / AGENTS.md rule (version X.Y.Z, or unpinned when null). */
 export function renderClaudePreflightRule(options?: {version?: string | null; repo?: string | null}): string;
 /** owner/repo, ASCII-lowercased; null for none; throws PreflightError invalid_repo. */

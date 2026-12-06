@@ -83,6 +83,10 @@
       "types": "./src/preflight.d.ts",
       "default": "./src/preflight.js"
     },
+    "./policy": {
+      "types": "./src/agents_policy.d.ts",
+      "default": "./src/agents_policy.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
