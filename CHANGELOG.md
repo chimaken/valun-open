@@ -3,6 +3,14 @@
 Release notes for the two packages in this repository: `valun` (Python, PyPI) and `@fitzdoud/valun` (JavaScript, npm).
 The Hermes plugin keeps its own changelog in [hermes-plugin-valun](https://github.com/fitzss/hermes-plugin-valun).
 
+## 0.9.22 (2026-12-06)
+
+### Added & Hardened
+- **Wave 81 — Diff X-Ray Trailing-Comment Action Pin Detection (`#278`), Bidirectional `AGENTS.md` Dialect Unification (`#279`), & `0.9.21` Action Pin (`server/` sync `006a6e4`, `skill_pin` `7c26bf562d1d`):**
+  - **Trailing-Comment Unpinned GitHub Action Detection (`#278`, `js/src/security_scan.js`, `python/src/valun/security_scan.py`, `spec/vectors/wave75-security-scan.json`):** `unpinned_github_action` now catches movable tag or branch references followed by a YAML comment (such as `uses: owner/repo@v1 # v1.0.0` or `uses: owner/repo@main # pinned?`, including sub-action paths and quoted refs) in 3-way parity across server, JS, and Python, while full 40-hex commit SHAs with version comments remain `clean` (`Grade A`, `0` signals).
+  - **Bidirectional `AGENTS.md` Policy Dialect Aliases (`#279`, `js/src/agents_policy.js`, `python/src/valun/agents_policy.py`, `spec/vectors/wave78-agents-policy.json`):** `parseAgentsMdPolicy` now accepts the standalone `fitzss/gitbills` `AGENTS.md` block and key/value forms (`Preflight`, `Max files changed`, `Max lines changed`, `Tests: required for code changes`, `Protected paths`, `Issue link`, `AI disclosure`, `Dependencies`, `Vouch`, `First-time contributors`, `scout_vouches: maintainers_only`) without `unknown_key` warnings, preserving all 126 existing `policy_sha256` vectors.
+  - **Action Release Pin (`0.9.21` -> `5fd775e1b95e53bf236e8766fa16838ceca8a61c`):** Records `v0.9.21`'s commit SHA in `GATE_ACTION_RELEASE_COMMITS` across `js/src/gate.js` and `python/src/valun/gate.py`.
+
 ## 0.9.21 (2026-12-05)
 
 ### Added & Hardened
