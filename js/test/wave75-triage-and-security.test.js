@@ -164,6 +164,17 @@ test('Wave 75 vectors: runDeepStaticSignals gives the server\'s own answer on ev
   assert.deepEqual(rules('D6 constant execSync is a build step'), []);
   assert.deepEqual(rules('D6 interpolated execSync'), ['dangerous_eval_or_exec:high']);
   assert.deepEqual(rules('D6 constant exec beside eval still flags'), ['dangerous_eval_or_exec:high']);
+  // W81 (#278): a tag or branch pin followed by a YAML comment, a quoted pin, an action below its repository and a reusable
+  // workflow are unpinned; a SHA pin with its version in a comment (quoted or not) and a commented-out step stay clean.
+  for (const name of ['W81 tag pin with a trailing comment', 'W81 branch pin with a version comment',
+    'W81 the #278 line: a release tag with its version in a comment', 'W81 an action below its repository',
+    'W81 a reusable workflow on a branch', 'W81 a quoted tag pin']) {
+    assert.deepEqual([rules(name), byName(name).risk_grade], [['unpinned_github_action:medium'], 'B'], name);
+  }
+  for (const name of ['SHA-pinned action is clean', 'W81 SHA pin with a version comment is clean', 'W81 a quoted SHA pin is clean',
+    'W81 a commented-out step is clean']) {
+    assert.deepEqual([rules(name), byName(name).risk_grade], [[], 'A'], name);
+  }
   // The `cmd /s /c` shell injection.
   assert.deepEqual(rules('cmd /s /c concatenation'), ['shell_command_interpolation:high']);
   assert.deepEqual(rules('cmd /s /c template'), ['dangerous_eval_or_exec:high', 'shell_command_interpolation:high']);
@@ -196,6 +207,8 @@ test('Wave 75 vectors: checkDiffLocal is the server\'s /check (gitbills-diff-che
   assert.deepEqual(verdict('preset: supply_chain_postinstall'), ['blocked_security', ['security_signals']]);
   assert.deepEqual(verdict('preset: ai_slop_claude_md'), ['blocked_slop', ['slop_detected']]);
   assert.deepEqual(verdict('preset: clean_tested_bugfix'), ['clean', []]);
+  // W81 (#278): the workflow the issue reported, a tag pin with its version in a comment, is blocked (it graded clean before).
+  assert.deepEqual(verdict('W81 a new workflow pinning a tag with its version in a comment (#278)'), ['blocked_security', ['security_signals']]);
   // A leaked token is a security block, and Layer 1 scores it too (secret_credential_in_diff).
   assert.deepEqual(verdict('secret: a GitHub token'), ['blocked_security', ['secret_findings', 'slop_detected']]);
   assert.deepEqual(verdict('Trojan Source bidi')[0], 'blocked_security');

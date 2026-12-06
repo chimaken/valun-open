@@ -437,16 +437,19 @@ class Wave76GateInitReadOnlyTests(unittest.TestCase):
     def test_release_pins_are_the_tagged_commits(self):
         sha_0919 = '2635df2b07c05760a7f2aaff901f3f6931019ef2'
         sha_0920 = '0326e0c1d841488f1aa69bb26e642189006b0408'
+        sha_0921 = '5fd775e1b95e53bf236e8766fa16838ceca8a61c'
         self.assertEqual(gate.GATE_ACTION_RELEASE_COMMITS, {'0.9.17': '2ab4b3cf9a5a002b8f1db7f65a9e5a8df2bdd6fb',
                                                             '0.9.18': SHA_0918,
                                                             '0.9.19': sha_0919,
-                                                            '0.9.20': sha_0920})
+                                                            '0.9.20': sha_0920,
+                                                            '0.9.21': sha_0921})
         self.assertEqual(gate.gate_action_release_pin('0.9.16'), None)
         self.assertEqual(gate.gate_action_release_pin('0.9.17')['sha'], '2ab4b3cf9a5a002b8f1db7f65a9e5a8df2bdd6fb')
         self.assertEqual(gate.gate_action_release_pin('0.9.19'), {'version': '0.9.19', 'sha': sha_0919})
-        # The 0.9.21 release (which cannot name its own commit) pins 0.9.20 by commit.
-        self.assertEqual(gate.gate_action_release_pin('0.9.21'), {'version': '0.9.20', 'sha': sha_0920})
-        self.assertEqual(gate.gate_action_release_pin('0.10.0'), {'version': '0.9.20', 'sha': sha_0920})
+        self.assertEqual(gate.gate_action_release_pin('0.9.21'), {'version': '0.9.21', 'sha': sha_0921})
+        # The 0.9.22 release (which cannot name its own commit) pins 0.9.21 by commit.
+        self.assertEqual(gate.gate_action_release_pin('0.9.22'), {'version': '0.9.21', 'sha': sha_0921})
+        self.assertEqual(gate.gate_action_release_pin('0.10.0'), {'version': '0.9.21', 'sha': sha_0921})
         self.assertEqual(gate.gate_action_release_pin('0.9.18-rc.1')['version'], '0.9.18')
         self.assertEqual(gate.gate_action_release_pin('0.9.19-rc.1')['version'], '0.9.19')
         self.assertIsNone(gate.gate_action_release_pin('v0.9.18'))
@@ -526,7 +529,7 @@ class Wave76GateDoctorTests(unittest.TestCase):
         written = Path(self.dir, '.github', 'workflows', 'valun-gate.yml').read_text(encoding='utf-8').split('\n')
         at = '.github/workflows/valun-gate.yml:%d' % (1 + next(i for i, s in enumerate(written) if 'uses: fitzss/valun-open@' in s))
         self.assertEqual(c[('workflow.pin', at)]['status'], 'pass', r['checks'])
-        self.assertIn('fitzss/valun-open@0326e0c1d841... is pinned by full commit SHA (v0.9.20)', c[('workflow.pin', at)]['detail'])
+        self.assertIn('fitzss/valun-open@5fd775e1b95e... is pinned by full commit SHA (v0.9.21)', c[('workflow.pin', at)]['detail'])
         self.assertEqual(c[('workflow.permissions', at)]['detail'], "contents: read, pull-requests: read (the workflow's "
                                                                     'permissions): no write permission (read-only, fork-safe)')
         self.assertEqual(c[('workflow.trigger', at)]['status'], 'pass')
@@ -544,8 +547,8 @@ class Wave76GateDoctorTests(unittest.TestCase):
         pin = [c for c in r['checks'] if c['id'] == 'workflow.pin'][0]
         self.assertEqual(pin['status'], 'warn')
         self.assertIn(f'fitzss/valun-open@v{__version__} is a tag pin', pin['detail'])
-        self.assertIn('uses: fitzss/valun-open@0326e0c1d841488f1aa69bb26e642189006b0408 # v0.9.20', pin['detail'])
-        self.assertEqual(r['next_commands'], ['valun gate init --action-sha 0326e0c1d841488f1aa69bb26e642189006b0408 --write'])
+        self.assertIn('uses: fitzss/valun-open@5fd775e1b95e53bf236e8766fa16838ceca8a61c # v0.9.21', pin['detail'])
+        self.assertEqual(r['next_commands'], ['valun gate init --action-sha 5fd775e1b95e53bf236e8766fa16838ceca8a61c --write'])
         perms = [c for c in r['checks'] if c['id'] == 'workflow.permissions'][0]
         self.assertEqual([perms['status'], perms['detail']], ['pass', "contents: read, pull-requests: write (the workflow's "
                                                                       'permissions): write only to post the sticky comment'])

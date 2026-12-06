@@ -64,6 +64,7 @@ export const GATE_ACTION_RELEASE_COMMITS = Object.freeze({
   '0.9.18': '554369ee8a1ab948be6f591c238dcd65d574cf79',
   '0.9.19': '2635df2b07c05760a7f2aaff901f3f6931019ef2',
   '0.9.20': '0326e0c1d841488f1aa69bb26e642189006b0408',
+  '0.9.21': '5fd775e1b95e53bf236e8766fa16838ceca8a61c',
 });
 const ACTION_SHA_RE = /^[0-9a-f]{40}$/;
 const RELEASE_VERSION_RE = /^([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})(?:-[A-Za-z0-9.-]+)?$/;

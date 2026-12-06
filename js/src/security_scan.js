@@ -73,7 +73,9 @@ const DEEP_STATIC_RULES = Object.freeze([
   // W74-D1: SQL grammar (FROM / INTO / SET) on the line, so the JS `delete` operator and HTTP `.delete(`/`.update(`
   // calls with template URLs are not read as SQL.
   ['unsafe_sql_interpolation', 'high', /\b(?:SELECT|INSERT|UPDATE|DELETE)\b(?=[^;\n]{0,200}\b(?:FROM|INTO|SET)\b)[^;\n]{0,200}(?:\$\{|['"][ \t]*\+[ \t]*[a-zA-Z_])/i],
-  ['unpinned_github_action', 'medium', /^[ \t]*(?:-[ \t]*)?uses:[ \t]*[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+@(?:main|master|head|latest|v\d+(?:\.\d+)*)[ \t]*$/i],
+  // W81 (#278): a trailing YAML comment, a quoted value and an action or reusable workflow below its repository still count;
+  // a 40-hex commit matches no ref here, so `@<sha>  # v1.2.3` stays clean.
+  ['unpinned_github_action', 'medium', /^[ \t]*(?:-[ \t]*)?uses:[ \t]*["']?[A-Za-z0-9_.-]+\/[A-Za-z0-9_.\/-]+@(?:main|master|head|latest|v\d+(?:\.\d+)*)["']?[ \t]*(?:#[^\n]*)?$/i],
   ['insecure_http_fetch_or_redirect', 'medium', /\bfetch[ \t]*\([ \t]*(?:`http:\/\/|['"]http:\/\/|req\.|user|input)/i],
   // W74-D4: documentation placeholders (`api_key='your-openrouter-api-key'`) are not secrets.
   ['hardcoded_secret_or_jwt', 'high', /(?:eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|(?:api[_-]?key|secret|password)[ \t]*[:=][ \t]*['"][A-Za-z0-9_\-/+=]{16,}['"])/i,

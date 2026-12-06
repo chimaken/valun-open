@@ -1788,6 +1788,772 @@
     "policy_sha256": "521aa6137b6bd9d44a185138a3b8cdb0e74923463b282c51230a194a315c943d"
    },
    "expect_terminal": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  Note: AGENTS.md is over 262144 bytes: only the first 262144 were read\n  agents: vouch_required (set in AGENTS.md)\n  max_open_prs_per_author: no limit\n  max_diff_lines: no limit\n  require_linked_issue: false\n  require_disclosure: false\n  require_tests_for_code: false\n  commercial_vendor_prs: require_vouch\n  scout_vouches: allow\n  Policy sha256 521aa6137b6bd9d44a185138a3b8cdb0e74923463b282c51230a194a315c943d"
+  },
+  {
+   "name": "W81 the fitzss/gitbills README block: read whole, without a warning",
+   "input": {
+    "markdown": "## Pull requests from agents\n- Preflight: run `npx --yes github:fitzss/gitbills#v0.1.2 preflight --markdown` and paste its receipt into the PR body.\n- Max files changed: 25\n- Max lines changed: 800\n- Tests: required for code changes\n- Protected paths: .github/workflows/, LICENSE"
+   },
+   "expect": {
+    "protocol": "gitbills-agents-policy/1",
+    "present": true,
+    "path": "AGENTS.md",
+    "source": "explicit_section",
+    "truncated": false,
+    "rules": {
+     "agents": "allowed_with_preflight",
+     "max_open_prs_per_author": null,
+     "max_diff_lines": 800,
+     "require_linked_issue": false,
+     "require_disclosure": false,
+     "require_tests_for_code": true,
+     "commercial_vendor_prs": "require_vouch",
+     "scout_vouches": "allow"
+    },
+    "explicit_keys": [
+     "agents",
+     "max_diff_lines",
+     "require_tests_for_code"
+    ],
+    "inferred_hints": [],
+    "parse_warnings": [],
+    "policy_sha256": "1388d6a6e28dcff28371ddf1abfed33268a3542a3352b5c61e4cd29ab605e83e"
+   },
+   "expect_terminal": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  agents: allowed_with_preflight (set in AGENTS.md)\n  max_open_prs_per_author: no limit\n  max_diff_lines: 800 (set in AGENTS.md)\n  require_linked_issue: false\n  require_disclosure: false\n  require_tests_for_code: true (set in AGENTS.md)\n  commercial_vendor_prs: require_vouch\n  scout_vouches: allow\n  Policy sha256 1388d6a6e28dcff28371ddf1abfed33268a3542a3352b5c61e4cd29ab605e83e"
+  },
+  {
+   "name": "W81 the README block inside an AGENTS.md, beside prose and a fenced example",
+   "input": {
+    "markdown": "# AGENTS.md\n\nRun the tests before opening a pull request.\n\n```\n## Pull requests from agents\n- Max lines changed: 5\n```\n\n## Pull requests from agents\n- Preflight: run `npx --yes github:fitzss/gitbills#v0.1.2 preflight --markdown` and paste its receipt into the PR body.\n- Max files changed: 25\n- Max lines changed: 800\n- Tests: required for code changes\n- Protected paths: .github/workflows/, LICENSE\n\n## Style\nMax lines changed: 5"
+   },
+   "expect": {
+    "protocol": "gitbills-agents-policy/1",
+    "present": true,
+    "path": "AGENTS.md",
+    "source": "explicit_section",
+    "truncated": false,
+    "rules": {
+     "agents": "allowed_with_preflight",
+     "max_open_prs_per_author": null,
+     "max_diff_lines": 800,
+     "require_linked_issue": false,
+     "require_disclosure": false,
+     "require_tests_for_code": true,
+     "commercial_vendor_prs": "require_vouch",
+     "scout_vouches": "allow"
+    },
+    "explicit_keys": [
+     "agents",
+     "max_diff_lines",
+     "require_tests_for_code"
+    ],
+    "inferred_hints": [
+     "run_tests"
+    ],
+    "parse_warnings": [],
+    "policy_sha256": "1388d6a6e28dcff28371ddf1abfed33268a3542a3352b5c61e4cd29ab605e83e"
+   },
+   "expect_terminal": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  agents: allowed_with_preflight (set in AGENTS.md)\n  max_open_prs_per_author: no limit\n  max_diff_lines: 800 (set in AGENTS.md)\n  require_linked_issue: false\n  require_disclosure: false\n  require_tests_for_code: true (set in AGENTS.md)\n  commercial_vendor_prs: require_vouch\n  scout_vouches: allow\n  Prose hints (advice, never enforced): run_tests\n  Policy sha256 1388d6a6e28dcff28371ddf1abfed33268a3542a3352b5c61e4cd29ab605e83e"
+  },
+  {
+   "name": "W81 keys of several words: any case, dashes, bold, backticks and a __ wrap",
+   "input": {
+    "markdown": "## Pull requests from agents\n**Max lines changed:** 300\n__AI disclosure__: required\n`Linked issue`: yes\n- Max-Open PRs: 3\n* Require  tests\tfor code: true"
+   },
+   "expect": {
+    "protocol": "gitbills-agents-policy/1",
+    "present": true,
+    "path": "AGENTS.md",
+    "source": "explicit_section",
+    "truncated": false,
+    "rules": {
+     "agents": "allowed_with_preflight",
+     "max_open_prs_per_author": 3,
+     "max_diff_lines": 300,
+     "require_linked_issue": true,
+     "require_disclosure": true,
+     "require_tests_for_code": true,
+     "commercial_vendor_prs": "require_vouch",
+     "scout_vouches": "allow"
+    },
+    "explicit_keys": [
+     "max_open_prs_per_author",
+     "max_diff_lines",
+     "require_linked_issue",
+     "require_disclosure",
+     "require_tests_for_code"
+    ],
+    "inferred_hints": [
+     "link_issue"
+    ],
+    "parse_warnings": [],
+    "policy_sha256": "766510c5745c3a85de9073b836a757af3cf3bffa2b3ad65ddf7493a3967584e4"
+   },
+   "expect_terminal": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  agents: allowed_with_preflight\n  max_open_prs_per_author: 3 (set in AGENTS.md)\n  max_diff_lines: 300 (set in AGENTS.md)\n  require_linked_issue: true (set in AGENTS.md)\n  require_disclosure: true (set in AGENTS.md)\n  require_tests_for_code: true (set in AGENTS.md)\n  commercial_vendor_prs: require_vouch\n  scout_vouches: allow\n  Prose hints (advice, never enforced): link_issue\n  Policy sha256 766510c5745c3a85de9073b836a757af3cf3bffa2b3ad65ddf7493a3967584e4"
+  },
+  {
+   "name": "W81 every gitbills name of a directive",
+   "input": {
+    "markdown": "## Pull requests from agents\nAgent PRs: maintainers_only\nmax_open_prs: 4\nMax changed lines: 250\nTests required: yes\nIssue link: required\nAI disclosure: true\nVendor PRs: require_bond"
+   },
+   "expect": {
+    "protocol": "gitbills-agents-policy/1",
+    "present": true,
+    "path": "AGENTS.md",
+    "source": "explicit_section",
+    "truncated": false,
+    "rules": {
+     "agents": "maintainers_only",
+     "max_open_prs_per_author": 4,
+     "max_diff_lines": 250,
+     "require_linked_issue": true,
+     "require_disclosure": true,
+     "require_tests_for_code": true,
+     "commercial_vendor_prs": "require_bond",
+     "scout_vouches": "allow"
+    },
+    "explicit_keys": [
+     "agents",
+     "max_open_prs_per_author",
+     "max_diff_lines",
+     "require_linked_issue",
+     "require_disclosure",
+     "require_tests_for_code",
+     "commercial_vendor_prs"
+    ],
+    "inferred_hints": [],
+    "parse_warnings": [],
+    "policy_sha256": "e6742512fde94d663a6a4956d3a154515793fd5ffbf0d5a277d720fe197df95e"
+   },
+   "expect_terminal": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  agents: maintainers_only (set in AGENTS.md)\n  max_open_prs_per_author: 4 (set in AGENTS.md)\n  max_diff_lines: 250 (set in AGENTS.md)\n  require_linked_issue: true (set in AGENTS.md)\n  require_disclosure: true (set in AGENTS.md)\n  require_tests_for_code: true (set in AGENTS.md)\n  commercial_vendor_prs: require_bond (set in AGENTS.md)\n  scout_vouches: allow\n  Policy sha256 e6742512fde94d663a6a4956d3a154515793fd5ffbf0d5a277d720fe197df95e"
+  },
+  {
+   "name": "W81 the other gitbills names: ai_prs, max_lines, require_tests, linked_issue, disclose_ai, disclosure",
+   "input": {
+    "markdown": "## Pull requests from agents\nAI PRs: welcome\nMax lines: 60\nRequire tests: required\nLinked issue: no\nDisclose AI: optional\nDisclosure: true"
+   },
+   "expect": {
+    "protocol": "gitbills-agents-policy/1",
+    "present": true,
+    "path": "AGENTS.md",
+    "source": "explicit_section",
+    "truncated": false,
+    "rules": {
+     "agents": "welcome",
+     "max_open_prs_per_author": null,
+     "max_diff_lines": 60,
+     "require_linked_issue": false,
+     "require_disclosure": false,
+     "require_tests_for_code": true,
+     "commercial_vendor_prs": "require_vouch",
+     "scout_vouches": "allow"
+    },
+    "explicit_keys": [
+     "agents",
+     "max_diff_lines",
+     "require_linked_issue",
+     "require_disclosure",
+     "require_tests_for_code"
+    ],
+    "inferred_hints": [
+     "link_issue",
+     "disclose_ai"
+    ],
+    "parse_warnings": [
+     {
+      "key": "disclosure",
+      "value": "true",
+      "reason": "duplicate_key",
+      "line": 7
+     }
+    ],
+    "policy_sha256": "a63ae4f8363537fcd4166a1be4b005fd3ecde0a545f3a21ee31ae6f4a5d56527"
+   },
+   "expect_terminal": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  agents: welcome (set in AGENTS.md)\n  max_open_prs_per_author: no limit\n  max_diff_lines: 60 (set in AGENTS.md)\n  require_linked_issue: false (set in AGENTS.md)\n  require_disclosure: false (set in AGENTS.md)\n  require_tests_for_code: true (set in AGENTS.md)\n  commercial_vendor_prs: require_vouch\n  scout_vouches: allow\n  Prose hints (advice, never enforced): link_issue, disclose_ai\n  Ignored line 7: disclosure: \"true\" (duplicate_key)\n  Policy sha256 a63ae4f8363537fcd4166a1be4b005fd3ecde0a545f3a21ee31ae6f4a5d56527"
+  },
+  {
+   "name": "W81 booleans in words: required, must, always, yes, true",
+   "input": {
+    "markdown": "## Pull requests from agents\nTests: required for code changes\nIssue link: must name an issue\nAI disclosure: Always, in the description"
+   },
+   "expect": {
+    "protocol": "gitbills-agents-policy/1",
+    "present": true,
+    "path": "AGENTS.md",
+    "source": "explicit_section",
+    "truncated": false,
+    "rules": {
+     "agents": "allowed_with_preflight",
+     "max_open_prs_per_author": null,
+     "max_diff_lines": null,
+     "require_linked_issue": true,
+     "require_disclosure": true,
+     "require_tests_for_code": true,
+     "commercial_vendor_prs": "require_vouch",
+     "scout_vouches": "allow"
+    },
+    "explicit_keys": [
+     "require_linked_issue",
+     "require_disclosure",
+     "require_tests_for_code"
+    ],
+    "inferred_hints": [],
+    "parse_warnings": [],
+    "policy_sha256": "1ff705bfcfcc634fbfa9a4a175a4e91b9d44629cb085d6cc0ae8f56cede60b2a"
+   },
+   "expect_terminal": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  agents: allowed_with_preflight\n  max_open_prs_per_author: no limit\n  max_diff_lines: no limit\n  require_linked_issue: true (set in AGENTS.md)\n  require_disclosure: true (set in AGENTS.md)\n  require_tests_for_code: true (set in AGENTS.md)\n  commercial_vendor_prs: require_vouch\n  scout_vouches: allow\n  Policy sha256 1ff705bfcfcc634fbfa9a4a175a4e91b9d44629cb085d6cc0ae8f56cede60b2a"
+  },
+  {
+   "name": "W81 booleans in words: optional, not required, never, off, no, false",
+   "input": {
+    "markdown": "## Pull requests from agents\nTests: optional for docs\nIssue link: Not  required\nAI disclosure: never\n## GitBills\nrequire_tests_for_code: off\nrequire_linked_issue: No, thanks\nrequire_disclosure: false (for now)"
+   },
+   "expect": {
+    "protocol": "gitbills-agents-policy/1",
+    "present": true,
+    "path": "AGENTS.md",
+    "source": "explicit_section",
+    "truncated": false,
+    "rules": {
+     "agents": "allowed_with_preflight",
+     "max_open_prs_per_author": null,
+     "max_diff_lines": null,
+     "require_linked_issue": false,
+     "require_disclosure": false,
+     "require_tests_for_code": false,
+     "commercial_vendor_prs": "require_vouch",
+     "scout_vouches": "allow"
+    },
+    "explicit_keys": [
+     "require_linked_issue",
+     "require_disclosure",
+     "require_tests_for_code"
+    ],
+    "inferred_hints": [],
+    "parse_warnings": [],
+    "policy_sha256": "dbbc00d3d398e45aab777be8ec457b609475d12884e2ef9547257f2f93094cfe"
+   },
+   "expect_terminal": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  agents: allowed_with_preflight\n  max_open_prs_per_author: no limit\n  max_diff_lines: no limit\n  require_linked_issue: false (set in AGENTS.md)\n  require_disclosure: false (set in AGENTS.md)\n  require_tests_for_code: false (set in AGENTS.md)\n  commercial_vendor_prs: require_vouch\n  scout_vouches: allow\n  Policy sha256 dbbc00d3d398e45aab777be8ec457b609475d12884e2ef9547257f2f93094cfe"
+  },
+  {
+   "name": "W81 words that settle nothing are still not_a_boolean",
+   "input": {
+    "markdown": "## Pull requests from agents\nTests: maybe\nIssue link: requires discussion\nAI disclosure: nope\nrequire_linked_issue: maybe\nrequire_tests_for_code: on"
+   },
+   "expect": {
+    "protocol": "gitbills-agents-policy/1",
+    "present": true,
+    "path": "AGENTS.md",
+    "source": "explicit_section",
+    "truncated": false,
+    "rules": {
+     "agents": "allowed_with_preflight",
+     "max_open_prs_per_author": null,
+     "max_diff_lines": null,
+     "require_linked_issue": false,
+     "require_disclosure": false,
+     "require_tests_for_code": false,
+     "commercial_vendor_prs": "require_vouch",
+     "scout_vouches": "allow"
+    },
+    "explicit_keys": [],
+    "inferred_hints": [],
+    "parse_warnings": [
+     {
+      "key": "tests",
+      "value": "maybe",
+      "reason": "not_a_boolean",
+      "line": 2
+     },
+     {
+      "key": "issue_link",
+      "value": "requires discussion",
+      "reason": "not_a_boolean",
+      "line": 3
+     },
+     {
+      "key": "ai_disclosure",
+      "value": "nope",
+      "reason": "not_a_boolean",
+      "line": 4
+     },
+     {
+      "key": "require_linked_issue",
+      "value": "maybe",
+      "reason": "not_a_boolean",
+      "line": 5
+     },
+     {
+      "key": "require_tests_for_code",
+      "value": "on",
+      "reason": "not_a_boolean",
+      "line": 6
+     }
+    ],
+    "policy_sha256": "dbbc00d3d398e45aab777be8ec457b609475d12884e2ef9547257f2f93094cfe"
+   },
+   "expect_terminal": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  agents: allowed_with_preflight\n  max_open_prs_per_author: no limit\n  max_diff_lines: no limit\n  require_linked_issue: false\n  require_disclosure: false\n  require_tests_for_code: false\n  commercial_vendor_prs: require_vouch\n  scout_vouches: allow\n  Ignored line 2: tests: \"maybe\" (not_a_boolean)\n  Ignored line 3: issue_link: \"requires discussion\" (not_a_boolean)\n  Ignored line 4: ai_disclosure: \"nope\" (not_a_boolean)\n  Ignored line 5: require_linked_issue: \"maybe\" (not_a_boolean)\n  Ignored line 6: require_tests_for_code: \"on\" (not_a_boolean)\n  Policy sha256 dbbc00d3d398e45aab777be8ec457b609475d12884e2ef9547257f2f93094cfe"
+  },
+  {
+   "name": "W81 a preflight expected: allowed_with_preflight",
+   "input": {
+    "markdown": "## Pull requests from agents\n- Preflight: required"
+   },
+   "expect": {
+    "protocol": "gitbills-agents-policy/1",
+    "present": true,
+    "path": "AGENTS.md",
+    "source": "explicit_section",
+    "truncated": false,
+    "rules": {
+     "agents": "allowed_with_preflight",
+     "max_open_prs_per_author": null,
+     "max_diff_lines": null,
+     "require_linked_issue": false,
+     "require_disclosure": false,
+     "require_tests_for_code": false,
+     "commercial_vendor_prs": "require_vouch",
+     "scout_vouches": "allow"
+    },
+    "explicit_keys": [
+     "agents"
+    ],
+    "inferred_hints": [],
+    "parse_warnings": [],
+    "policy_sha256": "dbbc00d3d398e45aab777be8ec457b609475d12884e2ef9547257f2f93094cfe"
+   },
+   "expect_terminal": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  agents: allowed_with_preflight (set in AGENTS.md)\n  max_open_prs_per_author: no limit\n  max_diff_lines: no limit\n  require_linked_issue: false\n  require_disclosure: false\n  require_tests_for_code: false\n  commercial_vendor_prs: require_vouch\n  scout_vouches: allow\n  Policy sha256 dbbc00d3d398e45aab777be8ec457b609475d12884e2ef9547257f2f93094cfe"
+  },
+  {
+   "name": "W81 a preflight turned off welcomes agents",
+   "input": {
+    "markdown": "## Pull requests from agents\n- Preflight: optional (we read every PR)"
+   },
+   "expect": {
+    "protocol": "gitbills-agents-policy/1",
+    "present": true,
+    "path": "AGENTS.md",
+    "source": "explicit_section",
+    "truncated": false,
+    "rules": {
+     "agents": "welcome",
+     "max_open_prs_per_author": null,
+     "max_diff_lines": null,
+     "require_linked_issue": false,
+     "require_disclosure": false,
+     "require_tests_for_code": false,
+     "commercial_vendor_prs": "require_vouch",
+     "scout_vouches": "allow"
+    },
+    "explicit_keys": [
+     "agents"
+    ],
+    "inferred_hints": [],
+    "parse_warnings": [],
+    "policy_sha256": "2ff0b8550e7c446cd519857a16c2633e0d8c22ca0aaff470930c33ff7a7d0586"
+   },
+   "expect_terminal": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  agents: welcome (set in AGENTS.md)\n  max_open_prs_per_author: no limit\n  max_diff_lines: no limit\n  require_linked_issue: false\n  require_disclosure: false\n  require_tests_for_code: false\n  commercial_vendor_prs: require_vouch\n  scout_vouches: allow\n  Policy sha256 2ff0b8550e7c446cd519857a16c2633e0d8c22ca0aaff470930c33ff7a7d0586"
+  },
+  {
+   "name": "W81 a required vouch outranks the preflight",
+   "input": {
+    "markdown": "## Pull requests from agents\n- Preflight: run `gitbills preflight`\n- First-time contributors: vouch required"
+   },
+   "expect": {
+    "protocol": "gitbills-agents-policy/1",
+    "present": true,
+    "path": "AGENTS.md",
+    "source": "explicit_section",
+    "truncated": false,
+    "rules": {
+     "agents": "vouch_required",
+     "max_open_prs_per_author": null,
+     "max_diff_lines": null,
+     "require_linked_issue": false,
+     "require_disclosure": false,
+     "require_tests_for_code": false,
+     "commercial_vendor_prs": "require_vouch",
+     "scout_vouches": "allow"
+    },
+    "explicit_keys": [
+     "agents"
+    ],
+    "inferred_hints": [],
+    "parse_warnings": [],
+    "policy_sha256": "521aa6137b6bd9d44a185138a3b8cdb0e74923463b282c51230a194a315c943d"
+   },
+   "expect_terminal": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  agents: vouch_required (set in AGENTS.md)\n  max_open_prs_per_author: no limit\n  max_diff_lines: no limit\n  require_linked_issue: false\n  require_disclosure: false\n  require_tests_for_code: false\n  commercial_vendor_prs: require_vouch\n  scout_vouches: allow\n  Policy sha256 521aa6137b6bd9d44a185138a3b8cdb0e74923463b282c51230a194a315c943d"
+  },
+  {
+   "name": "W81 a vouch made optional: allowed_with_preflight",
+   "input": {
+    "markdown": "## Pull requests from agents\n- Vouch: no"
+   },
+   "expect": {
+    "protocol": "gitbills-agents-policy/1",
+    "present": true,
+    "path": "AGENTS.md",
+    "source": "explicit_section",
+    "truncated": false,
+    "rules": {
+     "agents": "allowed_with_preflight",
+     "max_open_prs_per_author": null,
+     "max_diff_lines": null,
+     "require_linked_issue": false,
+     "require_disclosure": false,
+     "require_tests_for_code": false,
+     "commercial_vendor_prs": "require_vouch",
+     "scout_vouches": "allow"
+    },
+    "explicit_keys": [
+     "agents"
+    ],
+    "inferred_hints": [],
+    "parse_warnings": [],
+    "policy_sha256": "dbbc00d3d398e45aab777be8ec457b609475d12884e2ef9547257f2f93094cfe"
+   },
+   "expect_terminal": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  agents: allowed_with_preflight (set in AGENTS.md)\n  max_open_prs_per_author: no limit\n  max_diff_lines: no limit\n  require_linked_issue: false\n  require_disclosure: false\n  require_tests_for_code: false\n  commercial_vendor_prs: require_vouch\n  scout_vouches: allow\n  Policy sha256 dbbc00d3d398e45aab777be8ec457b609475d12884e2ef9547257f2f93094cfe"
+  },
+  {
+   "name": "W81 a vouch made optional and a preflight turned off: welcome",
+   "input": {
+    "markdown": "## Pull requests from agents\n- First-time contributors: false\n## GitBills\nvouch: optional\npreflight: off"
+   },
+   "expect": {
+    "protocol": "gitbills-agents-policy/1",
+    "present": true,
+    "path": "AGENTS.md",
+    "source": "explicit_section",
+    "truncated": false,
+    "rules": {
+     "agents": "welcome",
+     "max_open_prs_per_author": null,
+     "max_diff_lines": null,
+     "require_linked_issue": false,
+     "require_disclosure": false,
+     "require_tests_for_code": false,
+     "commercial_vendor_prs": "require_vouch",
+     "scout_vouches": "allow"
+    },
+    "explicit_keys": [
+     "agents"
+    ],
+    "inferred_hints": [],
+    "parse_warnings": [],
+    "policy_sha256": "2ff0b8550e7c446cd519857a16c2633e0d8c22ca0aaff470930c33ff7a7d0586"
+   },
+   "expect_terminal": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  agents: welcome (set in AGENTS.md)\n  max_open_prs_per_author: no limit\n  max_diff_lines: no limit\n  require_linked_issue: false\n  require_disclosure: false\n  require_tests_for_code: false\n  commercial_vendor_prs: require_vouch\n  scout_vouches: allow\n  Policy sha256 2ff0b8550e7c446cd519857a16c2633e0d8c22ca0aaff470930c33ff7a7d0586"
+  },
+  {
+   "name": "W81 an agents line outranks preflight and vouch, with no duplicate_key",
+   "input": {
+    "markdown": "## Pull requests from agents\n- Preflight: no\n- Vouch: required\n- agents: allowed_with_preflight"
+   },
+   "expect": {
+    "protocol": "gitbills-agents-policy/1",
+    "present": true,
+    "path": "AGENTS.md",
+    "source": "explicit_section",
+    "truncated": false,
+    "rules": {
+     "agents": "allowed_with_preflight",
+     "max_open_prs_per_author": null,
+     "max_diff_lines": null,
+     "require_linked_issue": false,
+     "require_disclosure": false,
+     "require_tests_for_code": false,
+     "commercial_vendor_prs": "require_vouch",
+     "scout_vouches": "allow"
+    },
+    "explicit_keys": [
+     "agents"
+    ],
+    "inferred_hints": [],
+    "parse_warnings": [],
+    "policy_sha256": "dbbc00d3d398e45aab777be8ec457b609475d12884e2ef9547257f2f93094cfe"
+   },
+   "expect_terminal": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  agents: allowed_with_preflight (set in AGENTS.md)\n  max_open_prs_per_author: no limit\n  max_diff_lines: no limit\n  require_linked_issue: false\n  require_disclosure: false\n  require_tests_for_code: false\n  commercial_vendor_prs: require_vouch\n  scout_vouches: allow\n  Policy sha256 dbbc00d3d398e45aab777be8ec457b609475d12884e2ef9547257f2f93094cfe"
+  },
+  {
+   "name": "W81 a later preflight or vouch that changes the first is a duplicate_key",
+   "input": {
+    "markdown": "## Pull requests from agents\nPreflight: run it\npreflight: never\nPreflight: yes\nVouch: required\nFirst-time contributors: optional\nvouch: always"
+   },
+   "expect": {
+    "protocol": "gitbills-agents-policy/1",
+    "present": true,
+    "path": "AGENTS.md",
+    "source": "explicit_section",
+    "truncated": false,
+    "rules": {
+     "agents": "vouch_required",
+     "max_open_prs_per_author": null,
+     "max_diff_lines": null,
+     "require_linked_issue": false,
+     "require_disclosure": false,
+     "require_tests_for_code": false,
+     "commercial_vendor_prs": "require_vouch",
+     "scout_vouches": "allow"
+    },
+    "explicit_keys": [
+     "agents"
+    ],
+    "inferred_hints": [],
+    "parse_warnings": [
+     {
+      "key": "preflight",
+      "value": "never",
+      "reason": "duplicate_key",
+      "line": 3
+     },
+     {
+      "key": "first_time_contributors",
+      "value": "optional",
+      "reason": "duplicate_key",
+      "line": 6
+     }
+    ],
+    "policy_sha256": "521aa6137b6bd9d44a185138a3b8cdb0e74923463b282c51230a194a315c943d"
+   },
+   "expect_terminal": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  agents: vouch_required (set in AGENTS.md)\n  max_open_prs_per_author: no limit\n  max_diff_lines: no limit\n  require_linked_issue: false\n  require_disclosure: false\n  require_tests_for_code: false\n  commercial_vendor_prs: require_vouch\n  scout_vouches: allow\n  Ignored line 3: preflight: \"never\" (duplicate_key)\n  Ignored line 6: first_time_contributors: \"optional\" (duplicate_key)\n  Policy sha256 521aa6137b6bd9d44a185138a3b8cdb0e74923463b282c51230a194a315c943d"
+  },
+  {
+   "name": "W81 gitbills choice names: agents allowed and vouched_only, scout_vouches maintainers_only",
+   "input": {
+    "markdown": "## Pull requests from agents\nagents: Allowed\nscout_vouches: Maintainers Only\ncommercial_vendor_prs: reject\n## GitBills\nagents: vouched-only"
+   },
+   "expect": {
+    "protocol": "gitbills-agents-policy/1",
+    "present": true,
+    "path": "AGENTS.md",
+    "source": "explicit_section",
+    "truncated": false,
+    "rules": {
+     "agents": "welcome",
+     "max_open_prs_per_author": null,
+     "max_diff_lines": null,
+     "require_linked_issue": false,
+     "require_disclosure": false,
+     "require_tests_for_code": false,
+     "commercial_vendor_prs": "require_vouch",
+     "scout_vouches": "disabled"
+    },
+    "explicit_keys": [
+     "agents",
+     "scout_vouches"
+    ],
+    "inferred_hints": [],
+    "parse_warnings": [
+     {
+      "key": "commercial_vendor_prs",
+      "value": "reject",
+      "reason": "invalid_choice",
+      "line": 4
+     },
+     {
+      "key": "agents",
+      "value": "vouched-only",
+      "reason": "duplicate_key",
+      "line": 6
+     }
+    ],
+    "policy_sha256": "e92bff246b235330d7ec7bf5a6277067ca3ca8c2c2bcc0e55f8918744a9f90c7"
+   },
+   "expect_terminal": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  agents: welcome (set in AGENTS.md)\n  max_open_prs_per_author: no limit\n  max_diff_lines: no limit\n  require_linked_issue: false\n  require_disclosure: false\n  require_tests_for_code: false\n  commercial_vendor_prs: require_vouch\n  scout_vouches: disabled (set in AGENTS.md)\n  Ignored line 4: commercial_vendor_prs: \"reject\" (invalid_choice)\n  Ignored line 6: agents: \"vouched-only\" (duplicate_key)\n  Policy sha256 e92bff246b235330d7ec7bf5a6277067ca3ca8c2c2bcc0e55f8918744a9f90c7"
+  },
+  {
+   "name": "W81 rules only gitbills enforces: read without a warning, nothing set; an empty or long value is still said",
+   "input": {
+    "markdown": "## Pull requests from agents\nMax files changed: 25\nmax_changed_files: lots\nMax files: 3\nProtected paths: .github/workflows/, LICENSE\nForbidden paths: secrets/\nDo not touch: vendor/\nDependencies: none\nNew dependencies:\nRuntime dependencies: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   "expect": {
+    "protocol": "gitbills-agents-policy/1",
+    "present": true,
+    "path": "AGENTS.md",
+    "source": "explicit_section",
+    "truncated": false,
+    "rules": {
+     "agents": "allowed_with_preflight",
+     "max_open_prs_per_author": null,
+     "max_diff_lines": null,
+     "require_linked_issue": false,
+     "require_disclosure": false,
+     "require_tests_for_code": false,
+     "commercial_vendor_prs": "require_vouch",
+     "scout_vouches": "allow"
+    },
+    "explicit_keys": [],
+    "inferred_hints": [],
+    "parse_warnings": [
+     {
+      "key": "new_dependencies",
+      "value": "",
+      "reason": "empty_value",
+      "line": 9
+     },
+     {
+      "key": "runtime_dependencies",
+      "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "reason": "value_too_long",
+      "line": 10
+     }
+    ],
+    "policy_sha256": "dbbc00d3d398e45aab777be8ec457b609475d12884e2ef9547257f2f93094cfe"
+   },
+   "expect_terminal": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  agents: allowed_with_preflight\n  max_open_prs_per_author: no limit\n  max_diff_lines: no limit\n  require_linked_issue: false\n  require_disclosure: false\n  require_tests_for_code: false\n  commercial_vendor_prs: require_vouch\n  scout_vouches: allow\n  Ignored line 9: new_dependencies: \"\" (empty_value)\n  Ignored line 10: runtime_dependencies: \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\" (value_too_long)\n  Policy sha256 dbbc00d3d398e45aab777be8ec457b609475d12884e2ef9547257f2f93094cfe"
+  },
+  {
+   "name": "W81 prose with a colon stays prose: only keys of several words that name a rule count",
+   "input": {
+    "markdown": "## Pull requests from agents\nPlease open an issue before submitting a pull request: see CONTRIBUTING.md\nMax lines changed per file: 10\nSee the docs: https://example.com/policy\nNote that agents: welcome\nMax lines: 400"
+   },
+   "expect": {
+    "protocol": "gitbills-agents-policy/1",
+    "present": true,
+    "path": "AGENTS.md",
+    "source": "explicit_section",
+    "truncated": false,
+    "rules": {
+     "agents": "allowed_with_preflight",
+     "max_open_prs_per_author": null,
+     "max_diff_lines": 400,
+     "require_linked_issue": false,
+     "require_disclosure": false,
+     "require_tests_for_code": false,
+     "commercial_vendor_prs": "require_vouch",
+     "scout_vouches": "allow"
+    },
+    "explicit_keys": [
+     "max_diff_lines"
+    ],
+    "inferred_hints": [],
+    "parse_warnings": [],
+    "policy_sha256": "c0acadc4b5442f459660ae54687200c8b76f3ead662a780a81967f99b5996d45"
+   },
+   "expect_terminal": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  agents: allowed_with_preflight\n  max_open_prs_per_author: no limit\n  max_diff_lines: 400 (set in AGENTS.md)\n  require_linked_issue: false\n  require_disclosure: false\n  require_tests_for_code: false\n  commercial_vendor_prs: require_vouch\n  scout_vouches: allow\n  Policy sha256 c0acadc4b5442f459660ae54687200c8b76f3ead662a780a81967f99b5996d45"
+  },
+  {
+   "name": "W81 gitbills names indented 4 or more are code: indented_too_deep",
+   "input": {
+    "markdown": "## Pull requests from agents\n    Max lines changed: 800\n\t- Tests: required\n   - Issue link: required"
+   },
+   "expect": {
+    "protocol": "gitbills-agents-policy/1",
+    "present": true,
+    "path": "AGENTS.md",
+    "source": "explicit_section",
+    "truncated": false,
+    "rules": {
+     "agents": "allowed_with_preflight",
+     "max_open_prs_per_author": null,
+     "max_diff_lines": null,
+     "require_linked_issue": true,
+     "require_disclosure": false,
+     "require_tests_for_code": false,
+     "commercial_vendor_prs": "require_vouch",
+     "scout_vouches": "allow"
+    },
+    "explicit_keys": [
+     "require_linked_issue"
+    ],
+    "inferred_hints": [],
+    "parse_warnings": [
+     {
+      "key": "max_lines_changed",
+      "value": "800",
+      "reason": "indented_too_deep",
+      "line": 2
+     },
+     {
+      "key": "tests",
+      "value": "required",
+      "reason": "indented_too_deep",
+      "line": 3
+     }
+    ],
+    "policy_sha256": "8493271592dc503dac8c1f4cca38376b72985f2782272fb82d1ebf478ccb2690"
+   },
+   "expect_terminal": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  agents: allowed_with_preflight\n  max_open_prs_per_author: no limit\n  max_diff_lines: no limit\n  require_linked_issue: true (set in AGENTS.md)\n  require_disclosure: false\n  require_tests_for_code: false\n  commercial_vendor_prs: require_vouch\n  scout_vouches: allow\n  Ignored line 2: max_lines_changed: \"800\" (indented_too_deep)\n  Ignored line 3: tests: \"required\" (indented_too_deep)\n  Policy sha256 8493271592dc503dac8c1f4cca38376b72985f2782272fb82d1ebf478ccb2690"
+  },
+  {
+   "name": "W81 limits keep their range; the first valid value of a directive applies under any of its names",
+   "input": {
+    "markdown": "## Pull requests from agents\nMax lines changed: 20000\nmax_diff_lines: 400\nMax lines: 800\nMax changed lines: 400\nMax open PRs: 0\nmax_open_prs_per_author: 2"
+   },
+   "expect": {
+    "protocol": "gitbills-agents-policy/1",
+    "present": true,
+    "path": "AGENTS.md",
+    "source": "explicit_section",
+    "truncated": false,
+    "rules": {
+     "agents": "allowed_with_preflight",
+     "max_open_prs_per_author": 2,
+     "max_diff_lines": 400,
+     "require_linked_issue": false,
+     "require_disclosure": false,
+     "require_tests_for_code": false,
+     "commercial_vendor_prs": "require_vouch",
+     "scout_vouches": "allow"
+    },
+    "explicit_keys": [
+     "max_open_prs_per_author",
+     "max_diff_lines"
+    ],
+    "inferred_hints": [],
+    "parse_warnings": [
+     {
+      "key": "max_lines_changed",
+      "value": "20000",
+      "reason": "out_of_range",
+      "line": 2
+     },
+     {
+      "key": "max_lines",
+      "value": "800",
+      "reason": "duplicate_key",
+      "line": 4
+     },
+     {
+      "key": "max_open_prs",
+      "value": "0",
+      "reason": "out_of_range",
+      "line": 6
+     }
+    ],
+    "policy_sha256": "05376b72c7753d068742aa79c922aa9da1155256b341da320e7cf175b8e97922"
+   },
+   "expect_terminal": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  agents: allowed_with_preflight\n  max_open_prs_per_author: 2 (set in AGENTS.md)\n  max_diff_lines: 400 (set in AGENTS.md)\n  require_linked_issue: false\n  require_disclosure: false\n  require_tests_for_code: false\n  commercial_vendor_prs: require_vouch\n  scout_vouches: allow\n  Ignored line 2: max_lines_changed: \"20000\" (out_of_range)\n  Ignored line 4: max_lines: \"800\" (duplicate_key)\n  Ignored line 6: max_open_prs: \"0\" (out_of_range)\n  Policy sha256 05376b72c7753d068742aa79c922aa9da1155256b341da320e7cf175b8e97922"
+  },
+  {
+   "name": "W81 a key of several words is at most 64 characters; the blanks before its colon are no part of it",
+   "input": {
+    "markdown": "## Pull requests from agents\nMax                                                            lines changed: 800\nMax lines changed                                                  : 900"
+   },
+   "expect": {
+    "protocol": "gitbills-agents-policy/1",
+    "present": true,
+    "path": "AGENTS.md",
+    "source": "explicit_section",
+    "truncated": false,
+    "rules": {
+     "agents": "allowed_with_preflight",
+     "max_open_prs_per_author": null,
+     "max_diff_lines": 900,
+     "require_linked_issue": false,
+     "require_disclosure": false,
+     "require_tests_for_code": false,
+     "commercial_vendor_prs": "require_vouch",
+     "scout_vouches": "allow"
+    },
+    "explicit_keys": [
+     "max_diff_lines"
+    ],
+    "inferred_hints": [],
+    "parse_warnings": [],
+    "policy_sha256": "9dd53513580b57a54b23f4695f19be295510acc42dae5d2d7cdf9e65c6037833"
+   },
+   "expect_terminal": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  agents: allowed_with_preflight\n  max_open_prs_per_author: no limit\n  max_diff_lines: 900 (set in AGENTS.md)\n  require_linked_issue: false\n  require_disclosure: false\n  require_tests_for_code: false\n  commercial_vendor_prs: require_vouch\n  scout_vouches: allow\n  Policy sha256 9dd53513580b57a54b23f4695f19be295510acc42dae5d2d7cdf9e65c6037833"
   }
  ],
  "evaluate": [
@@ -2887,6 +3653,221 @@
    "expect_terminal": "AGENTS.md policy (?): no AGENTS.md: the default rules apply\n  agents: Vouch-Required\n  max_open_prs_per_author: 0\n  max_diff_lines: 60\n  require_linked_issue: yes\n  require_disclosure: false\n  require_tests_for_code: false\n  commercial_vendor_prs: require_vouch\n  scout_vouches: never\n  Prose hints (advice, never enforced): link_issue\n  Policy sha256 abababababababababababababababababababababababababababababababab\n  Add a policy: gitbills policy --init --write creates AGENTS.md with a \"## Pull requests from agents\" block\n  Pull request: blocked_policy (3 violation(s))\n  - medium vouch_required_by_policy: The repository holds pull requests from agents for a maintainer vouch, or a scout vouch where its policy allows them.\n  - medium max_diff_lines_exceeded: The diff has more changed lines than the repository takes without a maintainer vouch.\n  - high missing_linked_issue: The repository asks every pull request to name an issue (#123, owner/repo#123, GH-123 or an issue URL).\n  Blocked by AGENTS.md: fix each blocking violation above before you open the pull request.",
    "expect_brief": "AGENTS.md policy (?): no AGENTS.md: the default rules apply\n  Prose hints (advice, never enforced): link_issue\n  Pull request: blocked_policy (3 violation(s))\n  - medium vouch_required_by_policy: The repository holds pull requests from agents for a maintainer vouch, or a scout vouch where its policy allows them.\n  - medium max_diff_lines_exceeded: The diff has more changed lines than the repository takes without a maintainer vouch.\n  - high missing_linked_issue: The repository asks every pull request to name an issue (#123, owner/repo#123, GH-123 or an issue URL).\n  Blocked by AGENTS.md: fix each blocking violation above before you open the pull request.",
    "expect_markdown": "**AGENTS.md policy:** `blocked_policy`, 3 violation(s) (`gitbills-agents-policy/1`, `?` in `?`, policy `abababababab`)"
+  },
+  {
+   "name": "W81 the gitbills README block: code without tests waits for a vouch",
+   "input": {
+    "markdown": "## Pull requests from agents\n- Preflight: run `npx --yes github:fitzss/gitbills#v0.1.2 preflight --markdown` and paste its receipt into the PR body.\n- Max files changed: 25\n- Max lines changed: 800\n- Tests: required for code changes\n- Protected paths: .github/workflows/, LICENSE",
+    "pr": {
+     "authorAssociation": "NONE",
+     "touchesCode": true,
+     "diffLines": 120
+    }
+   },
+   "expect": {
+    "protocol": "gitbills-agents-policy/1",
+    "compliant": false,
+    "status": "needs_vouch",
+    "exempt": null,
+    "violations": [
+     {
+      "code": "missing_tests_for_code",
+      "rule": "require_tests_for_code",
+      "severity": "medium",
+      "status": "needs_vouch",
+      "message": "The repository asks for test changes with every code change."
+     }
+    ],
+    "inferred_hints": [],
+    "policy_sha256": "1388d6a6e28dcff28371ddf1abfed33268a3542a3352b5c61e4cd29ab605e83e"
+   },
+   "expect_terminal": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  agents: allowed_with_preflight (set in AGENTS.md)\n  max_open_prs_per_author: no limit\n  max_diff_lines: 800 (set in AGENTS.md)\n  require_linked_issue: false\n  require_disclosure: false\n  require_tests_for_code: true (set in AGENTS.md)\n  commercial_vendor_prs: require_vouch\n  scout_vouches: allow\n  Policy sha256 1388d6a6e28dcff28371ddf1abfed33268a3542a3352b5c61e4cd29ab605e83e\n  Pull request: needs_vouch (1 violation(s))\n  - medium missing_tests_for_code: The repository asks for test changes with every code change.\n  Under AGENTS.md this pull request needs a maintainer's vouch: fix the violations above, or ask a maintainer to vouch.",
+   "expect_brief": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  Pull request: needs_vouch (1 violation(s))\n  - medium missing_tests_for_code: The repository asks for test changes with every code change.\n  Under AGENTS.md this pull request needs a maintainer's vouch: fix the violations above, or ask a maintainer to vouch.",
+   "expect_markdown": "**AGENTS.md policy:** `needs_vouch`, 1 violation(s) (`gitbills-agents-policy/1`, `explicit_section` in `AGENTS.md`, policy `1388d6a6e28d`)"
+  },
+  {
+   "name": "W81 the gitbills README block: over 800 changed lines waits for a vouch",
+   "input": {
+    "markdown": "## Pull requests from agents\n- Preflight: run `npx --yes github:fitzss/gitbills#v0.1.2 preflight --markdown` and paste its receipt into the PR body.\n- Max files changed: 25\n- Max lines changed: 800\n- Tests: required for code changes\n- Protected paths: .github/workflows/, LICENSE",
+    "pr": {
+     "authorAssociation": "CONTRIBUTOR",
+     "touchesCode": true,
+     "touchesTests": true,
+     "diffLines": 801
+    }
+   },
+   "expect": {
+    "protocol": "gitbills-agents-policy/1",
+    "compliant": false,
+    "status": "needs_vouch",
+    "exempt": null,
+    "violations": [
+     {
+      "code": "max_diff_lines_exceeded",
+      "rule": "max_diff_lines",
+      "severity": "medium",
+      "status": "needs_vouch",
+      "message": "The diff has more changed lines than the repository takes without a maintainer vouch."
+     }
+    ],
+    "inferred_hints": [],
+    "policy_sha256": "1388d6a6e28dcff28371ddf1abfed33268a3542a3352b5c61e4cd29ab605e83e"
+   },
+   "expect_terminal": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  agents: allowed_with_preflight (set in AGENTS.md)\n  max_open_prs_per_author: no limit\n  max_diff_lines: 800 (set in AGENTS.md)\n  require_linked_issue: false\n  require_disclosure: false\n  require_tests_for_code: true (set in AGENTS.md)\n  commercial_vendor_prs: require_vouch\n  scout_vouches: allow\n  Policy sha256 1388d6a6e28dcff28371ddf1abfed33268a3542a3352b5c61e4cd29ab605e83e\n  Pull request: needs_vouch (1 violation(s))\n  - medium max_diff_lines_exceeded: The diff has more changed lines than the repository takes without a maintainer vouch.\n  Under AGENTS.md this pull request needs a maintainer's vouch: fix the violations above, or ask a maintainer to vouch.",
+   "expect_brief": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  Pull request: needs_vouch (1 violation(s))\n  - medium max_diff_lines_exceeded: The diff has more changed lines than the repository takes without a maintainer vouch.\n  Under AGENTS.md this pull request needs a maintainer's vouch: fix the violations above, or ask a maintainer to vouch.",
+   "expect_markdown": "**AGENTS.md policy:** `needs_vouch`, 1 violation(s) (`gitbills-agents-policy/1`, `explicit_section` in `AGENTS.md`, policy `1388d6a6e28d`)"
+  },
+  {
+   "name": "W81 the gitbills README block: a tested change within its caps passes",
+   "input": {
+    "markdown": "## Pull requests from agents\n- Preflight: run `npx --yes github:fitzss/gitbills#v0.1.2 preflight --markdown` and paste its receipt into the PR body.\n- Max files changed: 25\n- Max lines changed: 800\n- Tests: required for code changes\n- Protected paths: .github/workflows/, LICENSE",
+    "pr": {
+     "authorAssociation": "FIRST_TIME_CONTRIBUTOR",
+     "touchesCode": true,
+     "touchesTests": true,
+     "diffLines": 800
+    }
+   },
+   "expect": {
+    "protocol": "gitbills-agents-policy/1",
+    "compliant": true,
+    "status": "pass",
+    "exempt": null,
+    "violations": [],
+    "inferred_hints": [],
+    "policy_sha256": "1388d6a6e28dcff28371ddf1abfed33268a3542a3352b5c61e4cd29ab605e83e"
+   },
+   "expect_terminal": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  agents: allowed_with_preflight (set in AGENTS.md)\n  max_open_prs_per_author: no limit\n  max_diff_lines: 800 (set in AGENTS.md)\n  require_linked_issue: false\n  require_disclosure: false\n  require_tests_for_code: true (set in AGENTS.md)\n  commercial_vendor_prs: require_vouch\n  scout_vouches: allow\n  Policy sha256 1388d6a6e28dcff28371ddf1abfed33268a3542a3352b5c61e4cd29ab605e83e\n  Pull request: pass (0 violation(s))",
+   "expect_brief": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  Pull request: pass (0 violation(s))",
+   "expect_markdown": "**AGENTS.md policy:** `pass`, 0 violation(s) (`gitbills-agents-policy/1`, `explicit_section` in `AGENTS.md`, policy `1388d6a6e28d`)"
+  },
+  {
+   "name": "W81 first-time contributors: vouch required holds a newcomer",
+   "input": {
+    "markdown": "## Pull requests from agents\n- First-time contributors: vouch required",
+    "pr": {
+     "authorAssociation": "FIRST_TIME_CONTRIBUTOR"
+    }
+   },
+   "expect": {
+    "protocol": "gitbills-agents-policy/1",
+    "compliant": false,
+    "status": "needs_vouch",
+    "exempt": null,
+    "violations": [
+     {
+      "code": "vouch_required_by_policy",
+      "rule": "agents",
+      "severity": "medium",
+      "status": "needs_vouch",
+      "message": "The repository holds pull requests from agents for a maintainer vouch, or a scout vouch where its policy allows them."
+     }
+    ],
+    "inferred_hints": [],
+    "policy_sha256": "521aa6137b6bd9d44a185138a3b8cdb0e74923463b282c51230a194a315c943d"
+   },
+   "expect_terminal": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  agents: vouch_required (set in AGENTS.md)\n  max_open_prs_per_author: no limit\n  max_diff_lines: no limit\n  require_linked_issue: false\n  require_disclosure: false\n  require_tests_for_code: false\n  commercial_vendor_prs: require_vouch\n  scout_vouches: allow\n  Policy sha256 521aa6137b6bd9d44a185138a3b8cdb0e74923463b282c51230a194a315c943d\n  Pull request: needs_vouch (1 violation(s))\n  - medium vouch_required_by_policy: The repository holds pull requests from agents for a maintainer vouch, or a scout vouch where its policy allows them.\n  Under AGENTS.md this pull request needs a maintainer's vouch: fix the violations above, or ask a maintainer to vouch.",
+   "expect_brief": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  Pull request: needs_vouch (1 violation(s))\n  - medium vouch_required_by_policy: The repository holds pull requests from agents for a maintainer vouch, or a scout vouch where its policy allows them.\n  Under AGENTS.md this pull request needs a maintainer's vouch: fix the violations above, or ask a maintainer to vouch.",
+   "expect_markdown": "**AGENTS.md policy:** `needs_vouch`, 1 violation(s) (`gitbills-agents-policy/1`, `explicit_section` in `AGENTS.md`, policy `521aa6137b6b`)"
+  },
+  {
+   "name": "W81 first-time contributors: vouch required, and a scout vouch clears it where scout vouches count",
+   "input": {
+    "markdown": "## Pull requests from agents\n- First-time contributors: vouch required",
+    "pr": {
+     "authorAssociation": "FIRST_TIME_CONTRIBUTOR",
+     "hasScoutAval": true
+    }
+   },
+   "expect": {
+    "protocol": "gitbills-agents-policy/1",
+    "compliant": true,
+    "status": "pass",
+    "exempt": null,
+    "violations": [],
+    "inferred_hints": [],
+    "policy_sha256": "521aa6137b6bd9d44a185138a3b8cdb0e74923463b282c51230a194a315c943d"
+   },
+   "expect_terminal": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  agents: vouch_required (set in AGENTS.md)\n  max_open_prs_per_author: no limit\n  max_diff_lines: no limit\n  require_linked_issue: false\n  require_disclosure: false\n  require_tests_for_code: false\n  commercial_vendor_prs: require_vouch\n  scout_vouches: allow\n  Policy sha256 521aa6137b6bd9d44a185138a3b8cdb0e74923463b282c51230a194a315c943d\n  Pull request: pass (0 violation(s))",
+   "expect_brief": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  Pull request: pass (0 violation(s))",
+   "expect_markdown": "**AGENTS.md policy:** `pass`, 0 violation(s) (`gitbills-agents-policy/1`, `explicit_section` in `AGENTS.md`, policy `521aa6137b6b`)"
+  },
+  {
+   "name": "W81 gitbills names for every rule: a pull request that breaks them all",
+   "input": {
+    "markdown": "## Pull requests from agents\nAgent PRs: vouched_only\nMax open PRs: 1\nMax lines changed: 100\nIssue link: required\nAI disclosure: required\nTests: required\nVendor PRs: require_bond\nScout vouches: maintainers_only",
+    "pr": {
+     "authorIsBot": true,
+     "hasScoutAval": true,
+     "openPrsByAuthor": 2,
+     "diffLines": 101,
+     "touchesCode": true,
+     "isVendorPr": true,
+     "title": "feat: add a provider"
+    }
+   },
+   "expect": {
+    "protocol": "gitbills-agents-policy/1",
+    "compliant": false,
+    "status": "blocked_policy",
+    "exempt": null,
+    "violations": [
+     {
+      "code": "vouch_required_by_policy",
+      "rule": "agents",
+      "severity": "medium",
+      "status": "needs_vouch",
+      "message": "The repository holds pull requests from agents for a maintainer vouch, or a scout vouch where its policy allows them."
+     },
+     {
+      "code": "max_open_prs_exceeded",
+      "rule": "max_open_prs_per_author",
+      "severity": "high",
+      "status": "blocked_policy",
+      "message": "The author has more open pull requests here than the repository allows at once."
+     },
+     {
+      "code": "max_diff_lines_exceeded",
+      "rule": "max_diff_lines",
+      "severity": "medium",
+      "status": "needs_vouch",
+      "message": "The diff has more changed lines than the repository takes without a maintainer vouch."
+     },
+     {
+      "code": "missing_linked_issue",
+      "rule": "require_linked_issue",
+      "severity": "high",
+      "status": "blocked_policy",
+      "message": "The repository asks every pull request to name an issue (#123, owner/repo#123, GH-123 or an issue URL)."
+     },
+     {
+      "code": "missing_agent_disclosure",
+      "rule": "require_disclosure",
+      "severity": "medium",
+      "status": "needs_vouch",
+      "message": "The repository asks bot accounts to say the work is agent work (AI-assisted, agent-authored, a Co-authored-by trailer, a GitBills PR receipt link or a preflight)."
+     },
+     {
+      "code": "missing_tests_for_code",
+      "rule": "require_tests_for_code",
+      "severity": "medium",
+      "status": "needs_vouch",
+      "message": "The repository asks for test changes with every code change."
+     },
+     {
+      "code": "vendor_pr_requires_bond",
+      "rule": "commercial_vendor_prs",
+      "severity": "high",
+      "status": "needs_bond",
+      "message": "The repository asks a commercial vendor for a review bond."
+     }
+    ],
+    "inferred_hints": [],
+    "policy_sha256": "6e33b920cc618625add4ebf61c0de9bb9a94293e67498fb70b8ec505387897fe"
+   },
+   "expect_terminal": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  agents: vouch_required (set in AGENTS.md)\n  max_open_prs_per_author: 1 (set in AGENTS.md)\n  max_diff_lines: 100 (set in AGENTS.md)\n  require_linked_issue: true (set in AGENTS.md)\n  require_disclosure: true (set in AGENTS.md)\n  require_tests_for_code: true (set in AGENTS.md)\n  commercial_vendor_prs: require_bond (set in AGENTS.md)\n  scout_vouches: disabled (set in AGENTS.md)\n  Policy sha256 6e33b920cc618625add4ebf61c0de9bb9a94293e67498fb70b8ec505387897fe\n  Pull request: blocked_policy (7 violation(s))\n  - medium vouch_required_by_policy: The repository holds pull requests from agents for a maintainer vouch, or a scout vouch where its policy allows them.\n  - high max_open_prs_exceeded: The author has more open pull requests here than the repository allows at once.\n  - medium max_diff_lines_exceeded: The diff has more changed lines than the repository takes without a maintainer vouch.\n  - high missing_linked_issue: The repository asks every pull request to name an issue (#123, owner/repo#123, GH-123 or an issue URL).\n  - medium missing_agent_disclosure: The repository asks bot accounts to say the work is agent work (AI-assisted, agent-authored, a Co-authored-by trailer, a GitBills PR receipt link or a preflight).\n  - medium missing_tests_for_code: The repository asks for test changes with every code change.\n  - high vendor_pr_requires_bond: The repository asks a commercial vendor for a review bond.\n  Blocked by AGENTS.md: fix each blocking violation above before you open the pull request.",
+   "expect_brief": "AGENTS.md policy (gitbills-agents-policy/1): the policy section of AGENTS.md\n  Pull request: blocked_policy (7 violation(s))\n  - medium vouch_required_by_policy: The repository holds pull requests from agents for a maintainer vouch, or a scout vouch where its policy allows them.\n  - high max_open_prs_exceeded: The author has more open pull requests here than the repository allows at once.\n  - medium max_diff_lines_exceeded: The diff has more changed lines than the repository takes without a maintainer vouch.\n  - high missing_linked_issue: The repository asks every pull request to name an issue (#123, owner/repo#123, GH-123 or an issue URL).\n  - medium missing_agent_disclosure: The repository asks bot accounts to say the work is agent work (AI-assisted, agent-authored, a Co-authored-by trailer, a GitBills PR receipt link or a preflight).\n  - medium missing_tests_for_code: The repository asks for test changes with every code change.\n  - high vendor_pr_requires_bond: The repository asks a commercial vendor for a review bond.\n  Blocked by AGENTS.md: fix each blocking violation above before you open the pull request.",
+   "expect_markdown": "**AGENTS.md policy:** `blocked_policy`, 7 violation(s) (`gitbills-agents-policy/1`, `explicit_section` in `AGENTS.md`, policy `6e33b920cc61`)"
   }
  ],
  "snippet": [
@@ -2983,6 +3964,16 @@
     "code": "invalid_overrides",
     "message": "agents: invalid_choice."
    }
+  },
+  {
+   "name": "W81 values as gitbills writes them are written as the directives take them",
+   "input": {
+    "agents": "vouched_only",
+    "require_tests_for_code": "required for code changes",
+    "require_disclosure": "optional",
+    "scout_vouches": "maintainers_only"
+   },
+   "expect": "## Pull requests from agents\n- agents: vouch_required\n- max_open_prs_per_author: 2\n- require_linked_issue: true\n- require_disclosure: false\n- require_tests_for_code: true\n- commercial_vendor_prs: require_vouch\n- scout_vouches: disabled"
   }
  ],
  "diff_summary": [

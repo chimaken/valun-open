@@ -11,7 +11,10 @@
 //                 (every heading form, emphasis and colons, bullets, wrapped keys, quotes, comments, case and dashes),
 //                 fenced examples, HTML comments and code spans, every warning reason with its line, the first valid
 //                 value applying, line endings, a byte order mark, hidden characters, the 50-warning and 262,144-byte
-//                 caps. expect is the policy, expect_terminal formatAgentsPolicyTerminal(policy).
+//                 caps; and (W81, #279) the standalone fitzss/gitbills dialect: its README block, its key names (several
+//                 words, any case, wrapped), booleans in words, its choice names, its preflight and vouch rules setting
+//                 agents, its own rules read without a warning, and prose with a colon left alone. expect is the policy,
+//                 expect_terminal formatAgentsPolicyTerminal(policy).
 //   evaluate      evaluatePrAgainstAgentsPolicy over every rule: maintainer exemption, bots, vendor vouch and bond, scout
 //                 vouches allowed and disabled, the open-PR and diff-line caps, issue references, disclosure (and a
 //                 preflight receipt), tests for code, several violations, facts of another type, camelCase and
@@ -45,6 +48,10 @@ const cp = String.fromCodePoint;
 const md = (...lines) => lines.join('\n');
 const H = '## Pull requests from agents';
 const FENCE = '`'.repeat(3);
+// W81: the block fitzss/gitbills' README and `gitbills policy --init` suggest (its src/policy.js POLICY_BLOCK, v0.1.2).
+const GITBILLS_BLOCK = md(H,
+  '- Preflight: run `npx --yes github:fitzss/gitbills#v0.1.2 preflight --markdown` and paste its receipt into the PR body.',
+  '- Max files changed: 25', '- Max lines changed: 800', '- Tests: required for code changes', '- Protected paths: .github/workflows/, LICENSE');
 
 // ---------------------------------------------------------------------------------------------------------------------
 // parse
@@ -123,6 +130,50 @@ const parse = [
   ['the caller cut the text: truncated', {markdown: md(H, 'agents: welcome'), truncated: true}],
   ['over 262,144 bytes: cut at a whole character, truncated', {markdown_parts: [[`${H}\nagents: vouch_required\n`, 1],
     [`${ch(0xe9)}`, 131_100], ['\n## GitBills\nagents: maintainers_only\n', 1]]}],
+  // W81 (#279): the dialect of the standalone fitzss/gitbills CLI and Action.
+  ['W81 the fitzss/gitbills README block: read whole, without a warning', {markdown: GITBILLS_BLOCK}],
+  ['W81 the README block inside an AGENTS.md, beside prose and a fenced example', {markdown: md('# AGENTS.md', '',
+    'Run the tests before opening a pull request.', '', FENCE, '## Pull requests from agents', '- Max lines changed: 5', FENCE, '',
+    GITBILLS_BLOCK, '', '## Style', 'Max lines changed: 5')}],
+  ['W81 keys of several words: any case, dashes, bold, backticks and a __ wrap', {markdown: md(H, '**Max lines changed:** 300',
+    '__AI disclosure__: required', '`Linked issue`: yes', '- Max-Open PRs: 3', '* Require  tests\tfor code: true')}],
+  ['W81 every gitbills name of a directive', {markdown: md(H, 'Agent PRs: maintainers_only', 'max_open_prs: 4',
+    'Max changed lines: 250', 'Tests required: yes', 'Issue link: required', 'AI disclosure: true', 'Vendor PRs: require_bond')}],
+  ['W81 the other gitbills names: ai_prs, max_lines, require_tests, linked_issue, disclose_ai, disclosure', {markdown: md(H,
+    'AI PRs: welcome', 'Max lines: 60', 'Require tests: required', 'Linked issue: no', 'Disclose AI: optional', 'Disclosure: true')}],
+  ['W81 booleans in words: required, must, always, yes, true', {markdown: md(H, 'Tests: required for code changes',
+    'Issue link: must name an issue', 'AI disclosure: Always, in the description')}],
+  ['W81 booleans in words: optional, not required, never, off, no, false', {markdown: md(H, 'Tests: optional for docs',
+    'Issue link: Not  required', 'AI disclosure: never', '## GitBills', 'require_tests_for_code: off', 'require_linked_issue: No, thanks',
+    'require_disclosure: false (for now)')}],
+  ['W81 words that settle nothing are still not_a_boolean', {markdown: md(H, 'Tests: maybe', 'Issue link: requires discussion',
+    'AI disclosure: nope', 'require_linked_issue: maybe', 'require_tests_for_code: on')}],
+  ['W81 a preflight expected: allowed_with_preflight', {markdown: md(H, '- Preflight: required')}],
+  ['W81 a preflight turned off welcomes agents', {markdown: md(H, '- Preflight: optional (we read every PR)')}],
+  ['W81 a required vouch outranks the preflight', {markdown: md(H, '- Preflight: run `gitbills preflight`',
+    '- First-time contributors: vouch required')}],
+  ['W81 a vouch made optional: allowed_with_preflight', {markdown: md(H, '- Vouch: no')}],
+  ['W81 a vouch made optional and a preflight turned off: welcome', {markdown: md(H, '- First-time contributors: false',
+    '## GitBills', 'vouch: optional', 'preflight: off')}],
+  ['W81 an agents line outranks preflight and vouch, with no duplicate_key', {markdown: md(H, '- Preflight: no',
+    '- Vouch: required', '- agents: allowed_with_preflight')}],
+  ['W81 a later preflight or vouch that changes the first is a duplicate_key', {markdown: md(H, 'Preflight: run it',
+    'preflight: never', 'Preflight: yes', 'Vouch: required', 'First-time contributors: optional', 'vouch: always')}],
+  ['W81 gitbills choice names: agents allowed and vouched_only, scout_vouches maintainers_only', {markdown: md(H,
+    'agents: Allowed', 'scout_vouches: Maintainers Only', 'commercial_vendor_prs: reject', '## GitBills', 'agents: vouched-only')}],
+  ['W81 rules only gitbills enforces: read without a warning, nothing set; an empty or long value is still said', {markdown: md(H,
+    'Max files changed: 25', 'max_changed_files: lots', 'Max files: 3', 'Protected paths: .github/workflows/, LICENSE',
+    'Forbidden paths: secrets/', 'Do not touch: vendor/', 'Dependencies: none', 'New dependencies:', `Runtime dependencies: ${'x'.repeat(201)}`)}],
+  ['W81 prose with a colon stays prose: only keys of several words that name a rule count', {markdown: md(H,
+    'Please open an issue before submitting a pull request: see CONTRIBUTING.md', 'Max lines changed per file: 10',
+    'See the docs: https://example.com/policy', 'Note that agents: welcome', 'Max lines: 400')}],
+  ['W81 gitbills names indented 4 or more are code: indented_too_deep', {markdown: md(H, '    Max lines changed: 800',
+    '\t- Tests: required', '   - Issue link: required')}],
+  ['W81 limits keep their range; the first valid value of a directive applies under any of its names', {markdown: md(H,
+    'Max lines changed: 20000', 'max_diff_lines: 400', 'Max lines: 800', 'Max changed lines: 400', 'Max open PRs: 0',
+    'max_open_prs_per_author: 2')}],
+  ['W81 a key of several words is at most 64 characters; the blanks before its colon are no part of it', {markdown: md(H,
+    `Max${' '.repeat(60)}lines changed: 800`, `Max lines changed${' '.repeat(50)}: 900`)}],
 ];
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -190,6 +241,21 @@ const evaluate = [
   ['a hand-made policy: rule values as lines give them, and values it cannot hold read as defaults', {policy: {
     rules: {agents: 'Vouch-Required', max_diff_lines: '60', require_linked_issue: 'yes', scout_vouches: 'never', max_open_prs_per_author: 0},
     inferred_hints: ['link_issue', 'bogus', 3], policy_sha256: 'ab'.repeat(32)}, pr: {title: 'docs', diffLines: 61}}],
+  // W81 (#279): the fitzss/gitbills dialect, enforced as the eight directives it names.
+  ['W81 the gitbills README block: code without tests waits for a vouch', {markdown: GITBILLS_BLOCK,
+    pr: {authorAssociation: 'NONE', touchesCode: true, diffLines: 120}}],
+  ['W81 the gitbills README block: over 800 changed lines waits for a vouch', {markdown: GITBILLS_BLOCK,
+    pr: {authorAssociation: 'CONTRIBUTOR', touchesCode: true, touchesTests: true, diffLines: 801}}],
+  ['W81 the gitbills README block: a tested change within its caps passes', {markdown: GITBILLS_BLOCK,
+    pr: {authorAssociation: 'FIRST_TIME_CONTRIBUTOR', touchesCode: true, touchesTests: true, diffLines: 800}}],
+  ['W81 first-time contributors: vouch required holds a newcomer', {markdown: md(H, '- First-time contributors: vouch required'),
+    pr: {authorAssociation: 'FIRST_TIME_CONTRIBUTOR'}}],
+  ['W81 first-time contributors: vouch required, and a scout vouch clears it where scout vouches count', {markdown: md(H,
+    '- First-time contributors: vouch required'), pr: {authorAssociation: 'FIRST_TIME_CONTRIBUTOR', hasScoutAval: true}}],
+  ['W81 gitbills names for every rule: a pull request that breaks them all', {markdown: md(H, 'Agent PRs: vouched_only',
+    'Max open PRs: 1', 'Max lines changed: 100', 'Issue link: required', 'AI disclosure: required', 'Tests: required',
+    'Vendor PRs: require_bond', 'Scout vouches: maintainers_only'), pr: {authorIsBot: true, hasScoutAval: true, openPrsByAuthor: 2,
+    diffLines: 101, touchesCode: true, isVendorPr: true, title: 'feat: add a provider'}}],
 ];
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -206,6 +272,8 @@ const snippet = [
   ['a value out of range is refused', {max_diff_lines: 5}],
   ['a number for a boolean is refused', {require_disclosure: 1}],
   ['a value that is no choice is refused', {agents: 'everyone'}],
+  ['W81 values as gitbills writes them are written as the directives take them', {agents: 'vouched_only',
+    require_tests_for_code: 'required for code changes', require_disclosure: 'optional', scout_vouches: 'maintainers_only'}],
 ];
 
 // ---------------------------------------------------------------------------------------------------------------------

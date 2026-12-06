@@ -16,7 +16,11 @@ only when it starts a line); a section under a level-2 or level-3 heading named 
 requests", "gitbills" or "gitbills policy" (lowercased, emphasis and code marks dropped, a closing colon or period
 dropped); directives indented at most 3 columns, keys maybe in backticks or bold, the first valid value of a key
 applying; parse_warnings [{key, value, reason, line}] (at most 50); the five prose hints over paragraphs and headings;
-policy_sha256 the SHA-256 of JSON {protocol, rules}.
+policy_sha256 the SHA-256 of JSON {protocol, rules}. W81 (#279): the standalone fitzss/gitbills dialect reads the same
+(`- Max lines changed: 800`, `- Tests: required for code changes`, `- Preflight: run ...`): its key names, keys of several
+words that name a directive or one of them, booleans that start with required or optional words, gitbills' names for
+the agents and scout_vouches choices, and its preflight and vouch rules setting agents when no agents line does (see
+js/src/agents_policy.js).
 
 This file is plain ASCII.
 """
@@ -140,6 +144,34 @@ _CHOICES = {
 }
 _STATUS_RANK = {'pass': 0, 'needs_vouch': 1, 'needs_bond': 2, 'blocked_policy': 3}
 _HEX64_RE = re.compile(r'[0-9a-f]{64}')
+# W81 (#279), as the server reads it: the standalone fitzss/gitbills CLI and Action (src/policy.js KEYS, v0.1.1) write the
+# same rules under other names. Each name, as _directive_of writes a key, is read as the directive it sets; preflight and
+# vouch are gitbills' own rules, which set agents here; None marks a rule only gitbills enforces (files changed, protected
+# paths, dependencies): read without a warning, never a rule here.
+_DIALECT_KEYS = {
+    'agent_prs': 'agents', 'ai_prs': 'agents', 'max_open_prs': 'max_open_prs_per_author',
+    'max_lines_changed': 'max_diff_lines', 'max_changed_lines': 'max_diff_lines', 'max_lines': 'max_diff_lines',
+    'tests': 'require_tests_for_code', 'tests_required': 'require_tests_for_code', 'require_tests': 'require_tests_for_code',
+    'issue_link': 'require_linked_issue', 'linked_issue': 'require_linked_issue',
+    'ai_disclosure': 'require_disclosure', 'disclose_ai': 'require_disclosure', 'disclosure': 'require_disclosure',
+    'vendor_prs': 'commercial_vendor_prs',
+    'preflight': 'preflight', 'vouch': 'vouch', 'first_time_contributors': 'vouch',
+    'max_files_changed': None, 'max_changed_files': None, 'max_files': None, 'protected_paths': None, 'forbidden_paths': None,
+    'do_not_touch': None, 'dependencies': None, 'new_dependencies': None, 'runtime_dependencies': None,
+}
+_NO_DIRECTIVE = object()
+# The choices gitbills names otherwise (its agents allowed and vouched_only, its scout_vouches maintainers_only).
+_CHOICE_ALIASES = {
+    'agents': {'allowed': 'welcome', 'vouched_only': 'vouch_required'},
+    'scout_vouches': {'maintainers_only': 'disabled'},
+}
+# A boolean is true when its value starts with one of these words and false when it starts with the others; gitbills'
+# preflight is expected unless the value starts with a negative word, and its vouch is required when one of its required
+# words appears and no negative word leads. ASCII case folding and an ASCII \b, as JavaScript reads /.../i.
+_TRUE_WORDS_RE = re.compile(r'(?:required|must|always|yes|true)\b', _AI)
+_NEGATIVE_WORDS_RE = re.compile(r'(?:optional|not[ \t]+required|no|never|off|false)\b', _AI)
+_REQUIRED_WORD_RE = re.compile(r'\b(?:required|require|must|yes|always|on|true)\b', _AI)
+_KEY_SEP_RE = re.compile(r'[ \t]+|-')
 
 
 def _ascii_lower(s):
@@ -232,19 +264,28 @@ _WHOLE_RE = re.compile(r'(?:0|[1-9][0-9]*)')
 
 
 def _read_value(key, value):
-    """A value as a line gives it (cleaned, case kept) for one directive: (True, value) or (False, reason)."""
+    """A value as a line gives it (cleaned, case kept) for one directive: (True, value) or (False, reason). key is a
+    directive, or a _DIALECT_KEYS target: preflight and vouch (True when the rule applies), None (any value; no rule
+    here)."""
     if value == '':
         return False, 'empty_value'
     if _utf16_len(value) > AGENTS_POLICY_MAX_VALUE_CHARS:
         return False, 'value_too_long'
+    if key is None:
+        return True, None
+    if key == 'preflight':
+        return True, _NEGATIVE_WORDS_RE.match(value) is None
+    if key == 'vouch':
+        return True, _NEGATIVE_WORDS_RE.match(value) is None and _REQUIRED_WORD_RE.search(value) is not None
     lower = value.lower()
     if key in _CHOICES:
-        choice = _DASH_RUN_RE.sub('_', lower)
+        written = _DASH_RUN_RE.sub('_', lower)
+        choice = _CHOICE_ALIASES.get(key, {}).get(written, written)
         return (True, choice) if choice in _CHOICES[key] else (False, 'invalid_choice')
     if key in _BOOLEAN_KEYS:
-        if lower in ('true', 'yes'):
+        if _TRUE_WORDS_RE.match(value):
             return True, True
-        if lower in ('false', 'no'):
+        if _NEGATIVE_WORDS_RE.match(value):
             return True, False
         return False, 'not_a_boolean'
     if lower in AGENTS_POLICY_NULL_WORDS:
@@ -520,15 +561,29 @@ def _directive_of(line):
         wrap = '`'
     i += len(wrap)
     start = i
-    if not _letter(_code(line, i)):
-        return None
-    while i < n and i - start < 64 and _key_char(_code(line, i)):
-        i += 1
-    if i < n and _key_char(_code(line, i)):
-        return None
-    if wrap == '__' and i - start > 2 and line.startswith('__', i - 2):
+    # The key: words (a letter, then letters, digits, _ and -) with blanks between them, 64 characters in all.
+    last = i
+    while True:
+        if not _letter(_code(line, i)):
+            return None
+        last = i
+        while i < n and i - start < 64 and _key_char(_code(line, i)):
+            i += 1
+        if i < n and _key_char(_code(line, i)):
+            return None
+        k = i
+        while k < n and k - start < 64 and _blank(_code(line, k)):
+            k += 1
+        if k == i or not _letter(_code(line, k)):
+            break
+        i = k
+    if wrap == '__' and i - last > 2 and line.startswith('__', i - 2):
         i -= 2
-    key = _ascii_lower(line[start:i]).replace('-', '_')
+    key = _KEY_SEP_RE.sub('_', _ascii_lower(line[start:i]))
+    # Several words (`Max lines changed`, as gitbills writes its rules) are a key only when they name a directive or a
+    # _DIALECT_KEYS rule: any other is prose.
+    if last > start and key not in AGENTS_POLICY_DEFAULT_RULES and key not in _DIALECT_KEYS:
+        return None
     j = i
     while j < n and _blank(_code(line, j)):
         j += 1
@@ -609,30 +664,47 @@ def _scan_agents_md(text):
         else:
             warnings.append({'key': key, 'value': _shown_value(value), 'reason': reason, 'line': line_no})
 
+    # gitbills' preflight and vouch rules, each its first valid value: they set agents when no agents line does.
+    agents_from = {}
+
     def directive(line, line_no):
         d = _directive_of(line)
         if d is None:
             return
         indent, key, value = d
-        known = key in AGENTS_POLICY_DEFAULT_RULES
+        # The directive a line sets: its own key, or what _DIALECT_KEYS reads it as (_NO_DIRECTIVE: none).
+        target = key if key in AGENTS_POLICY_DEFAULT_RULES else _DIALECT_KEYS.get(key, _NO_DIRECTIVE)
         if indent >= 4:
-            if known:
+            if target is not _NO_DIRECTIVE:
                 warn(key, value, 'indented_too_deep', line_no)
             return
-        if not known:
+        if target is _NO_DIRECTIVE:
             if '_' in key:
                 warn(key, value, 'unknown_key', line_no)
             return
-        ok, result = _read_value(key, value)
-        if key in explicit:
-            if not ok or result != rules[key] or isinstance(result, bool) != isinstance(rules[key], bool):
+        ok, result = _read_value(target, value)
+        if target is None:
+            if not ok:
+                warn(key, value, result, line_no)
+            return
+        if target in ('preflight', 'vouch'):
+            if target in agents_from:
+                if not ok or result != agents_from[target]:
+                    warn(key, value, 'duplicate_key', line_no)
+            elif not ok:
+                warn(key, value, result, line_no)
+            else:
+                agents_from[target] = result
+            return
+        if target in explicit:
+            if not ok or result != rules[target] or isinstance(result, bool) != isinstance(rules[target], bool):
                 warn(key, value, 'duplicate_key', line_no)
             return
         if not ok:
             warn(key, value, result, line_no)
             return
-        rules[key] = result
-        explicit.add(key)
+        rules[target] = result
+        explicit.add(target)
 
     last_close = text.rfind('-->')
     line_start = 0
@@ -671,6 +743,12 @@ def _scan_agents_md(text):
             directive(visible, line_no)
         paragraph.append(visible)
     flush()
+    # An agents line wins. Else a required vouch holds pull requests for one, a preflight turned off welcomes them, and a
+    # preflight expected (or a vouch made optional) asks for a preflight first.
+    if 'agents' not in explicit and ('preflight' in agents_from or 'vouch' in agents_from):
+        rules['agents'] = ('vouch_required' if agents_from.get('vouch') is True
+                           else 'welcome' if agents_from.get('preflight') is False else 'allowed_with_preflight')
+        explicit.add('agents')
     return rules, explicit, hints, warnings, state['found']
 
 

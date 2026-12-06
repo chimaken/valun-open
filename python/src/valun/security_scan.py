@@ -173,8 +173,11 @@ _DEEP_STATIC_RULES = (
     ('unsafe_sql_interpolation', 'high', re.compile(
         r'\b(?:SELECT|INSERT|UPDATE|DELETE)\b(?=[^;\n]{0,200}\b(?:FROM|INTO|SET)\b)[^;\n]{0,200}'
         r"""(?:\$\{|['"][ \t]*\+[ \t]*[a-zA-Z_])""", _AI), None),
+    # W81 (#278): a trailing YAML comment, a quoted value and an action or reusable workflow below its repository still
+    # count; a 40-hex commit matches no ref here, so `@<sha>  # v1.2.3` stays clean.
     ('unpinned_github_action', 'medium', re.compile(
-        r'^[ \t]*(?:-[ \t]*)?uses:[ \t]*[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@(?:main|master|head|latest|v\d+(?:\.\d+)*)[ \t]*\Z',
+        r'''^[ \t]*(?:-[ \t]*)?uses:[ \t]*["']?[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@(?:main|master|head|latest|v\d+(?:\.\d+)*)'''
+        r'''["']?[ \t]*(?:#[^\n]*)?\Z''',
         _AI), None),
     ('insecure_http_fetch_or_redirect', 'medium', re.compile(
         r"""\bfetch[ \t]*\([ \t]*(?:`http://|['"]http://|req\.|user|input)""", _AI), None),

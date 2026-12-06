@@ -8,7 +8,8 @@
 //          (1,024 units in 768-unit steps up to 8,192, then line_truncated_unscanned), Unicode spaces, scattered
 //          zero-width and tag characters, hunk accounting, the 256-collected and 64-signal caps and every risk-grade
 //          boundary. `expect` is the answer of the server's own runDeepStaticSignals (server/lib/pilot/tab-clearing.mjs,
-//          synced from valun-app at the commit server/.synced-from names; VALUN_PILOT_DIR names another lib/pilot).
+//          synced from valun-app at the commit server/.synced-from names; VALUN_PILOT_DIR names another lib/pilot, and
+//          server_synced_from then that checkout's commit).
 //   check  the server's four /check presets and the audit's security rules (secrets, Trojan Source bidi, unsafe paths,
 //          symlinks) with title and body. `expect` is the server's evaluateDiffPlayground (gitbills-check.mjs) without
 //          elapsed_ms, every request inside the server's own limits.
@@ -24,6 +25,7 @@
 // file js/src gives a different answer for. --check: exit 1 when a file is not what the script would write.
 import fs from 'node:fs';
 import path from 'node:path';
+import {spawnSync} from 'node:child_process';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -35,7 +37,16 @@ const {runDeepStaticSignals: serverScan} = await load(path.join(PILOT, 'tab-clea
 const {evaluateDiffPlayground: serverCheck, CHECK_PRESETS} = await load(path.join(PILOT, 'gitbills-check.mjs'));
 const client = await load(path.join(ROOT, 'js', 'src', 'security_scan.js'));
 const triage = await load(path.join(ROOT, 'js', 'src', 'triage.js'));
+// The server commit the answers come from: the one server/.synced-from names, or with VALUN_PILOT_DIR that checkout's
+// HEAD (null while it has uncommitted changes, whose answers no commit holds).
 const syncedFrom = (() => {
+  if (process.env.VALUN_PILOT_DIR) {
+    const git = args => spawnSync('git', ['-C', PILOT, ...args], {encoding: 'utf8', windowsHide: true});
+    const head = git(['rev-parse', 'HEAD']);
+    const changed = git(['status', '--porcelain', '--untracked-files=no']);
+    const sha = head.status === 0 ? head.stdout.trim() : '';
+    return /^[0-9a-f]{40}$/.test(sha) && changed.status === 0 && changed.stdout.trim() === '' ? sha : null;
+  }
   try { return fs.readFileSync(path.join(ROOT, 'server', '.synced-from'), 'utf8').trim().slice(0, 40); } catch { return null; }
 })();
 
@@ -115,6 +126,17 @@ const SCAN_CASES = [
   ['unpinned action tag', [added('.github/workflows/ci.yml', '      - uses: actions/checkout@v4')]],
   ['unpinned action branch', [added('.github/workflows/ci.yml', '    uses: owner/action@main')]],
   ['SHA-pinned action is clean', [added('.github/workflows/ci.yml', '      - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567 # v4')]],
+  // W81 (#278): a trailing YAML comment no longer hides a tag or branch pin; a quoted value, an action below its
+  // repository and a reusable workflow count too; a SHA pin with its version in a comment stays clean.
+  ['W81 tag pin with a trailing comment', [added('.github/workflows/ci.yml', 'uses: acme/act@v1 # comment')]],
+  ['W81 branch pin with a version comment', [added('.github/workflows/ci.yml', '      - uses: acme/act@main   # v1')]],
+  ['W81 SHA pin with a version comment is clean', [added('.github/workflows/ci.yml', '      - uses: acme/act@0123456789abcdef0123456789abcdef01234567 # v1.0.0')]],
+  ['W81 the #278 line: a release tag with its version in a comment', [added('.github/workflows/gitbills.yml', '      - uses: fitzss/gitbills@v0.1.0   # v0.1.0')]],
+  ['W81 an action below its repository', [added('.github/workflows/codeql.yml', '      - uses: github/codeql-action/init@v3  # v3')]],
+  ['W81 a reusable workflow on a branch', [added('.github/workflows/ci.yml', '    uses: octo-org/ci/.github/workflows/build.yml@main')]],
+  ['W81 a quoted tag pin', [added('.github/workflows/ci.yml', "      - uses: 'actions/setup-node@v4' # quoted")]],
+  ['W81 a quoted SHA pin is clean', [added('.github/workflows/ci.yml', '      - uses: "actions/setup-node@0123456789abcdef0123456789abcdef01234567" # v4.0.0')]],
+  ['W81 a commented-out step is clean', [added('.github/workflows/ci.yml', '      # - uses: actions/checkout@v4')]],
   // 6. insecure_http_fetch_or_redirect.
   ['plain-HTTP fetch', [added('src/client.js', "const r = await fetch('http://example.invalid/api');")]],
   ['request-chosen fetch URL', [added('src/proxy.js', 'const r = await fetch(req.query.url);')]],
@@ -196,6 +218,9 @@ const CHECK_CASES = [
   ['unsafe path', [`diff --git a/../evil.sh b/../evil.sh\n--- a/../evil.sh\n+++ b/../evil.sh\n@@ -0,0 +1,1 @@\n+echo hi\n`], '', ''],
   ['symlink', [`diff --git a/link b/link\nnew file mode 120000\nindex 0000000..1111111\n--- /dev/null\n+++ b/link\n@@ -0,0 +1,1 @@\n+/etc/passwd\n${BS} No newline at end of file\n`], '', ''],
   ['workflow change without tests', [added('.github/workflows/ci.yml', '      - run: npm test')], 'ci: run tests', ''],
+  ['W81 a new workflow pinning a tag with its version in a comment (#278)', [fileDiff('.github/workflows/gitbills.yml', ['+on: pull_request',
+    '+jobs:', '+  gate:', '+    runs-on: ubuntu-latest', '+    steps:', '+      - uses: fitzss/gitbills@v0.1.0   # v0.1.0'], {newFile: true})],
+  'ci: add the gate', ''],
   ['AI-tool artifacts only', [fileDiff('.aider.chat.history.md', ['+# aider chat', '+> fix it'], {newFile: true})], 'fix: everything', 'Autonomous fix by RIZQ AI agent'],
   ['clean tested change', [fileDiff('src/sum.js', ['-export const sum = (a, b) => a - b;', '+export const sum = (a, b) => a + b;']) + fileDiff('test/sum.test.js', ['+assert.equal(sum(1, 2), 3);'], {newFile: true})], 'fix: sum adds', 'Adds a test.'],
   ['quoted path with octal escapes', [`diff --git "a/caf${BS}303${BS}251.js" "b/caf${BS}303${BS}251.js"\n--- "a/caf${BS}303${BS}251.js"\n+++ "b/caf${BS}303${BS}251.js"\n@@ -0,0 +1,1 @@\n+eval(q)\n`], '', ''],

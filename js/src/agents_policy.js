@@ -30,6 +30,15 @@
  *     follows), else a # comment after white space, and the white space around it. Choices are read lowercased with
  *     white space and - as _; booleans true, false, yes or no; limits as a whole number without a leading zero, or null,
  *     none, unlimited or ~ for no limit; a value over 200 characters is refused. The first valid value of a key applies.
+ *   - W81 (#279): the dialect of the standalone fitzss/gitbills CLI and Action reads the same (`- Max lines changed: 800`,
+ *     `- Tests: required for code changes`, `- Preflight: run ...`). Its key names set the directive they name; a key may
+ *     be several words with blanks between them (read joined by _) when they name a directive or one of those keys;
+ *     a boolean also takes a value that starts with required, must or always (true) or optional, not required, never or
+ *     off (false); agents takes gitbills' allowed and vouched_only, scout_vouches its maintainers_only. gitbills'
+ *     preflight and vouch (first_time_contributors) rules set agents when no agents line does: a required vouch gives
+ *     vouch_required, else a preflight turned off welcome, else allowed_with_preflight. Its rules this engine does not
+ *     enforce (files changed, protected paths, dependencies) are read without a warning. The eight rules and the digest
+ *     are unchanged.
  *   - parse_warnings [{key, value, reason, line}] (at most 50, the last then {key: null, value: null, reason:
  *     'too_many_warnings', line: null}): unknown_key (an unknown key with an _), empty_value, invalid_choice,
  *     not_a_boolean, not_an_integer, out_of_range, duplicate_key (a later line that would change or break a key already
@@ -155,6 +164,32 @@ const CHOICES = Object.freeze({
 const KEY_SET = new Set(AGENTS_POLICY_RULE_KEYS);
 const HEADING_SET = new Set(AGENTS_POLICY_HEADINGS);
 const NULL_WORDS = new Set(AGENTS_POLICY_NULL_WORDS);
+// W81 (#279), as the server reads it: the standalone fitzss/gitbills CLI and Action (src/policy.js KEYS, v0.1.1) write
+// the same rules under other names. Each name, as directiveOf writes a key, is read as the directive it sets; preflight
+// and vouch are gitbills' own rules, which set agents here; null marks a rule only gitbills enforces (files changed,
+// protected paths, dependencies): read without a warning, never a rule here.
+const DIALECT_KEYS = Object.freeze({
+  agent_prs: 'agents', ai_prs: 'agents', max_open_prs: 'max_open_prs_per_author',
+  max_lines_changed: 'max_diff_lines', max_changed_lines: 'max_diff_lines', max_lines: 'max_diff_lines',
+  tests: 'require_tests_for_code', tests_required: 'require_tests_for_code', require_tests: 'require_tests_for_code',
+  issue_link: 'require_linked_issue', linked_issue: 'require_linked_issue',
+  ai_disclosure: 'require_disclosure', disclose_ai: 'require_disclosure', disclosure: 'require_disclosure',
+  vendor_prs: 'commercial_vendor_prs',
+  preflight: 'preflight', vouch: 'vouch', first_time_contributors: 'vouch',
+  max_files_changed: null, max_changed_files: null, max_files: null, protected_paths: null, forbidden_paths: null, do_not_touch: null,
+  dependencies: null, new_dependencies: null, runtime_dependencies: null,
+});
+// The choices gitbills names otherwise (its agents allowed and vouched_only, its scout_vouches maintainers_only).
+const CHOICE_ALIASES = Object.freeze({
+  agents: Object.freeze({allowed: 'welcome', vouched_only: 'vouch_required'}),
+  scout_vouches: Object.freeze({maintainers_only: 'disabled'}),
+});
+// A boolean is true when its value starts with one of these words and false when it starts with the others; gitbills'
+// preflight is expected unless the value starts with a negative word, and its vouch is required when one of its required
+// words appears and no negative word leads.
+const TRUE_WORDS_RE = /^(?:required|must|always|yes|true)\b/i;
+const NEGATIVE_WORDS_RE = /^(?:optional|not[ \t]+required|no|never|off|false)\b/i;
+const REQUIRED_WORD_RE = /\b(?:required|require|must|yes|always|on|true)\b/i;
 const MAINTAINERS = new Set(AGENTS_POLICY_MAINTAINER_ASSOCIATIONS);
 const STATUS_RANK = Object.freeze({pass: 0, needs_vouch: 1, needs_bond: 2, blocked_policy: 3});
 const HEX64_RE = /^[0-9a-f]{64}$/;
@@ -191,18 +226,23 @@ function displayText(value, max) {
 // Rule values.
 const formatValue = v => (v === null ? 'null' : String(v));
 
-// A value as a line gives it (cleaned, case kept) for one directive: {ok: true, value} or {ok: false, reason}.
+// A value as a line gives it (cleaned, case kept) for one directive: {ok: true, value} or {ok: false, reason}. key is a
+// directive, or a DIALECT_KEYS target: preflight and vouch (true when the rule applies), null (any value; no rule here).
 function readValue(key, value) {
   if (value === '') return {ok: false, reason: 'empty_value'};
   if (value.length > AGENTS_POLICY_MAX_VALUE_CHARS) return {ok: false, reason: 'value_too_long'};
+  if (key === null) return {ok: true, value: null};
+  if (key === 'preflight') return {ok: true, value: !NEGATIVE_WORDS_RE.test(value)};
+  if (key === 'vouch') return {ok: true, value: !NEGATIVE_WORDS_RE.test(value) && REQUIRED_WORD_RE.test(value)};
   const lower = value.toLowerCase();
   if (Object.hasOwn(CHOICES, key)) {
-    const choice = lower.replace(/[\s-]+/g, '_');
+    const written = lower.replace(/[\s-]+/g, '_');
+    const choice = Object.hasOwn(CHOICE_ALIASES, key) && Object.hasOwn(CHOICE_ALIASES[key], written) ? CHOICE_ALIASES[key][written] : written;
     return CHOICES[key].includes(choice) ? {ok: true, value: choice} : {ok: false, reason: 'invalid_choice'};
   }
   if (BOOLEAN_KEYS.has(key)) {
-    if (lower === 'true' || lower === 'yes') return {ok: true, value: true};
-    if (lower === 'false' || lower === 'no') return {ok: true, value: false};
+    if (TRUE_WORDS_RE.test(value)) return {ok: true, value: true};
+    if (NEGATIVE_WORDS_RE.test(value)) return {ok: true, value: false};
     return {ok: false, reason: 'not_a_boolean'};
   }
   if (NULL_WORDS.has(lower)) return {ok: true, value: null};
@@ -447,12 +487,24 @@ function directiveOf(line) {
   else if (line[i] === '`') wrap = '`';
   i += wrap.length;
   const start = i;
-  if (!isLetter(line.charCodeAt(i))) return null;
-  while (i < n && i - start < 64 && isKeyChar(line.charCodeAt(i))) i++;
-  if (i < n && isKeyChar(line.charCodeAt(i))) return null;
+  // The key: words (a letter, then letters, digits, _ and -) with blanks between them, 64 characters in all.
+  let last = i;
+  for (;;) {
+    if (!isLetter(line.charCodeAt(i))) return null;
+    last = i;
+    while (i < n && i - start < 64 && isKeyChar(line.charCodeAt(i))) i++;
+    if (i < n && isKeyChar(line.charCodeAt(i))) return null;
+    let k = i;
+    while (k < n && k - start < 64 && isBlank(line.charCodeAt(k))) k++;
+    if (k === i || !isLetter(line.charCodeAt(k))) break;
+    i = k;
+  }
   // _ is a key character, so __key__ reads its closing __ as part of the key: give it back.
-  if (wrap === '__' && i - start > 2 && line.startsWith('__', i - 2)) i -= 2;
-  const key = asciiLower(line.slice(start, i)).replace(/-/g, '_');
+  if (wrap === '__' && i - last > 2 && line.startsWith('__', i - 2)) i -= 2;
+  const key = asciiLower(line.slice(start, i)).replace(/[ \t]+|-/g, '_');
+  // Several words (`Max lines changed`, as gitbills writes its rules) are a key only when they name a directive or a
+  // DIALECT_KEYS rule: any other is prose.
+  if (last > start && !KEY_SET.has(key) && !Object.hasOwn(DIALECT_KEYS, key)) return null;
   let j = i;
   while (j < n && isBlank(line.charCodeAt(j))) j++;
   let colon = false;
@@ -523,29 +575,43 @@ function scanAgentsMd(text) {
     if (warnings.length === AGENTS_POLICY_MAX_WARNINGS - 1) warnings.push({key: null, value: null, reason: 'too_many_warnings', line: null});
     else warnings.push({key, value: shownValue(value), reason, line});
   };
+  // gitbills' preflight and vouch rules, each its first valid value: they set agents when no agents line does.
+  const agentsFrom = {};
   const directive = (line, lineNo) => {
     const d = directiveOf(line);
     if (!d) return;
-    const known = KEY_SET.has(d.key);
+    // The directive a line sets: its own key, or what DIALECT_KEYS reads it as (undefined: no directive).
+    const target = KEY_SET.has(d.key) ? d.key : Object.hasOwn(DIALECT_KEYS, d.key) ? DIALECT_KEYS[d.key] : undefined;
     if (d.indent >= 4) {
-      if (known) warn(d.key, d.value, 'indented_too_deep', lineNo);
+      if (target !== undefined) warn(d.key, d.value, 'indented_too_deep', lineNo);
       return;
     }
-    if (!known) {
+    if (target === undefined) {
       if (d.key.includes('_')) warn(d.key, d.value, 'unknown_key', lineNo);
       return;
     }
-    const r = readValue(d.key, d.value);
-    if (explicit.has(d.key)) {
-      if (!r.ok || r.value !== rules[d.key]) warn(d.key, d.value, 'duplicate_key', lineNo);
+    const r = readValue(target, d.value);
+    if (target === null) {
+      if (!r.ok) warn(d.key, d.value, r.reason, lineNo);
+      return;
+    }
+    if (target === 'preflight' || target === 'vouch') {
+      if (Object.hasOwn(agentsFrom, target)) {
+        if (!r.ok || r.value !== agentsFrom[target]) warn(d.key, d.value, 'duplicate_key', lineNo);
+      } else if (!r.ok) warn(d.key, d.value, r.reason, lineNo);
+      else agentsFrom[target] = r.value;
+      return;
+    }
+    if (explicit.has(target)) {
+      if (!r.ok || r.value !== rules[target]) warn(d.key, d.value, 'duplicate_key', lineNo);
       return;
     }
     if (!r.ok) {
       warn(d.key, d.value, r.reason, lineNo);
       return;
     }
-    rules[d.key] = r.value;
-    explicit.add(d.key);
+    rules[target] = r.value;
+    explicit.add(target);
   };
   const n = text.length;
   // Whether a --> ends at or after a position: the file's last one is enough to know.
@@ -596,6 +662,12 @@ function scanAgentsMd(text) {
     paragraph.push(visible);
   }
   flush();
+  // An agents line wins. Else a required vouch holds pull requests for one, a preflight turned off welcomes them, and a
+  // preflight expected (or a vouch made optional) asks for a preflight first.
+  if (!explicit.has('agents') && (Object.hasOwn(agentsFrom, 'preflight') || Object.hasOwn(agentsFrom, 'vouch'))) {
+    rules.agents = agentsFrom.vouch === true ? 'vouch_required' : agentsFrom.preflight === false ? 'welcome' : 'allowed_with_preflight';
+    explicit.add('agents');
+  }
   return {rules, explicit, hints, warnings, sectionFound};
 }
 

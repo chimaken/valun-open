@@ -178,12 +178,23 @@ class Wave75SecurityScanTest(unittest.TestCase):
         self.assertEqual(rules('past 8,192 units: truncated, the tail unscanned'), ['dangerous_eval_or_exec:high', 'line_truncated_unscanned:medium'])
         self.assertEqual(rules('eight tag characters smuggle'), ['agent_prompt_injection_smuggling:critical'])
         self.assertEqual(rules('seven tag characters are clean'), [])
+        # W81 (#278): a trailing YAML comment, a quoted pin, an action below its repository and a reusable workflow no longer
+        # hide a tag or branch pin; a SHA pin with its version in a comment (quoted or not) and a commented-out step stay clean.
+        for name in ('W81 tag pin with a trailing comment', 'W81 branch pin with a version comment',
+                     'W81 the #278 line: a release tag with its version in a comment', 'W81 an action below its repository',
+                     'W81 a reusable workflow on a branch', 'W81 a quoted tag pin'):
+            self.assertEqual(rules(name), ['unpinned_github_action:medium'], name)
+        for name in ('SHA-pinned action is clean', 'W81 SHA pin with a version comment is clean', 'W81 a quoted SHA pin is clean',
+                     'W81 a commented-out step is clean'):
+            self.assertEqual(rules(name), [], name)
 
     def test_vectors_check_is_the_servers_check_but_for_elapsed_ms(self):
         self.assertEqual(ss.CHECK_PROTOCOL, 'gitbills-diff-check/1')
         for case in VECTORS['check']:
             got = ss.check_diff_local(text_of(case), case['title'], case['body'])
             self.assertEqual(without_elapsed(got), case['expect'], case['name'])
+        reported = next(c['expect'] for c in VECTORS['check'] if c['name'].startswith('W81 a new workflow pinning a tag'))
+        self.assertEqual([reported['overall_verdict'], reported['verdict_reasons']], ['blocked_security', ['security_signals']])
         preset = next(c for c in VECTORS['check'] if c['name'] == 'preset: supply_chain_postinstall')
         text = ss.format_diff_check_terminal(ss.check_diff_local(text_of(preset), preset['title'], preset['body']))
         self.assertRegex(text, r'(?m)^Diff X-Ray \(gitbills-diff-check/1\): blocked_security \(security_signals\) in [0-9.]+ ms, nothing sent$')

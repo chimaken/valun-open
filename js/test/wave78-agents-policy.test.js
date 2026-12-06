@@ -137,6 +137,60 @@ test('Wave 78 headline answers: fences, comments, sections, warnings, exemption,
   assert.equal(checked('several violations: the status is the worst').violations.length, 6);
 });
 
+test('Wave 81 (#279): the fitzss/gitbills dialect reads as the directives it names; the 126 Wave 78 answers stay', () => {
+  const parsed = name => VECTORS.parse.find(c => c.name === name).expect;
+  const checked = name => VECTORS.evaluate.find(c => c.name === name).expect;
+  const warned = name => parsed(name).parse_warnings.map(w => [w.line, w.key, w.reason]);
+  // gitbills' README block: three directives and no warning; the rules only gitbills enforces set nothing here.
+  const block = parsed('W81 the fitzss/gitbills README block: read whole, without a warning');
+  assert.deepEqual(block.rules, {...ap.AGENTS_POLICY_DEFAULT_RULES, max_diff_lines: 800, require_tests_for_code: true});
+  assert.deepEqual([block.explicit_keys, block.parse_warnings, block.source],
+    [['agents', 'max_diff_lines', 'require_tests_for_code'], [], 'explicit_section']);
+  // The same rules in the site's own dialect hash alike: still eight directives, one digest.
+  assert.deepEqual(ap.AGENTS_POLICY_RULE_KEYS, ['agents', 'max_open_prs_per_author', 'max_diff_lines', 'require_linked_issue',
+    'require_disclosure', 'require_tests_for_code', 'commercial_vendor_prs', 'scout_vouches']);
+  assert.equal(block.policy_sha256, ap.parseAgentsMdPolicy([H, 'agents: allowed_with_preflight', 'max_diff_lines: 800',
+    'require_tests_for_code: true'].join('\n')).policy_sha256);
+  // Prose with a colon stays prose; a key of several words counts only when it names a rule.
+  assert.deepEqual(parsed('W81 prose with a colon stays prose: only keys of several words that name a rule count').explicit_keys, ['max_diff_lines']);
+  assert.deepEqual(warned('W81 prose with a colon stays prose: only keys of several words that name a rule count'), []);
+  assert.equal(parsed('W81 a key of several words is at most 64 characters; the blanks before its colon are no part of it').rules.max_diff_lines, 900);
+  // gitbills' preflight and vouch set agents when no agents line does; an agents line wins with no duplicate_key.
+  assert.equal(parsed('W81 a preflight expected: allowed_with_preflight').rules.agents, 'allowed_with_preflight');
+  assert.equal(parsed('W81 a preflight turned off welcomes agents').rules.agents, 'welcome');
+  assert.equal(parsed('W81 a required vouch outranks the preflight').rules.agents, 'vouch_required');
+  assert.equal(parsed('W81 a vouch made optional: allowed_with_preflight').rules.agents, 'allowed_with_preflight');
+  assert.equal(parsed('W81 a vouch made optional and a preflight turned off: welcome').rules.agents, 'welcome');
+  assert.deepEqual([parsed('W81 an agents line outranks preflight and vouch, with no duplicate_key').rules.agents,
+    warned('W81 an agents line outranks preflight and vouch, with no duplicate_key')], ['allowed_with_preflight', []]);
+  assert.deepEqual(warned('W81 a later preflight or vouch that changes the first is a duplicate_key'),
+    [[3, 'preflight', 'duplicate_key'], [6, 'first_time_contributors', 'duplicate_key']]);
+  // Booleans in words; words that settle nothing stay not_a_boolean (Wave 78's `maybe` among them).
+  assert.deepEqual(parsed('W81 booleans in words: required, must, always, yes, true').explicit_keys,
+    ['require_linked_issue', 'require_disclosure', 'require_tests_for_code']);
+  assert.deepEqual(warned('W81 booleans in words: optional, not required, never, off, no, false'), []);
+  assert.deepEqual(warned('W81 words that settle nothing are still not_a_boolean').map(w => w[2]), Array(5).fill('not_a_boolean'));
+  // gitbills' choice names; its reject has no counterpart here.
+  const choices = parsed('W81 gitbills choice names: agents allowed and vouched_only, scout_vouches maintainers_only');
+  assert.deepEqual([choices.rules.agents, choices.rules.scout_vouches], ['welcome', 'disabled']);
+  assert.deepEqual(warned('W81 gitbills choice names: agents allowed and vouched_only, scout_vouches maintainers_only'),
+    [[4, 'commercial_vendor_prs', 'invalid_choice'], [6, 'agents', 'duplicate_key']]);
+  // The rules only gitbills enforces: no unknown_key, no rule; a value they cannot hold at all is still said.
+  assert.deepEqual(warned('W81 rules only gitbills enforces: read without a warning, nothing set; an empty or long value is still said'),
+    [[9, 'new_dependencies', 'empty_value'], [10, 'runtime_dependencies', 'value_too_long']]);
+  assert.deepEqual(warned('W81 limits keep their range; the first valid value of a directive applies under any of its names'),
+    [[2, 'max_lines_changed', 'out_of_range'], [4, 'max_lines', 'duplicate_key'], [6, 'max_open_prs', 'out_of_range']]);
+  // Enforced as the directives they name.
+  assert.deepEqual(checked('W81 the gitbills README block: code without tests waits for a vouch').violations.map(v => v.code), ['missing_tests_for_code']);
+  assert.deepEqual(checked('W81 the gitbills README block: over 800 changed lines waits for a vouch').violations.map(v => v.code), ['max_diff_lines_exceeded']);
+  assert.equal(checked('W81 the gitbills README block: a tested change within its caps passes').status, 'pass');
+  assert.equal(checked('W81 first-time contributors: vouch required holds a newcomer').status, 'needs_vouch');
+  assert.equal(checked('W81 gitbills names for every rule: a pull request that breaks them all').violations.length, 7);
+  // Wave 78's 126 cases are all still here, beside the W81 ones (whose answers the server's engine and Python share).
+  const wave78 = ['parse', 'evaluate', 'snippet', 'diff_summary', 'errors', 'terminal'].flatMap(k => VECTORS[k].filter(c => !c.name.startsWith('W81 ')));
+  assert.equal(wave78.length, 126);
+});
+
 // The policy's and the check's shape, on the vectors and on any result.
 function checkPolicyShape(p, where) {
   assert.deepEqual(Object.keys(p), ['protocol', 'present', 'path', 'source', 'truncated', 'rules', 'explicit_keys', 'inferred_hints',
@@ -204,7 +258,13 @@ const FRAGMENTS = [H, '### GitBills', '## gitbills policy', '# Title', '## Other
   'x <!-- y', 'z --> agents: welcome', 'One PR at a time.', 'please link an issue', 'Open an issue first', 'disclose AI use',
   'AI-generated code must be disclosed', `ai generated${ch(0x2028)}disclose`, 'Run the tests before submitting.',
   'No AI-generated PRs', `one${ch(0xa0)}PR at a time`, `${ch(0xfeff)}## GitBills`, `caf${ch(0xe9)}: ${cp(0x1f600)}`,
-  `${ch(0x202e)}agents: welcome`, `agents: ${ch(0x202e)}x`, `${ch(0x1b)}[31mred`, '', ' ', `K${ch(0x212a)} gitbills`];
+  `${ch(0x202e)}agents: welcome`, `agents: ${ch(0x202e)}x`, `${ch(0x1b)}[31mred`, '', ' ', `K${ch(0x212a)} gitbills`,
+  // W81 (#279): the fitzss/gitbills dialect, its look-alikes and prose with a colon.
+  '- Max lines changed: 800', '- Tests: required for code changes', '- Preflight: run `gitbills preflight`', '- Preflight: no',
+  '- First-time contributors: vouch required', 'Vouch: optional', '- Protected paths: .github/workflows/, LICENSE',
+  '**AI disclosure:** optional', '__Issue link__: must', 'Agent PRs: vouched_only', 'scout_vouches: maintainers_only',
+  'agents: allowed', 'Note that agents: welcome', 'Tests: maybe', `Tests: ye${ch(0x17f)}`, `Tests: requ${ch(0x130)}red`,
+  `Max lines${ch(0xa0)}changed: 80`, `Max  lines\tchanged: 70`, 'Dependencies:', 'max_files: lots'];
 function corpus(seed, n) {
   const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
   const pick = list => list[Math.floor(rnd() * list.length)];

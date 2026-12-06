@@ -117,6 +117,45 @@ class Wave78VectorTests(unittest.TestCase):
         self.assertEqual({v['code'] for e in checks for v in e['violations']}, set(ap.AGENTS_POLICY_VIOLATION_CODES))
         self.assertGreaterEqual(len(VECTORS['parse']) + len(VECTORS['evaluate']), 25)
 
+    def test_wave81_the_gitbills_dialect_reads_as_the_directives_it_names(self):
+        """W81 (#279): the fitzss/gitbills dialect, spelled out (the JavaScript test holds the same answers)."""
+        def parsed(name):
+            return next(c['expect'] for c in VECTORS['parse'] if c['name'] == name)
+
+        def checked(name):
+            return next(c['expect'] for c in VECTORS['evaluate'] if c['name'] == name)
+
+        def warned(name):
+            return [[w['line'], w['key'], w['reason']] for w in parsed(name)['parse_warnings']]
+
+        block = parsed('W81 the fitzss/gitbills README block: read whole, without a warning')
+        self.assertEqual(block['rules'], {**ap.AGENTS_POLICY_DEFAULT_RULES, 'max_diff_lines': 800, 'require_tests_for_code': True})
+        self.assertEqual([block['explicit_keys'], block['parse_warnings'], block['source']],
+                         [['agents', 'max_diff_lines', 'require_tests_for_code'], [], 'explicit_section'])
+        self.assertEqual(ap.AGENTS_POLICY_RULE_KEYS, ('agents', 'max_open_prs_per_author', 'max_diff_lines', 'require_linked_issue',
+                                                      'require_disclosure', 'require_tests_for_code', 'commercial_vendor_prs',
+                                                      'scout_vouches'))
+        site = ap.parse_agents_md_policy('\n'.join([H, 'agents: allowed_with_preflight', 'max_diff_lines: 800',
+                                                    'require_tests_for_code: true']))
+        self.assertEqual(block['policy_sha256'], site['policy_sha256'])
+        prose = 'W81 prose with a colon stays prose: only keys of several words that name a rule count'
+        self.assertEqual([parsed(prose)['explicit_keys'], warned(prose)], [['max_diff_lines'], []])
+        self.assertEqual(parsed('W81 a preflight turned off welcomes agents')['rules']['agents'], 'welcome')
+        self.assertEqual(parsed('W81 a required vouch outranks the preflight')['rules']['agents'], 'vouch_required')
+        self.assertEqual(parsed('W81 a vouch made optional and a preflight turned off: welcome')['rules']['agents'], 'welcome')
+        self.assertEqual(warned('W81 an agents line outranks preflight and vouch, with no duplicate_key'), [])
+        self.assertEqual(warned('W81 a later preflight or vouch that changes the first is a duplicate_key'),
+                         [[3, 'preflight', 'duplicate_key'], [6, 'first_time_contributors', 'duplicate_key']])
+        self.assertEqual(warned('W81 booleans in words: optional, not required, never, off, no, false'), [])
+        self.assertEqual([w[2] for w in warned('W81 words that settle nothing are still not_a_boolean')], ['not_a_boolean'] * 5)
+        self.assertEqual(warned('W81 rules only gitbills enforces: read without a warning, nothing set; an empty or long value is '
+                                'still said'), [[9, 'new_dependencies', 'empty_value'], [10, 'runtime_dependencies', 'value_too_long']])
+        self.assertEqual([v['code'] for v in checked('W81 the gitbills README block: code without tests waits for a vouch')['violations']],
+                         ['missing_tests_for_code'])
+        self.assertEqual(checked('W81 first-time contributors: vouch required holds a newcomer')['status'], 'needs_vouch')
+        self.assertEqual(len([c for k in ('parse', 'evaluate', 'snippet', 'diff_summary', 'errors', 'terminal') for c in VECTORS[k]
+                              if not c['name'].startswith('W81 ')]), 126)
+
     def test_contract_key_order_digest_null_policy_and_snippet_round_trip(self):
         for c in VECTORS['parse']:
             p = c['expect']
@@ -189,7 +228,14 @@ _FRAGMENTS = [H, '### GitBills', '## gitbills policy', '# Title', '## Other', '#
               'AI-generated code must be disclosed', 'ai generated' + chr(0x2028) + 'disclose', 'Run the tests before submitting.',
               'No AI-generated PRs', 'one' + chr(0xA0) + 'PR at a time', chr(0xFEFF) + '## GitBills',
               'caf' + chr(0xE9) + ': ' + chr(0x1F600), chr(0x202E) + 'agents: welcome', 'agents: ' + chr(0x202E) + 'x',
-              chr(0x1B) + '[31mred', '', ' ', 'K' + chr(0x212A) + ' gitbills', 'disclo' + chr(0x17F) + 'e ai']
+              chr(0x1B) + '[31mred', '', ' ', 'K' + chr(0x212A) + ' gitbills', 'disclo' + chr(0x17F) + 'e ai',
+              # W81 (#279): the fitzss/gitbills dialect, its look-alikes and prose with a colon.
+              '- Max lines changed: 800', '- Tests: required for code changes', '- Preflight: run `gitbills preflight`',
+              '- Preflight: no', '- First-time contributors: vouch required', 'Vouch: optional',
+              '- Protected paths: .github/workflows/, LICENSE', '**AI disclosure:** optional', '__Issue link__: must',
+              'Agent PRs: vouched_only', 'scout_vouches: maintainers_only', 'agents: allowed', 'Note that agents: welcome',
+              'Tests: maybe', 'Tests: ye' + chr(0x17F), 'Tests: requ' + chr(0x130) + 'red',
+              'Max lines' + chr(0xA0) + 'changed: 80', 'Max  lines\tchanged: 70', 'Dependencies:', 'max_files: lots']
 
 
 def _corpus(seed, n):

@@ -1,7 +1,7 @@
 {
  "protocol": "valun-spec-vectors/wave75-security-scan",
  "generated_by": "spec/vectors/generate_wave75.mjs",
- "server_synced_from": "527de2a2f242c618258c6ce8812366e46f687391",
+ "server_synced_from": "006a6e4136ac7b95cf6ae35636083c9c85745ac7",
  "note": "scan expect is the server's runDeepStaticSignals(diff) (lib/pilot/tab-clearing.mjs); check expect is the server's evaluateDiffPlayground({diff, title, body}) (lib/pilot/gitbills-check.mjs) without elapsed_ms. js/src/security_scan.js and python/src/valun/security_scan.py must give each exactly. A case holds `text`, or `parts` ([fragment, repeat] pairs, joined in order).",
  "rules": [
   "dangerous_eval_or_exec",
@@ -389,6 +389,153 @@
   {
    "name": "SHA-pinned action is clean",
    "text": "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\nindex 1111111..2222222 100644\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n@@ -1,0 +1,1 @@\n+      - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567 # v4\n",
+   "expect": {
+    "signal_count": 0,
+    "risk_score": 0,
+    "risk_grade": "A",
+    "rules_checked": 14,
+    "signals": []
+   }
+  },
+  {
+   "name": "W81 tag pin with a trailing comment",
+   "text": "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\nindex 1111111..2222222 100644\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n@@ -1,0 +1,1 @@\n+uses: acme/act@v1 # comment\n",
+   "expect": {
+    "signal_count": 1,
+    "risk_score": 10,
+    "risk_grade": "B",
+    "rules_checked": 14,
+    "signals": [
+     {
+      "rule": "unpinned_github_action",
+      "severity": "medium",
+      "file": ".github/workflows/ci.yml",
+      "diff_line": 6,
+      "remediation": "Pin every third-party action to a full 40-character commit SHA, with the version in a comment."
+     }
+    ]
+   }
+  },
+  {
+   "name": "W81 branch pin with a version comment",
+   "text": "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\nindex 1111111..2222222 100644\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n@@ -1,0 +1,1 @@\n+      - uses: acme/act@main   # v1\n",
+   "expect": {
+    "signal_count": 1,
+    "risk_score": 10,
+    "risk_grade": "B",
+    "rules_checked": 14,
+    "signals": [
+     {
+      "rule": "unpinned_github_action",
+      "severity": "medium",
+      "file": ".github/workflows/ci.yml",
+      "diff_line": 6,
+      "remediation": "Pin every third-party action to a full 40-character commit SHA, with the version in a comment."
+     }
+    ]
+   }
+  },
+  {
+   "name": "W81 SHA pin with a version comment is clean",
+   "text": "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\nindex 1111111..2222222 100644\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n@@ -1,0 +1,1 @@\n+      - uses: acme/act@0123456789abcdef0123456789abcdef01234567 # v1.0.0\n",
+   "expect": {
+    "signal_count": 0,
+    "risk_score": 0,
+    "risk_grade": "A",
+    "rules_checked": 14,
+    "signals": []
+   }
+  },
+  {
+   "name": "W81 the #278 line: a release tag with its version in a comment",
+   "text": "diff --git a/.github/workflows/gitbills.yml b/.github/workflows/gitbills.yml\nindex 1111111..2222222 100644\n--- a/.github/workflows/gitbills.yml\n+++ b/.github/workflows/gitbills.yml\n@@ -1,0 +1,1 @@\n+      - uses: fitzss/gitbills@v0.1.0   # v0.1.0\n",
+   "expect": {
+    "signal_count": 1,
+    "risk_score": 10,
+    "risk_grade": "B",
+    "rules_checked": 14,
+    "signals": [
+     {
+      "rule": "unpinned_github_action",
+      "severity": "medium",
+      "file": ".github/workflows/gitbills.yml",
+      "diff_line": 6,
+      "remediation": "Pin every third-party action to a full 40-character commit SHA, with the version in a comment."
+     }
+    ]
+   }
+  },
+  {
+   "name": "W81 an action below its repository",
+   "text": "diff --git a/.github/workflows/codeql.yml b/.github/workflows/codeql.yml\nindex 1111111..2222222 100644\n--- a/.github/workflows/codeql.yml\n+++ b/.github/workflows/codeql.yml\n@@ -1,0 +1,1 @@\n+      - uses: github/codeql-action/init@v3  # v3\n",
+   "expect": {
+    "signal_count": 1,
+    "risk_score": 10,
+    "risk_grade": "B",
+    "rules_checked": 14,
+    "signals": [
+     {
+      "rule": "unpinned_github_action",
+      "severity": "medium",
+      "file": ".github/workflows/codeql.yml",
+      "diff_line": 6,
+      "remediation": "Pin every third-party action to a full 40-character commit SHA, with the version in a comment."
+     }
+    ]
+   }
+  },
+  {
+   "name": "W81 a reusable workflow on a branch",
+   "text": "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\nindex 1111111..2222222 100644\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n@@ -1,0 +1,1 @@\n+    uses: octo-org/ci/.github/workflows/build.yml@main\n",
+   "expect": {
+    "signal_count": 1,
+    "risk_score": 10,
+    "risk_grade": "B",
+    "rules_checked": 14,
+    "signals": [
+     {
+      "rule": "unpinned_github_action",
+      "severity": "medium",
+      "file": ".github/workflows/ci.yml",
+      "diff_line": 6,
+      "remediation": "Pin every third-party action to a full 40-character commit SHA, with the version in a comment."
+     }
+    ]
+   }
+  },
+  {
+   "name": "W81 a quoted tag pin",
+   "text": "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\nindex 1111111..2222222 100644\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n@@ -1,0 +1,1 @@\n+      - uses: 'actions/setup-node@v4' # quoted\n",
+   "expect": {
+    "signal_count": 1,
+    "risk_score": 10,
+    "risk_grade": "B",
+    "rules_checked": 14,
+    "signals": [
+     {
+      "rule": "unpinned_github_action",
+      "severity": "medium",
+      "file": ".github/workflows/ci.yml",
+      "diff_line": 6,
+      "remediation": "Pin every third-party action to a full 40-character commit SHA, with the version in a comment."
+     }
+    ]
+   }
+  },
+  {
+   "name": "W81 a quoted SHA pin is clean",
+   "text": "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\nindex 1111111..2222222 100644\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n@@ -1,0 +1,1 @@\n+      - uses: \"actions/setup-node@0123456789abcdef0123456789abcdef01234567\" # v4.0.0\n",
+   "expect": {
+    "signal_count": 0,
+    "risk_score": 0,
+    "risk_grade": "A",
+    "rules_checked": 14,
+    "signals": []
+   }
+  },
+  {
+   "name": "W81 a commented-out step is clean",
+   "text": "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\nindex 1111111..2222222 100644\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n@@ -1,0 +1,1 @@\n+      # - uses: actions/checkout@v4\n",
    "expect": {
     "signal_count": 0,
     "risk_score": 0,
@@ -3050,6 +3197,61 @@
      "slop_reasons": [],
      "added_test_assertions": 0,
      "gate_sha256": "8c4a0556eb0b7d930120d60cf9c3af5f294213b0988909934f50f19dcc670b0c"
+    },
+    "persisted": false,
+    "tracker_mutated": false
+   }
+  },
+  {
+   "name": "W81 a new workflow pinning a tag with its version in a comment (#278)",
+   "text": "diff --git a/.github/workflows/gitbills.yml b/.github/workflows/gitbills.yml\nnew file mode 100644\nindex 0000000..1111111\n--- /dev/null\n+++ b/.github/workflows/gitbills.yml\n@@ -0,0 +1,6 @@\n+on: pull_request\n+jobs:\n+  gate:\n+    runs-on: ubuntu-latest\n+    steps:\n+      - uses: fitzss/gitbills@v0.1.0   # v0.1.0\n",
+   "title": "ci: add the gate",
+   "body": "",
+   "expect": {
+    "protocol": "gitbills-diff-check/1",
+    "diff_bytes": 311,
+    "diff_sha256": "c8179cd47718a494591752d793cfcef92f91fa9501a05bec92a37ed66469ce52",
+    "overall_verdict": "blocked_security",
+    "verdict_reasons": [
+     "security_signals"
+    ],
+    "security": {
+     "risk_grade": "B",
+     "risk_score": 10,
+     "signal_count": 1,
+     "rules_checked": 14,
+     "signals": [
+      {
+       "rule": "unpinned_github_action",
+       "severity": "medium",
+       "file": ".github/workflows/gitbills.yml",
+       "line": 6,
+       "diff_line": 12,
+       "remediation": "Pin every third-party action to a full 40-character commit SHA, with the version in a comment."
+      }
+     ]
+    },
+    "audit": {
+     "protocol": "gitbills-pr-audit/1",
+     "verdict": "flagged",
+     "files_changed": 1,
+     "lines_added": 6,
+     "lines_removed": 0,
+     "touches_tests": false,
+     "sensitive_paths": [
+      ".github/workflows/gitbills.yml"
+     ],
+     "secret_findings": [],
+     "hunk_problems": []
+    },
+    "slop_gate": {
+     "protocol": "valun-slop-gate/2",
+     "slop_detected": false,
+     "slop_score": 0,
+     "threshold": 50,
+     "slop_reasons": [],
+     "added_test_assertions": 0,
+     "gate_sha256": "8742b80fb91c879a01d5737576a3dcf750adff3d88b565e2ca8841955ee14f16"
     },
     "persisted": false,
     "tracker_mutated": false
