@@ -209,19 +209,19 @@ test('bonds: save rollback restores state, HTML/JSON/SVG responses enforce CSP &
   });
   createPrBond(pilot, signedBondBody({contrib, maint}), NOW);
 
-  const htmlRes = createBondResponse(pilot, 'repo=fitzss/valun-open&maintainer=bob-maint&bond_credits=2', {origin: 'https://valun.tech', client: 'valun==0.9.19'});
+  const htmlRes = createBondResponse(pilot, 'repo=fitzss/valun-open&maintainer=bob-maint&bond_credits=2', {origin: 'https://valun.tech', client: 'valun==0.9.20'});
   assert.equal(htmlRes.status, 200);
   assert.equal(htmlRes.headers['Content-Security-Policy'], BOND_CSP);
   assert.match(htmlRes.body, /valun-bond-gate\.yml/);
   assert.match(htmlRes.body, /href="\/tab"/);
   assert.match(htmlRes.body, /href="\/coop"/);
 
-  const jsonRes = createBondResponse(pilot, 'format=json&repo=fitzss/valun-open&handle=alice-dev', {origin: 'https://valun.tech', client: 'valun==0.9.19'});
+  const jsonRes = createBondResponse(pilot, 'format=json&repo=fitzss/valun-open&handle=alice-dev', {origin: 'https://valun.tech', client: 'valun==0.9.20'});
   assert.equal(jsonRes.headers['Content-Type'], 'application/json; charset=utf-8');
   assert.equal(jsonRes.json.passport.handle, 'alice-dev');
   assert.equal(jsonRes.json.summary.operator_and_team_bonds, 1);
 
-  const yaml = renderBondWorkflowYaml({repo: 'fitzss/valun-open', maintainer: 'bob-maint', bondCredits: '2', clientVersion: '0.9.19'});
+  const yaml = renderBondWorkflowYaml({repo: 'fitzss/valun-open', maintainer: 'bob-maint', bondCredits: '2', clientVersion: '0.9.20'});
   assert.match(yaml, /pull_request_target:/);
   assert.doesNotMatch(yaml, /actions\/checkout/);
 

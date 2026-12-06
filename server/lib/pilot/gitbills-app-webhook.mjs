@@ -30,6 +30,7 @@ import {createHmac, timingSafeEqual} from 'node:crypto';
 import {PilotError} from './core.mjs';
 import {createGitHubAppJwt} from './gitbills-github-app.mjs';
 import {VOUCHED_TD_PATHS, evaluateUnifiedPrGate, fetchDefaultBranchVouchedTd} from './gate-eval.mjs';
+import {auditPrDiff} from './gitbills-audit.mjs';
 import {cleanGateOrigin, safeMarkdownInline} from './slop-gate.mjs';
 import {runDeepStaticSignals} from './tab-clearing.mjs';
 
@@ -586,8 +587,18 @@ async function evaluateCurrent(run, access, target, before) {
   if (touchesList && !scopeReasons.includes('touches_vouch_list')) scopeReasons.push('touches_vouch_list');
   if (diff.truncated && !scopeReasons.includes('truncated_diff_manual_review')) scopeReasons.push('truncated_diff_manual_review');
   const security = runDeepStaticSignals(text);
-  return {number, headSha: pr.headSha, pr, gate, listInfo, scopeReasons, truncated: diff.truncated, security,
-    blocking: security.signals.filter(s => s.severity === 'critical' || s.severity === 'high')};
+  const audit = auditPrDiff(text);
+  const auditBlocking = [];
+  for (const hp of audit.hunk_problems) {
+    if (hp.rule === 'symlink_mode' || hp.rule === 'unsafe_path' || hp.rule === 'trojan_source_bidi') {
+      auditBlocking.push({severity: 'high', rule: hp.rule, file: hp.path ?? null, diff_line: 1,
+        remediation: hp.rule === 'symlink_mode' ? 'Remove symbolic link entries from the diff.'
+          : hp.rule === 'unsafe_path' ? 'Use a clean repository-relative path without traversal or control characters.'
+          : 'Remove hidden bidirectional Unicode characters.'});
+    }
+  }
+  const blocking = [...security.signals.filter(s => s.severity === 'critical' || s.severity === 'high'), ...auditBlocking];
+  return {number, headSha: pr.headSha, pr, gate, listInfo, scopeReasons, truncated: diff.truncated, security, blocking};
 }
 
 function checkConclusion({slopDetected, decision, pass, blocking, truncated, policyMode}) {

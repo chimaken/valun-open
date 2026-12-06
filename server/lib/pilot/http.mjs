@@ -48,7 +48,9 @@ import {createCheckResponse, evaluateDiffPlayground, CHECK_JSON_HEADERS, CHECK_R
 import {createTriageResponse, triagePublicGithubRepo, TRIAGE_PER_MINUTE, TRIAGE_REQUEST_MAX_BYTES, TRIAGE_RESULT_HEADERS} from './gitbills-triage.mjs';
 import {handleGithubPrGateWebhook, githubWebhookOptionsFromEnv, createGithubDeliveryCache, createGithubVouchStore} from './gitbills-app-webhook.mjs';
 import {createAppInfoResponse, createAppInstallResponse, createTriageBadgeCache, triageBadgeResponse, githubAppOptionsFromEnv, githubAppStatus} from './gitbills-app-install.mjs';
+import {createUrlSwapRepoResponse, createPrReceiptCache, evaluatePublicPrReceipt, prReceiptResponse, PR_RECEIPT_PER_MINUTE, PR_RECEIPT_IP_PER_MINUTE, PR_RECEIPT_MAX_GITHUB_REQUESTS} from './gitbills-url-swap.mjs';
 import {createStudyResponse} from './gitbills-study.mjs';
+import {createRadarResponse} from './gitbills-radar.mjs';
 import {createPortableCoverResponse} from './gitbills-cover.mjs';
 import {createProbePreviewResponse} from './gitbills-probe-preview.mjs';
 import {buildXrayReport, fetchRepoManifests, createXrayResponse, renderXrayBadgeSvg, renderXrayOgSvg} from './gitbills-xray.mjs';
@@ -523,6 +525,14 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
   // W76: the README triage shield's one outcome cache (GET /badge/triage/{owner}/{repo}.svg), shared by every address and
   // both hosts: 10 minutes for counts and a missing repository, a minute for GitHub's rate limit and failures.
   const triageBadgeCache = createTriageBadgeCache({clock: () => (typeof pilot?.now === 'function' ? pilot.now() : Date.now())});
+  // W77: the PR receipts' one outcome cache (GET /{owner}/{repo}/pull/{number} and its card), shared by every address and
+  // both hosts: 2 minutes for a receipt, 5 for a missing pull request, a minute for GitHub's limit and failures; and the
+  // network's global budget of receipt reads a minute.
+  const prReceiptCache = createPrReceiptCache({clock: () => (typeof pilot?.now === 'function' ? pilot.now() : Date.now())});
+  const prReceiptPerMinute = cfg.pilotPrReceiptLimitPerMinute ?? PR_RECEIPT_PER_MINUTE;
+  const prReceiptIpPerMinute = cfg.pilotPrReceiptIpLimitPerMinute ?? PR_RECEIPT_IP_PER_MINUTE;
+  const receiptsPerHour = Math.max(1, Math.floor((cfg.pilotAnonGithubReadsPerHour ?? 2400) / PR_RECEIPT_MAX_GITHUB_REQUESTS));
+  const githubHour = slidingWindow({windowMs: 3_600_000});
   // W76: the GitHub App's settings as the webhook route reads them (with cfg.githubWebhookOptions over the environment,
   // as githubPrWebhook merges them) and its public slug (cfg.githubAppOptions: tests). Read per request, so a change to
   // the environment applies at once; only githubAppStatus's boolean, slug and link ever leave this process.
@@ -993,8 +1003,8 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
         mainnet_proofs_url: `${origin}/pilot/v1/mainnet-proofs`,
         quickstart: {
           earn: openTasks[0]?.issue_url || `${origin}/tasks`,
-          endorse: `npx --yes @fitzdoud/valun@0.9.19 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
-          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.19 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
+          endorse: `npx --yes @fitzdoud/valun@0.9.20 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
+          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.20 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
         },
         tracker_mutated: false,
       }, undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
@@ -2411,6 +2421,17 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
     });
     return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
   };
+  // W77: the open-source PR weather radar (GET /radar, /gitbills/radar; lib/pilot/gitbills-radar.mjs), as HTML or
+  // (?format=json) JSON with CORS. Counted against the per-address read budget; its data is static and it reads nothing.
+  handle.radarPage = async (req, res, url, send, clientIp, {isGitBillsHost = false} = {}) => {
+    readBudget(req, clientIp);
+    const r = createRadarResponse(url.searchParams, {
+      origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
+      isGitBillsHost,
+      client: CLIENT,
+    });
+    return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+  };
   // W76: the README triage shield (GET /badge/triage/{owner}/{repo}.svg). A fresh outcome in triageBadgeCache is served
   // before any budget is charged (README images come through GitHub's camo proxy from a few addresses, as the other
   // badges note). A miss spends the per-address read budget and the gate-url budget (ipg:, pilotGateUrlLimitPerMinute,
@@ -2438,6 +2459,54 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
         client: CLIENT,
       }),
     });
+    return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+  };
+  // W77: GitBills' URL swap (lib/pilot/gitbills-url-swap.mjs; lib/http.mjs routes the paths). A repository's page
+  // (/{owner}/{repo} on gitbills.com, /gitbills/{owner}/{repo} on both hosts) is /triage's for that repository: it spends
+  // the read budget and reads nothing from GitHub.
+  handle.urlSwapRepoPage = async (req, res, swap, url, send, clientIp, {isGitBillsHost = gitBillsHost(req)} = {}) => {
+    readBudget(req, clientIp);
+    const r = createUrlSwapRepoResponse(swap, url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost,
+      client: CLIENT, githubApp: githubAppStatus(githubAppOptions())});
+    return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+  };
+  // A pull request's receipt (.../pull/{number}) and its card (GET /og/pr/{owner}/{repo}/{number}.svg). A fresh outcome
+  // in prReceiptCache is served before any budget is charged. A miss spends the per-address read budget, the gate-url
+  // budget (ipg:, pilotGateUrlLimitPerMinute, shared with POST /gate/evaluate-url and the triage shield) and the
+  // network's global receipt budget (pilotPrReceiptLimitPerMinute, 30 a minute unless set), then reads the pull request,
+  // its diff and VOUCHED.td, with the server's GitHub credential when it has one. An invalid address or query spends the
+  // read budget only.
+  const prReceiptOptions = (req, clientIp, isGitBillsHost) => ({
+    cache: prReceiptCache,
+    isGitBillsHost,
+    origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
+    client: CLIENT,
+    admit: ({invalid}) => {
+      const ip = clientIp(req);
+      readBudget(req, clientIp);
+      if (invalid) return;
+      const gateWait = limited(`ipg:${ip}`, gateUrlPerMinute);
+      if (gateWait) throw rateLimited(gateWait);
+      const ipReceiptWait = limited(`ipp:${ip}`, prReceiptIpPerMinute);
+      if (ipReceiptWait) throw rateLimited(ipReceiptWait);
+      const globalWait = limited('pr_receipt:global', prReceiptPerMinute);
+      if (globalWait) throw rateLimited(globalWait);
+      const hourWait = githubHour('gh:receipts', receiptsPerHour);
+      if (hourWait) throw rateLimited(hourWait);
+    },
+    evaluate: ref => evaluatePublicPrReceipt(pilot, ref, {
+      fetchImpl: cfg.fetchImpl ?? globalThis.fetch,
+      githubToken: cfg.githubToken ?? (process.env.GITHUB_TOKEN || undefined),
+      client: CLIENT,
+      now: typeof pilot?.now === 'function' ? pilot.now() : Date.now(),
+    }),
+  });
+  handle.prReceiptPage = async (req, res, swap, url, send, clientIp, {isGitBillsHost = gitBillsHost(req)} = {}) => {
+    const r = await prReceiptResponse(swap, url.searchParams, {kind: 'page', ...prReceiptOptions(req, clientIp, isGitBillsHost)});
+    return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+  };
+  handle.prReceiptOg = async (req, res, ref, send, clientIp, {isGitBillsHost = gitBillsHost(req)} = {}) => {
+    const r = await prReceiptResponse(ref, null, {kind: 'svg', ...prReceiptOptions(req, clientIp, isGitBillsHost)});
     return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
   };
   // An Acceptance House's badge (GET /badge/underwriter/<handle>.svg): its live scorecard row through renderBadge, with

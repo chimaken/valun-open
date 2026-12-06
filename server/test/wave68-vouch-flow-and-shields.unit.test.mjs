@@ -8,7 +8,7 @@ import {ENDORSE_CSP, createCirculateResponse} from '../lib/pilot/endorse.mjs';
 const FORBIDDEN_RE = /nanoerg|terg|ergo|test\s*coins|blockchain|on-chain|bitcoin|lightning|crypto|wallet|gas fees|tokens?|mainnet|testnet|satoshis?|\bsats\b/i;
 
 test('Wave 68 /gate renders /valun vouch workflow, README shield snippet, and 1-click Vouch links with zero chain jargon', () => {
-  const res = createGateResponse('repo=acme/sdk&payee=alice-dev', {format: 'html', client: 'valun==0.9.19'});
+  const res = createGateResponse('repo=acme/sdk&payee=alice-dev', {format: 'html', client: 'valun==0.9.20'});
   assert.equal(res.status, 200);
   assert.equal(res.headers['Content-Security-Policy'], GATE_CSP);
   assert.match(res.json.workflow_yaml, /issue_comment:/);

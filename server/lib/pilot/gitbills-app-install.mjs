@@ -19,6 +19,8 @@
 //      commit by full SHA (valunActionPin), and the grade the site's own Diff X-Ray gives that file (computed here, not
 //      claimed);
 //   3. instant triage: /triage, the CLI's `triage` command (valun 0.9.18 or later) and the README shield.
+// Above them one note (W77, #app-swap) names the address swap, github.com to gitbills.com, and links /radar
+// (lib/pilot/gitbills-radar.mjs); the JSON is as it was.
 // The page has no script at all (APP_CSP: script-src 'none', as /study's), no inline style and no event-handler
 // attribute, and its two forms are plain GETs back to /app. It wears GITBILLS_NAV on gitbills.com and PRODUCT_NAV on
 // valun.tech (neither lists /app), and its words and its JSON keep to the gate's word list on both hosts. A query the
@@ -265,15 +267,17 @@ export function gradeReadOnlyWorkflow(yaml) {
 }
 
 // ------------------------------------------------------------------------------------------------ the hub's query
-const PAGE_FIELDS = new Set(['repo', 'format']);
+const PAGE_FIELDS = new Set(['repo', 'format', 'installation_id', 'setup_action']);
 // W74-RT-11's rule: the link-tracking parameters sharing adds by itself are ignored, their values unread.
 const TRACKING_PARAM_RE = /^(?:utm_[a-z_]{1,32}|fbclid|gclid|msclkid|mc_[ce]id|ref|ref_src|s)$/;
+const SETUP_ACTIONS = new Set(['install', 'update', 'request']);
 const FORMATS = new Set(['html', 'json']);
 const QUERY_MAX = 512;
 const QUERY_HELP = 'Use only repo=owner/repo and format=html or format=json, each at most once.';
 const invalidQuery = () => { throw new PilotError('invalid_query', QUERY_HELP, 400); };
 
-// repo and format, each at most once; nothing else but ignored link-tracking parameters. An empty value is no value.
+// repo and format (plus GitHub's post-install installation_id and setup_action), each at most once; nothing else but ignored
+// link-tracking parameters. An empty value is no value.
 function parseAppQuery(query) {
   const out = {repo: null, format: null};
   if (query === undefined || query === null || query === '') return out;
@@ -298,6 +302,10 @@ function parseAppQuery(query) {
     if (key === 'format') {
       if (!FORMATS.has(value)) invalidQuery();
       out.format = value;
+    } else if (key === 'installation_id') {
+      if (!/^[1-9][0-9]{0,18}$/.test(value)) invalidQuery();
+    } else if (key === 'setup_action') {
+      if (!SETUP_ACTIONS.has(value)) invalidQuery();
     } else {
       out.repo = parseTriageRepo(value) ?? invalidQuery();
     }
@@ -422,6 +430,7 @@ function renderAppPage(p, {isGitBillsHost}) {
 <p class="eyebrow">${APP_PAGE_PROTOCOL} &middot; Install hub &middot; zero checkout &middot; no LLM</p>
 <h1 id="app-title">${esc(HEADLINE)}</h1>
 <p class="lede">Every path reads pull requests through GitHub's API and never checks out or runs their code. The App needs no workflow file, the read-only Action needs no write access, and triage needs nothing installed at all.</p>
+<p class="note" id="app-swap"><span class="label">Replace hub with bills</span>Already on GitHub? Change <code>github.com</code> to <code>gitbills.com</code> in a public repository&#39;s or pull request&#39;s address to open its triaged queue or its receipt, with nothing installed. <a href="/radar">Open the PR weather radar</a>.</p>
 </header>
 
 <section aria-labelledby="paths-head">

@@ -152,3 +152,16 @@
 .path.live .status { color: var(--live); }
 .path .cta { margin-top: auto; padding-top: 0.3rem; }
 .bill .badge-wrap { margin: 0.2rem 0 0.8rem; line-height: 0; }
+
+/* The PR receipt (GET /<owner>/<repo>/pull/<number>, lib/pilot/gitbills-url-swap.mjs; Wave 77): one verdict banner in
+   its colour, then three checks side by side, one column on a phone or a narrow window. */
+.receipt-verdict { border: 2px solid var(--rule-strong); border-radius: 6px; padding: 0.8rem 1rem; margin: 0.4rem 0 1rem; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 0.9rem; }
+.receipt-verdict strong { font: 600 1.05rem/1.3 var(--mono); letter-spacing: 0.08em; }
+.receipt-verdict.ready { border-color: var(--live); }
+.receipt-verdict.ready strong { color: var(--live); }
+.receipt-verdict.awaiting { border-color: var(--work); }
+.receipt-verdict.awaiting strong { color: var(--work); }
+.receipt-verdict.attention { border-color: var(--caution); }
+.receipt-verdict.attention strong { color: var(--caution); }
+.badges.receipt-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 860px) { .badges.receipt-cards { grid-template-columns: minmax(0, 1fr); } }

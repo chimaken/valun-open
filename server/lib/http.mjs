@@ -24,7 +24,9 @@ import {createCheckResponse, renderCheckClientScript, evaluateDiffPlayground, CH
 import {createTriageResponse, renderTriageClientScript, TRIAGE_SCRIPT_HEADERS, TRIAGE_REPO_PATH} from './pilot/gitbills-triage.mjs';
 import {GITHUB_WEBHOOK_PATH, githubWebhookOptionsFromEnv} from './pilot/gitbills-app-webhook.mjs';
 import {APP_INFO_PATH, createAppInfoResponse, createAppInstallResponse, githubAppOptionsFromEnv, githubAppStatus, triageBadgeOfflineResponse} from './pilot/gitbills-app-install.mjs';
+import {matchUrlSwapPath, matchPrReceiptOgPath, createUrlSwapRepoResponse, prReceiptOfflineResponse} from './pilot/gitbills-url-swap.mjs';
 import {createStudyResponse} from './pilot/gitbills-study.mjs';
+import {RADAR_PAGE_PATH, createRadarResponse} from './pilot/gitbills-radar.mjs';
 import {createPortableCoverResponse} from './pilot/gitbills-cover.mjs';
 import {createProbePreviewResponse} from './pilot/gitbills-probe-preview.mjs';
 import {createXrayResponse, renderXrayBadgeSvg, renderXrayOgSvg} from './pilot/gitbills-xray.mjs';
@@ -486,6 +488,14 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
         app: {...githubWebhookOptionsFromEnv(), ...githubAppOptionsFromEnv()}});
       return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
     }
+    // W77: the open-source PR weather radar (lib/pilot/gitbills-radar.mjs): the hub-to-bills address swap, the study's
+    // ecosystem figures, a directory of live queues and the zero-CI snippets, as HTML or (?format=json) JSON. Its data
+    // is static, so it is served without the network too.
+    if (GH && (p === RADAR_PAGE_PATH || p === '/gitbills/radar')) {
+      if (pilotRoutes?.radarPage) return pilotRoutes.radarPage(req, res, url, send, clientIp, {isGitBillsHost});
+      const r = createRadarResponse(url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, client: CLIENT});
+      return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+    }
     if (GH && (p === '/gitbills/network' || (p === '/network' && isGitBillsHost))) {
       if (pilotRoutes?.gitBillsNetworkPage) return pilotRoutes.gitBillsNetworkPage(req, res, url, send, clientIp, {isGitBillsHost});
       const r = createNetworkResponse(url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, format: 'html'});
@@ -807,6 +817,28 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
     if (pilotRoutes && p.startsWith('/pilot/v1/')) {
       const cors = publicRead(req);
       return pilotRoutes(req, res, url, cors ? (r, status, body, type, extra = {}) => send(r, status, body, type, {...cors, ...extra}) : send, clientIp);
+    }
+    // W77: GitBills' URL swap (lib/pilot/gitbills-url-swap.mjs), asked only here, after every route above, so an
+    // existing route always wins: a pull request receipt's card (GET /og/pr/{owner}/{repo}/{number}.svg), then
+    // /{owner}/{repo}[/pulls] and /{owner}/{repo}/pull[s]/{number} on gitbills.com (never a reserved first segment) and
+    // the same under /gitbills/ on both hosts; valun.tech's own root is never read as a repository.
+    const ogRef = GH ? matchPrReceiptOgPath(p) : null;
+    if (ogRef) {
+      if (pilotRoutes?.prReceiptOg) return pilotRoutes.prReceiptOg(req, res, ogRef, send, clientIp, {isGitBillsHost});
+      const r = prReceiptOfflineResponse(ogRef, null, {kind: 'svg', isGitBillsHost});
+      return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+    }
+    const swap = GH ? matchUrlSwapPath(p, {isGitBillsHost}) : null;
+    if (swap?.kind === 'repo') {
+      if (pilotRoutes?.urlSwapRepoPage) return pilotRoutes.urlSwapRepoPage(req, res, swap, url, send, clientIp, {isGitBillsHost});
+      const r = createUrlSwapRepoResponse(swap, url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, client: CLIENT,
+        githubApp: githubAppStatus({...githubWebhookOptionsFromEnv(), ...githubAppOptionsFromEnv()})});
+      return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+    }
+    if (swap?.kind === 'pr') {
+      if (pilotRoutes?.prReceiptPage) return pilotRoutes.prReceiptPage(req, res, swap, url, send, clientIp, {isGitBillsHost});
+      const r = prReceiptOfflineResponse(swap, url.searchParams, {kind: 'page', isGitBillsHost});
+      return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
     }
     if (!p.startsWith('/api/')) return send(res, 404, {error: 'not found'});
     if (deskAvailable && !(await deskAvailable())) return send(res, 503, DESK_UNAVAILABLE);

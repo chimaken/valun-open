@@ -198,7 +198,7 @@ const MAX_SIGNALS_SHOWN = 12;
 const MAX_PATHS_SHOWN = 12;
 const MAX_LOGINS_SHOWN = 100;
 const DIFF_CONCURRENCY = 6;
-const DEFAULT_VERSION = '0.9.19';
+const DEFAULT_VERSION = '0.9.20';
 const CLIENT_RE = /^valun==((?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,3}))$/;
 const OWNER_SEG_RE = /^[A-Za-z0-9_.-]{1,39}$/;
 const REPO_SEG_RE = /^[A-Za-z0-9_.-]{1,100}$/;
@@ -536,7 +536,9 @@ async function discoverMergers(get, explicitPublic) {
 }
 
 // One pull request's diff: {kind: 'ok', text, bytes, truncated}, or kind too_large (406), limited (403, 429) or
-// failed (anything else).
+// failed (anything else). W77: gitbills-url-swap.mjs reads a receipt's diff with it too (readTriagePrDiff), so both
+// cut a long diff at the same byte, keep whole characters only and mark it the same way.
+export const readTriagePrDiff = (get, number) => readPrDiff(get, number);
 async function readPrDiff(get, number) {
   const res = await get(`/pulls/${number}`, DIFF_ACCEPT);
   if (!res) return {kind: 'failed'};
@@ -735,6 +737,10 @@ function authorRole({isBot, source, assoc}) {
 }
 
 // One open pull request through the three engines: its row, or null when the gate refuses its input.
+// W77: a PR receipt (gitbills-url-swap.mjs) evaluates its one pull request as this row (evaluateTriageRow), with a ctx
+// of {repo (lowercase), display, origin, now, vouchList, vouchedText, aiRoots, mergers, codeowners}, so the receipt
+// and the triage of the same pull request agree.
+export const evaluateTriageRow = (pilot, ctx, pr, read) => evaluateRow(pilot, ctx, pr, read);
 function evaluateRow(pilot, ctx, pr, read) {
   const login = typeof pr.user?.login === 'string' ? pr.user.login : '';
   const isBot = pr.user?.type === 'Bot' || /\[bot\]$/i.test(login);
@@ -977,7 +983,7 @@ export async function triagePublicGithubRepo(pilot, body, {
   now,
   fetchImpl = globalThis.fetch,
   githubToken,
-  client = 'valun==0.9.19',
+  client = 'valun==0.9.20',
   actionSha,
   cache = null,
   cacheTtlMs = 60_000,
@@ -1209,6 +1215,8 @@ function triageClient(config) {
   var DOT = ' ' + String.fromCharCode(183) + ' ';
   var COPY_FAILED = 'Copy failed: select the text instead';
   var seq = 0;
+  // W77: a URL-swap page (/owner/repo, gitbills-url-swap.mjs) names its repository on the form; it runs on load.
+  var pageRepo = form && typeof form.getAttribute === 'function' ? cleanRepo(form.getAttribute('data-triage-repo')) : null;
 
   function has(obj, key) { return obj !== null && typeof obj === 'object' && Object.prototype.hasOwnProperty.call(obj, key); }
   function el(tag, text, cls) {
@@ -1446,10 +1454,15 @@ function triageClient(config) {
       out.appendChild(install);
     }
   }
+  // A URL-swap page keeps its own address for its own repository (with ?limit= when not the default); another
+  // repository run from it opens as /triage?repo=.
   function remember(repo, limit) {
     try {
-      var query = '?repo=' + encodeURIComponent(repo).replace(/%2F/gi, '/') + (limit !== config.defaultLimit ? '&limit=' + limit : '');
-      window.history.replaceState(null, '', (window.location.pathname || '/triage') + query);
+      var more = limit !== config.defaultLimit ? 'limit=' + limit : '';
+      var own = pageRepo !== null && repo.toLowerCase() === pageRepo.toLowerCase();
+      var query = own ? (more ? '?' + more : '') : '?repo=' + encodeURIComponent(repo).replace(/%2F/gi, '/') + (more ? '&' + more : '');
+      var where = own ? window.location.pathname : pageRepo !== null ? '/triage' : window.location.pathname;
+      window.history.replaceState(null, '', (where || '/triage') + query);
     } catch (e) {}
   }
   function finish(mine) {
@@ -1517,6 +1530,7 @@ function triageClient(config) {
     initialLimit = params.get('limit');
   } catch (e) {}
   if (initialRepo && cleanRepo(initialRepo)) run(initialRepo, initialLimit);
+  else if (pageRepo) run(pageRepo, initialLimit);
 }
 
 const CLIENT_CONFIG = deepFreeze({
@@ -1538,16 +1552,17 @@ export function renderTriageClientScript() {
   return clientScript;
 }
 
-const PAGE_FIELDS = new Set(['repo', 'limit', 'format']);
+const PAGE_FIELDS = new Set(['repo', 'limit', 'format', 'installation_id', 'setup_action']);
 // W74-RT-11's rule: the link-tracking parameters sharing adds by itself are ignored, their values unread.
 const TRACKING_PARAM_RE = /^(?:utm_[a-z_]{1,32}|fbclid|gclid|msclkid|mc_[ce]id|ref|ref_src|s)$/;
+const SETUP_ACTIONS = new Set(['install', 'update', 'request']);
 const FORMATS = new Set(['html', 'json']);
 const QUERY_MAX = 512;
 const QUERY_HELP = 'Use only repo=owner/repo, limit= (1 to 20) and format=html or format=json, each at most once.';
 const invalidQuery = () => { throw new PilotError('invalid_query', QUERY_HELP, 400); };
 
-// The query of /triage: repo, limit and format, each at most once; nothing else but ignored link-tracking parameters.
-// An empty value is no value; a value is trimmed, then must be valid.
+// The query of /triage: repo, limit and format (plus GitHub's post-install installation_id and setup_action), each at most
+// once; nothing else but ignored link-tracking parameters. An empty value is no value; a value is trimmed, then must be valid.
 function parseTriageQuery(query) {
   const out = {repo: null, limit: null, format: null};
   if (query === undefined || query === null || query === '') return out;
@@ -1574,6 +1589,10 @@ function parseTriageQuery(query) {
       out.format = value;
     } else if (key === 'repo') {
       out.repo = parseTriageRepo(value) ?? invalidQuery();
+    } else if (key === 'installation_id') {
+      if (!/^[1-9][0-9]{0,18}$/.test(value)) invalidQuery();
+    } else if (key === 'setup_action') {
+      if (!SETUP_ACTIONS.has(value)) invalidQuery();
     } else {
       if (!/^[1-9][0-9]?$/.test(value) || Number(value) > TRIAGE_MAX_LIMIT) invalidQuery();
       out.limit = Number(value);
@@ -1646,8 +1665,34 @@ function renderInvalidLinkPage({isGitBillsHost}) {
 </html>`;
 }
 
-function renderTriagePage(p, {isGitBillsHost}) {
+// W77 (gitbills-url-swap.mjs): a path a URL-swap page is served at, /owner/repo or /gitbills/owner/repo, as the URL
+// swap builds it from a validated repository. createTriageResponse takes nothing else as canonicalPath.
+const CANONICAL_PATH_RE = /^\/(?:gitbills\/)?[A-Za-z0-9_.-]{1,39}\/[A-Za-z0-9_.-]{1,100}$/;
+// What a URL-swap page changes on this page, for the repository `display` served at `path` (both validated): its
+// titles, headline and description, a banner, and the form naming the repository (/triage.js runs it on load).
+function urlSwapView(display, path, origin, gitBills) {
+  const brand = gitBills ? 'GitBills' : 'Valun';
+  const swapUrl = `${origin}${path}`;
+  const shown = swapUrl.replace(/^https?:\/\//, '');
+  const githubUrl = `https://github.com/${display}`;
+  return {
+    repo: display,
+    path,
+    title: `${display} · PR Queue Triage | ${brand}`,
+    headline: `${display}: open pull requests, triaged live`,
+    description: `Live PR queue triage of ${display}: its newest open pull requests are read through GitHub's API and sorted into four action buckets `
+      + `by the PR Gate, ${DEEP_STATIC_RULE_IDS.length} security and supply-chain rules and a secret audit. Replace "hub" with "bills" in any GitHub URL.`,
+    banner: `<p class="note" id="url-swap"><span class="label">URL swap</span><strong>Replace "hub" with "bills" in any GitHub URL.</strong> `
+      + `<a href="${esc(swapUrl)}">${esc(shown)}</a> is <a href="${esc(githubUrl)}" rel="noopener noreferrer">github.com/${esc(display)}</a> with its open pull requests `
+      + `read live and sorted into four action buckets. One pull request works the same way: <code>${esc(shown)}/pull/&lt;number&gt;</code> is its receipt.</p>`,
+    json: {github_url: githubUrl, swap_url: swapUrl, triage_url: `${origin}${TRIAGE_PAGE_PATH}?repo=${encodeURIComponent(display).replace(/%2F/gi, '/')}`,
+      pr_receipt_url: `${swapUrl}/pull/{number}`},
+  };
+}
+
+function renderTriagePage(p, {isGitBillsHost, swap = null}) {
   const brand = isGitBillsHost ? 'GitBills' : 'Valun';
+  const jsonPath = `${swap ? swap.path : TRIAGE_PAGE_PATH}?format=json`;
   const ogImage = `${p.origin}/${isGitBillsHost ? 'gitbills-gate-og.png' : 'og.png'}`;
   const ogAlt = isGitBillsHost ? OG_ALT : VALUN_OG_ALT;
   const limits = [...new Set([6, TRIAGE_DEFAULT_LIMIT, TRIAGE_MAX_LIMIT, p.selected_limit])].sort((a, b) => a - b);
@@ -1668,22 +1713,22 @@ function renderTriagePage(p, {isGitBillsHost}) {
 <meta name="color-scheme" content="dark">
 <meta http-equiv="Content-Security-Policy" content="${esc(TRIAGE_CSP)}">
 <meta name="referrer" content="no-referrer">
-<title>${esc(SHORT_TITLE)} · ${brand}</title>
-<meta name="description" content="${esc(DESCRIPTION)}">
+<title>${swap ? esc(swap.title) : `${esc(SHORT_TITLE)} · ${brand}`}</title>
+<meta name="description" content="${esc(swap?.description ?? DESCRIPTION)}">
 <link rel="canonical" href="${esc(p.canonical_url)}">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="${brand}">
 <meta property="og:url" content="${esc(p.canonical_url)}">
-<meta property="og:title" content="${esc(SHORT_TITLE)}">
-<meta property="og:description" content="${esc(DESCRIPTION)}">
+<meta property="og:title" content="${esc(swap?.title ?? SHORT_TITLE)}">
+<meta property="og:description" content="${esc(swap?.description ?? DESCRIPTION)}">
 <meta property="og:image" content="${esc(ogImage)}">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="${esc(ogAlt)}">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="${esc(SHORT_TITLE)}">
-<meta name="twitter:description" content="${esc(DESCRIPTION)}">
+<meta name="twitter:title" content="${esc(swap?.title ?? SHORT_TITLE)}">
+<meta name="twitter:description" content="${esc(swap?.description ?? DESCRIPTION)}">
 <meta name="twitter:image" content="${esc(ogImage)}">
 <meta name="twitter:image:alt" content="${esc(ogAlt)}">
 <link rel="stylesheet" href="/site.css">
@@ -1697,14 +1742,14 @@ function renderTriagePage(p, {isGitBillsHost}) {
 <article aria-labelledby="triage-title">
 <header>
 <p class="eyebrow">${TRIAGE_PROTOCOL} · PR Queue Triage · zero checkout · no LLM</p>
-<h1 id="triage-title">${esc(HEADLINE)}</h1>
+<h1 id="triage-title">${esc(swap?.headline ?? HEADLINE)}</h1>
 <p class="lede">Name a public GitHub repository. One request reads up to ${TRIAGE_MAX_LIMIT} of its newest open pull requests and sorts every one into four action buckets: what needs your attention first, what is ready for review, which newcomer pull requests to triage as a batch, and which newcomers are waiting for a vouch. A ready-to-paste Markdown report comes with it.</p>
 <p class="note" id="triage-privacy"><span class="label">Read-only</span><strong>Zero checkout · No code run · No LLM.</strong> Each diff is read through GitHub's API and checked in memory by deterministic rules. Your team is recognized from the repository itself: who merged its recent pull requests, its CODEOWNERS and its VOUCHED.td, always read from the default branch, never from a pull request. Nothing is written anywhere: a result is kept in memory for a minute at most, so a shared link opens fast.</p>
-</header>
+${swap ? `${swap.banner}\n` : ''}</header>
 
 <section class="launch-cta" aria-labelledby="run-head">
 <h2 id="run-head">Triage a repository</h2>
-<form id="triage-form" class="pr-form" method="get" action="${TRIAGE_PAGE_PATH}">
+<form id="triage-form" class="pr-form" method="get" action="${TRIAGE_PAGE_PATH}"${swap ? ` data-triage-repo="${esc(swap.repo)}"` : ''}>
 <label for="triage-repo">Public GitHub repository (owner/repo or its github.com address)</label>
 <input id="triage-repo" class="pr-input" name="repo" type="text" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="owner/repo" value="${esc(p.selected_repo ?? '')}">
 <label for="triage-limit">Open pull requests to read (the most recently updated)</label>
@@ -1763,11 +1808,11 @@ ${p.github_app ? `<p class="note" id="triage-app"><span class="label">Zero YAML<
 <h2 id="api-head">Call it from a script or an agent</h2>
 <p class="measure"><code>POST ${TRIAGE_REPO_PATH}</code> with a JSON object: <code>repo</code> (required, owner/repo) and <code>limit</code> (optional, 1 to ${TRIAGE_MAX_LIMIT}, default ${TRIAGE_DEFAULT_LIMIT}). The answer holds <code>buckets</code>, <code>prs</code> (each with its decision, security grade, secret findings and queue flags), <code>maintainers</code>, <code>vouched_td</code>, <code>skipped_too_large</code> and <code>markdown_report</code>.</p>
 <pre class="bill-cmd"><code>${esc(apiExample)}</code></pre>
-<p class="measure">This page's buckets, flags and limits as JSON: <a href="${TRIAGE_PAGE_PATH}?format=json">${TRIAGE_PAGE_PATH}?format=json</a>.</p>
+<p class="measure">This page's buckets, flags and limits as JSON: <a href="${esc(jsonPath)}">${esc(jsonPath)}</a>.</p>
 </section>
 </article>
 </main>
-<footer class="foot"><p>${TRIAGE_PROTOCOL} · Layer 1: ${SLOP_GATE_PROTOCOL} · audit: ${AUDIT_PROTOCOL} · ${DEEP_STATIC_RULE_IDS.length} security rules · <a href="${TRIAGE_PAGE_PATH}?format=json">Data as JSON</a> · <a href="/gate">PR Gate</a> · <a href="/check">Diff X-Ray</a> · <a href="/study">349-PR study</a></p></footer>
+<footer class="foot"><p>${TRIAGE_PROTOCOL} · Layer 1: ${SLOP_GATE_PROTOCOL} · audit: ${AUDIT_PROTOCOL} · ${DEEP_STATIC_RULE_IDS.length} security rules · <a href="${esc(jsonPath)}">Data as JSON</a> · <a href="/gate">PR Gate</a> · <a href="/check">Diff X-Ray</a> · <a href="/study">349-PR study</a></p></footer>
 </body>
 </html>`;
 }
@@ -1780,7 +1825,12 @@ ${p.github_app ? `<p class="note" id="triage-app"><span class="label">Zero YAML<
 // githubApp (W76): gitbills-app-install.mjs githubAppStatus's answer. With an install link the descriptor's github_app
 // names it and the install section offers it beside the workflow; without one (the default) github_app is null and the
 // page is as before.
-export function createTriageResponse(query, {origin, isGitBillsHost = true, format = 'html', client = 'valun==0.9.19', actionSha, githubApp = null} = {}) {
+// canonicalPath and urlSwapBanner (W77, gitbills-url-swap.mjs): a URL-swap page's own path (/owner/repo or
+// /gitbills/owner/repo, CANONICAL_PATH_RE; anything else is ignored) becomes canonical_url and json_url; with
+// urlSwapBanner true and a repo, the page takes urlSwapView's titles, headline, banner and form attribute, and the
+// descriptor a url_swap object. Left out, the page and its JSON are byte for byte as before.
+export function createTriageResponse(query, {origin, isGitBillsHost = true, format = 'html', client = 'valun==0.9.20', actionSha, githubApp = null,
+  canonicalPath = null, urlSwapBanner = false} = {}) {
   const gitBills = isGitBillsHost === true;
   const fallbackFormat = FORMATS.has(format) ? format : 'html';
   let q;
@@ -1797,11 +1847,13 @@ export function createTriageResponse(query, {origin, isGitBillsHost = true, form
   const fmt = q.format ?? fallbackFormat;
   const cleanOrigin = siteOrigin(origin, gitBills);
   const version = clientVersion(client);
+  const swapPath = typeof canonicalPath === 'string' && CANONICAL_PATH_RE.test(canonicalPath) ? canonicalPath : null;
+  const pagePath = swapPath ?? TRIAGE_PAGE_PATH;
   const payload = {
     protocol: TRIAGE_PROTOCOL,
     origin: cleanOrigin,
-    canonical_url: `${cleanOrigin}${TRIAGE_PAGE_PATH}`,
-    json_url: `${cleanOrigin}${TRIAGE_PAGE_PATH}?format=json`,
+    canonical_url: `${cleanOrigin}${pagePath}`,
+    json_url: `${cleanOrigin}${pagePath}?format=json`,
     endpoint: `POST ${TRIAGE_REPO_PATH}`,
     script: TRIAGE_SCRIPT_PATH,
     request_fields: {
@@ -1837,6 +1889,8 @@ export function createTriageResponse(query, {origin, isGitBillsHost = true, form
   };
   const installUrl = appInstallUrl(githubApp);
   if (installUrl) payload.github_app = {install_url: installUrl, hub_path: '/app', hub_url: `${cleanOrigin}/app`};
+  const swap = urlSwapBanner === true && swapPath && q.repo ? urlSwapView(q.repo.display, swapPath, cleanOrigin, gitBills) : null;
+  if (swap) payload.url_swap = swap.json;
   if (fmt === 'json') return {status: 200, headers: TRIAGE_JSON_HEADERS, body: safeJson(payload), payload};
-  return {status: 200, headers: TRIAGE_HEADERS, body: keepCodeWhole(renderTriagePage(payload, {isGitBillsHost: gitBills})), payload};
+  return {status: 200, headers: TRIAGE_HEADERS, body: keepCodeWhole(renderTriagePage(payload, {isGitBillsHost: gitBills, swap})), payload};
 }

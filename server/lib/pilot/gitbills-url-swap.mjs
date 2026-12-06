@@ -1,0 +1,894 @@
+// GitBills' URL swap: replace "hub" with "bills" in a public GitHub repository or pull request URL.
+//   github.com/fastapi/fastapi          -> gitbills.com/fastapi/fastapi          the open queue, triaged live
+//   github.com/fastapi/fastapi/pull/123 -> gitbills.com/fastapi/fastapi/pull/123 one pull request's receipt
+// and GET /og/pr/<owner>/<repo>/<number>.svg, the receipt's social card (gitbills-pr-receipt/1).
+//
+// Routing (matchUrlSwapPath, matchPrReceiptOgPath). On gitbills.com the root names repositories: /<owner>/<repo>,
+// /<owner>/<repo>/pulls, /<owner>/<repo>/pull/<number> and /<owner>/<repo>/pulls/<number>, and the same four under
+// /gitbills/. On every other host (valun.tech) only the /gitbills/ forms match, so its own root is untouched. Nothing
+// else matches: no trailing slash, no empty segment, no /tree/, /issues or /files, and never an owner this server or
+// its files use (RESERVED_FIRST_SEGMENTS, compared case-insensitively after decoding). lib/http.mjs asks only after
+// every other route, right before its 404, so an existing route always wins. Each segment is decoded on its own, so an
+// encoded slash never makes another segment; what a segment holds is checked by the answer (a 400), not by the match.
+//
+// The repository page (createUrlSwapRepoResponse): /triage's own page or JSON (gitbills-triage.mjs createTriageResponse)
+// for that repository, its canonical address, og:url and titles naming the swapped URL, with a URL-swap banner; the
+// page's script runs the triage on load. Nothing is read from GitHub here. Its query may hold only format=html|json and
+// limit=1..20, each at most once (link-tracking parameters ignored); anything else, or an owner/repo parseTriageRepo
+// would refuse or rewrite, is a 400 that echoes nothing.
+//
+// The receipt (prReceiptResponse, evaluatePublicPrReceipt). One public pull request read through GitHub's REST API, no
+// checkout and no code run: its metadata, which must name its base repository public (private === false, W73-01, with
+// or without a server credential; a private pull request and a missing one answer the same 404), then at once its diff
+// (read as a triage reads it) and the default branch's VOUCHED.td (gate-eval.mjs fetchDefaultBranchVouchedTd): three or
+// four reads (PR_RECEIPT_MAX_GITHUB_REQUESTS). The diff goes through a triage row's three engines (evaluateTriageRow:
+// the PR Gate's Layer 1 and standing, the 14 security rules, the secret and path audit with its boundary-confirmed
+// secrets) and the triage's bucket rules (assignTriageBucket), so a receipt and /triage agree on the same pull request
+// given the same signals. A receipt reads fewer: standing is GitHub's author association and VOUCHED.td only, and no
+// AI-config roots reach Layer 1. /triage also reads the team's merges, CODEOWNERS and the AI config the default branch
+// keeps, so a private org member may wait for a vouch here and pass as a maintainer there, and a new file under a
+// .claude/ the repository already keeps may be flagged here and pass there. The verdict:
+//   attention_required         the triage's attention bucket: Layer 1, the repository's VOUCHED.td policy, a high-risk
+//                              security signal, a confirmed secret, Trojan Source characters, an unsafe path, a symlink;
+//   ready_for_review           else when standing passes;
+//   awaiting_maintainer_vouch  else: a clean diff (grade A or B) from an author without standing here yet, with the
+//                              commit-pinned `/valun vouch <head_sha>` a maintainer comments.
+// No answer here says "denounced" (W74-RT-06): a VOUCHED.td denouncement reads "Blocked by repository VOUCHED.td policy"
+// (vouched_td_policy, blocked_by_vouched_td_policy, blocked_by_policy) on the page, in the JSON and on the card.
+//
+// One shared cache (createPrReceiptCache) answers every address and both hosts: a receipt for 2 minutes, a missing or
+// private pull request and a diff GitHub will not serve for 5 minutes, GitHub's rate limit and failures for a minute,
+// receipts and refusals in maps of their own (512 each, least recently used first), and a read in flight is shared.
+// Only a miss spends the caller's budgets (admit); a query or a path that is not valid spends the read budget only and
+// reads nothing.
+//
+// The page has no script at all (PR_RECEIPT_CSP, /study's and /app's), no inline style and no event-handler attribute,
+// and wears GITBILLS_NAV on gitbills.com and PRODUCT_NAV elsewhere; its own words keep to the gate's word list. What
+// GitHub wrote is escaped: the title cleaned as the triage cleans it, the login as inline code; neither reaches a meta
+// tag or the card. The card is 1200x630, <svg>, <title>, <rect> and <text> only, every attribute value a constant or a
+// number, under its own sandboxing CSP: the repository and number from the address, the verdict, the security grade,
+// the Layer 1 score and the head commit.
+//
+// Wiring: lib/http.mjs routes the paths to lib/pilot/http.mjs (urlSwapRepoPage, prReceiptPage, prReceiptOg), or without
+// the network to createUrlSwapRepoResponse and prReceiptOfflineResponse. Nothing is written anywhere.
+import {PilotError} from './core.mjs';
+import {productNav, gitBillsNav} from './product-nav.mjs';
+import {GATE_EVAL_PROTOCOL, fetchDefaultBranchVouchedTd} from './gate-eval.mjs';
+import {DEEP_STATIC_RULE_IDS} from './tab-clearing.mjs';
+import {AUDIT_PROTOCOL, assertPublicGithubRepo} from './gitbills-audit.mjs';
+import {parseVouchedTd} from './vouch-td.mjs';
+import {SLOP_GATE_PROTOCOL, cleanGateOrigin} from './slop-gate.mjs';
+import {createTriageResponse, parseTriageRepo, evaluateTriageRow, readTriagePrDiff, assignTriageBucket, TRIAGE_MAX_LIMIT} from './gitbills-triage.mjs';
+import {keepCodeWhole} from '../code-words.mjs';
+import {CLIENT} from '../a2a.mjs';
+
+export const PR_RECEIPT_PROTOCOL = 'gitbills-pr-receipt/1';
+export const PR_RECEIPT_OG_PREFIX = '/og/pr/';
+// The first segments a repository path never takes: this server's routes and files (both hosts), and the names
+// /gitbills/ itself carries. Compared lowercase.
+export const RESERVED_FIRST_SEGMENTS = Object.freeze([
+  'pilot', 'api', 'mcp', 'gate', 'triage', 'study', 'check', 'app', 'radar', 'houses', 'circulate', 'tasks', 'bond', 'tab',
+  'coop', 'zcash', 'network', 'start', 'home', 'trust', 'demo', 'specialists', 'claim', 'probe', 'scan', 'cases', 'install',
+  'pioneer', 'agent', 'backer', 'loop', 'bill', 'bills', 'counter', 'counters', 'maintainers', 'leaderboard', 'launch',
+  'topup', 'audit', 'badge', 'og', 'gitbills', 'owner', 'admin', 'public', 'assets', 'media', '.well-known', 'favicon.ico',
+  'robots.txt', 'sitemap.xml', 'llms.txt', 'skill.md', 'agents.md', 'feed.xml',
+  'xray', 'cover', 'endorse', 'memory', 'verify', 'fonts', 'a2a', 'favicon.svg', 'skill-testnet.md', 'llms-testnet.txt',
+]);
+const RESERVED = new Set(RESERVED_FIRST_SEGMENTS);
+export const PR_NUMBER_RE = /^[1-9][0-9]{0,6}$/;
+export const PR_RECEIPT_CACHE_MS = 120_000;
+export const PR_RECEIPT_NOT_FOUND_MS = 300_000;
+export const PR_RECEIPT_RETRY_MS = 60_000;
+export const PR_RECEIPT_CACHE_MAX = 512;
+export const PR_RECEIPT_NEGATIVE_MAX = 512;
+// The default of the network's global budget of receipt reads (cfg.pilotPrReceiptLimitPerMinute; lib/pilot/http.mjs) and its
+// per-address share (cfg.pilotPrReceiptIpLimitPerMinute), sized below a GitHub credential's 5,000/h ceiling (W77-RT F-3).
+export const PR_RECEIPT_PER_MINUTE = 10;
+export const PR_RECEIPT_IP_PER_MINUTE = 4;
+// The metadata, the diff and VOUCHED.td (.github/VOUCHED.td, then VOUCHED.td).
+export const PR_RECEIPT_MAX_GITHUB_REQUESTS = 4;
+// /study's and /app's policy: no script, own styles, images from this origin only, forms back to it.
+export const PR_RECEIPT_CSP = "default-src 'none'; script-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+const CACHEABLE = 'public, max-age=120';
+const NO_STORE = 'no-store';
+export const PR_RECEIPT_HEADERS = Object.freeze({
+  'Content-Type': 'text/html; charset=utf-8',
+  'Content-Security-Policy': PR_RECEIPT_CSP,
+  'X-Content-Type-Options': 'nosniff',
+  'X-Robots-Tag': 'noindex',
+  'Referrer-Policy': 'no-referrer',
+  'Cache-Control': CACHEABLE,
+});
+export const PR_RECEIPT_JSON_HEADERS = Object.freeze({...PR_RECEIPT_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*'});
+export const PR_RECEIPT_OG_HEADERS = Object.freeze({
+  'Content-Type': 'image/svg+xml; charset=utf-8',
+  'Content-Security-Policy': "default-src 'none'; style-src 'none'; sandbox",
+  'X-Content-Type-Options': 'nosniff',
+  'Cache-Control': CACHEABLE,
+});
+
+const deepFreeze = o => {
+  for (const v of Object.values(o)) if (v !== null && typeof v === 'object' && !Object.isFrozen(v)) deepFreeze(v);
+  return Object.freeze(o);
+};
+export const PR_RECEIPT_VERDICTS = deepFreeze({
+  ready_for_review: {label: 'READY FOR REVIEW', card: 'READY FOR REVIEW', tone: 'ready'},
+  awaiting_maintainer_vouch: {label: 'AWAITING MAINTAINER VOUCH', card: 'NEEDS MAINTAINER VOUCH', tone: 'awaiting'},
+  attention_required: {label: 'ATTENTION REQUIRED', card: 'ATTENTION REQUIRED', tone: 'attention'},
+});
+// Why a receipt needs attention, in the triage's order (assignTriageBucket), its denouncement said neutrally.
+const REASON_LABELS = deepFreeze({
+  slop_detected: 'the Layer 1 diff tripwire flagged this diff',
+  vouched_td_policy: 'blocked by repository VOUCHED.td policy',
+  security_signal: 'a high-risk security signal',
+  secret_findings: 'a secret pattern in an added line',
+  trojan_source_bidi: 'hidden bidi characters (Trojan Source)',
+  unsafe_path: 'an unsafe file path',
+  symlink_mode: 'a symlink added',
+  revision_required: 'a micro-task that needs revision',
+});
+const STANDING_LABELS = deepFreeze({
+  pass_maintainer: 'Maintainer (GitHub role)',
+  pass_vouched_td: 'Vouched in VOUCHED.td',
+  pass_endorsed_pr: 'Vouched by a reviewer',
+  pass_maintainer_vouch: 'Vouched by a maintainer',
+  pass_clean_pr_passport: 'Clean PR record',
+  pass_returning_contributor: 'Returning contributor',
+  pass_allowlisted_bot: 'Known maintenance bot',
+  pass_refundable_bond: 'Refundable review bond',
+  pass_microtask_clean: 'Clean micro-task',
+  needs_endorsement_or_bond: 'No standing here yet',
+  reject_slop: 'Not reached: Layer 1 decides first',
+  blocked_by_vouched_td_policy: 'Blocked by repository VOUCHED.td policy',
+  revision_required_microtask: 'Micro-task needs revision',
+});
+const VOUCH_STATUS_LABELS = deepFreeze({vouched: 'vouched', unlisted: 'not listed', blocked_by_policy: 'blocked by repository policy'});
+const neutralReason = r => (r === 'denounced_author' ? 'vouched_td_policy' : r);
+const neutralDecision = d => (d === 'reject_denounced_author' ? 'blocked_by_vouched_td_policy' : d);
+const neutralStatus = s => (s === 'denounced' ? 'blocked_by_policy' : s === 'vouched' || s === 'unlisted' ? s : null);
+
+const GITHUB_API = 'https://api.github.com';
+const JSON_ACCEPT = 'application/vnd.github+json';
+const META_MAX_BYTES = 1024 * 1024;
+// Where the gate is evaluated from, on both hosts: a receipt in the shared cache serves either, and its gate_sha256 is
+// the one https://gitbills.com computes.
+const GATE_ORIGIN = 'https://gitbills.com';
+const CLIENT_RE = /^valun==((?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,3}))$/;
+const DEFAULT_VERSION = CLIENT_RE.exec(CLIENT)?.[1] ?? '0.0.0';
+const HEX40_RE = /^[0-9a-f]{40}$/;
+const SAFE_REF_RE = /^[A-Za-z0-9._/-]{1,100}$/;
+const UNSAFE_REF_RE = /^[./-]|[./]$|\.\.|\/\/|\/\.|\.lock$/;
+// W74-RT-11's rule: the link-tracking parameters sharing adds by itself are ignored, their values unread.
+const TRACKING_PARAM_RE = /^(?:utm_[a-z_]{1,32}|fbclid|gclid|msclkid|mc_[ce]id|ref|ref_src|s)$/;
+const QUERY_MAX = 512;
+const MIDDOT = String.fromCharCode(0xb7);
+const DOT = ` ${MIDDOT} `;
+
+const plain = v => v !== null && typeof v === 'object' && !Array.isArray(v) && [Object.prototype, null].includes(Object.getPrototypeOf(v));
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+// JSON for a response body, in plain ASCII: <, >, & and every character past U+007E as escapes.
+const safeJson = v => JSON.stringify(v).replace(/[<>&]|[^\x00-\x7e]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+const clientVersion = client => (typeof client === 'string' && CLIENT_RE.exec(client)?.[1]) || DEFAULT_VERSION;
+const decodeSegment = s => { try { return decodeURIComponent(s); } catch { return ''; } };
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const safeRef = ref => typeof ref === 'string' && SAFE_REF_RE.test(ref) && !UNSAFE_REF_RE.test(ref);
+const repoParam = display => encodeURIComponent(display).replace(/%2F/gi, '/');
+// The site's own origin for links: an https origin (http on a loopback name) with no path, else the host's default.
+function siteOrigin(origin, gitBills) {
+  const fallback = gitBills ? 'https://gitbills.com' : 'https://valun.tech';
+  if (typeof origin !== 'string' || !origin.trim()) return fallback;
+  const cleaned = cleanGateOrigin(origin);
+  return cleaned === 'https://valun.tech' && !/^\s*https:\/\/valun\.tech\/?\s*$/i.test(origin) ? fallback : cleaned;
+}
+const nav = gitBills => (gitBills ? gitBillsNav('') : productNav(''));
+const brandOf = gitBills => (gitBills ? 'GitBills' : 'Valun');
+// A repository's swapped path on this host, and a pull request's.
+const repoPath = (display, gitBills) => (gitBills ? `/${display}` : `/gitbills/${display}`);
+const prPath = (display, number, gitBills) => `${repoPath(display, gitBills)}/pull/${number}`;
+
+/**
+ * The URL swap's routes for a request path (url.pathname, its dot segments already resolved): {kind: 'repo', owner,
+ * repo, prefixed} or {kind: 'pr', owner, repo, number, prefixed}, each segment decoded on its own (a malformed one is
+ * ''), or null. On gitbills.com (isGitBillsHost) the root forms and the /gitbills/ forms; elsewhere only the latter.
+ */
+export function matchUrlSwapPath(pathname, {isGitBillsHost = false} = {}) {
+  if (typeof pathname !== 'string' || pathname.length > 600 || pathname[0] !== '/') return null;
+  let segs = pathname.slice(1).split('/');
+  const prefixed = segs[0] === 'gitbills';
+  if (prefixed) segs = segs.slice(1);
+  else if (isGitBillsHost !== true) return null;
+  if (segs.length < 2 || segs.length > 4 || segs.some(s => s === '')) return null;
+  const owner = decodeSegment(segs[0]);
+  if (RESERVED.has(owner.toLowerCase())) return null;
+  const repo = decodeSegment(segs[1]);
+  if (segs.length === 2) return {kind: 'repo', owner, repo, prefixed};
+  if (segs[2] !== 'pull' && segs[2] !== 'pulls') return null;
+  if (segs.length === 3) return segs[2] === 'pulls' ? {kind: 'repo', owner, repo, prefixed} : null;
+  return {kind: 'pr', owner, repo, number: decodeSegment(segs[3]), prefixed};
+}
+
+/** GET /og/pr/<owner>/<repo>/<number>.svg: {kind: 'og', owner, repo, number}, each segment decoded on its own, or null. */
+export function matchPrReceiptOgPath(pathname) {
+  if (typeof pathname !== 'string' || pathname.length > 600 || !pathname.startsWith(PR_RECEIPT_OG_PREFIX) || !pathname.endsWith('.svg')) return null;
+  const segs = pathname.slice(PR_RECEIPT_OG_PREFIX.length, -'.svg'.length).split('/');
+  if (segs.length !== 3 || segs.some(s => s === '')) return null;
+  return {kind: 'og', owner: decodeSegment(segs[0]), repo: decodeSegment(segs[1]), number: decodeSegment(segs[2])};
+}
+
+// owner/repo exactly as parseTriageRepo keeps it (nothing trimmed or rewritten) and not a reserved name, with a pull
+// request number as GitHub writes it when one is asked for: {owner, name, repo (lowercase), display[, number]}, or null.
+function strictRef(owner, repo, number) {
+  if (typeof owner !== 'string' || typeof repo !== 'string' || RESERVED.has(owner.toLowerCase())) return null;
+  const input = `${owner}/${repo}`;
+  const parsed = parseTriageRepo(input);
+  if (!parsed || parsed.display !== input) return null;
+  if (number === undefined) return parsed;
+  return typeof number === 'string' && PR_NUMBER_RE.test(number) ? {...parsed, number: Number(number)} : null;
+}
+
+// The query of a URL-swap page: format=html|json and (with allowLimit) limit=1..20, each at most once; link-tracking
+// parameters ignored; an empty value is no value. {format, limit}, or null when the page cannot take it.
+function parseSwapQuery(query, {allowLimit}) {
+  const out = {format: null, limit: null};
+  if (query === undefined || query === null || query === '') return out;
+  let entries;
+  if (query instanceof URLSearchParams) {
+    if (query.toString().length > QUERY_MAX) return null;
+    entries = [...query];
+  } else if (typeof query === 'string') {
+    if (query.length > QUERY_MAX || /[\p{Cc}\p{Cf}\p{Cs}]/u.test(query)) return null;
+    entries = [...new URLSearchParams(query)];
+  } else return null;
+  const seen = new Set();
+  for (const [key, raw] of entries) {
+    if (TRACKING_PARAM_RE.test(key)) continue;
+    if ((key !== 'format' && !(allowLimit && key === 'limit')) || seen.has(key)) return null;
+    seen.add(key);
+    const value = raw.trim();
+    if (value === '') continue;
+    if (key === 'format') {
+      if (value !== 'html' && value !== 'json') return null;
+      out.format = value;
+    } else {
+      if (!/^[1-9][0-9]?$/.test(value) || Number(value) > TRIAGE_MAX_LIMIT) return null;
+      out.limit = Number(value);
+    }
+  }
+  return out;
+}
+// Whether a query asked for JSON (a format whose trimmed value is json), read even when the page refuses the query.
+function asksForJson(query) {
+  try {
+    const entries = query instanceof URLSearchParams ? query : typeof query === 'string' ? new URLSearchParams(query) : [];
+    for (const [key, value] of entries) if (key === 'format' && value.trim() === 'json') return true;
+  } catch { /* unreadable: not a JSON request */ }
+  return false;
+}
+
+// ---------- answers that are not a receipt ----------
+
+const INVALID_HELP = 'Replace "hub" with "bills" in a public GitHub URL: github.com/owner/repo becomes gitbills.com/owner/repo (its open pull '
+  + 'requests, triaged), and github.com/owner/repo/pull/123 becomes gitbills.com/owner/repo/pull/123 (one pull request\'s receipt). ';
+const QUERY_HELP = {
+  repo: `The address may add only format=html or format=json and limit= (1 to ${TRIAGE_MAX_LIMIT}), each at most once; link-tracking parameters such as utm_source are ignored.`,
+  pr: 'The address may add only format=html or format=json, at most once; link-tracking parameters such as utm_source are ignored.',
+};
+// A refusal's fixed words, by code: nothing GitHub or the caller wrote is ever part of them.
+const REFUSALS = deepFreeze({
+  pr_not_found: {heading: 'Pull request not found', note: 'A private repository\'s pull requests answer the same way.'},
+  diff_too_large: {heading: 'Too large to scan', note: 'GitHub serves no diff for a pull request over 300 files: review it on GitHub.'},
+  github_rate_limited: {heading: 'GitHub is busy', note: 'GitHub\'s API rate limit was reached. Retry in a minute.'},
+  github_fetch_failed: {heading: 'GitHub could not be read', note: 'GitHub did not answer as expected. Retry in a minute.'},
+  rate_limited: {heading: 'Too many receipts at once', note: 'Too many receipt requests right now. Retry shortly.'},
+  github_unavailable: {heading: 'Receipts are unavailable', note: 'PR receipts are temporarily unavailable on this server.'},
+});
+
+function pageShell({title, robots = false, isGitBillsHost, main}) {
+  const brand = brandOf(isGitBillsHost);
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="${esc(PR_RECEIPT_CSP)}">
+<meta name="referrer" content="no-referrer">
+${robots ? '<meta name="robots" content="noindex">\n' : ''}<title>${esc(title)}</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/site.css">
+<link rel="stylesheet" href="/bill.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><a class="brand" href="/">${brand}</a><nav aria-label="Main">${nav(isGitBillsHost)}</nav></header>
+<main id="main" class="bill">
+${main}
+</main>
+</body>
+</html>`;
+}
+
+function invalidAnswer({isGitBillsHost, json, kind, code}) {
+  const message = `${INVALID_HELP}${QUERY_HELP[kind]}`;
+  if (json) return {status: 400, headers: {...PR_RECEIPT_JSON_HEADERS, 'Cache-Control': NO_STORE}, body: safeJson({error: code, message}), payload: null};
+  const heading = kind === 'pr' ? 'This PR receipt link is not valid' : 'This repository link is not valid';
+  const main = `<article class="bill-card" aria-labelledby="swap-invalid-title">
+<h1 id="swap-invalid-title">${esc(heading)}</h1>
+<p class="lede">${esc(message)}</p>
+<p class="cta"><a class="btn primary" href="/triage">Open PR Queue Triage</a> <a class="btn" href="/gate">Open the PR Gate</a></p>
+</article>`;
+  return {status: 400, headers: {...PR_RECEIPT_HEADERS, 'Cache-Control': NO_STORE}, body: pageShell({title: `${heading} ${MIDDOT} ${brandOf(isGitBillsHost)}`, robots: true, isGitBillsHost, main}), payload: null};
+}
+
+// A refusal: 404 pr_not_found and 422 diff_too_large (kept, cacheable), 429 (no-store, Retry-After), 502 and 503
+// github_unavailable (no-store). ref is the valid address, or null (a budget's 429 before an invalid address's 400):
+// then the answer names no repository. The words are REFUSALS' and the address's own.
+function refusalAnswer(status, code, ref, {isGitBillsHost, json, retryAfterMs = null, svg = false}) {
+  const cacheable = status === 404 || status === 422;
+  const retry = status === 429 ? {'Retry-After': String(Math.max(1, Math.ceil((retryAfterMs ?? PR_RECEIPT_RETRY_MS) / 1000)))} : {};
+  const words = REFUSALS[code] ?? REFUSALS.github_fetch_failed;
+  const named = ref ? `${ref.display} #${ref.number}` : null;
+  if (svg) {
+    const verdict = status === 404 ? 'NOT FOUND' : status === 422 ? 'TOO LARGE TO SCAN' : 'UNAVAILABLE';
+    return {status, headers: cacheable ? PR_RECEIPT_OG_HEADERS : {...PR_RECEIPT_OG_HEADERS, 'Cache-Control': NO_STORE, ...retry},
+      body: renderReceiptCardSvg({isGitBillsHost, heading: named, verdict, tone: 'neutral', lines: [words.note]}), payload: null};
+  }
+  const message = status === 404 && ref ? `Public pull request ${ref.display}#${ref.number} was not found.` : words.note;
+  if (json) {
+    const body = {error: code, message, ...(status === 429 ? {retry_after_ms: Math.max(1000, retryAfterMs ?? PR_RECEIPT_RETRY_MS)} : {})};
+    return {status, headers: cacheable ? PR_RECEIPT_JSON_HEADERS : {...PR_RECEIPT_JSON_HEADERS, 'Cache-Control': NO_STORE, ...retry}, body: safeJson(body), payload: null};
+  }
+  const links = ref
+    ? `<a class="btn primary" href="${esc(isGitBillsHost ? repoPath(ref.display, true) : `/triage?repo=${repoParam(ref.display)}`)}">Triage ${esc(ref.display)}</a> `
+      + `<a class="btn" href="https://github.com/${esc(ref.display)}/pull/${ref.number}" rel="noopener noreferrer">Open on GitHub</a>`
+    : '<a class="btn primary" href="/triage">Open PR Queue Triage</a> <a class="btn" href="/gate">Open the PR Gate</a>';
+  const main = `<article class="bill-card" aria-labelledby="receipt-title">
+<header class="bill-head">
+<p class="eyebrow">GitBills PR Receipt</p>
+<h1 id="receipt-title">${esc(words.heading)}</h1>
+<p class="lede">${esc(message)}${status === 404 ? ` ${esc(words.note)}` : ''}</p>
+</header>
+<p class="cta">${links}</p>
+</article>`;
+  return {status, headers: cacheable ? PR_RECEIPT_HEADERS : {...PR_RECEIPT_HEADERS, 'Cache-Control': NO_STORE, ...retry},
+    body: pageShell({title: `${words.heading} ${MIDDOT} ${brandOf(isGitBillsHost)}`, robots: true, isGitBillsHost, main}), payload: null};
+}
+
+function invalidCard({isGitBillsHost}) {
+  return {status: 400, headers: {...PR_RECEIPT_OG_HEADERS, 'Cache-Control': NO_STORE},
+    body: renderReceiptCardSvg({isGitBillsHost, heading: null, verdict: 'INVALID LINK', tone: 'neutral', lines: ['Use /og/pr/owner/repo/123.svg']}), payload: null};
+}
+// A budget's refusal (lib/pilot/http.mjs admit): a 429 answer, nothing kept. Anything else it throws is rethrown.
+function limitedAnswer(error, ref, opts) {
+  if (!(error instanceof PilotError) || error.status !== 429) throw error;
+  return refusalAnswer(429, 'rate_limited', ref, {...opts, retryAfterMs: error.extra?.retry_after_ms});
+}
+
+// ---------- the repository page ----------
+
+/**
+ * GET /<owner>/<repo> (also /pulls, and the /gitbills/ forms): /triage's page or descriptor for that repository, as
+ * createTriageResponse renders it with canonicalPath and urlSwapBanner. swap: matchUrlSwapPath's {owner, repo}.
+ * Returns {status, headers, body, payload}; a query or a name it cannot take is a 400 (no-store) that echoes nothing.
+ */
+export function createUrlSwapRepoResponse(swap, query, {origin, isGitBillsHost = true, client = CLIENT, githubApp = null, actionSha} = {}) {
+  const gitBills = isGitBillsHost === true;
+  const q = parseSwapQuery(query, {allowLimit: true});
+  const ref = plain(swap) ? strictRef(swap.owner, swap.repo) : null;
+  if (!q || !ref) return invalidAnswer({isGitBillsHost: gitBills, json: asksForJson(query), kind: 'repo', code: q ? 'invalid_repo' : 'invalid_query'});
+  const params = new URLSearchParams([['repo', ref.display]]);
+  if (q.limit !== null) params.set('limit', String(q.limit));
+  if (q.format !== null) params.set('format', q.format);
+  return createTriageResponse(params, {origin, isGitBillsHost: gitBills, client, githubApp, actionSha,
+    canonicalPath: repoPath(ref.display, gitBills), urlSwapBanner: true});
+}
+
+// ---------- the receipt: read and evaluated once, kept in the shared cache ----------
+
+// A response's body, read to at most maxBytes as JSON, or undefined (too large, unreadable or not JSON); a longer body
+// is cancelled, never read whole.
+async function readJsonCapped(res, maxBytes) {
+  try {
+    const body = res?.body;
+    let buf;
+    if (body && typeof body.getReader === 'function') {
+      const reader = body.getReader();
+      const chunks = [];
+      let total = 0;
+      try {
+        for (;;) {
+          const {done, value} = await reader.read();
+          if (done) break;
+          total += value.length;
+          if (total > maxBytes) {
+            await reader.cancel().catch(() => {});
+            return undefined;
+          }
+          chunks.push(Buffer.from(value));
+        }
+      } finally {
+        try { reader.releaseLock(); } catch { /* already released */ }
+      }
+      buf = Buffer.concat(chunks);
+    } else {
+      buf = Buffer.from(await res.text(), 'utf8');
+      if (buf.length > maxBytes) return undefined;
+    }
+    return JSON.parse(buf.toString('utf8'));
+  } catch {
+    return undefined;
+  }
+}
+async function discard(res) {
+  try { await res?.body?.cancel?.(); } catch { /* nothing to release */ }
+}
+
+/**
+ * One public pull request's receipt data (host-free, so one cache entry serves both hosts). ref: {owner, name, repo,
+ * display, number} as the address validated it. Reads GitHub at most PR_RECEIPT_MAX_GITHUB_REQUESTS times, with
+ * redirects refused and each read bounded in time and bytes; a server credential (githubToken) goes to api.github.com
+ * only. Refusals are PilotErrors: pr_not_found 404 (missing or private, the same words), diff_too_large 422,
+ * github_rate_limited 429, github_fetch_failed 502.
+ */
+export async function evaluatePublicPrReceipt(pilot, ref, {fetchImpl = globalThis.fetch, githubToken, client = CLIENT, now, timeoutMs = 8000} = {}) {
+  const r = plain(ref) ? strictRef(ref.owner, ref.name, String(ref.number)) : null;
+  if (!r) throw new PilotError('invalid_pr_url', 'Invalid GitHub owner/repo or pull request number.', 400);
+  if (typeof fetchImpl !== 'function') throw new PilotError('github_fetch_failed', 'Could not reach the GitHub API.', 502);
+  const nowMs = Number.isFinite(now) ? now : Date.now();
+  const token = typeof githubToken === 'string' ? githubToken.trim() : '';
+  const version = clientVersion(client);
+  let requests = 0;
+  const counted = (url, init) => {
+    requests++;
+    return fetchImpl(url, init);
+  };
+  const api = `${GITHUB_API}/repos/${encodeURIComponent(r.owner)}/${encodeURIComponent(r.name)}`;
+  const get = async (path, accept) => {
+    try {
+      const res = await counted(`${api}${path}`, {method: 'GET', redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
+        headers: {'User-Agent': `gitbills-pr-receipt/${version}`, 'X-GitHub-Api-Version': '2022-11-28', Accept: accept,
+          ...(token ? {Authorization: `Bearer ${token}`} : {})}});
+      return res && typeof res === 'object' && Number.isInteger(res.status) ? res : null;
+    } catch {
+      return null;
+    }
+  };
+  const notFound = `Public pull request ${r.display}#${r.number} was not found.`;
+  const limited = () => new PilotError('github_rate_limited', 'GitHub API rate limit reached; retry shortly.', 429);
+
+  const metaRes = await get(`/pulls/${r.number}`, JSON_ACCEPT);
+  if (!metaRes) throw new PilotError('github_fetch_failed', 'Could not reach the GitHub API to read this pull request.', 502);
+  if (metaRes.status !== 200) {
+    await discard(metaRes);
+    const rem = metaRes.headers?.get?.('x-ratelimit-remaining');
+    if (metaRes.status === 429 || (metaRes.status === 403 && (rem === null || rem === undefined || rem === '0' || metaRes.headers?.get?.('retry-after') != null))) throw limited();
+    if (metaRes.status === 404 || metaRes.status === 401 || metaRes.status === 403 || metaRes.status === 410 || metaRes.status === 451) {
+      throw new PilotError('pr_not_found', notFound, 404);
+    }
+    throw new PilotError('github_fetch_failed', `GitHub API returned HTTP ${metaRes.status}.`, 502);
+  }
+  const meta = await readJsonCapped(metaRes, META_MAX_BYTES);
+  if (!plain(meta) || meta.number !== r.number) throw new PilotError('github_fetch_failed', 'GitHub API returned unexpected pull request metadata.', 502);
+  // W73-01, fail-closed: the base repository must say it is public, with or without a credential; else, as missing.
+  assertPublicGithubRepo(meta, {requireExplicitPublic: true, code: 'pr_not_found', message: notFound});
+
+  // W77-RT F-2 (W73-03): bind the diff read to the exact base...head commit SHAs from metadata so a mid-read force-push
+  // never pairs commit X's /valun vouch SHA with commit Y's diff.
+  const headSha = typeof meta.head?.sha === 'string' && HEX40_RE.test(meta.head.sha) ? meta.head.sha : null;
+  const baseSha = typeof meta.base?.sha === 'string' && HEX40_RE.test(meta.base.sha) ? meta.base.sha : null;
+  const diffGet = headSha && baseSha
+    ? (path, accept) => get(path === `/pulls/${r.number}` ? `/compare/${baseSha}...${headSha}` : path, accept)
+    : get;
+  const [read, vouched] = await Promise.all([
+    readTriagePrDiff(diffGet, r.number),
+    fetchDefaultBranchVouchedTd(r.owner, r.name, meta.base?.repo?.default_branch, {fetchImpl: counted, githubToken: token, client, timeoutMs}),
+  ]);
+  if (read.kind === 'limited') throw limited();
+  if (read.kind === 'too_large') throw new PilotError('diff_too_large', 'GitHub serves no diff for this pull request (over 300 files): review it on GitHub.', 422);
+  if (read.kind !== 'ok') throw new PilotError('github_fetch_failed', 'Could not read this pull request\'s diff from the GitHub API.', 502);
+
+  let vouchList = null;
+  if (typeof vouched?.text === 'string') {
+    try { vouchList = parseVouchedTd(vouched.text); } catch { vouchList = null; }
+    if (vouchList?.truncated) vouchList = null;
+  }
+  const row = evaluateTriageRow(pilot, {repo: r.repo, display: r.display, origin: GATE_ORIGIN, now: nowMs, vouchList,
+    vouchedText: vouchList ? vouched.text : null, aiRoots: [], mergers: new Set(), codeowners: new Set()}, meta, read);
+  if (!row) throw new PilotError('github_fetch_failed', 'GitHub returned a pull request the gate could not read.', 502);
+  const {bucket, reasons} = assignTriageBucket(row);
+  const verdict = bucket === 'attention_required' ? 'attention_required' : row.pass === true ? 'ready_for_review' : 'awaiting_maintainer_vouch';
+  const decision = neutralDecision(row.decision);
+  // W77-RT F-5 & F-6: neutral secret rule IDs (never the word token on gitbills.com), and never show an author's login
+  // beside a VOUCHED.td policy block.
+  const secretRuleName = id => (id === 'github_token' ? 'github_access_key' : id === 'github_pat' ? 'github_personal_access_key' : id);
+  const policyBlocked = decision === 'blocked_by_vouched_td_policy';
+  return {
+    protocol: PR_RECEIPT_PROTOCOL,
+    repo: r.repo,
+    pr_number: r.number,
+    state: meta.state === 'open' || meta.state === 'closed' ? meta.state : 'unknown',
+    merged: meta.merged === true || (typeof meta.merged_at === 'string' && meta.merged_at !== ''),
+    draft: row.draft,
+    title: row.title,
+    author: policyBlocked ? null : row.author,
+    author_association: row.author_association,
+    is_bot: row.is_bot,
+    head_sha: headSha,
+    base_ref: safeRef(meta.base?.ref) ? meta.base.ref : null,
+    verdict,
+    attention_reasons: verdict === 'attention_required' ? reasons.map(neutralReason) : [],
+    layer1: {protocol: SLOP_GATE_PROTOCOL, score: row.slop_score, flagged: row.slop_detected === true, reasons: [...row.slop_reasons]},
+    security: {
+      risk_grade: row.security.risk_grade,
+      risk_score: row.security.risk_score,
+      max_severity: row.security.max_severity,
+      signal_count: row.security.signal_count,
+      rules_checked: row.security.rules_checked,
+      signals: row.security.signals.map(s => ({...s})),
+      secret_findings: row.secret_findings.map(secretRuleName),
+      secret_rules_not_confirmed: row.secret_rules_not_confirmed.map(secretRuleName),
+      audit_findings: [...row.audit_findings],
+      sensitive_paths: [...row.sensitive_paths],
+    },
+    standing: {
+      decision,
+      passes: row.pass === true,
+      label: STANDING_LABELS[decision] ?? decision,
+      vouched_td: vouchList
+        ? {detected: true, path: vouched.path, list_sha256: vouchList.list_sha256, status: neutralStatus(row.vouch_td_status)}
+        : {detected: false, path: null, list_sha256: null, status: null},
+    },
+    scope_reasons: [...row.scope_reasons],
+    files_changed: row.files_changed,
+    lines_added: row.lines_added,
+    lines_removed: row.lines_removed,
+    diff_bytes: row.diff_bytes,
+    partially_scanned: row.truncated_diff === true,
+    diff_sha256: row.diff_sha256,
+    gate_sha256: row.gate_sha256,
+    gate_origin: GATE_ORIGIN,
+    read_at: new Date(nowMs).toISOString(),
+    github_requests: requests,
+  };
+}
+
+/** The receipts' shared outcome cache: receipts and refusals in maps of their own, each bounded and least recently used
+ * first, so a flood of missing pull requests never evicts a receipt; a read in flight is shared. clock: the time (ms). */
+export function createPrReceiptCache({ttlMs = PR_RECEIPT_CACHE_MS, notFoundMs = PR_RECEIPT_NOT_FOUND_MS, retryMs = PR_RECEIPT_RETRY_MS,
+  maxEntries = PR_RECEIPT_CACHE_MAX, maxNegativeEntries = PR_RECEIPT_NEGATIVE_MAX, clock = Date.now} = {}) {
+  for (const [name, v] of [['ttlMs', ttlMs], ['notFoundMs', notFoundMs], ['retryMs', retryMs], ['maxEntries', maxEntries], ['maxNegativeEntries', maxNegativeEntries]]) {
+    if (!Number.isSafeInteger(v) || v < 1) throw new TypeError(`${name} must be a positive integer`);
+  }
+  if (typeof clock !== 'function') throw new TypeError('clock must be a function');
+  const receipts = new Map();
+  const refusals = new Map();
+  const inflight = new Map();
+  const keepOf = outcome => (outcome.kind === 'receipt' ? ttlMs : outcome.status === 404 || outcome.status === 422 ? notFoundMs : retryMs);
+  const freshIn = (map, key, now) => {
+    const e = map.get(key);
+    if (!e) return null;
+    map.delete(key);
+    if (!(now >= e.at && now - e.at < e.keepMs)) return null;
+    map.set(key, e);
+    return e;
+  };
+  return {
+    ttlMs, notFoundMs, retryMs, clock,
+    /** The entry for `key` in flight or still fresh (now most recently used), else null; a stale one is dropped. */
+    peek(key) {
+      const pending = inflight.get(key);
+      if (pending) return pending;
+      const now = clock();
+      return freshIn(receipts, key, now) ?? freshIn(refusals, key, now);
+    },
+    /** Runs `run` for `key` and keeps its outcome ({kind: 'receipt', receipt} or {kind: 'refused', status, code}) from
+     * when it settled. A run that throws leaves no entry, and the entry's promise rejects. */
+    begin(key, run) {
+      const entry = {at: clock(), keepMs: retryMs, settled: false, promise: null};
+      entry.promise = Promise.resolve().then(run).then(outcome => {
+        if (inflight.get(key) === entry) inflight.delete(key);
+        entry.at = clock();
+        entry.keepMs = keepOf(outcome);
+        entry.settled = true;
+        const [target, other, bound] = outcome.kind === 'receipt' ? [receipts, refusals, maxEntries] : [refusals, receipts, maxNegativeEntries];
+        other.delete(key);
+        target.delete(key);
+        target.set(key, entry);
+        while (target.size > bound) target.delete(target.keys().next().value);
+        return outcome;
+      }, error => {
+        if (inflight.get(key) === entry) inflight.delete(key);
+        throw error;
+      });
+      inflight.set(key, entry);
+      while (inflight.size > maxEntries + maxNegativeEntries) inflight.delete(inflight.keys().next().value);
+      return entry;
+    },
+    get size() { return receipts.size + refusals.size + inflight.size; },
+  };
+}
+
+// A refusal as the cache keeps it: its status and code only, never its text.
+const outcomeOfRefusal = error => {
+  if (error.code === 'pr_not_found' || error.status === 404) return {kind: 'refused', status: 404, code: 'pr_not_found'};
+  if (error.code === 'diff_too_large' || error.status === 422) return {kind: 'refused', status: 422, code: 'diff_too_large'};
+  if (error.status === 429) return {kind: 'refused', status: 429, code: 'github_rate_limited'};
+  return {kind: 'refused', status: 502, code: 'github_fetch_failed'};
+};
+
+// ---------- the receipt, rendered for a host ----------
+
+// The receipt as JSON for this host: the cached data with its addresses, labels and commands.
+function receiptView(receipt, ref, {origin, isGitBillsHost, version}) {
+  const gitBills = isGitBillsHost === true;
+  const path = prPath(ref.display, ref.number, gitBills);
+  const v = PR_RECEIPT_VERDICTS[receipt.verdict];
+  const open = receipt.state === 'open' && !receipt.merged;
+  return {
+    protocol: PR_RECEIPT_PROTOCOL,
+    repo: receipt.repo,
+    repo_display: ref.display,
+    pr_number: receipt.pr_number,
+    pr_url: `https://github.com/${ref.display}/pull/${ref.number}`,
+    receipt_url: `${origin}${path}`,
+    json_url: `${origin}${path}?format=json`,
+    og_image_url: `${origin}${PR_RECEIPT_OG_PREFIX}${ref.display}/${ref.number}.svg`,
+    verdict: receipt.verdict,
+    verdict_label: v.label,
+    attention_reasons: receipt.attention_reasons,
+    state: receipt.state,
+    merged: receipt.merged,
+    draft: receipt.draft,
+    title: receipt.title,
+    author: receipt.author,
+    author_association: receipt.author_association,
+    is_bot: receipt.is_bot,
+    head_sha: receipt.head_sha,
+    base_ref: receipt.base_ref,
+    layer1: receipt.layer1,
+    security: receipt.security,
+    standing: receipt.standing,
+    scope_reasons: receipt.scope_reasons,
+    files_changed: receipt.files_changed,
+    lines_added: receipt.lines_added,
+    lines_removed: receipt.lines_removed,
+    diff_bytes: receipt.diff_bytes,
+    partially_scanned: receipt.partially_scanned,
+    diff_sha256: receipt.diff_sha256,
+    gate_sha256: receipt.gate_sha256,
+    gate_origin: receipt.gate_origin,
+    engines: {gate: GATE_EVAL_PROTOCOL, layer1: SLOP_GATE_PROTOCOL, security_rules: DEEP_STATIC_RULE_IDS.length, audit: AUDIT_PROTOCOL},
+    vouch_command: receipt.verdict === 'awaiting_maintainer_vouch' && open && receipt.head_sha ? `/valun vouch ${receipt.head_sha}` : null,
+    preflight_command: `npx --yes @fitzdoud/valun@${version} gate check --diff-file pr.diff --repo ${ref.display} --security`,
+    links: {
+      repo_triage: gitBills ? `${origin}${repoPath(ref.display, true)}` : `${origin}/triage?repo=${repoParam(ref.display)}`,
+      install: `${origin}/app?repo=${repoParam(ref.display)}`,
+      gate: `${origin}/gate?pr=${encodeURIComponent(`${ref.display}#${ref.number}`)}`,
+    },
+    read_at: receipt.read_at,
+    github_requests: receipt.github_requests,
+    cache_seconds: PR_RECEIPT_CACHE_MS / 1000,
+    persisted: false,
+    tracker_mutated: false,
+  };
+}
+
+const codes = list => list.map(c => `<code>${esc(c)}</code>`).join(', ');
+const stateText = v => (v.merged ? 'merged' : v.state === 'closed' ? 'closed' : v.state === 'open' ? (v.draft ? 'open (draft)' : 'open') : 'state unknown');
+function verdictSentence(v) {
+  if (v.verdict === 'attention_required') return `Read this first: ${v.attention_reasons.map(r => REASON_LABELS[r] ?? r).join('; ')}.`;
+  if (v.verdict === 'ready_for_review') return `Standing passes (${v.standing.label}) and no high-risk signal: review as usual.`;
+  return `A clean diff (security grade ${v.security.risk_grade}) from an author without standing here yet: a maintainer's commit-pinned vouch fast-tracks it.`;
+}
+function metaDescription(v) {
+  const facts = `Security grade ${v.security.risk_grade} (${plural(v.security.signal_count, 'signal')})${DOT}Layer 1 ${v.layer1.score}/100${DOT}Standing: ${v.standing.label}.`;
+  return `${v.verdict_label}. ${facts} Read live from GitHub's API: no checkout, no code run, no LLM.`;
+}
+
+function renderReceiptPage(v, {isGitBillsHost, origin}) {
+  const gitBills = isGitBillsHost === true;
+  const brand = brandOf(gitBills);
+  const tone = PR_RECEIPT_VERDICTS[v.verdict].tone;
+  const heading = `${v.repo_display} #${v.pr_number}`;
+  const title = `${heading}: ${v.verdict_label} ${MIDDOT} PR Receipt | ${brand}`;
+  const description = metaDescription(v);
+  const alt = `${brand} PR Receipt for ${heading}: ${v.verdict_label}, security grade ${v.security.risk_grade}, Layer 1 ${v.layer1.score} of 100.`;
+  // X draws no SVG card: its image is the site's own PNG, as /gate's twitter:image is.
+  const twitterImage = `${origin}/${gitBills ? 'gitbills-gate-og.png' : 'og.png'}`;
+  const sec = v.security;
+  const l1 = v.layer1;
+  const vt = v.standing.vouched_td;
+  const jsonPath = `${prPath(v.repo_display, v.pr_number, gitBills)}?format=json`;
+  const triagePath = gitBills ? repoPath(v.repo_display, true) : `/triage?repo=${repoParam(v.repo_display)}`;
+  const base = v.base_ref ?? 'main';
+  const signals = sec.signals.length ? `<ul class="list">
+${sec.signals.map(s => `<li><span class="tag">${esc(s.severity)}</span> <code>${esc(s.rule)}</code> ${esc(s.file ?? 'unknown file')}: ${esc(s.remediation ?? '')}</li>`).join('\n')}
+</ul>
+` : '';
+  const vouch = v.vouch_command ? `<section aria-labelledby="vouch-head">
+<h2 id="vouch-head">Maintainers: vouch this exact commit</h2>
+<p>A repository owner, member or collaborator comments this line on the pull request. It passes ${v.head_sha ? `commit <code>${esc(v.head_sha.slice(0, 12))}</code>` : 'the current commit'} only: a new commit needs a new vouch. It takes effect where the GitBills GitHub App or the PR Gate workflow runs.</p>
+<pre class="bill-cmd"><code>${esc(v.vouch_command)}</code></pre>
+</section>
+` : '';
+  const main = `<article class="bill-card" aria-labelledby="receipt-title">
+<header class="bill-head">
+<p class="eyebrow">GitBills PR Receipt ${MIDDOT} Replace &quot;hub&quot; with &quot;bills&quot; in any GitHub URL</p>
+<h1 id="receipt-title">${esc(heading)}</h1>
+<p class="receipt-verdict ${tone}" id="receipt-verdict"><strong>${esc(v.verdict_label)}</strong> <span>${esc(verdictSentence(v))}</span></p>
+<p class="ref">${v.title ? esc(v.title) : '(no title)'}</p>
+</header>
+<section aria-labelledby="facts-head">
+<h2 id="facts-head">Receipt</h2>
+<dl class="facts">
+<div><dt>Pull request</dt><dd><a href="${esc(v.pr_url)}" rel="noopener noreferrer">github.com/${esc(v.repo_display)}/pull/${v.pr_number}</a>${DOT}${esc(stateText(v))}</dd></div>
+<div><dt>Author</dt><dd>${v.author ? `<code>${esc(v.author)}</code>` : 'unknown'}${DOT}GitHub association <code>${esc(v.author_association)}</code></dd></div>
+<div><dt>Head commit</dt><dd>${v.head_sha ? `<code>${esc(v.head_sha)}</code>` : 'unknown'}</dd></div>
+<div><dt>Diff</dt><dd>+${v.lines_added}/-${v.lines_removed} in ${plural(v.files_changed, 'file')}${v.partially_scanned ? `${DOT}partially scanned (over 256 KiB)` : ''}</dd></div>
+<div><dt>Diff sha256</dt><dd>${v.diff_sha256 ? `<code>${esc(v.diff_sha256)}</code>` : 'none (empty diff)'}</dd></div>
+<div><dt>Gate sha256</dt><dd>${v.gate_sha256 ? `<code>${esc(v.gate_sha256)}</code> (${esc(GATE_EVAL_PROTOCOL)})` : 'none (empty diff)'}</dd></div>
+<div><dt>Read</dt><dd>${esc(v.read_at)}${DOT}${plural(v.github_requests, 'GitHub API read')}${DOT}zero checkout, no code run, no LLM</dd></div>
+</dl>
+</section>
+<section aria-labelledby="checks-head">
+<h2 id="checks-head">Three checks</h2>
+<ul class="badges receipt-cards">
+<li class="badge"><span class="label">Layer 1 Diff Tripwire</span><span class="value ${l1.flagged ? 'verdict-flagged' : 'verdict-clean'}">${l1.score}/100${DOT}${l1.flagged ? 'flagged' : 'clean'}</span><span class="small">${l1.reasons.length ? `Rules: ${codes(l1.reasons)}` : 'Below the flag line (50 of 100).'}</span></li>
+<li class="badge"><span class="label">${DEEP_STATIC_RULE_IDS.length}-Rule Security X-Ray</span><span class="value ${sec.risk_grade === 'A' ? 'verdict-clean' : 'verdict-flagged'}">Grade ${esc(sec.risk_grade)}</span><span class="small">${plural(sec.signal_count, 'signal')}${DOT}risk score ${sec.risk_score}${DOT}${sec.secret_findings.length ? `secret patterns (values never shown): ${codes(sec.secret_findings)}` : 'no confirmed secret'}${sec.audit_findings.length ? `${DOT}audit: ${codes(sec.audit_findings)}` : ''}</span></li>
+<li class="badge"><span class="label">Layer 2 Contributor Standing</span><span class="value${v.standing.passes ? ' verdict-clean' : ''}">${esc(v.standing.label)}</span><span class="small">VOUCHED.td: ${vt.detected ? `${esc(VOUCH_STATUS_LABELS[vt.status] ?? 'not listed')} (<code>${esc(vt.path)}</code>)` : 'none on the default branch'}${DOT}GitHub association <code>${esc(v.author_association)}</code></span></li>
+</ul>
+${signals}</section>
+${vouch}<section aria-labelledby="next-head">
+<h2 id="next-head">Next</h2>
+<p class="cta"><a class="btn primary" href="${esc(triagePath)}">Triage the whole queue</a> <a class="btn" href="/app?repo=${esc(repoParam(v.repo_display))}">Install on every PR</a> <a class="btn" href="/gate?pr=${esc(encodeURIComponent(`${v.repo_display}#${v.pr_number}`))}">Inspect on the PR Gate</a></p>
+<h3>Contributor local pre-flight</h3>
+<p>The same checks on your machine before you open or update a pull request (the diff is not uploaded):</p>
+<pre class="bill-cmd"><code>git diff origin/${esc(base)}...HEAD &gt; pr.diff
+${esc(v.preflight_command)}</code></pre>
+</section>
+<p class="honesty">Read live from GitHub's REST API with no checkout, no code run and no LLM, and kept ${PR_RECEIPT_CACHE_MS / 60_000} minutes. Standing here is GitHub's author association and the repository's VOUCHED.td on its default branch; the queue triage also recognizes maintainers from recent merges and CODEOWNERS, and the AI config the repository already keeps.</p>
+</article>`;
+  return keepCodeWhole(`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="${esc(PR_RECEIPT_CSP)}">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>${esc(title)}</title>
+<meta name="description" content="${esc(description)}">
+<link rel="canonical" href="${esc(v.receipt_url)}">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="${brand}">
+<meta property="og:url" content="${esc(v.receipt_url)}">
+<meta property="og:title" content="${esc(title)}">
+<meta property="og:description" content="${esc(description)}">
+<meta property="og:image" content="${esc(v.og_image_url)}">
+<meta property="og:image:type" content="image/svg+xml">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="${esc(alt)}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${esc(title)}">
+<meta name="twitter:description" content="${esc(description)}">
+<meta name="twitter:image" content="${esc(twitterImage)}">
+<meta name="twitter:image:alt" content="${esc(`${brand}: PR receipts and queue triage for public GitHub repositories.`)}">
+<link rel="stylesheet" href="/site.css">
+<link rel="stylesheet" href="/bill.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><a class="brand" href="/">${brand}</a><nav aria-label="Main">${nav(gitBills)}</nav></header>
+<main id="main" class="bill">
+${main}
+</main>
+<footer class="foot"><p>${PR_RECEIPT_PROTOCOL}${DOT}gate: ${GATE_EVAL_PROTOCOL}${DOT}Layer 1: ${SLOP_GATE_PROTOCOL}${DOT}audit: ${AUDIT_PROTOCOL}${DOT}${DEEP_STATIC_RULE_IDS.length} security rules${DOT}<a href="${esc(jsonPath)}">Data as JSON</a>${DOT}<a href="/triage">PR Queue Triage</a>${DOT}<a href="/gate">PR Gate</a></p></footer>
+</body>
+</html>`);
+}
+
+// ---------- the card ----------
+
+// Tailwind's 700 shades (white text 5.0:1 or more on each), as the triage shield's.
+const CARD_COLORS = Object.freeze({ready: '#047857', awaiting: '#b45309', attention: '#be123c', neutral: '#4b5563'});
+const CARD_FONT = 'Verdana,DejaVu Sans,sans-serif';
+const CARD_MONO = 'DejaVu Sans Mono,Menlo,Consolas,monospace';
+// XML text: controls, lone surrogates and noncharacters dropped, then the five markup characters escaped.
+const xmlText = s => String(s ?? '').replace(/[\p{Cc}\p{Cs}\p{Noncharacter_Code_Point}]/gu, '')
+  .replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;'}[c]));
+const cardText = (x, y, size, fill, s, {font = CARD_FONT, bold = false} = {}) =>
+  `<text x="${x}" y="${y}" fill="${fill}" font-family="${font}" font-size="${size}"${bold ? ' font-weight="700"' : ''}>${xmlText(s)}</text>`;
+
+/** The 1200x630 card: heading (owner/repo #N, or null), verdict, tone (a CARD_COLORS key) and up to three lines of
+ * fixed words. <svg>, <title>, <rect> and <text> only. */
+export function renderReceiptCardSvg({isGitBillsHost = true, heading = null, verdict, tone = 'neutral', lines = []}) {
+  const fill = CARD_COLORS[tone] ?? CARD_COLORS.neutral;
+  const brand = `${brandOf(isGitBillsHost !== false)} PR Receipt`;
+  const head = typeof heading === 'string' && heading.length > 56 ? `${heading.slice(0, 53)}...` : heading;
+  const headSize = head ? Math.max(28, Math.min(60, Math.floor(1000 / (head.length * 0.62)))) : 0;
+  const pill = Math.ceil(String(verdict).length * 27) + 60;
+  const rows = lines.slice(0, 3).map((l, i) => cardText(100, 420 + i * 58, i === 0 ? 36 : 30, i === 0 ? '#e2e8f0' : '#94a3b8', l, {font: /^head [0-9a-f]{12}$/.test(l) ? CARD_MONO : CARD_FONT}));
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img">`
+    + `<title>${xmlText(`${brand}: ${head ? `${head}: ` : ''}${verdict}`)}</title>`
+    + '<rect width="1200" height="630" fill="#0b1220"/>'
+    + `<rect width="1200" height="14" fill="${fill}"/>`
+    + '<rect x="60" y="60" width="1080" height="510" rx="18" fill="#111a2e"/>'
+    + cardText(100, 130, 30, '#94a3b8', brand)
+    + (head ? cardText(100, 215, headSize, '#f8fafc', head, {bold: true}) : '')
+    + `<rect x="100" y="255" width="${pill}" height="84" rx="12" fill="${fill}"/>`
+    + cardText(130, 312, 40, '#ffffff', verdict, {bold: true})
+    + rows.join('')
+    + cardText(100, 545, 24, '#94a3b8', 'Replace "hub" with "bills" in any GitHub URL')
+    + '</svg>\n';
+}
+function receiptCard(receipt, ref, {isGitBillsHost}) {
+  const v = PR_RECEIPT_VERDICTS[receipt.verdict];
+  return renderReceiptCardSvg({isGitBillsHost, heading: `${ref.display} #${ref.number}`, verdict: v.card, tone: v.tone,
+    lines: [`Security Grade ${receipt.security.risk_grade}${DOT}Layer 1 ${receipt.layer1.score}/100`, ...(receipt.head_sha ? [`head ${receipt.head_sha.slice(0, 12)}`] : [])]});
+}
+
+// ---------- the routes ----------
+
+/**
+ * GET /<owner>/<repo>/pull/<number> (also /pulls/<number>, and the /gitbills/ forms; kind 'page': HTML, or JSON with
+ * ?format=json) and GET /og/pr/<owner>/<repo>/<number>.svg (kind 'svg'; its query is not read) on the network:
+ * {status, headers, body, payload}.
+ *   input     matchUrlSwapPath's or matchPrReceiptOgPath's {owner, repo, number}.
+ *   cache     createPrReceiptCache's.
+ *   admit     called once before a read starts ({invalid: false}) and before a 400 ({invalid: true}): the caller's
+ *             budgets. A PilotError with status 429 it throws is a 429 answer (no-store, Retry-After); nothing is kept.
+ *   evaluate  ref => evaluatePublicPrReceipt's receipt (ref: {owner, name, repo, display, number}).
+ * A fresh entry is answered with no budget spent and no read.
+ */
+export async function prReceiptResponse(input, query, {kind = 'page', cache, admit = () => {}, evaluate, origin, isGitBillsHost = true, client = CLIENT} = {}) {
+  const gitBills = isGitBillsHost === true;
+  const svg = kind === 'svg';
+  const json = !svg && asksForJson(query);
+  const q = svg ? {format: null} : parseSwapQuery(query, {allowLimit: false});
+  const ref = plain(input) ? strictRef(input.owner, input.repo, input.number) : null;
+  const opts = {isGitBillsHost: gitBills, json, svg};
+  if (!q || !ref) {
+    try { admit({invalid: true}); } catch (error) { return limitedAnswer(error, null, opts); }
+    return svg ? invalidCard(opts) : invalidAnswer({...opts, kind: 'pr', code: q ? 'invalid_pr_url' : 'invalid_query'});
+  }
+  if (!cache || typeof cache.peek !== 'function' || typeof evaluate !== 'function') throw new TypeError('a receipt cache and an evaluate function are required');
+  const key = `${ref.repo}#${ref.number}`;
+  let entry = cache.peek(key);
+  if (!entry) {
+    try { admit({invalid: false}); } catch (error) { return limitedAnswer(error, ref, opts); }
+    entry = cache.begin(key, async () => {
+      try {
+        return {kind: 'receipt', receipt: await evaluate(ref)};
+      } catch (error) {
+        if (!(error instanceof PilotError)) throw error;
+        return outcomeOfRefusal(error);
+      }
+    });
+  }
+  const outcome = await entry.promise;
+  if (outcome.kind !== 'receipt') {
+    const left = entry.settled ? entry.keepMs - (cache.clock() - entry.at) : cache.retryMs;
+    return refusalAnswer(outcome.status, outcome.code, ref, {...opts, retryAfterMs: Math.max(1000, left)});
+  }
+  if (svg) return {status: 200, headers: PR_RECEIPT_OG_HEADERS, body: receiptCard(outcome.receipt, ref, {isGitBillsHost: gitBills}), payload: null};
+  const site = siteOrigin(origin, gitBills);
+  const view = receiptView(outcome.receipt, ref, {origin: site, isGitBillsHost: gitBills, version: clientVersion(client)});
+  if (json) return {status: 200, headers: PR_RECEIPT_JSON_HEADERS, body: safeJson(view), payload: view};
+  return {status: 200, headers: PR_RECEIPT_HEADERS, body: renderReceiptPage(view, {isGitBillsHost: gitBills, origin: site}), payload: view};
+}
+
+/** The receipt routes without the network: a 400 for an address or a query they cannot take, else a 503
+ * github_unavailable (no-store), with no GitHub read. */
+export function prReceiptOfflineResponse(input, query, {kind = 'page', isGitBillsHost = true} = {}) {
+  const gitBills = isGitBillsHost === true;
+  const svg = kind === 'svg';
+  const json = !svg && asksForJson(query);
+  const q = svg ? {format: null} : parseSwapQuery(query, {allowLimit: false});
+  const ref = plain(input) ? strictRef(input.owner, input.repo, input.number) : null;
+  const opts = {isGitBillsHost: gitBills, json, svg};
+  if (!q || !ref) return svg ? invalidCard(opts) : invalidAnswer({...opts, kind: 'pr', code: q ? 'invalid_pr_url' : 'invalid_query'});
+  return refusalAnswer(503, 'github_unavailable', ref, opts);
+}
