@@ -30,7 +30,9 @@ import {RADAR_PAGE_PATH, createRadarResponse} from './pilot/gitbills-radar.mjs';
 import {createGitBillsHomeResponse, createGitBillsDocsResponse, createGitBillsPricingResponse, renderGitBillsHomeClientScript, HOME_SCRIPT_HEADERS, GITBILLS_HOME_SCRIPT_PATH, GITBILLS_OG_IMAGE_PATH} from './pilot/gitbills-home.mjs';
 import {renderBrandOgPng, pngOgHeaders, pngOgNotModified} from './pilot/gitbills-png-og.mjs';
 import {createAgentsPolicyCache, createAgentsPolicyResponse, matchAgentsPolicyPath} from './pilot/gitbills-agents-policy.mjs';
-import {createStandingStore, createStandingResponse, createStandingBadgeResponse, createStandingCardResponse} from './pilot/gitbills-standing.mjs';
+import {createStandingStore, createStandingResponse, createStandingBadgeResponse, createStandingCardResponse, createStandingApiResponse, standingPassportLogin,
+  fetchPublicGitHubStanding, GITHUB_RECORD_WAIT_MS} from './pilot/gitbills-standing.mjs';
+import {defaultPublicGitHubFetch} from './pilot/github-public-fetch.mjs';
 import {createPortableCoverResponse} from './pilot/gitbills-cover.mjs';
 import {createProbePreviewResponse} from './pilot/gitbills-probe-preview.mjs';
 import {createXrayResponse, renderXrayBadgeSvg, renderXrayOgSvg} from './pilot/gitbills-xray.mjs';
@@ -240,6 +242,16 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
   // and standing from an empty store (every count 0, as everyone starts). The network has its own (lib/pilot/http.mjs).
   const agentsPolicyCache = createAgentsPolicyCache();
   const offlineStanding = createStandingStore();
+  // W82: a passport's public GitHub record without the network too (gitbills-standing.mjs fetchPublicGitHubStanding, over
+  // lib/pilot/github-public-fetch.mjs unless cfg brings its own fetchImpl), read only for a passport this answers; the
+  // page waits at most GITHUB_RECORD_WAIT_MS and is drawn without it otherwise. cfg.githubPublicStanding: false turns it off.
+  const offlineGithubRecord = async (req, loginParam, query, {api = false} = {}) => {
+    if (cfg.githubPublicStanding === false) return null;
+    const login = standingPassportLogin({loginParam, query, api});
+    if (!login) return null;
+    return fetchPublicGitHubStanding(login, {fetchImpl: cfg.githubStandingFetch ?? cfg.fetchImpl ?? defaultPublicGitHubFetch, clientKey: clientIp(req),
+      waitMs: cfg.githubStandingWaitMs ?? GITHUB_RECORD_WAIT_MS});
+  };
   const send = (res, status, body, type = 'application/json; charset=utf-8', extra = {}) => {
     // Every HTML page leaves through here, the files of public/ and the rendered ones alike (the pilot's routes are
     // handed this send): on staging and on a local server each opens with its banner (lib/environment.mjs); elsewhere
@@ -550,7 +562,16 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
     if (GH && (sm = /^\/(?:gitbills\/)?contributors(?:\/([^/]{1,160}))?$/.exec(p))) {
       const loginParam = sm[1] ?? null;
       if (pilotRoutes?.contributorsPage) return pilotRoutes.contributorsPage(req, res, loginParam, url, send, clientIp, {isGitBillsHost});
-      const r = createStandingResponse({loginParam, query: url.searchParams, store: offlineStanding, origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost});
+      const githubPublicRecord = loginParam === null ? null : await offlineGithubRecord(req, loginParam, url.searchParams);
+      const r = createStandingResponse({loginParam, query: url.searchParams, store: offlineStanding, origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost,
+        githubPublicRecord});
+      return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+    }
+    // W82: /api/v1/standing/{login}, a passport as JSON (CORS *), with the login's public GitHub record when one is read.
+    if (GH && (sm = /^\/api\/v1\/standing\/([^/]{1,160})$/.exec(p))) {
+      if (pilotRoutes?.standingApi) return pilotRoutes.standingApi(req, res, sm[1], url, send, clientIp, {isGitBillsHost});
+      const r = createStandingApiResponse({loginParam: sm[1], query: url.searchParams, store: offlineStanding, origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
+        isGitBillsHost, githubPublicRecord: await offlineGithubRecord(req, sm[1], url.searchParams, {api: true})});
       return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
     }
     if (GH && (sm = /^\/badge\/standing\/([^/]{1,160})\.svg$/.exec(p))) {
@@ -571,7 +592,7 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
     }
     if (GH && (sm = /^\/og\/standing\/([^/]{1,160})\.png$/.exec(p))) {
       if (pilotRoutes?.standingPng) return pilotRoutes.standingPng(req, res, sm[1], send, clientIp);
-      return sendPng(createStandingCardResponse({loginParam: sm[1], store: offlineStanding}));
+      return sendPng(createStandingCardResponse({loginParam: sm[1], store: offlineStanding, githubPublicRecord: await offlineGithubRecord(req, sm[1], null)}));
     }
     const prPng = GH ? matchPrReceiptPngPath(p) : null;
     if (prPng) {

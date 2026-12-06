@@ -18,6 +18,7 @@ import {PRODUCT_NAV, GITBILLS_NAV, productNav, gitBillsNav, renderGitBillsTopHea
 import {
   GITBILLS_HOME_PROTOCOL, GITBILLS_HOME_SCRIPT_PATH, GITBILLS_HOME_STYLE_PATH, GITBILLS_OG_IMAGE_PATH, GITBILLS_PAGE_PATHS,
   GITBILLS_APP_INSTALL_URL, GITBILLS_PREFLIGHT_COMMAND, GITBILLS_ACTION_USES, GITBILLS_HOME_RESERVED, GITBILLS_AGENTS_SNIPPET,
+  GITBILLS_UVX_PREFLIGHT_COMMAND, GITBILLS_MCP_COMMAND, GITBILLS_MCP_REGISTRY_NAME, GITBILLS_HERMES_PLUGIN_REPO, GITBILLS_HERMES_INSTALL_COMMAND,
   HOME_CSP, HOME_META_CSP, HOME_HEADERS, HOME_JSON_HEADERS, HOME_ERROR_HEADERS, HOME_JSON_ERROR_HEADERS, HOME_REDIRECT_HEADERS, HOME_SCRIPT_HEADERS,
   createGitBillsHomeResponse, createGitBillsDocsResponse, createGitBillsPricingResponse, renderGitBillsHomeClientScript,
   parseGitBillsPageQuery, inspectPathOf,
@@ -68,8 +69,8 @@ const PAGES = Object.freeze([
 const wordsChecked = (body, h, current) => (h.isGitBillsHost ? body : body.split(productNav(current)).join(''));
 const meta = (html, attr, name) => new RegExp(`<meta ${attr}="${name.replace(/[:.]/g, '\\$&')}" content="([^"]*)">`).exec(html)?.[1] ?? null;
 const ASCII_RE = /^[\x09\x0a\x0d\x20-\x7e]*$/;
-// fitzss/gitbills's v0.1.1 tag, read from GitHub (git ls-remote https://github.com/fitzss/gitbills refs/tags/v0.1.1).
-const GITBILLS_V011_COMMIT = '263786337136bb5fc91f9bd2285243a109854278';
+// fitzss/gitbills's v0.1.2 tag, read from GitHub (git ls-remote https://github.com/fitzss/gitbills refs/tags/v0.1.2).
+const GITBILLS_V012_COMMIT = '3844c1c8da98d42825fb8b27873d93d00d869544';
 // A workflow added as a new file, as git writes the diff.
 const newFileDiff = (file, text) => {
   const lines = text.split('\n');
@@ -226,14 +227,19 @@ test('the home page: hero, inspect form, samples, the URL swap as a diff, instal
   // install and preflight
   assert.equal(GITBILLS_APP_INSTALL_URL, 'https://github.com/apps/gitbills-pr-gate/installations/new');
   assert.ok(main.includes(`<a class="gb-btn gb-btn-primary gb-btn-lg" href="${GITBILLS_APP_INSTALL_URL}" rel="noopener noreferrer">Install GitHub App (Free, Zero YAML)</a>`));
-  assert.equal(GITBILLS_PREFLIGHT_COMMAND, 'npx --yes github:fitzss/gitbills#v0.1.1 preflight');
+  assert.equal(GITBILLS_PREFLIGHT_COMMAND, 'npx --yes github:fitzss/gitbills#v0.1.2 preflight');
   assert.ok(main.includes(`<code>${GITBILLS_PREFLIGHT_COMMAND}</code><button class="gb-copy" type="button" data-copy="${GITBILLS_PREFLIGHT_COMMAND}" hidden>Copy</button>`));
+  // Wave 82: the same preflight from PyPI, beside it
+  assert.equal(GITBILLS_UVX_PREFLIGHT_COMMAND, 'uvx gitbills preflight');
+  assert.ok(main.includes(`<code>${GITBILLS_UVX_PREFLIGHT_COMMAND}</code><button class="gb-copy" type="button" data-copy="${GITBILLS_UVX_PREFLIGHT_COMMAND}" hidden>Copy</button>`));
+  assert.ok(main.includes('one offline check before <code>gh pr create</code>, with Node or with uv.'));
   // the four ways in, each with what it does and the command or snippet it means
   const titles = [...main.matchAll(/<h3 id="gb-role-[a-z-]+">([^<]+)<\/h3>/g)].map(m => decode(m[1]));
-  assert.deepEqual(titles, ['Maintainers', 'Executable AGENTS.md', 'Newcomers & Scouts', 'Hermes, OpenClaw & Claude Code']);
+  assert.deepEqual(titles, ['Maintainers', 'Executable AGENTS.md', 'Newcomers & Scouts', 'Coding Agents & MCP']);
   assert.ok(main.includes(`Sort your newest ${TRIAGE_MAX_LIMIT} open pull requests into Ready, Needs Vouch, Batch and Attention.`), 'the triage\'s own limit');
-  for (const s of ['<code>/gitbills vouch &lt;sha&gt;</code>', '<code>/gitbills vouch &lt;sha&gt; --scout</code>', '22% bad co-signs', '10% Underwriter Carry',
-    'No org badge required.', '<code>gh pr create</code>']) assert.ok(main.includes(s), s);
+  for (const s of ['<code>/gitbills vouch &lt;sha&gt;</code>', '<code>/gitbills vouch &lt;sha&gt; --scout</code>', 'past 22% rejected co-signs', '10% Reviewer Share',
+    'No org badge required.', `<code>${GITBILLS_MCP_COMMAND}</code>`, 'Claude Code, Cursor, OpenAI Codex or Windsurf']) assert.ok(main.includes(s), s);
+  assert.doesNotMatch(words(main), /underwriter|\bcarry\b|\bavals?\b|reciprocal|scout's line/i, 'plain words, no bill-of-exchange jargon');
   assert.ok(main.includes(`<pre class="gb-snippet"><code>${GITBILLS_AGENTS_SNIPPET}</code></pre>`));
   assert.equal(GITBILLS_AGENTS_SNIPPET.split('\n').length, 4, 'a four-line AGENTS.md block');
   assert.equal(GITBILLS_AGENTS_SNIPPET.split('\n')[0], '## Pull requests from agents');
@@ -327,8 +333,13 @@ test('/docs: the six sections, the eight AGENTS.md directives, CLI and Action, t
   assert.ok(html.includes('<a href="/fastapi/fastapi"><code>gitbills.com/fastapi/fastapi</code></a>'));
   assert.ok(html.includes('<a href="/vitejs/vite/pull/24292"><code>gitbills.com/vitejs/vite/pull/24292</code></a>'));
   // 2. the App and vouches
-  for (const c of ['/gitbills vouch &lt;40-hex-sha&gt;', '/gitbills vouch &lt;40-hex-sha&gt; --scout', '/gitbills unvouch']) assert.ok(html.includes(`<code>${c}</code>`), c);
+  for (const c of ['/gitbills vouch &lt;40-hex-sha&gt;', '/gitbills vouch &lt;40-hex-sha&gt; --scout', '/gitbills unvouch', '/gitbills reject-slop',
+    '/gitbills work-bill gbw_&lt;16-hex&gt;']) assert.ok(html.includes(`<code>${c}</code>`), c);
   assert.ok(html.includes(`href="${GITBILLS_APP_INSTALL_URL}"`));
+  // Wave 82: co-signs and Review Credits in plain words
+  assert.ok(html.includes('<p id="co-signs">Co-signs (<code>--scout</code>): a contributor with standing in other repositories can co-sign a clean newcomer pull request.'));
+  assert.ok(html.includes('the co-signer earns a 10% Reviewer Share') && html.includes('more than 22% of them were rejected as slop, their co-signing stops automatically, for good.'));
+  assert.ok(html.includes('<p id="review-credits">Review Credits: no cash? Offer work for a review') && html.includes('confirms it with <code>/gitbills work-bill</code>'));
   // 3. AGENTS.md: the heading, the copyable snippet, the eight directives with their defaults
   assert.ok(html.includes('<code>## Pull requests from agents</code>'));
   assert.ok(html.includes(`data-copy="${GITBILLS_AGENTS_SNIPPET}"`));
@@ -341,13 +352,30 @@ test('/docs: the six sections, the eight AGENTS.md directives, CLI and Action, t
     ['commercial_vendor_prs', 'require_vouch'], ['scout_vouches', 'allow']]);
   assert.deepEqual(j.agents_md.directives[0].values, ['welcome', 'allowed_with_preflight', 'vouch_required', 'maintainers_only']);
   // 4. the CLI and the Action
-  for (const sub of ['preflight', 'triage owner/repo', 'policy owner/repo', 'standing LOGIN']) assert.ok(html.includes(`data-copy="npx --yes github:fitzss/gitbills#v0.1.1 ${sub}"`), sub);
-  assert.equal(GITBILLS_ACTION_USES, `fitzss/gitbills@${GITBILLS_V011_COMMIT}`);
-  assert.ok(html.includes(`      - uses: fitzss/gitbills@${GITBILLS_V011_COMMIT}   # v0.1.1`));
-  assert.deepEqual([j.action.uses, j.action.release], [`fitzss/gitbills@${GITBILLS_V011_COMMIT}`, 'v0.1.1']);
-  // 5. the agents
-  assert.ok(html.includes('data-copy="hermes skills install fitzss/gitbills"'));
-  assert.ok(html.includes('<h3>OpenClaw</h3>') && html.includes('ClawHub') && html.includes('<h3>Claude Code</h3>') && html.includes('<code>PreToolUse</code>'));
+  for (const sub of ['preflight', 'triage owner/repo', 'policy owner/repo', 'standing LOGIN']) assert.ok(html.includes(`data-copy="npx --yes github:fitzss/gitbills#v0.1.2 ${sub}"`), sub);
+  assert.ok(html.includes('data-copy="uvx gitbills preflight"') && html.includes('also runs as <code>uvx gitbills &lt;command&gt;</code>.'), 'PyPI too');
+  assert.equal(GITBILLS_ACTION_USES, `fitzss/gitbills@${GITBILLS_V012_COMMIT}`);
+  assert.ok(html.includes(`      - uses: fitzss/gitbills@${GITBILLS_V012_COMMIT}   # v0.1.2`));
+  assert.deepEqual([j.action.uses, j.action.release], [`fitzss/gitbills@${GITBILLS_V012_COMMIT}`, 'v0.1.2']);
+  // 5. the agents: the MCP server for each client, the Hermes plugin (and the skill alone), OpenClaw, the Claude Code hook
+  assert.ok(html.includes('<h2 id="agents-title">MCP, Hermes, OpenClaw and Claude Code</h2>'));
+  assert.deepEqual(j.integrations.map(i => i.id), ['mcp', 'hermes', 'openclaw', 'claude_code']);
+  assert.deepEqual(j.mcp, {command: 'uvx gitbills mcp', registry_name: 'io.github.fitzss/gitbills', transport: 'stdio'});
+  // Hermes installs the plugin from its GitHub repository today; the bare catalog name waits on Hermes' plugin catalog.
+  assert.deepEqual([GITBILLS_MCP_COMMAND, GITBILLS_MCP_REGISTRY_NAME, GITBILLS_HERMES_PLUGIN_REPO, GITBILLS_HERMES_INSTALL_COMMAND],
+    ['uvx gitbills mcp', 'io.github.fitzss/gitbills', 'fitzss/hermes-plugin-gitbills', 'hermes plugins install https://github.com/fitzss/hermes-plugin-gitbills']);
+  for (const copy of ['uvx gitbills mcp', 'claude mcp add gitbills -- uvx gitbills mcp', 'hermes plugins install https://github.com/fitzss/hermes-plugin-gitbills',
+    'hermes skills install fitzss/gitbills']) {
+    assert.ok(html.includes(`data-copy="${copy}"`), copy);
+  }
+  assert.doesNotMatch(html, /hermes plugins install gitbills\b/, 'never the catalog name Hermes cannot install yet');
+  assert.equal(j.integrations.find(i => i.id === 'hermes').command, 'hermes plugins install https://github.com/fitzss/hermes-plugin-gitbills');
+  assert.ok(html.includes('<code>io.github.fitzss/gitbills</code>') && html.includes('<code>fitzss/hermes-plugin-gitbills</code>'));
+  const mcp = j.integrations[0];
+  assert.deepEqual(mcp.snippets.map(s => s.label), ['Claude Code', 'Cursor (.cursor/mcp.json) and Windsurf (mcp_config.json)', 'OpenAI Codex (~/.codex/config.toml)']);
+  assert.deepEqual(JSON.parse(mcp.snippets[1].text), {mcpServers: {gitbills: {command: 'uvx', args: ['gitbills', 'mcp']}}});
+  assert.equal(mcp.snippets[2].text, '[mcp_servers.gitbills]\ncommand = "uvx"\nargs = ["gitbills", "mcp"]');
+  assert.ok(html.includes('<h3>OpenClaw</h3>') && html.includes('ClawHub') && html.includes('<h3>Claude Code hook</h3>') && html.includes('<code>PreToolUse</code>'));
   // 6. the public JSON and PNG
   for (const path of ['/owner/repo/pull/123?format=json', '/og/pr/owner/repo/123.png', '/pilot/v1/gate/triage-repo', '/api/v1/policy/owner/repo',
     '/contributors/LOGIN?format=json', '/og/gitbills.png']) assert.ok(html.includes(`<code>https://gitbills.com${path}</code>`), path);
@@ -361,14 +389,14 @@ test('/docs: the six sections, the eight AGENTS.md directives, CLI and Action, t
   assert.ok(vt.includes('<link rel="canonical" href="https://valun.tech/gitbills/docs">'));
 });
 
-test('the CLI and the Action run the v0.1.1 release: npx the tag, uses: its full commit, and the workflow grades clean in the site\'s Diff X-Ray', () => {
+test('the CLI and the Action run the v0.1.2 release: npx the tag, uses: its full commit, and the workflow grades clean in the site\'s Diff X-Ray', () => {
   // Every gitbills install on every page, both hosts, HTML and JSON: never main's HEAD, never a movable tag in uses:.
   for (const h of HOSTS) {
     for (const {page, make} of PAGES) {
       for (const format of ['', 'format=json']) {
         const r = make(format, {origin: h.origin, isGitBillsHost: h.isGitBillsHost});
         const text = format ? r.body : decode(unwrapped(r.body));
-        assert.doesNotMatch(text, /github:fitzss\/gitbills(?!#v0\.1\.1\b)/, `${h.name} ${page} ${format}: npx runs the release tag`);
+        assert.doesNotMatch(text, /github:fitzss\/gitbills(?!#v0\.1\.2\b)/, `${h.name} ${page} ${format}: npx runs the release tag`);
         assert.doesNotMatch(text, /fitzss\/gitbills@(?![0-9a-f]{40}\b)/, `${h.name} ${page} ${format}: uses: pins a full commit`);
       }
     }
@@ -376,7 +404,7 @@ test('the CLI and the Action run the v0.1.1 release: npx the tag, uses: its full
   // The release's own workflow (its docs/github-action.md), the commit filled in: pull_request_target, so a pull request
   // cannot replace the gate; a comment run only for a vouch (either name holds ' vouch '); no checkout, no run: step.
   const yaml = createGitBillsDocsResponse('format=json').payload.action.workflow;
-  assert.deepEqual(yaml.split('\n').filter(l => /^\s*(?:-\s*)?uses:/.test(l)), [`      - uses: fitzss/gitbills@${GITBILLS_V011_COMMIT}   # v0.1.1`]);
+  assert.deepEqual(yaml.split('\n').filter(l => /^\s*(?:-\s*)?uses:/.test(l)), [`      - uses: fitzss/gitbills@${GITBILLS_V012_COMMIT}   # v0.1.2`]);
   assert.match(yaml, /^on:\n {2}pull_request_target:\n {4}types: \[opened, synchronize, reopened, edited\]\n {2}issue_comment:\n/m);
   assert.doesNotMatch(yaml, /^on: pull_request$|^ {2}pull_request:/m);
   assert.ok(yaml.includes("    if: github.event_name != 'issue_comment' || (github.event.issue.pull_request && contains(github.event.comment.body, ' vouch '))"));
@@ -397,14 +425,16 @@ test('/pricing: three tiers, honest about what is live, as HTML and JSON', () =>
   const r = createGitBillsPricingResponse('', {origin: 'https://gitbills.com', isGitBillsHost: true});
   const html = unwrapped(r.body);
   const names = [...html.matchAll(/<h2 id="tier-[a-z_]+">([^<]+)<\/h2>/g)].map(m => decode(m[1]));
-  assert.deepEqual(names, ['Open Source & Public Repos', 'GitBills Team', 'Commercial Lanes & Sponsored Newcomer Lines']);
+  assert.deepEqual(names, ['Open Source & Public Repos', 'GitBills Team', 'Commercial Lanes & Sponsored Newcomers']);
   const prices = [...html.matchAll(/<span class="gb-price-amount">([^<]+)<\/span>/g)].map(m => decode(m[1]));
   assert.deepEqual(prices, ['$0', '$49', `5%${NDASH}10%`]);
   const statuses = [...html.matchAll(/<p class="gb-status [a-z-]+">([^<]+)<\/p>/g)].map(m => m[1]);
   assert.deepEqual(statuses, ['Live', 'Early access', 'Pilot']);
-  for (const s of ['Unlimited public repository triage', '1-click GitHub App', '<code>/gitbills vouch</code> and <code>--scout</code> co-signing', 'Local CLI preflight',
+  for (const s of ['Unlimited public repository triage', '1-click GitHub App', '<code>/gitbills vouch</code> and <code>--scout</code> co-signing',
+    'Local CLI preflight with <code>npx</code> or <code>uvx</code>', 'MCP server for coding agents',
     'Private repositories', 'Slack and Discord', 'SOC 2', '100% refunded on review or after the 14-day SLA, forfeited on spam',
-    '85% to the builder, 10% Scout Underwriter Carry, 5% platform', 'not self-serve yet']) assert.ok(html.includes(s), s);
+    'DevRel-funded newcomer issues: 85% to the builder, a 10% Reviewer Share to the co-signer, 5% platform', 'not self-serve yet']) assert.ok(html.includes(s), s);
+  assert.doesNotMatch(words(mainOf(html)), /underwriter|\bcarry\b|\bavals?\b|reciprocal|newcomer lines?\b/i, 'plain words');
   assert.equal((html.match(/Install GitHub App/g) ?? []).length, 1, 'one call to action: the live tier');
   const j = createGitBillsPricingResponse('format=json').payload;
   assert.equal(j.currency, 'USD');

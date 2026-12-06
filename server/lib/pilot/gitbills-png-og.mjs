@@ -4,7 +4,9 @@
 //   renderBrandOgPng()            GET /og/gitbills.png       the flagship card: Standing for pull requests
 //   renderPrReceiptPng(receipt)   GET /og/pr/<o>/<r>/<n>.png a pull request's receipt (the URL swap's receipt JSON)
 //   renderRepoQueuePng(summary)   a repository's queue: ready, needs a vouch, attention, and a stacked bar
-//   renderStandingPng(standing)   a contributor's standing: verified merges, scouted merges, circuit breaker
+//   renderStandingPng(standing)   a contributor's standing: verified merges, scouted merges, circuit breaker; with no
+//                                 verified merge and a public GitHub record (W82), GitHub's counts: external merges,
+//                                 the merge rate and the tier
 //
 // The image: 8-bit indexed color (PNG color type 3) with one PLTE, every scanline filter None (the PNG spec's advice
 // for palette images), deflated once at level 6 (level 9 when that would pass PNG_OG_MAX_BYTES). The canvas is the
@@ -804,14 +806,56 @@ export function renderRepoQueuePng(summary) {
   return cv.png();
 }
 
+// W82: a public GitHub record's tier as the card draws it.
+const TIER_CARD = Object.freeze({
+  proven_contributor: {value: 'Proven', note: 'contributor tier', color: 'emerald'},
+  emerging_contributor: {value: 'Emerging', note: 'contributor tier', color: 'ink'},
+  high_volume_low_merge: {value: 'Low merge', note: 'high volume, low merge rate', color: 'crimson'},
+  newcomer: {value: 'Newcomer', note: 'no merge yet', color: 'muted'},
+});
+const wholeCount = v => (Number.isSafeInteger(v) && v >= 0 && v <= 1e9 ? v : null);
+// The counts of a public GitHub record (gitbills-github-record/1) that show activity, or null. The rate is the counts'
+// own (merged over merged and closed unmerged), never one the input states.
+function githubCountsOf(value) {
+  const g = record(value);
+  const merged = wholeCount(g.external_merged_prs), closed = wholeCount(g.external_closed_unmerged_prs), recent = wholeCount(g.recent_7d_external_prs);
+  if (merged === null || closed === null || recent === null || !Object.hasOwn(TIER_CARD, g.standing_tier) || merged + closed === 0) return null;
+  const resolved = merged + closed;
+  return {merged, closed, resolved, rate: merged / resolved, recent, burst: g.burst_warning === true, tier: g.standing_tier};
+}
+// The standing card of a login with no verified merge, from its public GitHub record: GitHub's counts, said to be so.
+function renderGitHubStandingPng(login, g) {
+  const cv = frame({kind: 'Contributor standing', accent: g.burst || g.tier === 'high_volume_low_merge' ? 'amber' : 'emerald'});
+  const c = cv.c;
+  const name = login && !FORBIDDEN_RE.test(login) ? `@${login}` : 'Contributor unknown';
+  const hs = fitScale([name], CONTENT, {max: 6, min: 3, bold: true});
+  cv.text(fitWidth(name, CONTENT, {scale: hs, bold: true}), M, 146, c.ink, {scale: hs, bold: true});
+  cv.text(fitWidth("From GitHub's public search. Counts, no score.", CONTENT, {scale: 3}), M, 146 + hs * 9 + 24, c.muted, {scale: 3});
+  const top = 280, th = 170, gap = 16, tw = Math.floor((CONTENT - 2 * gap) / 3);
+  tile(cv, M, top, tw, th, 'External merges', shown(g.merged), g.merged ? c.emerald : c.muted, {valueScale: 6, note: `${shown(g.resolved)} resolved`});
+  const rateColor = g.rate >= 0.7 ? c.emerald : g.rate >= 0.25 ? c.amber : c.crimson;
+  tile(cv, M + tw + gap, top, tw, th, 'Merge rate', `${Math.round(g.rate * 100)}%`, rateColor, {valueScale: 6, note: `${shown(g.closed)} closed unmerged`});
+  const tier = TIER_CARD[g.tier];
+  tile(cv, M + 2 * (tw + gap), top, CONTENT - 2 * (tw + gap), th, 'Standing tier', tier.value, c[tier.color],
+    {valueScale: 5, note: g.burst ? `Burst: ${shown(g.recent)} PRs in 7 days` : tier.note});
+  cv.text(fitWidth(`GitBills receipts: none yet ${MIDDOT} the counts are GitHub's`, CONTENT, {scale: 3}), M, 482, c.muted, {scale: 3});
+  footer(cv, login ? safeAddress(`gitbills.com/contributors/${login}`, 'gitbills.com') : 'gitbills.com', 'Portable standing');
+  return cv.png();
+}
+
 /**
  * A contributor's standing card. `standing` is gitbills-standing/1's passport ({login, stats: {merged_prs,
  * scouted_merged_prs, adverse_rate}, circuit_breaker: {tripped}, vouch_line_capacity, open_avals_count}) or the same
- * counts at the top level. Counts of receipts only: no score is ever drawn.
+ * counts at the top level. Counts of receipts only: no score is ever drawn. W82: with no verified merge (merged_prs 0 or
+ * not given) and a github_public_record whose counts show activity (external merged or closed unmerged pull requests),
+ * the card draws that record instead: external merges, the merge rate (its counts' own) and the tier.
  */
 export function renderStandingPng(standing) {
   const s = record(standing), stats = record(s.stats), breaker = s.circuit_breaker;
   const login = loginOf(s.login);
+  const verified = firstCount(stats.merged_prs, s.merged_prs, s.verified_merges);
+  const github = verified === null || verified === 0 ? githubCountsOf(s.github_public_record) : null;
+  if (github) return renderGitHubStandingPng(login, github);
   const cv = frame({kind: 'Contributor standing'});
   const c = cv.c;
   const name = login && !FORBIDDEN_RE.test(login) ? `@${login}` : 'Contributor unknown';
@@ -837,3 +881,5 @@ export function renderStandingPng(standing) {
   footer(cv, login ? safeAddress(`gitbills.com/contributors/${login}`, 'gitbills.com') : 'gitbills.com', 'Portable standing');
   return cv.png();
 }
+/** The standing card under the name the W82 brief gives it (renderStandingPng). */
+export const renderStandingOgPng = renderStandingPng;

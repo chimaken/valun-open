@@ -15,6 +15,12 @@
 // the gate's forbidden-word list. The home page's main content stays under 320 words. Its figures come from the study
 // /study publishes (EMPIRICAL_STUDY_DATA's blind holdout), its queue size from the triage's own limit.
 //
+// Wave 82 (plain English): a Scout Aval is a co-sign (`/gitbills vouch <sha> --scout`), the scout's carry on a funded
+// merge is a 10% Reviewer Share, the 22% circuit breaker stops a contributor's co-signing for good, and a Reciprocal
+// Work Bill is a Review Credit (its command, `/gitbills work-bill`, keeps its name). The CLI runs from PyPI as well
+// (`uvx gitbills ...`, GITBILLS_UVX), and /docs#agents names the MCP server (`uvx gitbills mcp`, the MCP Registry's
+// io.github.fitzss/gitbills) and the standalone Hermes plugin (fitzss/hermes-plugin-gitbills).
+//
 // The query: format=html|json, at most once, on every page; the home page also takes q=, which the inspect form sends
 // when its script did not run. q names a public GitHub repository or pull request (owner/repo, owner/repo#123,
 // owner/repo/pull/123, or a github.com or gitbills.com address of either): the answer is a 302 to that repository's or
@@ -56,18 +62,29 @@ export const GITBILLS_PAGE_PATHS = deepFreeze({
   pricing: {gitbills: '/pricing', valun: '/gitbills/pricing'},
 });
 // The public GitHub App (https://github.com/apps/gitbills-pr-gate) and the standalone repository's CLI and Action, at
-// its release: the CLI runs the release tag, as the repository's README does (its npm and PyPI names are not published,
-// so never by name), and the Action is pinned to the tag's commit (`git ls-remote https://github.com/fitzss/gitbills
-// refs/tags/v0.1.1`) by full SHA, as its docs/github-action.md says: a moved tag never runs in an adopter's
-// pull_request_target job, and the site's own Diff X-Ray grades the workflow clean.
+// its release: under Node the CLI runs the release tag, as the repository's README does (npm's `gitbills` name is not
+// published, so never by name there), and the Action is pinned to the tag's commit (`git ls-remote
+// https://github.com/fitzss/gitbills refs/tags/v0.1.2`) by full SHA, as its docs/github-action.md says: a moved tag never
+// runs in an adopter's pull_request_target job, and the site's own Diff X-Ray grades the workflow clean. The install hub
+// (gitbills-app-install.mjs) reads these pins too, inside its functions only: this module imports it as well.
 export const GITBILLS_APP_SLUG = 'gitbills-pr-gate';
 export const GITBILLS_APP_INSTALL_URL = `https://github.com/apps/${GITBILLS_APP_SLUG}/installations/new`;
 export const GITBILLS_REPO_URL = 'https://github.com/fitzss/gitbills';
-export const GITBILLS_RELEASE = 'v0.1.1';
-export const GITBILLS_RELEASE_COMMIT = '263786337136bb5fc91f9bd2285243a109854278';
+export const GITBILLS_RELEASE = 'v0.1.2';
+export const GITBILLS_RELEASE_COMMIT = '3844c1c8da98d42825fb8b27873d93d00d869544';
 export const GITBILLS_CLI = `npx --yes github:fitzss/gitbills#${GITBILLS_RELEASE}`;
 export const GITBILLS_PREFLIGHT_COMMAND = `${GITBILLS_CLI} preflight`;
 export const GITBILLS_ACTION_USES = `fitzss/gitbills@${GITBILLS_RELEASE_COMMIT}`;
+// Wave 82: PyPI's `gitbills` (the same release; uv runs it with nothing installed), its MCP server for coding agents
+// (stdio; the official MCP Registry's io.github.fitzss/gitbills) and the standalone Hermes plugin.
+export const GITBILLS_UVX = 'uvx gitbills';
+export const GITBILLS_UVX_PREFLIGHT_COMMAND = `${GITBILLS_UVX} preflight`;
+export const GITBILLS_MCP_COMMAND = `${GITBILLS_UVX} mcp`;
+export const GITBILLS_MCP_REGISTRY_NAME = 'io.github.fitzss/gitbills';
+export const GITBILLS_HERMES_PLUGIN_REPO = 'fitzss/hermes-plugin-gitbills';
+// Hermes installs a plugin straight from its GitHub repository; the bare name (`hermes plugins install gitbills`) works
+// only once Hermes' own plugin catalog lists GitBills, which it does not yet, so /docs names the repository's address.
+export const GITBILLS_HERMES_INSTALL_COMMAND = `hermes plugins install https://github.com/${GITBILLS_HERMES_PLUGIN_REPO}`;
 // The first path segments inspectPathOf never sends to: the URL swap's reserved names and this wave's pages, less any
 // name the gate's word list holds (valun.tech's /zcash): the client script carries this list, and nothing served on
 // gitbills.com names one. Such an owner is sent to its swapped path, where the URL swap's own reserved check answers 404.
@@ -305,9 +322,9 @@ const AUDIENCES = deepFreeze([
   {id: 'agents_md', title: 'Executable AGENTS.md', snippet: GITBILLS_AGENTS_SNIPPET, link: {label: 'Policy reference', path: 'docs#agents-md'},
     summary: 'Add a four-line block to `AGENTS.md`. The GitHub App checks each public pull request against it: a missing linked issue fails until a maintainer vouches.'},
   {id: 'scouts', title: 'Newcomers & Scouts', command: '/gitbills vouch <sha> --scout', link: {label: 'See standing', path: 'contributors'},
-    summary: 'No org badge required. Experienced contributors and reviewer agents co-sign clean newcomer PRs. Each co-sign stakes the scout\'s line: it trips past 22% bad co-signs, and a funded merge pays 10% Underwriter Carry.'},
-  {id: 'agents', title: 'Hermes, OpenClaw & Claude Code', command: GITBILLS_PREFLIGHT_COMMAND, link: {label: 'Agent setup', path: 'docs#agents'},
-    summary: 'Run the offline preflight before `gh pr create`, so your agent catches leaked secrets and broken repo policy before the pull request leaves the machine.'},
+    summary: 'No org badge required. Experienced contributors and reviewer agents co-sign clean newcomer PRs. A co-signer earns a 10% Reviewer Share on funded merges, and co-signing stops automatically past 22% rejected co-signs.'},
+  {id: 'agents', title: 'Coding Agents & MCP', command: GITBILLS_MCP_COMMAND, link: {label: 'Agent setup', path: 'docs#agents'},
+    summary: 'Give Claude Code, Cursor, OpenAI Codex or Windsurf the GitBills MCP server, so your agent catches leaked secrets and broken repo policy before the pull request leaves the machine.'},
 ]);
 const SAMPLES = deepFreeze([
   {label: 'ghostty-org/ghostty', repo: 'ghostty-org/ghostty'},
@@ -327,15 +344,25 @@ const DIRECTIVES = deepFreeze([
 ]);
 const VOUCH_COMMANDS = deepFreeze([
   {command: '/gitbills vouch <40-hex-sha>', who: 'A repository owner, member or collaborator', does: 'Passes that exact commit. A new commit needs a new vouch.'},
-  {command: '/gitbills vouch <40-hex-sha> --scout', who: 'A contributor with standing, in a repository they do not maintain', does: 'Co-signs a clean newcomer pull request. A scout co-sign always names the full commit SHA.'},
+  {command: '/gitbills vouch <40-hex-sha> --scout', who: 'A contributor with standing, in a repository they do not maintain', does: 'Co-signs a clean newcomer pull request. A co-sign always names the full commit SHA.'},
   {command: '/gitbills unvouch', who: 'Whoever vouched', does: 'Drops an active vouch.'},
-  {command: '/gitbills reject-slop', who: 'A repository owner, member or collaborator who is neither the author nor the scout', does: 'Judges the pull request\'s scout co-sign as slop, within 7 days of a close. It counts against the scout\'s 22% line.'},
+  {command: '/gitbills reject-slop', who: 'A repository owner, member or collaborator who is neither the author nor the co-signer', does: 'Judges the pull request\'s co-sign as slop, within 7 days of a close. It counts toward the co-signer\'s 22% limit.'},
+  {command: '/gitbills work-bill gbw_<16-hex>', who: 'The contributor who proposed the Review Credit, on their own pull request', does: 'Confirms the Review Credit, so it is listed.'},
 ]);
+// Co-signs and Review Credits in plain words (gitbills-standing.mjs: Scout Avals, the scout's carry on a funded issue,
+// the 22% circuit breaker, Reciprocal Work Bills).
+const CO_SIGNS = 'Co-signs (`--scout`): a contributor with standing in other repositories can co-sign a clean newcomer pull request. '
+  + 'When a funded issue\'s pull request merges with a co-sign on its commit, the co-signer earns a 10% Reviewer Share. Once 3 or more '
+  + 'of a contributor\'s co-signs are judged and more than 22% of them were rejected as slop, their co-signing stops automatically, for good.';
+const REVIEW_CREDITS = 'Review Credits: no cash? Offer work for a review (repro tests, issue triage, docs or types, a security review) in '
+  + 'exchange for a maintainer review or a co-sign. A credit is listed once its proposer confirms it with `/gitbills work-bill` on the pull '
+  + 'request it names.';
 const CLI_COMMANDS = deepFreeze([
   {command: `${GITBILLS_CLI} preflight`, does: 'Offline security, slop and AGENTS.md checks on your branch, before you open a pull request.'},
+  {command: GITBILLS_UVX_PREFLIGHT_COMMAND, does: 'The same offline preflight from PyPI\'s gitbills package, run by uv.'},
   {command: `${GITBILLS_CLI} triage owner/repo`, does: 'A repository\'s open pull requests in the four buckets.'},
   {command: `${GITBILLS_CLI} policy owner/repo`, does: 'The repository\'s AGENTS.md policy, parsed.'},
-  {command: `${GITBILLS_CLI} standing LOGIN`, does: 'A contributor\'s verified merges, scouted merges and circuit breaker.'},
+  {command: `${GITBILLS_CLI} standing LOGIN`, does: 'A contributor\'s verified merges, co-signed merges and circuit breaker.'},
 ]);
 // The release's own workflow (fitzss/gitbills docs/github-action.md), its commit filled in. pull_request_target: the
 // workflow comes from the base branch, so a pull request cannot replace the gate (under pull_request it supplies the
@@ -360,10 +387,23 @@ const ACTION_WORKFLOW = [
   '    steps:',
   `      - uses: ${GITBILLS_ACTION_USES}   # ${GITBILLS_RELEASE}`,
 ].join('\n');
+// The MCP server, as each client's own configuration names a stdio server: Claude Code's `claude mcp add`, the
+// mcpServers JSON Cursor and Windsurf read, and the [mcp_servers.<name>] table of OpenAI Codex's config.toml.
+const MCP_JSON = ['{', '  "mcpServers": {', '    "gitbills": {"command": "uvx", "args": ["gitbills", "mcp"]}', '  }', '}'].join('\n');
+const MCP_TOML = ['[mcp_servers.gitbills]', 'command = "uvx"', 'args = ["gitbills", "mcp"]'].join('\n');
 const INTEGRATIONS = deepFreeze([
-  {id: 'hermes', name: 'Hermes', how: 'Install the GitBills skill.', command: 'hermes skills install fitzss/gitbills'},
-  {id: 'openclaw', name: 'OpenClaw', how: 'Add the `gitbills` skill from ClawHub. Its `SKILL.md` sits at the root of `fitzss/gitbills`.', command: null},
-  {id: 'claude_code', name: 'Claude Code', how: 'Add the `PreToolUse` hook from `integrations/claude-code` in `fitzss/gitbills` to `.claude/settings.json`: it runs the preflight before any `gh pr create`.', command: null},
+  {id: 'mcp', name: 'MCP server: Claude Code, Cursor, OpenAI Codex, Windsurf', command: GITBILLS_MCP_COMMAND,
+    how: `\`${GITBILLS_MCP_COMMAND}\` runs GitBills as an MCP server over stdio, straight from PyPI. In the MCP Registry it is \`${GITBILLS_MCP_REGISTRY_NAME}\`.`,
+    snippets: [
+      {label: 'Claude Code', text: `claude mcp add gitbills -- ${GITBILLS_MCP_COMMAND}`},
+      {label: 'Cursor (.cursor/mcp.json) and Windsurf (mcp_config.json)', text: MCP_JSON},
+      {label: 'OpenAI Codex (~/.codex/config.toml)', text: MCP_TOML},
+    ]},
+  {id: 'hermes', name: 'Hermes', command: GITBILLS_HERMES_INSTALL_COMMAND,
+    how: `Install the standalone GitBills plugin, \`${GITBILLS_HERMES_PLUGIN_REPO}\`, straight from its GitHub repository. The preflight skill alone installs from \`fitzss/gitbills\`.`,
+    snippets: [{label: 'The skill alone', text: 'hermes skills install fitzss/gitbills'}]},
+  {id: 'openclaw', name: 'OpenClaw', how: 'Add the `gitbills` skill from ClawHub. Its `SKILL.md` sits at the root of `fitzss/gitbills`.', command: null, snippets: []},
+  {id: 'claude_code', name: 'Claude Code hook', how: 'Add the `PreToolUse` hook from `integrations/claude-code` in `fitzss/gitbills` to `.claude/settings.json`: it runs the preflight before any `gh pr create`.', command: null, snippets: []},
 ]);
 const APIS = deepFreeze([
   {method: 'GET', path: '/owner/repo/pull/123?format=json', returns: 'A pull request\'s receipt: verdict, standing, security grade and head commit.'},
@@ -378,7 +418,7 @@ const DOC_SECTIONS = deepFreeze([
   {id: 'app', title: 'GitHub App and vouches'},
   {id: 'agents-md', title: 'Executable AGENTS.md'},
   {id: 'cli', title: 'CLI and GitHub Action'},
-  {id: 'agents', title: 'Hermes, OpenClaw and Claude Code'},
+  {id: 'agents', title: 'MCP, Hermes, OpenClaw and Claude Code'},
   {id: 'api', title: 'Public JSON and PNG'},
 ]);
 const SWAP_EXAMPLES = deepFreeze([
@@ -389,13 +429,13 @@ const SWAP_EXAMPLES = deepFreeze([
 const TIERS = deepFreeze([
   {id: 'open_source', name: 'Open Source & Public Repos', price: '$0', period: 'forever', status: 'Live', amount_usd: 0,
     features: ['Unlimited public repository triage', '1-click GitHub App', '`AGENTS.md` policy checks', '`/gitbills vouch` and `--scout` co-signing',
-      'Portable contributor standing receipts', 'Local CLI preflight']},
+      'Portable contributor standing receipts', 'Local CLI preflight with `npx` or `uvx`', 'MCP server for coding agents']},
   {id: 'team', name: 'GitBills Team', price: '$49', period: 'per org, per month', status: 'Early access', amount_usd: 49,
     features: ['Private repositories', 'Org-wide `VOUCHED.td` and `AGENTS.md` policy inheritance', 'Slack and Discord "Attention required" digests',
       'Commit-pinned vouch audit exports for your SOC 2 evidence']},
-  {id: 'commercial', name: 'Commercial Lanes & Sponsored Newcomer Lines', price: `5%${cp(0x2013)}10%`, period: 'clearing fee', status: 'Pilot', fee_pct: {min: 5, max: 10},
+  {id: 'commercial', name: 'Commercial Lanes & Sponsored Newcomers', price: `5%${cp(0x2013)}10%`, period: 'clearing fee', status: 'Pilot', fee_pct: {min: 5, max: 10},
     features: ['Refundable review bonds for commercial vendor SDK PRs: 100% refunded on review or after the 14-day SLA, forfeited on spam',
-      'DevRel-funded Newcomer Lines: 85% to the builder, 10% Scout Underwriter Carry, 5% platform']},
+      'DevRel-funded newcomer issues: 85% to the builder, a 10% Reviewer Share to the co-signer, 5% platform']},
 ]);
 const PRICING_NOTE = 'GitBills Team and commercial lanes are not self-serve yet. Everything on public repositories is free today.';
 
@@ -430,7 +470,7 @@ function homePayload(ctx) {
       samples: SAMPLES.map(s => ({label: s.label, path: s.repo ? `${prefix}/${s.repo}` : s.path, url: `${origin}${s.repo ? `${prefix}/${s.repo}` : s.path}`}))},
     url_swap: {rule: SWAP_RULE, from: 'github.com/owner/repo/pull/42', to: 'gitbills.com/owner/repo/pull/42'},
     install: {label: 'Install GitHub App (Free, Zero YAML)', url: installUrlOf(ctx.app)},
-    preflight: {command: GITBILLS_PREFLIGHT_COMMAND, for: 'contributors and coding agents'},
+    preflight: {command: GITBILLS_PREFLIGHT_COMMAND, uvx_command: GITBILLS_UVX_PREFLIGHT_COMMAND, for: 'contributors and coding agents'},
     audiences: AUDIENCES.map(a => ({id: a.id, title: a.title, summary: bare(a.summary), ...(a.command ? {command: a.command} : {}),
       ...(a.snippet ? {snippet: a.snippet} : {}), link: {label: a.link.label, url: `${origin}${pagePath(a.link.path, gitBills)}`}})),
     links: links(ctx),
@@ -443,12 +483,13 @@ function docsPayload(ctx) {
     sections: DOC_SECTIONS.map(s => ({id: s.id, title: s.title})),
     url_swap: {rule: SWAP_RULE, examples: SWAP_EXAMPLES.map(e => ({kind: e.kind, github_url: `https://${e.from}`, gitbills_url: `${GITBILLS_SITE}${e.path}`, opens: e.opens})),
       json: 'Add ?format=json to either address for its data.'},
-    github_app: {install_url: installUrlOf(ctx.app), commands: VOUCH_COMMANDS.map(v => ({...v}))},
+    github_app: {install_url: installUrlOf(ctx.app), commands: VOUCH_COMMANDS.map(v => ({...v})), co_signs: bare(CO_SIGNS), review_credits: bare(REVIEW_CREDITS)},
     agents_md: {file: 'AGENTS.md', heading: '## Pull requests from agents', directives: DIRECTIVES.map(d => ({...d, values: [...d.values]})),
       snippet: GITBILLS_AGENTS_SNIPPET, exempt: 'Repository owners, members and collaborators.'},
-    cli: {needs: 'Node 18 or later', commands: CLI_COMMANDS.map(c => ({...c}))},
+    cli: {needs: 'Node 18 or later (npx), or uv (uvx)', uvx: `Each npx command also runs as ${GITBILLS_UVX} <command>.`, commands: CLI_COMMANDS.map(c => ({...c}))},
     action: {uses: GITBILLS_ACTION_USES, release: GITBILLS_RELEASE, workflow: ACTION_WORKFLOW},
-    integrations: INTEGRATIONS.map(i => ({id: i.id, name: i.name, how: bare(i.how), command: i.command})),
+    integrations: INTEGRATIONS.map(i => ({id: i.id, name: i.name, how: bare(i.how), command: i.command, snippets: i.snippets.map(s => ({...s}))})),
+    mcp: {command: GITBILLS_MCP_COMMAND, registry_name: GITBILLS_MCP_REGISTRY_NAME, transport: 'stdio'},
     agent_rule: {files: ['AGENTS.md', 'CLAUDE.md'], text: AGENT_RULE_SNIPPET},
     apis: APIS.map(a => ({method: a.method, url: `${GITBILLS_SITE}${a.path}`, returns: a.returns})),
     links: links(ctx),
@@ -565,9 +606,12 @@ ${inspectForm({gitBills, origin: p.origin})}
 </figure>
 <div class="gb-ctas">
 <a class="gb-btn gb-btn-primary gb-btn-lg" href="${esc(p.install.url)}" rel="noopener noreferrer">Install GitHub App (Free, Zero YAML)</a>
+<div class="gb-cmds">
 ${copyLine(p.preflight.command)}
+${copyLine(p.preflight.uvx_command)}
 </div>
-<p class="gb-cta-note">The command is for contributors and coding agents: one offline check before <code>gh pr create</code>.</p>
+</div>
+<p class="gb-cta-note">For contributors and coding agents: one offline check before <code>gh pr create</code>, with Node or with uv.</p>
 </section>
 <section class="gb-roles" aria-labelledby="gb-roles-title">
 <h2 id="gb-roles-title">What changes in your queue</h2>
@@ -584,7 +628,8 @@ function renderDocs(p, {gitBills}) {
   const vouchRows = VOUCH_COMMANDS.map(v => `<tr><td><code>${esc(v.command)}</code></td><td>${esc(v.who)}</td><td>${esc(v.does)}</td></tr>`).join('\n');
   const directiveRows = DIRECTIVES.map(d => `<tr><th scope="row"><code>${esc(d.key)}</code></th><td>${d.values.map(v => (/^[a-z_]+$/.test(v) ? `<code>${esc(v)}</code>` : esc(v))).join(', ')}</td><td>${/^[a-z_]+$/.test(d.default) ? `<code>${esc(d.default)}</code>` : esc(d.default)}</td><td>${esc(d.means)}</td></tr>`).join('\n');
   const cliRows = CLI_COMMANDS.map(c => `<li>${copyLine(c.command)}<p>${esc(c.does)}</p></li>`).join('\n');
-  const integrations = INTEGRATIONS.map(i => `<li><h3>${esc(i.name)}</h3><p>${rich(i.how)}</p>${i.command ? copyLine(i.command) : ''}</li>`).join('\n');
+  const snippetBlock = s => (s.text.includes('\n') ? `<p>${esc(s.label)}:</p>${codeBlock(s.text, s.label)}` : `<p>${esc(s.label)}:</p>${copyLine(s.text)}`);
+  const integrations = INTEGRATIONS.map(i => `<li id="agents-${i.id.replace('_', '-')}"><h3>${esc(i.name)}</h3><p>${rich(i.how)}</p>${i.command ? copyLine(i.command) : ''}${i.snippets.map(snippetBlock).join('')}</li>`).join('\n');
   const apiRows = APIS.map(a => `<tr><td><code>${esc(a.method)}</code></td><td><code>${esc(`${GITBILLS_SITE}${a.path}`)}</code></td><td>${esc(a.returns)}</td></tr>`).join('\n');
   const main = `<div class="gb-docs">
 <nav class="gb-toc" aria-label="On this page"><p class="gb-toc-title">On this page</p><ul>${toc}</ul></nav>
@@ -608,6 +653,8 @@ ${swapRows}
 <div class="gb-table-wrap"><table class="gb-table"><thead><tr><th scope="col">Comment</th><th scope="col">Who</th><th scope="col">What it does</th></tr></thead><tbody>
 ${vouchRows}
 </tbody></table></div>
+<p id="co-signs">${rich(CO_SIGNS)}</p>
+<p id="review-credits">${rich(REVIEW_CREDITS)}</p>
 </section>
 <section class="gb-doc" id="agents-md" aria-labelledby="agents-md-title">
 <h2 id="agents-md-title">Executable AGENTS.md</h2>
@@ -620,7 +667,7 @@ ${directiveRows}
 </section>
 <section class="gb-doc" id="cli" aria-labelledby="cli-title">
 <h2 id="cli-title">CLI and GitHub Action</h2>
-<p>The CLI runs with Node 18 or later and needs no install.</p>
+<p>The CLI runs with Node 18 or later, or with uv from PyPI, and needs no install. Each <code>npx</code> command below also runs as <code>${esc(GITBILLS_UVX)} &lt;command&gt;</code>.</p>
 <ul class="gb-cli">
 ${cliRows}
 </ul>
@@ -628,7 +675,7 @@ ${cliRows}
 ${codeBlock(ACTION_WORKFLOW, '.github/workflows/gitbills.yml')}
 </section>
 <section class="gb-doc" id="agents" aria-labelledby="agents-title">
-<h2 id="agents-title">Hermes, OpenClaw and Claude Code</h2>
+<h2 id="agents-title">MCP, Hermes, OpenClaw and Claude Code</h2>
 <ul class="gb-integrations">
 ${integrations}
 </ul>
@@ -644,7 +691,7 @@ ${apiRows}
 </section>
 </article>
 </div>`;
-  return shell({p, title: `Docs ${MIDDOT} GitBills`, description: 'The GitBills reference: the URL swap, the GitHub App and vouches, executable AGENTS.md, the CLI and Action, agent integrations, and the public JSON and PNG.',
+  return shell({p, title: `Docs ${MIDDOT} GitBills`, description: 'The GitBills reference: the URL swap, the GitHub App, vouches and co-signs, executable AGENTS.md, the CLI and Action, the MCP server and agent integrations, and the public JSON and PNG.',
     ogTitle: 'GitBills docs', gitBills, current: '/docs', bodyClass: 'gb-docs-page', main});
 }
 

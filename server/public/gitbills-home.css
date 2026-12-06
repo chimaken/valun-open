@@ -122,6 +122,7 @@ html:has(> body.gb) { background: #07090e; }
 }
 .gb-copy:hover { color: var(--gb-ink); border-color: var(--gb-muted); }
 .gb-cta-note { margin: 0.9rem 0 0; color: var(--gb-muted); font-size: 0.95rem; }
+.gb-cmds { display: flex; flex-direction: column; align-items: flex-start; gap: 0.6rem; max-width: 100%; }   /* one check, two runtimes */
 
 /* the four ways in: one bordered table of four, not four floating cards */
 .gb-roles { padding: 4rem 0 5rem; border-top: 1px solid var(--gb-border); }
@@ -185,6 +186,8 @@ html:has(> body.gb) { background: #07090e; }
 .gb-cli li p, .gb-integrations li p { margin: 0.5rem 0 0; }
 .gb-integrations li { padding: 1.2rem 1.3rem; background: var(--gb-raised); border: 1px solid var(--gb-border); border-radius: 12px; }
 .gb-integrations .gb-cmd { margin-top: 0.8rem; }
+.gb-integrations .gb-code { margin: 0.6rem 0 0; }
+.gb-integrations .gb-code pre, .gb-integrations .gb-cmd { background: var(--gb-bg); }
 
 /* pricing */
 .gb-tiers { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; margin-top: 1rem; }
@@ -223,7 +226,7 @@ html:has(> body.gb) { background: #07090e; }
   .gb-inspect-prefix { display: none; }
   .gb-inspect-input { flex-basis: 100%; padding-left: 10px; }
   .gb-inspect .gb-btn { flex: 1 1 100%; }
-  .gb-cmd { width: 100%; }
+  .gb-cmd, .gb-cmds { width: 100%; }
   .gb-ctas .gb-btn-lg { width: 100%; }
 }
 @media (forced-colors: active) {

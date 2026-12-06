@@ -55,7 +55,9 @@ import {createRadarResponse} from './gitbills-radar.mjs';
 // Waves 78 to 80: GitBills' front door, its PNG cards, AGENTS.md as executable policy, and portable standing.
 import {createGitBillsHomeResponse, createGitBillsDocsResponse, createGitBillsPricingResponse} from './gitbills-home.mjs';
 import {createAgentsPolicyCache, createAgentsPolicyResponse, matchAgentsPolicyPath} from './gitbills-agents-policy.mjs';
-import {standingStoreForPilot, createStandingResponse, createStandingBadgeResponse, createStandingCardResponse, createWorkBillsResponse, workBillPostRefusal, WORK_BILL_MAX_BYTES} from './gitbills-standing.mjs';
+import {standingStoreForPilot, createStandingResponse, createStandingBadgeResponse, createStandingCardResponse, createWorkBillsResponse, workBillPostRefusal, WORK_BILL_MAX_BYTES,
+  createStandingApiResponse, standingPassportLogin, fetchPublicGitHubStanding, GITHUB_RECORD_WAIT_MS} from './gitbills-standing.mjs';
+import {defaultPublicGitHubFetch} from './github-public-fetch.mjs';
 import {createPortableCoverResponse} from './gitbills-cover.mjs';
 import {createProbePreviewResponse} from './gitbills-probe-preview.mjs';
 import {buildXrayReport, fetchRepoManifests, createXrayResponse, renderXrayBadgeSvg, renderXrayOgSvg} from './gitbills-xray.mjs';
@@ -546,6 +548,20 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
   // as githubPrWebhook merges them) and its public slug (cfg.githubAppOptions: tests). Read per request, so a change to
   // the environment applies at once; only githubAppStatus's boolean, slug and link ever leave this process.
   const githubAppOptions = () => ({...githubAppOptionsFromEnv(), ...(cfg.githubWebhookOptions || {}), ...(cfg.githubAppOptions || {})});
+  // W82: the public GitHub reads behind the public pages (the URL gate, the repo scan, triage and its README shield, the PR
+  // receipt, a passport's public GitHub record) go through one cached, conditional fetch with the server's public
+  // credential (lib/pilot/github-public-fetch.mjs), unless cfg brings its own fetchImpl (tests).
+  const githubPublicReads = cfg.fetchImpl ?? defaultPublicGitHubFetch;
+  // W82: a passport's public GitHub record (gitbills-standing.mjs fetchPublicGitHubStanding), read only for a passport the
+  // route will answer, against the address's own GitHub search budget and everyone's; the page waits at most
+  // GITHUB_RECORD_WAIT_MS for it and is drawn without it otherwise (never a 503). cfg.githubPublicStanding: false turns it off.
+  const githubStandingRecord = async (req, clientIp, loginParam, query, {api = false} = {}) => {
+    if (cfg.githubPublicStanding === false) return null;
+    const login = standingPassportLogin({loginParam, query, api});
+    if (!login) return null;
+    return fetchPublicGitHubStanding(login, {fetchImpl: cfg.githubStandingFetch ?? githubPublicReads, clientKey: clientIp(req),
+      waitMs: cfg.githubStandingWaitMs ?? GITHUB_RECORD_WAIT_MS});
+  };
   // Every budget's requests in the last minute, by key: ip:<address> (writes), ipr:<address> (reads), ipg:<address> (gate-url),
   // ips:<address> (repo scan), ipc:<address> (diff check), ipe:<address> (gate evaluate), tok:<id>:<role>:w|r.
   // A request over its budget: limited(key, max) gives how long until the key takes one again (0 within it).
@@ -1041,8 +1057,8 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
         mainnet_proofs_url: `${origin}/pilot/v1/mainnet-proofs`,
         quickstart: {
           earn: openTasks[0]?.issue_url || `${origin}/tasks`,
-          endorse: `npx --yes @fitzdoud/valun@0.9.22 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
-          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.22 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
+          endorse: `npx --yes @fitzdoud/valun@0.9.23 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
+          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.23 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
         },
         tracker_mutated: false,
       }, undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
@@ -1085,7 +1101,7 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
       const result = await evaluatePublicGithubPrUrl(pilot, body, {
         origin,
-        fetchImpl: cfg.fetchImpl ?? globalThis.fetch,
+        fetchImpl: githubPublicReads,
         githubToken: process.env.GITHUB_TOKEN || undefined,
         client: CLIENT,
         cache: gateUrlCache,
@@ -1100,7 +1116,7 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
       const result = await scanPublicGithubRepoQueue(pilot, body, {
         origin,
-        fetchImpl: cfg.fetchImpl ?? globalThis.fetch,
+        fetchImpl: githubPublicReads,
         githubToken: process.env.GITHUB_TOKEN || undefined,
         client: CLIENT,
         cache: gateScanCache,
@@ -1115,7 +1131,7 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       const origin = gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
       const result = await triagePublicGithubRepo(pilot, body, {
         origin,
-        fetchImpl: cfg.fetchImpl ?? globalThis.fetch,
+        fetchImpl: githubPublicReads,
         githubToken: cfg.githubToken ?? (process.env.GITHUB_TOKEN || undefined),
         client: CLIENT,
         cache: triageRepoCache,
@@ -2494,7 +2510,7 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       },
       triage: body => triagePublicGithubRepo(pilot, body, {
         origin: GITBILLS_ORIGIN,
-        fetchImpl: cfg.fetchImpl ?? globalThis.fetch,
+        fetchImpl: githubPublicReads,
         githubToken: cfg.githubToken ?? (process.env.GITHUB_TOKEN || undefined),
         client: CLIENT,
       }),
@@ -2535,7 +2551,7 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       if (hourWait) throw rateLimited(hourWait);
     },
     evaluate: ref => evaluatePublicPrReceipt(pilot, ref, {
-      fetchImpl: cfg.fetchImpl ?? globalThis.fetch,
+      fetchImpl: githubPublicReads,
       githubToken: cfg.githubToken ?? (process.env.GITHUB_TOKEN || undefined),
       client: CLIENT,
       now: typeof pilot?.now === 'function' ? pilot.now() : Date.now(),
@@ -2621,8 +2637,18 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
   // against the per-address read budget.
   handle.contributorsPage = async (req, res, loginParam, url, send, clientIp, {isGitBillsHost = gitBillsHost(req)} = {}) => {
     readBudget(req, clientIp);
+    const githubPublicRecord = loginParam === null || loginParam === undefined ? null
+      : await githubStandingRecord(req, clientIp, loginParam, url.searchParams);
     const r = createStandingResponse({loginParam, query: url.searchParams, store: standingStoreForPilot(pilot),
-      origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost});
+      origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, githubPublicRecord});
+    return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+  };
+  // W82: GET /api/v1/standing/{login}, the passport as JSON with its public GitHub record (lib/http.mjs routes it).
+  handle.standingApi = async (req, res, loginParam, url, send, clientIp, {isGitBillsHost = gitBillsHost(req)} = {}) => {
+    readBudget(req, clientIp);
+    const githubPublicRecord = await githubStandingRecord(req, clientIp, loginParam, url.searchParams, {api: true});
+    const r = createStandingApiResponse({loginParam, query: url.searchParams, store: standingStoreForPilot(pilot),
+      origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, githubPublicRecord});
     return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
   };
   handle.standingBadge = async (req, res, loginParam, send, clientIp) => {
@@ -2632,7 +2658,8 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
   };
   handle.standingPng = async (req, res, loginParam, send, clientIp) => {
     if (pngOverBudget(req, res, send, clientIp)) return undefined;
-    const r = createStandingCardResponse({loginParam, store: standingStoreForPilot(pilot)});
+    const githubPublicRecord = await githubStandingRecord(req, clientIp, loginParam, null);
+    const r = createStandingCardResponse({loginParam, store: standingStoreForPilot(pilot), githubPublicRecord});
     return sendPng(req, res, send, r);
   };
   // An Acceptance House's badge (GET /badge/underwriter/<handle>.svg): its live scorecard row through renderBadge, with

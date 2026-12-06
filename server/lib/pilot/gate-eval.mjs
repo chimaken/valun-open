@@ -2,7 +2,10 @@
 // Evaluates a PR diff + metadata + live Valun endorsements/passports/bonds without checking out
 // or executing untrusted PR code. Returns a deterministic decision, ASCII-canonical gate_sha256,
 // live SVG Bill-of-Exchange card (when endorsed), and sanitized sticky PR comment.
+// W82: GitHub is read through lib/pilot/github-public-fetch.mjs's defaultPublicGitHubFetch unless a caller passes its own
+// fetchImpl: cached conditional reads (ETag and 304), the server's public credential, never a caller's.
 import {PilotError, canonical, sha256, NETWORK} from './core.mjs';
+import {defaultPublicGitHubFetch, publicFetchMayAuthenticate} from './github-public-fetch.mjs';
 import {auditPrDiff, assertPublicGithubRepo} from './gitbills-audit.mjs';
 import {buildContributorPassport, listPrBonds} from './bonds.mjs';
 import {buildEndorsementStats, getUnderwriterCircuitStatus} from './endorse.mjs';
@@ -664,10 +667,10 @@ export const VOUCHED_TD_PATHS = Object.freeze(['.github/VOUCHED.td', 'VOUCHED.td
 // anything else: an unsafe branch name, a network error, a timeout, a status other than 200, a file over 262,144 bytes
 // or 10,000 lines, or an empty file. It never throws, so a scan or an evaluation goes on without a list.
 export async function fetchDefaultBranchVouchedTd(owner, repoName, defaultBranch, {
-  fetchImpl = globalThis.fetch,
+  fetchImpl = defaultPublicGitHubFetch,
   githubToken,
   timeoutMs = 8000,
-  client = 'valun==0.9.22',
+  client = 'valun==0.9.23',
 } = {}) {
   if (typeof owner !== 'string' || !OWNER_SEG_RE.test(owner) || owner === '.' || owner === '..'
     || typeof repoName !== 'string' || !REPO_SEG_RE.test(repoName) || repoName === '.' || repoName === '..'
@@ -677,7 +680,7 @@ export async function fetchDefaultBranchVouchedTd(owner, repoName, defaultBranch
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
   const hasToken = typeof githubToken === 'string' && githubToken.trim().length > 0;
   const headers = {
-    'User-Agent': `valun-gate/${versionMatch ? versionMatch[1] : '0.9.22'}`,
+    'User-Agent': `valun-gate/${versionMatch ? versionMatch[1] : '0.9.23'}`,
     'X-GitHub-Api-Version': '2022-11-28',
     Accept: 'application/vnd.github.raw+json',
     ...(hasToken ? {Authorization: `Bearer ${githubToken.trim()}`} : {}),
@@ -715,15 +718,15 @@ export async function fetchDefaultBranchVouchedTd(owner, repoName, defaultBranch
 }
 
 export async function fetchPublicGithubPr(parsed, {
-  fetchImpl = globalThis.fetch,
+  fetchImpl = defaultPublicGitHubFetch,
   githubToken,
   maxDiffBytes = MAX_DIFF_BYTES,
   maxMetaBytes = MAX_PR_META_BYTES,
   timeoutMs = 8000,
-  client = 'valun==0.9.22',
+  client = 'valun==0.9.23',
 } = {}) {
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
-  const version = versionMatch ? versionMatch[1] : '0.9.22';
+  const version = versionMatch ? versionMatch[1] : '0.9.23';
   const apiUrl = `${GITHUB_API_ORIGIN}/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo_name)}/pulls/${parsed.pr_number}`;
   const hasToken = typeof githubToken === 'string' && githubToken.trim().length > 0;
   const baseHeaders = {
@@ -731,12 +734,15 @@ export async function fetchPublicGithubPr(parsed, {
     'X-GitHub-Api-Version': '2022-11-28',
     ...(hasToken ? {Authorization: `Bearer ${githubToken.trim()}`} : {}),
   };
+  // W82-RT: the public fetch's own server credential (publicFetchMayAuthenticate) is held to W73-01 as a token of the
+  // caller's is: the metadata must name the repository public before any diff byte is asked for.
+  const metaFirst = hasToken || publicFetchMayAuthenticate(fetchImpl);
 
   let metaRes;
   let diffRes;
   let meta;
   try {
-    if (hasToken) {
+    if (metaFirst) {
       // W73-01: When using an authenticated GitHub token, check public repo visibility BEFORE requesting any diff bytes.
       metaRes = await fetchImpl(apiUrl, {
         headers: {...baseHeaders, Accept: 'application/vnd.github+json'},
@@ -820,9 +826,9 @@ export async function fetchPublicGithubPr(parsed, {
 export async function evaluatePublicGithubPrUrl(pilot, input = {}, {
   origin = 'https://valun.tech',
   now,
-  fetchImpl = globalThis.fetch,
+  fetchImpl = defaultPublicGitHubFetch,
   githubToken,
-  client = 'valun==0.9.22',
+  client = 'valun==0.9.23',
   cache = null,
   cacheTtlMs = 60_000,
   cacheMaxEntries = 256,
@@ -885,7 +891,7 @@ export async function evaluatePublicGithubPrUrl(pilot, input = {}, {
   }, {origin, now});
 
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
-  const version = versionMatch ? versionMatch[1] : '0.9.22';
+  const version = versionMatch ? versionMatch[1] : '0.9.23';
   const maint = typeof input.maintainer_handle === 'string' && HANDLE_RE.test(input.maintainer_handle.trim())
     ? input.maintainer_handle.trim()
     : 'valun-auditor';
@@ -945,9 +951,9 @@ export async function evaluatePublicGithubPrUrl(pilot, input = {}, {
 export async function scanPublicGithubRepoQueue(pilot, input = {}, {
   origin = 'https://valun.tech',
   now,
-  fetchImpl = globalThis.fetch,
+  fetchImpl = defaultPublicGitHubFetch,
   githubToken,
-  client = 'valun==0.9.22',
+  client = 'valun==0.9.23',
   timeoutMs = 8000,
   cache = null,
   cacheTtlMs = 60_000,
@@ -990,7 +996,7 @@ export async function scanPublicGithubRepoQueue(pilot, input = {}, {
     }
   }
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
-  const version = versionMatch ? versionMatch[1] : '0.9.22';
+  const version = versionMatch ? versionMatch[1] : '0.9.23';
   const hasToken = typeof githubToken === 'string' && githubToken.trim().length > 0;
   const baseHeaders = {
     'User-Agent': `valun-gate/${version}`,
@@ -1021,9 +1027,29 @@ export async function scanPublicGithubRepoQueue(pilot, input = {}, {
   if (!Array.isArray(rawPrs)) fail('github_fetch_failed', 'GitHub API returned unexpected PR list shape.', 502);
 
   const slice = rawPrs.slice(0, rawLimit).filter(p => plain(p) && Number.isSafeInteger(p.number) && p.number >= 1);
-  // W73-01: Refuse private repos fail-closed before reading any PR diffs when a token is configured.
+  // W73-01: Refuse private repos fail-closed before reading any PR diffs when a token is configured. W82-RT: or when the
+  // public fetch may send the server's own credential (publicFetchMayAuthenticate). An empty list names no repository,
+  // so then the repository itself must say it is public (one more read, only then), as /triage asks: else a private
+  // repository with no pull request in the list would be told from a missing one.
+  const explicitPublic = hasToken || publicFetchMayAuthenticate(fetchImpl);
+  const notFound = `Public repository ${repo} was not found.`;
   for (const pr of slice) {
-    assertPublicGithubRepo(pr, {requireExplicitPublic: hasToken, code: 'repo_not_found', message: `Public repository ${repo} was not found.`});
+    assertPublicGithubRepo(pr, {requireExplicitPublic: explicitPublic, code: 'repo_not_found', message: notFound});
+  }
+  if (explicitPublic && !slice.length) {
+    let meta;
+    try {
+      const metaRes = await fetchImpl(`${GITHUB_API_ORIGIN}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}`, {
+        headers: {...baseHeaders, Accept: 'application/vnd.github+json'},
+        redirect: 'error',
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (metaRes?.status === 200) meta = JSON.parse((await readBoundedResponseText(metaRes, 262_144, {truncateOnLimit: false})).text);
+      else await discardBody(metaRes);
+    } catch {
+      meta = undefined;
+    }
+    if (!plain(meta) || meta.private !== false || (meta.visibility !== undefined && meta.visibility !== 'public')) fail('repo_not_found', notFound, 404);
   }
   // Wave 74.5 (L2-4): the repository's VOUCHED.td, read once per scan from the default branch GitHub names in the list
   // itself (base.repo.default_branch: no extra request for it), never from a pull request's head. No list, or one that

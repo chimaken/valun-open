@@ -34,9 +34,15 @@
 //                              security signal, a confirmed secret, Trojan Source characters, an unsafe path, a symlink;
 //   ready_for_review           else when standing passes;
 //   awaiting_maintainer_vouch  else: a clean diff (grade A or B) from an author without standing here yet, with the
-//                              commit-pinned `/valun vouch <head_sha>` a maintainer comments.
+//                              commit-pinned `/gitbills vouch <head_sha>` a maintainer comments.
 // No answer here says "denounced" (W74-RT-06): a VOUCHED.td denouncement reads "Blocked by repository VOUCHED.td policy"
 // (vouched_td_policy, blocked_by_vouched_td_policy, blocked_by_policy) on the page, in the JSON and on the card.
+//
+// Wave 82: every receipt (page and JSON) carries contributor_markdown, one line its author can paste into the pull
+// request's description: the verdict, the head commit, the security grade and the standing, and a link to the receipt on
+// gitbills.com. It is built from fixed labels and the validated address alone (contributorMarkdown); nothing GitHub or
+// the author wrote is ever part of it. On gitbills.com the contributor's pre-flight is GitBills' own CLI from PyPI
+// (`uvx gitbills preflight`); valun.tech keeps the pinned client's `gate check`.
 //
 // One shared cache (createPrReceiptCache) answers every address and both hosts: a receipt for 2 minutes, a missing or
 // private pull request and a diff GitHub will not serve for 5 minutes, GitHub's rate limit and failures for a minute,
@@ -554,7 +560,7 @@ export async function evaluatePublicPrReceipt(pilot, ref, {fetchImpl = globalThi
   assertPublicGithubRepo(meta, {requireExplicitPublic: true, code: 'pr_not_found', message: notFound});
 
   // W77-RT F-2 (W73-03): bind the diff read to the exact base...head commit SHAs from metadata so a mid-read force-push
-  // never pairs commit X's /valun vouch SHA with commit Y's diff.
+  // never pairs commit X's vouch SHA with commit Y's diff.
   const headSha = typeof meta.head?.sha === 'string' && HEX40_RE.test(meta.head.sha) ? meta.head.sha : null;
   const baseSha = typeof meta.base?.sha === 'string' && HEX40_RE.test(meta.base.sha) ? meta.base.sha : null;
   const diffGet = headSha && baseSha
@@ -596,6 +602,8 @@ export async function evaluatePublicPrReceipt(pilot, ref, {fetchImpl = globalThi
     is_bot: row.is_bot,
     head_sha: headSha,
     base_ref: safeRef(meta.base?.ref) ? meta.base.ref : null,
+    // Wave 82: kept for the contributor's pre-flight (receiptView), not shown.
+    default_branch: safeRef(meta.base?.repo?.default_branch) ? meta.base.repo.default_branch : null,
     verdict,
     attention_reasons: verdict === 'attention_required' ? reasons.map(neutralReason) : [],
     layer1: {protocol: SLOP_GATE_PROTOCOL, score: row.slop_score, flagged: row.slop_detected === true, reasons: [...row.slop_reasons]},
@@ -699,6 +707,37 @@ const outcomeOfRefusal = error => {
 
 // ---------- the receipt, rendered for a host ----------
 
+// Where a pasted receipt line points, from either host: the receipt's public address on gitbills.com.
+const SHARE_ORIGIN = 'https://gitbills.com';
+const GRADE_RE = /^[A-F]$/;
+/**
+ * The one line of Markdown a contributor pastes into the pull request's description (Wave 82): the verdict's label, the
+ * head commit's first 12 hex digits, the security grade and the standing's label, then a link to the receipt on
+ * gitbills.com. Every part is a fixed label (PR_RECEIPT_VERDICTS, STANDING_LABELS) or a validated value (a grade A to
+ * F, a 40-hex commit, the address's owner/repo as strictRef kept it, a pull request number); anything else is a fixed
+ * fallback. Nothing GitHub or the author wrote (title, body, login, branch) is ever part of it, so no pull request can
+ * put Markdown, a mention or a link into the line. Plain ASCII.
+ */
+export function contributorMarkdown(receipt, ref) {
+  const r = plain(receipt) ? receipt : {};
+  const verdict = Object.hasOwn(PR_RECEIPT_VERDICTS, r.verdict) ? PR_RECEIPT_VERDICTS[r.verdict].label : 'UNKNOWN';
+  const grade = typeof r.security?.risk_grade === 'string' && GRADE_RE.test(r.security.risk_grade) ? r.security.risk_grade : '?';
+  const decision = r.standing?.decision;
+  const standing = typeof decision === 'string' && Object.hasOwn(STANDING_LABELS, decision) ? STANDING_LABELS[decision] : 'unknown';
+  const commit = typeof r.head_sha === 'string' && HEX40_RE.test(r.head_sha) ? ` at commit \`${r.head_sha.slice(0, 12)}\`` : '';
+  const where = plain(ref) ? strictRef(ref.owner, ref.name, String(ref.number)) : null;
+  const link = where ? ` -- [Inspect PR & Repo Queue](${SHARE_ORIGIN}/${where.display}/pull/${where.number})` : '';
+  return `**GitBills PR Receipt:** \`${verdict}\`${commit} | Security \`${grade}\` | Standing \`${standing}\`${link}`;
+}
+
+// gitbills.com's contributor pre-flight: GitBills' own CLI from PyPI. Into the default branch (or a base it cannot tell),
+// the CLI's own base: the merge base with upstream's, else origin's, default branch, right for a fork's branch as for a
+// branch in the repository; into another branch, that branch on origin. Only a base safeRef keeps is ever written.
+function gitBillsPreflight(receipt) {
+  const base = safeRef(receipt.base_ref) ? receipt.base_ref : null;
+  return base === null || base === receipt.default_branch ? 'uvx gitbills preflight' : `uvx gitbills preflight --base origin/${base}`;
+}
+
 // The receipt as JSON for this host: the cached data with its addresses, labels and commands.
 function receiptView(receipt, ref, {origin, isGitBillsHost, version}) {
   const gitBills = isGitBillsHost === true;
@@ -740,12 +779,14 @@ function receiptView(receipt, ref, {origin, isGitBillsHost, version}) {
     gate_sha256: receipt.gate_sha256,
     gate_origin: receipt.gate_origin,
     engines: {gate: GATE_EVAL_PROTOCOL, layer1: SLOP_GATE_PROTOCOL, security_rules: DEEP_STATIC_RULE_IDS.length, audit: AUDIT_PROTOCOL},
-    // `/valun vouch`, the one name every gate reads as this commit's vouch: the GitBills App and fitzss/gitbills v0.1.0
-    // read `/gitbills vouch` as well, but the fitzss/valun-open workflow the site recommends (gitbills-gate.mjs) starts
-    // only on `/valun vouch`, as do the workflows adopters already run, and valun-open's runner reads only that name up to
-    // v0.9.20.
-    vouch_command: receipt.verdict === 'awaiting_maintainer_vouch' && open && receipt.head_sha ? `/valun vouch ${receipt.head_sha}` : null,
-    preflight_command: `npx --yes @fitzdoud/valun@${version} gate check --diff-file pr.diff --repo ${ref.display} --security`,
+    // `/gitbills vouch` (Wave 82): the GitBills App, fitzss/gitbills from v0.1.0 and valun-open's runner from v0.9.21 read
+    // it, and since Wave 81 the workflow the site recommends (gitbills-gate.mjs, gate-eval.mjs) starts on it as well as on
+    // `/valun vouch`. A workflow file written from the site before then starts only on `/valun vouch`, which every gate
+    // still reads too.
+    vouch_command: receipt.verdict === 'awaiting_maintainer_vouch' && open && receipt.head_sha ? `/gitbills vouch ${receipt.head_sha}` : null,
+    preflight_command: gitBills ? gitBillsPreflight(receipt)
+      : `npx --yes @fitzdoud/valun@${version} gate check --diff-file pr.diff --repo ${ref.display} --security`,
+    contributor_markdown: contributorMarkdown(receipt, ref),
     links: {
       repo_triage: gitBills ? `${origin}${repoPath(ref.display, true)}` : `${origin}/triage?repo=${repoParam(ref.display)}`,
       install: `${origin}/app?repo=${repoParam(ref.display)}`,
@@ -795,6 +836,20 @@ ${sec.signals.map(s => `<li><span class="tag">${esc(s.severity)}</span> <code>${
 <pre class="bill-cmd"><code>${esc(v.vouch_command)}</code></pre>
 </section>
 ` : '';
+  // The paste box: one click selects the whole line (bill.css .bill-cmd code), and it wraps in the card rather than
+  // scrolling (site.css .cmd code.wrapped); copied, it is still one line.
+  const share = `<section aria-labelledby="share-head">
+<h2 id="share-head">Paste verification into PR description</h2>
+<p>Contributors: copy this line into the pull request's description. It links reviewers to this live receipt and the repository's queue, and names only the verdict, the commit, the grade and the standing above, never anything the pull request says.${gitBills ? ' The local pre-flight below writes a fuller one, with this repository&#39;s AGENTS.md check: add <code>--markdown</code>.' : ''}</p>
+<pre class="bill-cmd cmd" aria-label="Markdown for the pull request description"><code class="wrapped">${esc(v.contributor_markdown)}</code></pre>
+</section>
+`;
+  const preflight = gitBills
+    ? `<p>The security, slop and AGENTS.md checks on your machine before you push, from PyPI with uv (nothing is uploaded):</p>
+<pre class="bill-cmd"><code>${esc(v.preflight_command)}</code></pre>`
+    : `<p>The same checks on your machine before you open or update a pull request (the diff is not uploaded):</p>
+<pre class="bill-cmd"><code>git diff origin/${esc(base)}...HEAD &gt; pr.diff
+${esc(v.preflight_command)}</code></pre>`;
   const main = `<article class="bill-card" aria-labelledby="receipt-title">
 <header class="bill-head">
 <p class="eyebrow">GitBills PR Receipt ${MIDDOT} Replace &quot;hub&quot; with &quot;bills&quot; in any GitHub URL</p>
@@ -822,13 +877,11 @@ ${sec.signals.map(s => `<li><span class="tag">${esc(s.severity)}</span> <code>${
 <li class="badge"><span class="label">Layer 2 Contributor Standing</span><span class="value${v.standing.passes ? ' verdict-clean' : ''}">${esc(v.standing.label)}</span><span class="small">VOUCHED.td: ${vt.detected ? `${esc(VOUCH_STATUS_LABELS[vt.status] ?? 'not listed')} (<code>${esc(vt.path)}</code>)` : 'none on the default branch'}${DOT}GitHub association <code>${esc(v.author_association)}</code></span></li>
 </ul>
 ${signals}</section>
-${vouch}<section aria-labelledby="next-head">
+${vouch}${share}<section aria-labelledby="next-head">
 <h2 id="next-head">Next</h2>
 <p class="cta"><a class="btn primary" href="${esc(triagePath)}">Triage the whole queue</a> <a class="btn" href="/app?repo=${esc(repoParam(v.repo_display))}">Install on every PR</a> <a class="btn" href="/gate?pr=${esc(encodeURIComponent(`${v.repo_display}#${v.pr_number}`))}">Inspect on the PR Gate</a></p>
 <h3>Contributor local pre-flight</h3>
-<p>The same checks on your machine before you open or update a pull request (the diff is not uploaded):</p>
-<pre class="bill-cmd"><code>git diff origin/${esc(base)}...HEAD &gt; pr.diff
-${esc(v.preflight_command)}</code></pre>
+${preflight}
 </section>
 <p class="honesty">Read live from GitHub's REST API with no checkout, no code run and no LLM, and kept ${PR_RECEIPT_CACHE_MS / 60_000} minutes. Standing here is GitHub's author association and the repository's VOUCHED.td on its default branch; the queue triage also recognizes maintainers from recent merges and CODEOWNERS, and the AI config the repository already keeps.</p>
 </article>`;

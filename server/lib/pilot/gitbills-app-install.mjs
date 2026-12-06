@@ -4,7 +4,7 @@
 //
 // The App's descriptor (buildGithubAppInfo). It describes the zero-YAML GitHub App this server runs
 // (lib/pilot/gitbills-app-webhook.mjs): configured, its public slug and install link, its webhook URL, the events and
-// permissions it asks for, the maintainer commands it answers and the SHA-pinned Action to fall back on. `configured` is
+// permissions it asks for, the comment commands it answers and the SHA-pinned Action to fall back on. `configured` is
 // true exactly when the webhook route would run as that App: an App id ([1-9][0-9]{0,18}, the route's own check), a
 // webhook secret and a private key the route can sign App JWTs with (an RSA key of at least 2048 bits), each read as
 // githubWebhookOptionsFromEnv reads it. Nothing of the secret or the key, nor anything derived from them (a digest, a
@@ -21,6 +21,15 @@
 //   3. instant triage: /triage, the CLI's `triage` command (valun 0.9.18 or later) and the README shield.
 // Above them one note (W77, #app-swap) names the address swap, github.com to gitbills.com, and links /radar
 // (lib/pilot/gitbills-radar.mjs); the JSON is as it was.
+//
+// Wave 82: on gitbills.com the hub and the descriptor name GitBills' standalone releases only, never Valun's: path 2 is
+// the fitzss/gitbills Action (standaloneReadOnlyWorkflowYaml: pull_request_target, as that Action's docs ask, with
+// read-only permissions and its comment off), pinned to gitbills-home.mjs's GITBILLS_RELEASE_COMMIT, which is also the
+// descriptor's fallback_action there; path 3 adds the local CLI and MCP server from PyPI (`uvx gitbills preflight`,
+// `uvx gitbills mcp`) to instant triage, and its terminal triage is `uvx gitbills triage`. valun.tech keeps the
+// fitzss/valun-open paths. On both hosts the App's commands are the `/gitbills` ones (APP_COMMANDS); the App reads
+// `/valun` as their other name. gitbills-home.mjs imports this module too, so each reads the other's bindings inside
+// functions only, never while a module loads.
 // The page has no script at all (APP_CSP: script-src 'none', as /study's), no inline style and no event-handler
 // attribute, and its two forms are plain GETs back to /app. It wears GITBILLS_NAV on gitbills.com and PRODUCT_NAV on
 // valun.tech (neither lists /app), and its words and its JSON keep to the gate's word list on both hosts. A query the
@@ -52,6 +61,9 @@ import {PilotError} from './core.mjs';
 import {cleanGateOrigin} from './slop-gate.mjs';
 import {keepCodeWhole} from '../code-words.mjs';
 import {CLIENT} from '../a2a.mjs';
+// Read inside functions only: gitbills-home.mjs imports this module (APP_SLUG_RE), so at load time one of the two is
+// still unevaluated.
+import {GITBILLS_RELEASE, GITBILLS_RELEASE_COMMIT, GITBILLS_UVX, GITBILLS_UVX_PREFLIGHT_COMMAND, GITBILLS_MCP_COMMAND} from './gitbills-home.mjs';
 
 export const APP_INFO_PROTOCOL = 'gitbills-app-info/1';
 export const APP_PAGE_PROTOCOL = 'gitbills-app-install/1';
@@ -62,7 +74,10 @@ export const APP_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,99}$/;
 // repository (W80-RT F-10): privatized and deleted forget the repository's standing records.
 export const APP_EVENTS = Object.freeze(['pull_request', 'issue_comment', 'repository']);
 export const APP_PERMISSIONS = Object.freeze({metadata: 'read', contents: 'read', pull_requests: 'write', checks: 'write', issues: 'read'});
-export const APP_COMMANDS = Object.freeze(['/valun vouch <head_sha>', '/valun unvouch']);
+// The comment commands the App answers (gitbills-app-webhook.mjs parseVouchCommand and parseWorkBillCommand), by their
+// GitBills name; `/valun` is the other name the App reads for each.
+export const APP_COMMANDS = Object.freeze(['/gitbills vouch <head_sha>', '/gitbills vouch <head_sha> --scout', '/gitbills unvouch',
+  '/gitbills reject-slop', '/gitbills work-bill <bill_id>']);
 export const READONLY_WORKFLOW_PATH = '.github/workflows/gitbills-gate-readonly.yml';
 // The repository the shield preview and the examples show when the visitor names none (one of /triage's live queues).
 export const APP_EXAMPLE_REPO = 'fastapi/fastapi';
@@ -189,25 +204,32 @@ export function githubAppStatus(options = {}) {
   return {configured, app_slug: slug, install_url: configured && slug ? `https://github.com/apps/${slug}/installations/new` : null};
 }
 
+// gitbills.com's Action: the standalone fitzss/gitbills at its release commit, the release named as PyPI names it.
+const standaloneVersion = () => GITBILLS_RELEASE.replace(/^v/, '');
+const standaloneActionRef = () => `fitzss/gitbills@${GITBILLS_RELEASE_COMMIT}`;
+
 /**
  * The App's public descriptor (gitbills-app-info/1), the same bytes for the same settings: {protocol, configured,
  * app_slug, install_url, webhook_url, events, permissions, commands, fallback_action: {uses, client}}. `app` holds the
- * settings (githubAppOptionsFromEnv's shape); origin and isGitBillsHost name the webhook's host; client (valun==X.Y.Z)
- * and actionSha (40 lowercase hex; tests) name the fallback Action, which is otherwise the release's.
+ * settings (githubAppOptionsFromEnv's shape); origin and isGitBillsHost name the webhook's host. The fallback Action on
+ * gitbills.com is the standalone fitzss/gitbills release (client gitbills==X.Y.Z); elsewhere client (valun==X.Y.Z) and
+ * actionSha (40 lowercase hex; tests) name the fitzss/valun-open Action, which is otherwise the release's.
  */
 export function buildGithubAppInfo({origin, isGitBillsHost = false, app = {}, client = CLIENT, actionSha} = {}) {
   const status = githubAppStatus(app);
+  const gitBills = isGitBillsHost === true;
   const version = clientVersion(client);
   return {
     protocol: APP_INFO_PROTOCOL,
     configured: status.configured,
     app_slug: status.app_slug,
     install_url: status.install_url,
-    webhook_url: `${siteOrigin(origin, isGitBillsHost === true)}${GITHUB_WEBHOOK_PATH}`,
+    webhook_url: `${siteOrigin(origin, gitBills)}${GITHUB_WEBHOOK_PATH}`,
     events: [...APP_EVENTS],
     permissions: {...APP_PERMISSIONS},
     commands: [...APP_COMMANDS],
-    fallback_action: {uses: valunActionPin(version, actionSha).ref, client: `valun==${version}`},
+    fallback_action: gitBills ? {uses: standaloneActionRef(), client: `gitbills==${standaloneVersion()}`}
+      : {uses: valunActionPin(version, actionSha).ref, client: `valun==${version}`},
   };
 }
 
@@ -245,6 +267,35 @@ export function readOnlyWorkflowYaml({client = CLIENT, actionSha} = {}) {
     "          policy-mode: 'advisory'",
     "          fail-on-slop: 'true'",
     "          post-comment: 'false'",
+  ].join('\n');
+}
+
+/**
+ * gitbills.com's read-only workflow (Wave 82): the standalone fitzss/gitbills Action pinned by full commit SHA with its
+ * release as a comment. pull_request_target, as that Action's docs/github-action.md asks: the workflow comes from the
+ * base branch, so a pull request cannot change its own check, and the Action reads the diff through the API and never
+ * checks out pull request code. contents and pull-requests read only, no other permission, and its comment off.
+ */
+export function standaloneReadOnlyWorkflowYaml() {
+  return [
+    'name: GitBills PR Gate (read-only)',
+    '',
+    'on:',
+    '  pull_request_target:',
+    '    types: [opened, edited, synchronize, reopened]',
+    '',
+    'permissions:',
+    '  contents: read',
+    '  pull-requests: read',
+    '',
+    'jobs:',
+    '  gate:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - name: GitBills read-only PR gate',
+    `        uses: ${standaloneActionRef()} # ${GITBILLS_RELEASE}`,
+    '        with:',
+    "          comment: 'false'",
   ].join('\n');
 }
 
@@ -332,10 +383,14 @@ function asksForJson(query) {
 // ------------------------------------------------------------------------------------------------ the hub
 const nav = isGitBillsHost => (isGitBillsHost ? gitBillsNav(APP_PAGE_PATH) : productNav(APP_PAGE_PATH));
 const SHORT_TITLE = 'Install the GitBills PR Gate: GitHub App, read-only Action or instant triage';
+const GITBILLS_SHORT_TITLE = 'Install GitBills: GitHub App, standalone Action, or local CLI and MCP';
 const HEADLINE = 'Put the PR Gate on your pull requests. Three paths: pick the one that fits today.';
 const DESCRIPTION = 'Three ways to gate pull requests with GitBills: the one-click GitHub App (no workflow file), a read-only '
   + 'pull_request workflow pinned by its commit SHA, or an instant triage of any public repository with nothing installed. '
   + 'No checkout, no pull request code run, no LLM.';
+const GITBILLS_DESCRIPTION = 'Three ways to gate pull requests with GitBills: the one-click GitHub App (no workflow file), the '
+  + 'standalone fitzss/gitbills Action with read-only permissions, pinned by its commit SHA, or the local CLI and MCP server from '
+  + 'PyPI beside an instant triage of any public repository. No checkout, no pull request code run, no LLM.';
 // The alt text describes the card image itself (public/gitbills-gate-og.png, as /study's says it).
 const OG_ALT = 'GitBills PR Gate: block AI PR slop in a 0.41 ms median; 0 of 30 merged PRs flagged across 60 real PRs in 20 OSS repos; crewAI #5951 rejected as slop, astral-sh/uv #23505 clean and paused for a vouch.';
 const VALUN_OG_ALT = 'Valun: credit begins between two. Three agents clearing notes in a loop.';
@@ -393,6 +448,44 @@ function renderAppPage(p, {isGitBillsHost}) {
   const gradeLine = `Diff X-Ray: ${esc(grade.overall_verdict)} &middot; risk ${esc(grade.risk_grade)}`;
   const permissionWords = Object.entries(info.permissions).map(([k, v]) => code(`${k}: ${v}`)).join(', ');
   const repoValue = p.selected_repo ? esc(p.selected_repo) : '';
+  const title = isGitBillsHost ? GITBILLS_SHORT_TITLE : SHORT_TITLE;
+  const description = isGitBillsHost ? GITBILLS_DESCRIPTION : DESCRIPTION;
+  const lede = isGitBillsHost
+    ? 'Every path reads pull requests as data and never checks out or runs their code. The App needs no workflow file, the standalone Action needs no write access, triage needs nothing installed at all, and the CLI and the MCP server run from PyPI with uv.'
+    : 'Every path reads pull requests through GitHub\'s API and never checks out or runs their code. The App needs no workflow file, the read-only Action needs no write access, and triage needs nothing installed at all.';
+  const xrayLine = `<p class="measure">The site's own Diff X-Ray grades this file, added in a pull request: <strong>${esc(grade.overall_verdict)}</strong>, risk <strong>${esc(grade.risk_grade)}</strong>, ${grade.signal_count === 1 ? '1 security signal' : `${grade.signal_count} security signals`}. Check it yourself: <a href="/check">Diff X-Ray</a>.</p>`;
+  const workflowBlock = `<pre class="bill-cmd" aria-label="${esc(actionPath.workflow_path)}"><code>${esc(actionPath.workflow_yaml)}</code></pre>`;
+  // Paths 2 and 3, each host's: the card, then its section.
+  const path2Card = isGitBillsHost
+    ? `<h3 id="path-action">Standalone GitBills Action</h3>
+<p>The ${code('fitzss/gitbills')} Action with read-only permissions and its comment off: no write access, no secrets, no checkout. The check fails when the gate blocks.</p>`
+    : `<h3 id="path-action">Fork-safe read-only workflow</h3>
+<p>A ${code('pull_request')} workflow with read-only permissions and comments off: no write access, no secrets, no checkout. The check fails on AI slop.</p>`;
+  const path2Section = isGitBillsHost
+    ? `<h2 id="readonly-head">The standalone Action, read-only</h2>
+<p class="measure">Save this as ${code(actionPath.workflow_path)} on your default branch. It runs on ${code('pull_request_target')}, so the workflow comes from your default branch and a pull request cannot change its own check, with ${code('contents: read')} and ${code('pull-requests: read')} only. It posts nothing (${code("comment: 'false'")}), reads each diff through GitHub's API and never checks out or runs pull request code. It is pinned to ${code('fitzss/gitbills')} ${code(GITBILLS_RELEASE)} by its full commit SHA, so a moved tag never changes the code that runs. The check fails when the gate blocks a pull request; the verdict is in the job summary and the step's outputs.</p>
+${workflowBlock}
+${xrayLine}
+<div class="note"><span class="label">Good to know</span><p>Never add a checkout of the pull request to this job: under ${code('pull_request_target')} its code would run with your repository's access. Vouch comments (${code('/gitbills vouch <head_sha>')}) and the sticky scorecard need the App (Path 1) or the full workflow in <a href="/docs#cli">the docs</a>.</p></div>`
+    : `<h2 id="readonly-head">The read-only, fork-safe workflow</h2>
+<p class="measure">Save this as ${code(actionPath.workflow_path)} on your default branch. It runs on ${code('pull_request')} with ${code('contents: read')} and ${code('pull-requests: read')} only, posts nothing (${code("post-comment: 'false'")}), reads each diff through GitHub's API and never checks out or runs pull request code. It is pinned to ${code('fitzss/valun-open')} ${code(`v${p.client_version}`)} by its full commit SHA, so a moved tag never changes the code that runs. In advisory mode the check fails on AI slop; the decision is in the job log and the step's outputs.</p>
+${workflowBlock}
+${xrayLine}
+<div class="note"><span class="label">Good to know</span><p>GitHub runs a ${code('pull_request')} workflow as the pull request has it, so a pull request that edits this file changes its own check: review workflow changes like any other code. Maintainer ${code('/gitbills vouch')} comments and the sticky scorecard need the App (Path 1) or the full workflow on <a href="/gate">the PR Gate</a>.</p></div>`;
+  const path3Card = isGitBillsHost
+    ? `<h3 id="path-triage">Local CLI, MCP and instant triage</h3>
+<p>Check your branch before you push, give your coding agent the MCP server, or sort any public queue into four action buckets in seconds, with a README shield.</p>`
+    : `<h3 id="path-triage">Instant queue triage</h3>
+<p>Name any public repository: its open pull requests sorted into four action buckets in seconds, with a Markdown report and a README shield.</p>`;
+  const path3Intro = isGitBillsHost
+    ? `<h2 id="triage-head">Local CLI, MCP and instant triage</h2>
+<p class="measure">Check your branch on your machine before you push: the security, slop and AGENTS.md checks, offline, with nothing uploaded. uv runs PyPI&#39;s ${code('gitbills')} package; there is nothing else to install:</p>
+<pre class="bill-cmd"><code>${esc(triagePath.preflight_command)}</code></pre>
+<p class="measure">Give Claude Code, Cursor, OpenAI Codex or Windsurf GitBills as an MCP server over stdio (<a href="/docs#agents">setup for each</a>):</p>
+<pre class="bill-cmd"><code>${esc(triagePath.mcp_command)}</code></pre>
+<p class="measure">Paste a public repository into <a href="${esc(triagePath.triage_path)}">PR Queue Triage</a>, or triage it from a terminal:</p>`
+    : `<h2 id="triage-head">Instant triage and the README queue shield</h2>
+<p class="measure">Paste a public repository into <a href="${esc(triagePath.triage_path)}">PR Queue Triage</a>, or run the same engines from a terminal (Node 18 or later, nothing to install or configure):</p>`;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -401,22 +494,22 @@ function renderAppPage(p, {isGitBillsHost}) {
 <meta name="color-scheme" content="dark">
 <meta http-equiv="Content-Security-Policy" content="${esc(APP_CSP)}">
 <meta name="referrer" content="no-referrer">
-<title>${esc(SHORT_TITLE)} &middot; ${brand}</title>
-<meta name="description" content="${esc(DESCRIPTION)}">
+<title>${esc(title)} &middot; ${brand}</title>
+<meta name="description" content="${esc(description)}">
 <link rel="canonical" href="${esc(p.canonical_url)}">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="${brand}">
 <meta property="og:url" content="${esc(p.canonical_url)}">
-<meta property="og:title" content="${esc(SHORT_TITLE)}">
-<meta property="og:description" content="${esc(DESCRIPTION)}">
+<meta property="og:title" content="${esc(title)}">
+<meta property="og:description" content="${esc(description)}">
 <meta property="og:image" content="${esc(ogImage)}">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="${esc(ogAlt)}">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="${esc(SHORT_TITLE)}">
-<meta name="twitter:description" content="${esc(DESCRIPTION)}">
+<meta name="twitter:title" content="${esc(title)}">
+<meta name="twitter:description" content="${esc(description)}">
 <meta name="twitter:image" content="${esc(ogImage)}">
 <meta name="twitter:image:alt" content="${esc(ogAlt)}">
 <link rel="stylesheet" href="/site.css">
@@ -430,7 +523,7 @@ function renderAppPage(p, {isGitBillsHost}) {
 <header>
 <p class="eyebrow">${APP_PAGE_PROTOCOL} &middot; Install hub &middot; zero checkout &middot; no LLM</p>
 <h1 id="app-title">${esc(HEADLINE)}</h1>
-<p class="lede">Every path reads pull requests through GitHub's API and never checks out or runs their code. The App needs no workflow file, the read-only Action needs no write access, and triage needs nothing installed at all.</p>
+<p class="lede">${lede}</p>
 <p class="note" id="app-swap"><span class="label">Replace hub with bills</span>Already on GitHub? Change <code>github.com</code> to <code>gitbills.com</code> in a public repository&#39;s or pull request&#39;s address to open its triaged queue or its receipt, with nothing installed. <a href="/radar">Open the PR weather radar</a>.</p>
 </header>
 
@@ -440,20 +533,18 @@ function renderAppPage(p, {isGitBillsHost}) {
 <li class="path${live ? ' live' : ''}">
 <p class="eyebrow">Path 1 &middot; Zero YAML</p>
 <h3 id="path-app">1-Click GitHub App</h3>
-<p>Install it on the repositories you choose. Each pull request gets one sticky scorecard comment and a GitBills PR Gate check, and a maintainer's ${code('/valun vouch')} fast-tracks a clean newcomer.</p>
+<p>Install it on the repositories you choose. Each pull request gets one sticky scorecard comment and a GitBills PR Gate check, and a maintainer's ${code('/gitbills vouch')} fast-tracks a clean newcomer.</p>
 ${appState}
 </li>
 <li class="path">
 <p class="eyebrow">Path 2 &middot; Read-only Action</p>
-<h3 id="path-action">Fork-safe read-only workflow</h3>
-<p>A ${code('pull_request')} workflow with read-only permissions and comments off: no write access, no secrets, no checkout. The check fails on AI slop.</p>
+${path2Card}
 <p class="status">${gradeLine}</p>
 <p class="cta"><a class="btn" href="#readonly-head">Get the workflow</a></p>
 </li>
 <li class="path live">
 <p class="eyebrow">Path 3 &middot; Zero install</p>
-<h3 id="path-triage">Instant queue triage</h3>
-<p>Name any public repository: its open pull requests sorted into four action buckets in seconds, with a Markdown report and a README shield.</p>
+${path3Card}
 <p class="status">Live &middot; nothing to install</p>
 <p class="cta"><a class="btn" href="${esc(triagePath.triage_path)}">Triage a repository</a></p>
 </li>
@@ -467,24 +558,20 @@ ${live ? `<p class="cta">${installButton}</p>` : `<div class="note"><span class=
 <ol class="list">
 <li>Install the App and choose the repositories it may read.</li>
 <li>Open or update a pull request. The App reads its diff through GitHub's API and keeps one sticky scorecard comment on it, with a GitBills PR Gate check that fails on AI slop, a denounced author or a high or critical security signal, passes what the gate passes, and is neutral otherwise.</li>
-<li>A repository owner, member or collaborator comments ${code('/valun vouch')} to pass a clean newcomer's current commit (or pins it: ${code('/valun vouch <head_sha>')}); ${code('/valun unvouch')} drops the vouch. A new commit needs a new vouch.</li>
+<li>A repository owner, member or collaborator comments ${code('/gitbills vouch')} to pass a clean newcomer's current commit (or pins it: ${code('/gitbills vouch <head_sha>')}); ${code('/gitbills unvouch')} drops the vouch. A new commit needs a new vouch.</li>
+<li>A contributor with standing in other repositories co-signs a clean newcomer's commit with ${code('/gitbills vouch <head_sha> --scout')}.</li>
 </ol>
 <p class="measure">${info.app_slug ? `App: ${code(info.app_slug)}. ` : ''}Events: ${info.events.map(code).join(', ')}. Permissions: ${permissionWords}. Webhook: ${code(info.webhook_url)}. Its descriptor as JSON: <a href="${APP_INFO_PATH}">${APP_INFO_PATH}</a>.</p>
 </section>
 
 <section class="section" aria-labelledby="readonly-head">
 <p class="eyebrow">Path 2 &middot; Read-only Action</p>
-<h2 id="readonly-head">The read-only, fork-safe workflow</h2>
-<p class="measure">Save this as ${code(actionPath.workflow_path)} on your default branch. It runs on ${code('pull_request')} with ${code('contents: read')} and ${code('pull-requests: read')} only, posts nothing (${code("post-comment: 'false'")}), reads each diff through GitHub's API and never checks out or runs pull request code. It is pinned to ${code('fitzss/valun-open')} ${code(`v${p.client_version}`)} by its full commit SHA, so a moved tag never changes the code that runs. In advisory mode the check fails on AI slop; the decision is in the job log and the step's outputs.</p>
-<pre class="bill-cmd" aria-label="${esc(actionPath.workflow_path)}"><code>${esc(actionPath.workflow_yaml)}</code></pre>
-<p class="measure">The site's own Diff X-Ray grades this file, added in a pull request: <strong>${esc(grade.overall_verdict)}</strong>, risk <strong>${esc(grade.risk_grade)}</strong>, ${grade.signal_count === 1 ? '1 security signal' : `${grade.signal_count} security signals`}. Check it yourself: <a href="/check">Diff X-Ray</a>.</p>
-<div class="note"><span class="label">Good to know</span><p>GitHub runs a ${code('pull_request')} workflow as the pull request has it, so a pull request that edits this file changes its own check: review workflow changes like any other code. Maintainer ${code('/valun vouch')} comments and the sticky scorecard need the App (Path 1) or the full workflow on <a href="/gate">the PR Gate</a>.</p></div>
+${path2Section}
 </section>
 
 <section class="section" aria-labelledby="triage-head">
 <p class="eyebrow">Path 3 &middot; Zero install</p>
-<h2 id="triage-head">Instant triage and the README queue shield</h2>
-<p class="measure">Paste a public repository into <a href="${esc(triagePath.triage_path)}">PR Queue Triage</a>, or run the same engines from a terminal (Node 18 or later, nothing to install or configure):</p>
+${path3Intro}
 <pre class="bill-cmd"><code>${esc(triagePath.cli_command)}</code></pre>
 <h3>README queue shield</h3>
 <p class="measure">Counts only, live: how many of the repository's ${TRIAGE_BADGE_LIMIT} most recently updated open pull requests need attention, are ready for review, or need a vouch, read at most once every ${TRIAGE_BADGE_CACHE_MS / 60_000} minutes. It never shows a title, an author or why a pull request needs attention, and a private or missing repository shows ${code('unavailable')}.</p>
@@ -507,8 +594,10 @@ ${live ? `<p class="cta">${installButton}</p>` : `<div class="note"><span class=
  * GET /app and GET /gitbills/app: the hub (or with format=json, its descriptor). The query's format=html|json, when
  * given, decides; else the format option. repo= fills the commands, the shield and the form. Options: origin,
  * isGitBillsHost, format, client (valun==X.Y.Z), actionSha (tests), app (the App's settings, githubAppOptionsFromEnv's
- * shape: only githubAppStatus's boolean, slug and link come out of it). Returns {status, headers, body, payload} (payload
- * null on a 400, with error {code, message}).
+ * shape: only githubAppStatus's boolean, slug and link come out of it). On gitbills.com client and actionSha change
+ * nothing: every pin and command there is the standalone gitbills release's (client_version is its X.Y.Z), and path 3
+ * adds preflight_command and mcp_command. Returns {status, headers, body, payload} (payload null on a 400, with error
+ * {code, message}).
  */
 export function createAppInstallResponse(query, {origin, isGitBillsHost = true, format = 'html', client = CLIENT, actionSha, app = {}} = {}) {
   const gitBills = isGitBillsHost === true;
@@ -528,7 +617,7 @@ export function createAppInstallResponse(query, {origin, isGitBillsHost = true, 
   const cleanOrigin = siteOrigin(origin, gitBills);
   const version = clientVersion(client);
   const info = buildGithubAppInfo({origin: cleanOrigin, isGitBillsHost: gitBills, app, client: `valun==${version}`, actionSha});
-  const yaml = readOnlyWorkflowYaml({client: `valun==${version}`, actionSha});
+  const yaml = gitBills ? standaloneReadOnlyWorkflowYaml() : readOnlyWorkflowYaml({client: `valun==${version}`, actionSha});
   const repo = q.repo?.display ?? APP_EXAMPLE_REPO;
   const triagePath = q.repo ? `${TRIAGE_PAGE_PATH}?repo=${q.repo.display}` : TRIAGE_PAGE_PATH;
   const svgPath = `${TRIAGE_BADGE_PATH_PREFIX}${repo}.svg`;
@@ -538,7 +627,7 @@ export function createAppInstallResponse(query, {origin, isGitBillsHost = true, 
     origin: cleanOrigin,
     canonical_url: `${cleanOrigin}${APP_PAGE_PATH}`,
     json_url: `${cleanOrigin}${APP_PAGE_PATH}?format=json`,
-    client_version: version,
+    client_version: gitBills ? standaloneVersion() : version,
     selected_repo: q.repo?.display ?? null,
     app: info,
     paths: [
@@ -551,21 +640,22 @@ export function createAppInstallResponse(query, {origin, isGitBillsHost = true, 
       },
       {
         id: 'readonly_action',
-        title: 'Read-only GitHub Action',
-        trigger: 'pull_request',
+        title: gitBills ? 'Standalone GitBills Action (read-only)' : 'Read-only GitHub Action',
+        trigger: gitBills ? 'pull_request_target' : 'pull_request',
         permissions: {contents: 'read', 'pull-requests': 'read'},
         posts_comments: false,
         workflow_path: READONLY_WORKFLOW_PATH,
-        action_ref: valunActionPin(version, actionSha).ref,
+        action_ref: gitBills ? standaloneActionRef() : valunActionPin(version, actionSha).ref,
         workflow_yaml: yaml,
         diff_xray: {...gradeReadOnlyWorkflow(yaml)},
       },
       {
         id: 'instant_triage',
-        title: 'Instant queue triage',
+        title: gitBills ? 'Local CLI, MCP and instant triage' : 'Instant queue triage',
         triage_path: triagePath,
         triage_url: `${cleanOrigin}${triagePath}`,
-        cli_command: `npx --yes @fitzdoud/valun@${triageCliVersion(client)} triage ${repo}`,
+        cli_command: gitBills ? `${GITBILLS_UVX} triage ${repo}` : `npx --yes @fitzdoud/valun@${triageCliVersion(client)} triage ${repo}`,
+        ...(gitBills ? {preflight_command: GITBILLS_UVX_PREFLIGHT_COMMAND, mcp_command: GITBILLS_MCP_COMMAND} : {}),
         badge: {
           repo,
           label,

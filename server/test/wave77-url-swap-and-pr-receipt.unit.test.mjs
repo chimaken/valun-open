@@ -731,13 +731,16 @@ test('receipt page: no script, /study\'s CSP, each host\'s nav, the verdict bann
     for (const label of ['Layer 1 Diff Tripwire', '14-Rule Security X-Ray', 'Layer 2 Contributor Standing']) assert.ok(html.includes(`<span class="label">${label}</span>`), label);
     assert.ok(html.includes('<span class="value verdict-clean">Grade A</span>'));
     // The vouch, pinned to the head commit.
-    assert.ok(html.includes(`<pre class="bill-cmd"><code>/valun vouch ${HEAD_SHA}</code></pre>`));
-    // Next: the queue, the install hub, the PR Gate, and the contributor's own pre-flight with the pinned client.
+    assert.ok(html.includes(`<pre class="bill-cmd"><code>/gitbills vouch ${HEAD_SHA}</code></pre>`));
+    // Next: the queue, the install hub, the PR Gate, and the contributor's own pre-flight: GitBills' CLI from PyPI on
+    // gitbills.com (Wave 82), the pinned client on valun.tech.
     const triage = h.isGitBillsHost ? '/acme/widgets' : '/triage?repo=acme/widgets';
     assert.ok(html.includes(`<a class="btn primary" href="${triage}">Triage the whole queue</a>`), h.name);
     assert.ok(html.includes('<a class="btn" href="/app?repo=acme/widgets">Install on every PR</a>'));
     assert.ok(html.includes('<a class="btn" href="/gate?pr=acme%2Fwidgets%232">Inspect on the PR Gate</a>'));
-    assert.ok(html.includes(`<pre class="bill-cmd"><code>git diff origin/main...HEAD &gt; pr.diff\nnpx --yes @fitzdoud/valun@${VERSION} gate check --diff-file pr.diff --repo acme/widgets --security</code></pre>`));
+    assert.ok(html.includes(h.isGitBillsHost ? '<pre class="bill-cmd"><code>uvx gitbills preflight</code></pre>'
+      : `<pre class="bill-cmd"><code>git diff origin/main...HEAD &gt; pr.diff\nnpx --yes @fitzdoud/valun@${VERSION} gate check --diff-file pr.diff --repo acme/widgets --security</code></pre>`), h.name);
+    if (h.isGitBillsHost) assert.ok(!html.includes('@fitzdoud/valun'), 'no Valun client command on gitbills.com');
     // Unfurls: canonical, og and twitter tags, the PNG card (Wave 80) for og:image and twitter:image, nothing GitHub wrote.
     const title = `acme/widgets #2: AWAITING MAINTAINER VOUCH ${MIDDOT} PR Receipt | ${h.brand}`;
     assert.ok(html.includes(`<title>${title}</title>`) && html.includes(`<meta property="og:title" content="${title}">`));
@@ -753,33 +756,36 @@ test('receipt page: no script, /study\'s CSP, each host\'s nav, the verdict bann
     assert.equal(privateHit(html), null);
     assert.deepEqual(hiddenIn(html), []);
   }
-  // The pre-flight command follows the pinned client release, and the base branch the pull request names.
-  const bumped = await receiptPage(2, HOSTS[0], {client: 'valun==0.10.0'});
+  // The pre-flight command follows the pinned client release on valun.tech, and on both hosts the base branch the pull
+  // request names (on gitbills.com only when it is not the default branch: the CLI finds that base itself).
+  const bumped = await receiptPage(2, HOSTS[1], {client: 'valun==0.10.0'});
   assert.ok(bumped.body.includes('npx --yes @fitzdoud/valun@0.10.0 gate check --diff-file pr.diff --repo acme/widgets --security'));
+  assert.ok(!(await receiptPage(2, HOSTS[0], {client: 'valun==0.10.0'})).body.includes('0.10.0'), 'gitbills.com runs no Valun client');
   const world = WORLDS();
   world['acme/widgets'].prs[2].meta.base.ref = 'release/2.x';
-  const onBranch = await receiptPage(2, HOSTS[0], {gh: fakeGithub(world)});
-  assert.ok(onBranch.body.includes('git diff origin/release/2.x...HEAD &gt; pr.diff'));
+  assert.ok((await receiptPage(2, HOSTS[1], {gh: fakeGithub(world)})).body.includes('git diff origin/release/2.x...HEAD &gt; pr.diff'));
+  assert.ok((await receiptPage(2, HOSTS[0], {gh: fakeGithub(world)})).body.includes('<code>uvx gitbills preflight --base origin/release/2.x</code>'));
 });
 
 test('receipt page: ready and attention verdicts; no vouch line unless awaiting and open; the title and login escaped', async () => {
   const h = HOSTS[0];
   const ready = (await receiptPage(1, h)).body;
   assert.ok(ready.includes('<p class="receipt-verdict ready" id="receipt-verdict"><strong>READY FOR REVIEW</strong> <span>Standing passes (Maintainer (GitHub role)) and no high-risk signal: review as usual.</span></p>'));
-  assert.ok(!ready.includes('/valun vouch'), 'no vouch for a maintainer');
+  assert.ok(!ready.includes('/gitbills vouch') && !ready.includes('/valun vouch'), 'no vouch for a maintainer');
   const attention = (await receiptPage(6, h)).body;
   assert.ok(attention.includes('<p class="receipt-verdict attention" id="receipt-verdict"><strong>ATTENTION REQUIRED</strong> <span>Read this first: a high-risk security signal.</span></p>'));
   assert.ok(attention.includes('<li><span class="tag">high</span> <code>shell_command_interpolation</code> src/utils/open-file.ts: Pass arguments as an array'));
   assert.ok(attention.includes('<span class="value verdict-flagged">Grade C</span>'));
-  assert.ok(!attention.includes('/valun vouch'));
+  assert.ok(!attention.includes('/gitbills vouch'));
   const merged = (await receiptPage(14, h)).body;
-  assert.ok(merged.includes('AWAITING MAINTAINER VOUCH') && merged.includes('merged') && !merged.includes('/valun vouch'), 'a merged one needs no vouch');
+  assert.ok(merged.includes('AWAITING MAINTAINER VOUCH') && merged.includes('merged') && !merged.includes('/gitbills vouch'), 'a merged one needs no vouch');
   const hostile = await receiptPage(11, h);
   assert.ok(hostile.body.includes('<p class="ref">&lt;img src=x onerror=alert(1)&gt; evil &quot;quoted&quot; &amp; @everyone</p>'));
   assert.doesNotMatch(hostile.body, /<img|onerror=alert\(1\)>/);
   assert.deepEqual(hiddenIn(hostile.body), []);
   const odd = (await receiptPage(16, h)).body;
-  assert.ok(odd.includes('<dt>Head commit</dt><dd>unknown</dd>') && odd.includes('git diff origin/main...HEAD'));
+  assert.ok(odd.includes('<dt>Head commit</dt><dd>unknown</dd>') && odd.includes('<code>uvx gitbills preflight</code>'), 'an unsafe base ref is never written');
+  assert.ok(!odd.includes('../evil'));
   const big = (await receiptPage(12, h)).body;
   assert.ok(big.includes('partially scanned (over 256 KiB)'));
 });
@@ -796,8 +802,12 @@ test('receipt JSON: the receipt\'s fields, ASCII-safe, with the host\'s addresse
     assert.deepEqual([j.protocol, j.repo, j.repo_display, j.pr_number, j.pr_url], [PR_RECEIPT_PROTOCOL, 'acme/widgets', 'acme/widgets', 2, 'https://github.com/acme/widgets/pull/2']);
     assert.deepEqual([j.receipt_url, j.json_url, j.og_image_url, j.card_svg_url],
       [base, `${base}?format=json`, `${h.origin}/og/pr/acme/widgets/2.png`, `${h.origin}/og/pr/acme/widgets/2.svg`]);
-    assert.deepEqual([j.verdict, j.verdict_label, j.vouch_command], ['awaiting_maintainer_vouch', 'AWAITING MAINTAINER VOUCH', `/valun vouch ${HEAD_SHA}`]);
-    assert.equal(j.preflight_command, `npx --yes @fitzdoud/valun@${VERSION} gate check --diff-file pr.diff --repo acme/widgets --security`);
+    assert.deepEqual([j.verdict, j.verdict_label, j.vouch_command], ['awaiting_maintainer_vouch', 'AWAITING MAINTAINER VOUCH', `/gitbills vouch ${HEAD_SHA}`]);
+    assert.equal(j.preflight_command, h.isGitBillsHost ? 'uvx gitbills preflight'
+      : `npx --yes @fitzdoud/valun@${VERSION} gate check --diff-file pr.diff --repo acme/widgets --security`);
+    // Wave 82: the line a contributor pastes into the description, the same from both hosts (test/wave82 holds the rest).
+    assert.equal(j.contributor_markdown, `**GitBills PR Receipt:** \`AWAITING MAINTAINER VOUCH\` at commit \`${HEAD_SHA.slice(0, 12)}\` | Security \`A\` | `
+      + 'Standing `No standing here yet` -- [Inspect PR & Repo Queue](https://gitbills.com/acme/widgets/pull/2)');
     assert.deepEqual(j.links, {repo_triage: h.isGitBillsHost ? `${h.origin}/acme/widgets` : `${h.origin}/triage?repo=acme/widgets`,
       install: `${h.origin}/app?repo=acme/widgets`, gate: `${h.origin}/gate?pr=acme%2Fwidgets%232`});
     assert.deepEqual(j.engines, {gate: 'valun-gate/1', layer1: j.layer1.protocol, security_rules: 14, audit: 'gitbills-pr-audit/1'});
@@ -815,19 +825,20 @@ test('receipt JSON: the receipt\'s fields, ASCII-safe, with the host\'s addresse
   assert.deepEqual([upper.payload.repo, upper.payload.repo_display, upper.payload.receipt_url], ['acme/widgets', 'Acme/Widgets', 'https://gitbills.com/Acme/Widgets/pull/2']);
 });
 
-// REPORT-RT-GITBILLS section 4 (Dec 5) read the receipt's `/valun vouch <sha>` as a vouch the fitzss/gitbills Action
-// rejects. Its release v0.1.0 (74eb37e) reads both names, as the GitBills App does, while the fitzss/valun-open workflow
-// this site recommends starts only on `/valun vouch`: the receipt prints the one line every gate reads. The pattern
-// below is v0.1.0's comment grammar (src/vouch.js VOUCH_COMMENT_RE), as published; its workflow's job starts on any
-// comment holding ' vouch '.
+// REPORT-RT-GITBILLS section 4 (Dec 5) asked the receipt to print `/gitbills vouch <sha>`. Wave 82 does: the GitBills App
+// and fitzss/gitbills from v0.1.0 (74eb37e) read both names, valun-open's runner reads both from v0.9.21, and since Wave
+// 81 the fitzss/valun-open workflow this site recommends starts on `/gitbills vouch` as well as `/valun vouch`. The
+// pattern below is v0.1.0's comment grammar (src/vouch.js VOUCH_COMMENT_RE), as published; its workflow's job starts on
+// any comment holding ' vouch '.
 const GITBILLS_V010_VOUCH_COMMENT_RE = /^\/(?:gitbills|valun)[ \t]+vouch[ \t]+([0-9a-fA-F]{40})(?:[ \t]+(--scout))?[ \t]*$/;
 test('receipt vouch: one line that every gate reads as a vouch for the receipt\'s exact head commit', async () => {
   const yaml = buildGatePayload({query: {}}).workflow_yaml;
   const starts = [...yaml.matchAll(/contains\(github\.event\.comment\.body, '([^']+)'\)/g)].map(m => m[1]);
-  assert.ok(starts.length > 0, 'the recommended workflow starts on a comment');
+  assert.ok(starts.includes('/gitbills vouch'), `the recommended workflow starts on /gitbills vouch: ${starts.join(', ')}`);
   for (const h of HOSTS) {
     const j = JSON.parse((await receiptPage(2, h, {query: 'format=json'})).body);
     assert.equal(j.head_sha, HEAD_SHA, h.name);
+    assert.equal(j.vouch_command, `/gitbills vouch ${HEAD_SHA}`, h.name);
     // The GitBills App (gitbills-app-webhook.mjs): a vouch for exactly that commit, never the head at run time.
     assert.deepEqual({...parseVouchCommand(j.vouch_command)}, {sha: HEAD_SHA}, h.name);
     // The fitzss/valun-open workflow /gate, /study and /check recommend: its job starts on the comment.
@@ -1132,7 +1143,7 @@ test('served: a PR receipt and its card share one GitHub read; budgets on misses
     const page = await req(port, 'GET', '/acme/widgets/pull/2', {host: 'gitbills.com'});
     assert.equal(page.status, 200);
     for (const [k, v] of Object.entries(PR_RECEIPT_HEADERS)) assert.equal(page.headers[k.toLowerCase()], v, k);
-    assert.ok(page.text.includes('AWAITING MAINTAINER VOUCH') && page.text.includes(`/valun vouch ${HEAD_SHA}`));
+    assert.ok(page.text.includes('AWAITING MAINTAINER VOUCH') && page.text.includes(`/gitbills vouch ${HEAD_SHA}`));
     const reads = gh.calls.length;
     assert.equal(reads, 3);
     // The same receipt on both hosts, as JSON, as a card, by HEAD: no new read, no budget.

@@ -5,7 +5,10 @@
 // audit), and sorts every pull request into one of four action buckets, with a ready-to-paste Markdown report.
 //
 // What one triage reads. Every request goes to https://api.github.com on a URL built from the validated owner/repo,
-// with redirects refused and each response bounded in time and bytes: at most TRIAGE_MAX_GITHUB_REQUESTS in all.
+// with redirects refused and each response bounded in time and bytes: at most TRIAGE_MAX_GITHUB_REQUESTS in all. W82:
+// unless the caller passes its own fetchImpl, through github-public-fetch.mjs's defaultPublicGitHubFetch (cached
+// conditional reads, the server's public credential, never a caller's); no per-author search is added, so a triage
+// reads what it read before.
 //   1. The open queue: GET /repos/{owner}/{repo}/pulls?state=open&sort=updated&direction=desc&per_page={limit}, the
 //      order the /gate?scan= page uses. With a server credential, every pull request in it must name its base
 //      repository public before anything else is read (W73-01); an empty queue, the repository's own metadata.
@@ -73,6 +76,7 @@ import {PilotError, safeTechnicalText} from './core.mjs';
 import {productNav, gitBillsNav} from './product-nav.mjs';
 import {GATE_CSP, valunActionPin} from './gitbills-gate.mjs';
 import {GATE_EVAL_PROTOCOL, VOUCHED_TD_PATHS, evaluateUnifiedPrGate, fetchDefaultBranchVouchedTd} from './gate-eval.mjs';
+import {defaultPublicGitHubFetch, publicFetchMayAuthenticate} from './github-public-fetch.mjs';
 import {DEEP_STATIC_RULE_IDS, runDeepStaticSignals} from './tab-clearing.mjs';
 import {AUDIT_PROTOCOL, auditPrDiff, assertPublicGithubRepo} from './gitbills-audit.mjs';
 import {VOUCH_TD_PROTOCOL, parseVouchedTd, lookupVouchedTd} from './vouch-td.mjs';
@@ -198,7 +202,7 @@ const MAX_SIGNALS_SHOWN = 12;
 const MAX_PATHS_SHOWN = 12;
 const MAX_LOGINS_SHOWN = 100;
 const DIFF_CONCURRENCY = 6;
-const DEFAULT_VERSION = '0.9.22';
+const DEFAULT_VERSION = '0.9.23';
 const CLIENT_RE = /^valun==((?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,3}))$/;
 const OWNER_SEG_RE = /^[A-Za-z0-9_.-]{1,39}$/;
 const REPO_SEG_RE = /^[A-Za-z0-9_.-]{1,100}$/;
@@ -433,7 +437,7 @@ export function parseCodeowners(text, {truncated = false} = {}) {
 // .github/CODEOWNERS, then CODEOWNERS, then docs/CODEOWNERS, each tried only when the one before answers 404.
 // {path, logins, team_count, email_count}, or null for anything else. It never throws.
 export async function fetchDefaultBranchCodeowners(owner, repoName, defaultBranch, {
-  fetchImpl = globalThis.fetch,
+  fetchImpl = defaultPublicGitHubFetch,
   githubToken,
   timeoutMs = 8000,
   client,
@@ -465,7 +469,7 @@ export async function fetchDefaultBranchCodeowners(owner, repoName, defaultBranc
 // .cursor*, .windsurf* and .aider* as `name/`, and such files and CLAUDE.md by name. An array (maybe empty), or null
 // when the listing cannot be read. It never throws.
 export async function fetchDefaultBranchAiConfigRoots(owner, repoName, defaultBranch, {
-  fetchImpl = globalThis.fetch,
+  fetchImpl = defaultPublicGitHubFetch,
   githubToken,
   timeoutMs = 8000,
   client,
@@ -981,9 +985,9 @@ export function buildTriageMarkdownReport(result) {
 export async function triagePublicGithubRepo(pilot, body, {
   origin = 'https://gitbills.com',
   now,
-  fetchImpl = globalThis.fetch,
+  fetchImpl = defaultPublicGitHubFetch,
   githubToken,
-  client = 'valun==0.9.22',
+  client = 'valun==0.9.23',
   actionSha,
   cache = null,
   cacheTtlMs = 60_000,
@@ -1031,8 +1035,10 @@ export async function triagePublicGithubRepo(pilot, body, {
     .filter(p => plain(p) && Number.isSafeInteger(p.number) && p.number >= 1 && !seen.has(p.number) && seen.add(p.number));
   // W73-01: with a server credential, a repository is read only once every pull request names it public. An empty
   // queue names nothing, so then the repository itself must say it is public (one more read, only in that case).
-  for (const pr of slice) assertPublicGithubRepo(pr, {requireExplicitPublic: Boolean(token), code: 'repo_not_found', message: notFound});
-  if (token && !slice.length) {
+  // W82-RT: the public fetch's own server credential counts (publicFetchMayAuthenticate), as the caller's token does.
+  const explicitPublic = Boolean(token) || publicFetchMayAuthenticate(fetchImpl);
+  for (const pr of slice) assertPublicGithubRepo(pr, {requireExplicitPublic: explicitPublic, code: 'repo_not_found', message: notFound});
+  if (explicitPublic && !slice.length) {
     const metaRes = await get('', JSON_ACCEPT);
     let meta;
     if (metaRes?.status === 200) meta = await readJsonBody(metaRes, PR_META_MAX_BYTES);
@@ -1054,7 +1060,7 @@ export async function triagePublicGithubRepo(pilot, body, {
       if (r.kind === 'limited') rateLimited = true;
       return r;
     }),
-    discoverMergers(get, Boolean(token)),
+    discoverMergers(get, explicitPublic),
     defaultBranch ? fetchDefaultBranchCodeowners(req.owner, req.name, defaultBranch, signalOpts) : null,
     defaultBranch ? fetchDefaultBranchVouchedTd(req.owner, req.name, defaultBranch, signalOpts) : null,
     defaultBranch ? fetchDefaultBranchAiConfigRoots(req.owner, req.name, defaultBranch, signalOpts) : null,
@@ -1831,7 +1837,7 @@ ${p.github_app ? `<p class="note" id="triage-app"><span class="label">Zero YAML<
 // /gitbills/owner/repo, CANONICAL_PATH_RE; anything else is ignored) becomes canonical_url and json_url; with
 // urlSwapBanner true and a repo, the page takes urlSwapView's titles, headline, banner and form attribute, and the
 // descriptor a url_swap object. Left out, the page and its JSON are byte for byte as before.
-export function createTriageResponse(query, {origin, isGitBillsHost = true, format = 'html', client = 'valun==0.9.22', actionSha, githubApp = null,
+export function createTriageResponse(query, {origin, isGitBillsHost = true, format = 'html', client = 'valun==0.9.23', actionSha, githubApp = null,
   canonicalPath = null, urlSwapBanner = false} = {}) {
   const gitBills = isGitBillsHost === true;
   const fallbackFormat = FORMATS.has(format) ? format : 'html';
