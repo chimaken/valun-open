@@ -583,16 +583,24 @@ test('Wave 71: gitbills.com PNG OpenGraph cards, PR Gate hero, and strict chain-
     assert.equal(r.buf.readUInt32BE(20), 630);
   }
 
-  // 2. gitbills.com/ uses gitbills-og.png (never valun.tech/og.png), puts PR Gate first in nav, includes 1-click /gate scan form
+  // 2. gitbills.com/ (Wave 78: GitBills' own front door) uses its 1200x630 PNG card, never valun.tech/og.png; the bounty
+  // index, now /bounties there, keeps gitbills-og.png, PR Gate first among its bounty tools, and the 1-click /gate scan form
   const home = makeRes();
   await handler({method: 'GET', url: '/', headers: {host: 'gitbills.com'}, socket: {remoteAddress: '127.0.0.1'}}, home);
   assert.equal(home.status, 200);
-  assert.match(home.text, /og:image" content="https:\/\/gitbills\.com\/gitbills-og\.png"/);
-  assert.match(home.text, /twitter:image" content="https:\/\/gitbills\.com\/gitbills-og\.png"/);
+  assert.match(home.text, /og:image" content="https:\/\/gitbills\.com\/og\/gitbills\.png"/);
+  assert.match(home.text, /twitter:image" content="https:\/\/gitbills\.com\/og\/gitbills\.png"/);
   assert.doesNotMatch(home.text, /valun\.tech\/og\.png/);
-  assert.match(home.text, /<li><a href="\/gate">PR Gate<\/a><\/li>/);
-  assert.match(home.text, /action="\/gate" class="pr-form"/);
   assert.doesNotMatch(home.text, /\bErgo\b|\btERG\b|\bnanoERG\b|test coins/i);
+  const bounties = makeRes();
+  await handler({method: 'GET', url: '/bounties', headers: {host: 'gitbills.com'}, socket: {remoteAddress: '127.0.0.1'}}, bounties);
+  assert.equal(bounties.status, 200);
+  assert.match(bounties.text, /og:image" content="https:\/\/gitbills\.com\/gitbills-og\.png"/);
+  assert.match(bounties.text, /twitter:image" content="https:\/\/gitbills\.com\/gitbills-og\.png"/);
+  assert.doesNotMatch(bounties.text, /valun\.tech\/og\.png/);
+  assert.match(bounties.text, /<nav class="gb-sub" aria-label="Bounties"><ul><li><a href="\/gate">PR Gate<\/a><\/li>/);
+  assert.match(bounties.text, /action="\/gate" class="pr-form"/);
+  assert.doesNotMatch(bounties.text, /\bErgo\b|\btERG\b|\bnanoERG\b|test coins/i);
 
   // 3. gitbills.com/gate uses PNG og:image + twitter:card + GitBills branding + zero chain links/jargon
   const gate = makeRes();

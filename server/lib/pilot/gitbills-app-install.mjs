@@ -59,7 +59,8 @@ export const APP_INFO_PATH = '/pilot/v1/gitbills/app-info';
 export const APP_PAGE_PATH = '/app';
 export const TRIAGE_BADGE_PATH_PREFIX = '/badge/triage/';
 export const APP_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,99}$/;
-export const APP_EVENTS = Object.freeze(['pull_request', 'issue_comment']);
+// repository (W80-RT F-10): privatized and deleted forget the repository's standing records.
+export const APP_EVENTS = Object.freeze(['pull_request', 'issue_comment', 'repository']);
 export const APP_PERMISSIONS = Object.freeze({metadata: 'read', contents: 'read', pull_requests: 'write', checks: 'write', issues: 'read'});
 export const APP_COMMANDS = Object.freeze(['/valun vouch <head_sha>', '/valun unvouch']);
 export const READONLY_WORKFLOW_PATH = '.github/workflows/gitbills-gate-readonly.yml';

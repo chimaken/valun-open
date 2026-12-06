@@ -20,7 +20,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const T0 = Date.parse('2026-12-02T22:00:00Z'), DAY = 864e5, CREDIT = 1_000_000;
 const API = '/pilot/v1/gitbills/repo-scan', FEED = '/pilot/v1/gitbills/feed';
 const REF = {owner: 'acme', repo: 'acme/demo', repo_url: 'https://github.com/acme/demo'};
-const HUNT = 'npx --yes @fitzdoud/valun@0.9.20 bills --state open --include-operator';
+const HUNT = 'npx --yes @fitzdoud/valun@0.9.21 bills --state open --include-operator';
 const CHAIN = /Ergo|tERG|nanoERG|test coins/i;
 const SECRET = 'ghp_' + 'x'.repeat(36), AWS = 'AKIA' + 'A'.repeat(16);
 const dirs = [], iso = t => new Date(t).toISOString(), json = res => JSON.parse(res.text);
@@ -235,7 +235,7 @@ test('Wave 46 feed: all open operator bills, newest 50, accurate uncapped totals
   const w = world(), issuer = w.person('operator-issuer', {operator: 'Fitz lab'}), opened = [];
   for (let i = 0; i < 55; i++) opened.push(w.bill(issuer, {created: T0 - 55 + i, amount: CREDIT + i}));
   w.bill(issuer, {expires: T0}); w.bill(issuer, {state: 'withdrawn'}); w.bill(issuer, {state: 'awarded'});
-  const feed = S.buildBountyFeed(w.pilot, {isGitBillsHost: true, client: 'valun==0.9.20'});
+  const feed = S.buildBountyFeed(w.pilot, {isGitBillsHost: true, client: 'valun==0.9.21'});
   assert.equal(feed.protocol, 'gitbills-feed/1'); assert.equal(feed.total_open, 55); assert.equal(feed.items.length, 50);
   assert.equal(feed.updated_at, iso(T0)); assert.equal(feed.origin, 'https://gitbills.com');
   assert.equal(feed.feed_xml_url, 'https://gitbills.com/feed.xml'); assert.equal(feed.feed_json_url, 'https://gitbills.com' + FEED);
@@ -380,7 +380,8 @@ test('Wave 46 scanner pages: host aliases, empty form, GET/HEAD, navigation and 
     assert.match(get.text, /acme\/demo/); assert.match(get.text, /\/badge\/repo\/acme\/demo\.svg/); assert.match(get.text, /2 Credits/);
     const head = await w.call('HEAD', base + '/scan?repo=acme%2Fdemo', {host}); cleanPage(head);
     assert.equal(head.text, ''); assert.equal(head.headers['Content-Length'], get.headers['Content-Length']);
-    const landing = await w.call('GET', base || '/', {host}); cleanPage(landing);
+    // gitbills.com's bounty index is /bounties since Wave 78 made its / GitBills' own front door.
+    const landing = await w.call('GET', base || '/bounties', {host}); cleanPage(landing);
     assert.ok(decode(landing.text).includes(`href="${base}/scan"`)); assert.ok(decode(landing.text).includes(`href="${base}/feed.xml"`));
   }
   for (const host of ['valun.tech', 'localhost', 'gitbills.com.evil.test']) {
@@ -394,8 +395,8 @@ test('Wave 46 renderer: empty/history/active records, both adoption clients, saf
     const scan = S.buildRepoScan(w.pilot, REF.repo), html = D.renderGitBillsScanPage({scan, isGitBillsHost});
     assert.match(html, /0 open GitBills/); assert.match(html, /ready to adopt/); assert.match(html, /metadata is currently unavailable/i);
     assert.ok(decode(html).includes(`[![GitBills](${origin}/badge/repo/acme/demo.svg)](${origin}${base}/scan?repo=acme%2Fdemo)`));
-    assert.ok(decode(html).includes('npx --yes @fitzdoud/valun@0.9.20 gh init --repo acme/demo --payee YOUR-HANDLE'));
-    assert.ok(decode(html).includes('uvx --from valun==0.9.20 valun gh init --repo acme/demo --payee YOUR-HANDLE'));
+    assert.ok(decode(html).includes('npx --yes @fitzdoud/valun@0.9.21 gh init --repo acme/demo --payee YOUR-HANDLE'));
+    assert.ok(decode(html).includes('uvx --from valun==0.9.21 valun gh init --repo acme/demo --payee YOUR-HANDLE'));
     assert.ok(decode(html).includes(`href="${base}/launch"`));
   }
   w.bill(issuer, {state: 'awarded'}); w.bill(issuer, {amount: 2 * CREDIT, body: {title: '<script>evil()</script> Ergo ' + SECRET}});

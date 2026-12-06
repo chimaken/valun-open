@@ -376,10 +376,19 @@ test('Wave 50 navigation: shared footer links use host-aware paths and keep the 
       const nav = /<nav aria-label="Main">([\s\S]*?)<\/nav>/.exec(html)?.[1];
       assert.ok(nav);
       assert.doesNotMatch(nav, /Live Combine|MCP Probe/);
-      assert.deepEqual([...nav.matchAll(/href="([^"]+)"/g)].map(match => match[1]), [
-        `${prefix}/gate`, `${prefix}/launch`, `${prefix}/scan`, `${prefix}/audit`, `${prefix}/cover`, `${prefix}/leaderboard`,
-        '/#gb-open-h', '/#gb-counters-h', '/verify', 'https://github.com/fitzss/valun-open',
-      ]);
+      // Wave 80: on gitbills.com these pages wear the unified GITBILLS_NAV of every GitBills page there (none of its eight
+      // links is one of them); under /gitbills/ on valun.tech they keep Wave 40's.
+      assert.deepEqual([...nav.matchAll(/href="([^"]+)"/g)].map(match => match[1]), isGitBillsHost
+        ? ['/', '/triage', '/radar', '/contributors', '/study', '/docs', '/pricing', '/app']
+        : [`${prefix}/gate`, `${prefix}/launch`, `${prefix}/scan`, `${prefix}/audit`, `${prefix}/cover`, `${prefix}/leaderboard`,
+          '/#gb-open-h', '/#gb-counters-h', '/verify', 'https://github.com/fitzss/valun-open']);
+      assert.ok(!nav.includes('aria-current'));
+      // ... and Wave 40's bounty tools as a second nav there, the bounty index at /bounties.
+      const tools = /<nav class="gb-sub" aria-label="Bounties">([\s\S]*?)<\/nav>/.exec(html)?.[1] ?? null;
+      if (isGitBillsHost) {
+        assert.deepEqual([...tools.matchAll(/href="([^"]+)"/g)].map(match => match[1]),
+          ['/gate', '/launch', '/scan', '/audit', '/cover', '/leaderboard', '/bounties#gb-open-h', '/bounties#gb-counters-h', '/verify']);
+      } else assert.equal(tools, null);
     }
   }
 });

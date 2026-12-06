@@ -180,7 +180,7 @@ for (const noPilot of [false, true]) {
           assert.equal(payload.public, true);
           assert.equal(payload.request_oauth_on_install, false);
           assert.deepEqual(payload.default_permissions, {metadata: 'read', contents: 'read', pull_requests: 'write', checks: 'write', issues: 'read'});
-          assert.deepEqual(payload.default_events, ['pull_request', 'issue_comment', 'issues']);
+          assert.deepEqual(payload.default_events, ['pull_request', 'issue_comment', 'issues', 'repository']);
         }
       }
     }

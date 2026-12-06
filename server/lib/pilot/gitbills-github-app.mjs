@@ -51,7 +51,8 @@ export function buildGitHubAppManifest(options = {}) {
     setup_url: `${origin.origin}/install`,
     request_oauth_on_install: false,
     default_permissions: {metadata: 'read', contents: 'read', pull_requests: 'write', checks: 'write', issues: 'read'},
-    default_events: ['pull_request', 'issue_comment', 'issues'],
+    // repository: a repository made private or deleted drops off every standing page (W80-RT F-10).
+    default_events: ['pull_request', 'issue_comment', 'issues', 'repository'],
   };
 }
 

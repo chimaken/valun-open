@@ -237,7 +237,7 @@ test('Wave 45 browser: all host paths redirect to durable receipts and preview p
     assert.ok(form.text.includes('value="acme/demo#42"'));
     const text = decode(form.text);
     for (const phrase of ['$0 Self-Issued Maintainer Counter', '1-Click Sponsored Launch Form', 'counter publish --service "maintainer-review:2:',
-      '--sla-hours 24', 'gh bounty --repo acme/demo --issue 42', '--post-comment', 'npx --yes @fitzdoud/valun@0.9.20', 'uvx --from valun==0.9.20',
+      '--sla-hours 24', 'gh bounty --repo acme/demo --issue 42', '--post-comment', 'npx --yes @fitzdoud/valun@0.9.21', 'uvx --from valun==0.9.21',
       'self-issued and unreserved', 'fitzss/valun-open#15', 'fitzss/valun-open#21']) assert.ok(text.includes(phrase), phrase);
     const submitted = await w.form(new URLSearchParams({...BODY, handle: 'alice-45', deliverable: 'Merged tests'}).toString(), {host, url: base});
     assert.equal(submitted.status, 303, submitted.text);
@@ -340,7 +340,9 @@ test('Wave 45 receipt checkout links are validated again; discovery links use th
   }
   record.checkout_url = 'https://checkout.example/ergo';
   cleanPage(await w.call('GET', `/launch?id=${launch.launch_id}`));
-  for (const [host, landing, llms, launchPath] of [['gitbills.com', '/', '/llms.txt', '/launch'], ['valun.tech', '/gitbills', '/gitbills/llms.txt', '/gitbills/launch']]) {
+  // gitbills.com's bounty index is /bounties since Wave 78 made its / GitBills' own front door.
+  for (const [host, landing, llms, launchPath] of [['gitbills.com', '/bounties', '/llms.txt', '/launch'], ['gitbills.com', '/gitbills', '/llms.txt', '/launch'],
+    ['valun.tech', '/gitbills', '/gitbills/llms.txt', '/gitbills/launch']]) {
     const page = await w.call('GET', landing, {host}); cleanPage(page); assert.ok(page.text.includes(`href="${launchPath}">Post a GitBill`));
     const text = await w.call('GET', llms, {host}); assert.equal(text.status, 200);
     assert.ok(text.text.includes(`https://${host}${launchPath}`)); assert.doesNotMatch(text.text, /Ergo|tERG|nanoERG|test coins/i);

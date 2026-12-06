@@ -1,0 +1,1788 @@
+// gitbills-standing/1: portable contributor standing, Scout Avals and Reciprocal Work Bills for GitBills.
+//
+// A bill of exchange carries two old ideas this module borrows: the aval, a third party's co-signature that backs one
+// bill, and the underwriter's carry, the share a backer earns when the paper it backed is paid. A contributor's standing
+// here is made of three kinds of records, each pinned to what it is about, so a reader can audit every number:
+//   - Portable Merge Receipts (gbr_...): one merged pull request, pinned to its 40-hex head commit and the sha256 of its
+//     diff (recordVerifiedMergeReceipt; gitbills-app-webhook.mjs records them from GitHub's signed `closed` deliveries).
+//   - Scout Avals (gitbills-scout-aval/1, gba_...): a contributor's co-signature on someone else's pull request, pinned
+//     to its exact head commit and diff (`/gitbills vouch <40-hex sha> --scout`, recordScoutAval). An aval ends merged,
+//     closed_good_faith (neutral), rejected_slop (adverse) or expired (a new commit or diff, or 30 days open; neutral).
+//   - Reciprocal Work Bills (gitbills-work-bill/1, gbw_...): work offered in exchange for a review, with no cash. A bill
+//     is listed only once its proposer confirms it with `/gitbills work-bill <id>` on the pull request it names, so
+//     nobody can post one in another person's name (confirmWorkBill, called by the webhook).
+//
+// The rules: counts and fixed thresholds only. No score, no rank, no pedigree.
+//   - vouch_line_capacity: 0 until the contributor holds verified merge receipts from at least 2 repository owners
+//     (MIN_DISTINCT_REPO_OWNERS; one owner's repositories alone never open a line, so nobody farms a line in repositories
+//     they or a friend control) or one merged Scout Aval drawn on their own or a sponsor's line; then 2 open avals at
+//     once (STARTER_VOUCH_LINE), one more per such merged aval, at most 10 (MAX_VOUCH_LINE). A sponsor's newcomer line
+//     (grantSponsorNewcomerLine), or the operator's bootstrap option, lends a scout with no line of their own the starter
+//     line of 2; an aval on the bootstrap line (basis 'bootstrap') never opens or grows a line.
+//   - The circuit breaker (ADR-034's 22% line, at a scout's smaller numbers): a judged aval is merged or rejected_slop
+//     (a repository maintainer's `/gitbills reject-slop`, rejectScoutAvalAsSlop). With 3 or more judged and more than 22%
+//     of them rejected as slop (rejected * 10,000 > judged * 2,200, in integers), the scout records no new aval, for
+//     good. Neutral endings are never judged. The judgements are counted for life per scout (scout_counters: judged,
+//     adverse, tripped_at, the moment the running counts first crossed the line, as ADR-034's suspended_at), apart from
+//     the bounded record lists: trimming or dropping records never re-opens a line the breaker closed.
+//   - Underwriter Carry on a funded issue (splitFundedAmount): with a Scout Aval on the merged commit, floor(85%) to the
+//     builder and floor(carry_bps; 10% by default) to the scout; without one, floor(95%) to the builder; the platform's
+//     5% takes the rest, which includes the rounding (under 2 cents). Bookkeeping only: nothing here moves money.
+//
+// One store (createStandingStore) holds the records in memory, bounded: 4,096 contributors (least recently active out
+// first, never one with an open aval), 8,192 receipts and 8,192 avals (past a bound, the contributor holding the most
+// records of that kind gives up their oldest first, so one busy login never pushes everyone else out; an open aval only
+// when every aval is open), 16,384 scout counters (untripped ones out first), 1,024 work bills and 256 sponsor lines. A
+// work bill waiting for its proposer's confirmation lives in memory only, counted per client address (at most 5 each;
+// an address's oldest makes room for its new one, and no address ever pushes out another's), and is saved only once
+// confirmed. The counts on a passport are read from the records each time, so each is one a reader can check against
+// the list; the breaker reads the lifetime counters. purgeRepositoryRecords forgets a repository that went private or
+// was deleted. Bound to a pilot (createStandingStore({pilot}) or standingStoreForPilot), flushStandingStore writes the
+// records to pilot.s.gitbills_standing in one synchronous save, under pilot.serial when it has one (never nested inside
+// a lock its caller holds), and puts the old value back if the save fails; createStandingStore reads them back after a
+// restart.
+//
+// HTTP, where lib/http.mjs routes it (the Release Integrator wires the routes):
+//   GET /contributors[?format=json&page=N]   the directory, How Scout Aval & Underwriter Carry Works, open work bills
+//   GET /contributors/<login>[?format=json]  one Portable Standing Passport (og:image /og/standing/<login>.png)
+//   GET /badge/standing/<login>.svg          its README badge (createStandingBadgeResponse)
+//   GET /og/standing/<login>.png             its 1200x630 PNG card, the passport's og:image (createStandingCardResponse;
+//                                            rendered once per distinct set of counts, kept in a 256-card LRU)
+//   GET|POST /pilot/v1/gitbills/work-bills   the open bills (?repo=, ?proposer=), or a proposal (JSON, at most 8 KiB;
+//                                            Content-Type application/json and same-origin, given the request headers)
+// The pages have no script, no inline style and no event-handler attribute (STANDING_CSP: script-src 'none'), and no
+// page, JSON body or badge here ever carries one of the gate's forbidden words: a login or repository name holding one
+// is shown as [omitted] in text, percent-encoded in links, and written with JSON escapes on the JSON wire, where
+// JSON.parse reads back exactly the same string. Refusals are PilotErrors with the codes of STANDING_ERRORS.
+import {PilotError, canonical, sha256} from './core.mjs';
+import {productNav, gitBillsNav} from './product-nav.mjs';
+import {cleanGateOrigin} from './slop-gate.mjs';
+import {renderBadge, BADGE_TYPE, BADGE_HEADERS} from './badges.mjs';
+import {renderStandingPng, createPngCardCache, oncePngCard} from './gitbills-png-og.mjs';
+import {keepCodeWhole} from '../code-words.mjs';
+
+export const STANDING_PROTOCOL = 'gitbills-standing/1';
+export const SCOUT_AVAL_PROTOCOL = 'gitbills-scout-aval/1';
+export const WORK_BILL_PROTOCOL = 'gitbills-work-bill/1';
+export const CONTRIBUTORS_PATH = '/contributors';
+export const WORK_BILLS_PATH = '/pilot/v1/gitbills/work-bills';
+export const STANDING_OG_PREFIX = '/og/standing/';
+export const STANDING_BADGE_PREFIX = '/badge/standing/';
+export const STANDING_PILOT_KEY = 'gitbills_standing';
+// The circuit breaker: more than 22% of 3 or more judged avals rejected as slop.
+export const MAX_ADVERSE_RATE = 0.22;
+export const MAX_ADVERSE_BPS = 2200;
+export const CIRCUIT_BREAKER_MIN_RESOLVED = 3;
+// Underwriter Carry on a funded issue, in basis points of the funded amount.
+export const UNDERWRITER_CARRY_BPS = 1000;
+export const BUILDER_SHARE_BPS = 8500;
+export const PLATFORM_FEE_BPS = 500;
+export const MAX_FUNDED_CENTS = 100_000_000_000;
+// The Scout Vouch Line.
+export const STARTER_VOUCH_LINE = 2;
+export const MAX_VOUCH_LINE = 10;
+// A line of one's own opens with verified merges from this many repository owners (or a merged aval not on the
+// bootstrap line).
+export const MIN_DISTINCT_REPO_OWNERS = 2;
+export const SCOUT_AVAL_TTL_MS = 30 * 86_400_000;
+export const SCOUT_AVAL_OUTCOMES = Object.freeze(['merged', 'closed_good_faith', 'rejected_slop']);
+export const SCOUT_AVAL_STATUSES = Object.freeze(['open', 'merged', 'closed_good_faith', 'rejected_slop', 'expired']);
+// The line an aval was drawn on: the scout's own record, a sponsor's line, or the operator's bootstrap line.
+export const SCOUT_AVAL_BASES = Object.freeze(['record', 'sponsor_line', 'bootstrap']);
+// A maintainer's `/gitbills reject-slop` still judges an aval closed in good faith this long after it closed.
+export const REJECT_SLOP_WINDOW_MS = 7 * 86_400_000;
+// Reciprocal Work Bills.
+export const MAX_OPEN_WORK_BILLS = 5;
+export const MAX_PENDING_WORK_BILLS_PER_CLIENT = 5;
+export const WORK_BILL_MAX_BYTES = 8192;
+export const WORK_BILL_CONFIRM_MS = 86_400_000;
+export const WORK_BILL_DEFAULT_TTL_MS = 14 * 86_400_000;
+export const WORK_BILL_MAX_TTL_MS = 30 * 86_400_000;
+export const WORK_BILL_OFFER_KINDS = Object.freeze(['write_repro_tests', 'triage_issues', 'fix_docs_or_types', 'security_review']);
+export const WORK_BILL_REQUESTED_ACTIONS = Object.freeze(['maintainer_review_48h', 'scout_aval']);
+export const WORK_BILL_ID_RE = /^gbw_[0-9a-f]{16}$/;
+export const STANDING_PAGE_SIZE = 100;
+export const STANDING_LIST_MAX = 50;
+// Every code this module refuses with (its HTTP status): for the routes' error maps and docs/PILOT-API.md.
+export const STANDING_ERRORS = Object.freeze({
+  invalid_field: 400, invalid_query: 400, invalid_login: 400, invalid_json: 400, offer_summary_refused: 400, too_large: 413, method_not_allowed: 405,
+  json_required: 415, cross_origin: 403,
+  scout_self_vouch_refused: 403, scout_no_standing: 403, scout_circuit_breaker_tripped: 403, scout_line_full: 409,
+  scout_aval_exists: 409, scout_aval_not_found: 404, scout_aval_resolved: 409, scout_aval_mismatch: 409, reject_slop_refused: 403,
+  sponsor_line_not_found: 404, sponsor_line_expired: 410, sponsor_line_not_applicable: 403, sponsor_line_exhausted: 409,
+  merge_receipt_conflict: 409, work_bill_limit_reached: 409, work_bill_not_found: 404, work_bill_not_yours: 403,
+  work_bill_pr_not_yours: 403, work_bill_target_mismatch: 409, work_bill_expired: 410, standing_store_full: 503,
+});
+// /study's, /radar's and the PR receipt's policy: no script, own styles, images from this origin only.
+export const STANDING_CSP = "default-src 'none'; script-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+export const STANDING_HEADERS = Object.freeze({
+  'Content-Type': 'text/html; charset=utf-8',
+  'Content-Security-Policy': STANDING_CSP,
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'Cache-Control': 'public, max-age=60',
+});
+// Standing as data: public and read-only, so any origin may read it.
+export const STANDING_JSON_HEADERS = Object.freeze({...STANDING_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*'});
+// A passport with no record yet, and every refusal: never indexed, never kept on the way.
+const NOINDEX_HEADERS = Object.freeze({...STANDING_HEADERS, 'X-Robots-Tag': 'noindex'});
+const NOINDEX_JSON_HEADERS = Object.freeze({...STANDING_JSON_HEADERS, 'X-Robots-Tag': 'noindex'});
+const ERROR_HEADERS = Object.freeze({...NOINDEX_HEADERS, 'Cache-Control': 'no-store'});
+const JSON_ERROR_HEADERS = Object.freeze({...NOINDEX_JSON_HEADERS, 'Cache-Control': 'no-store'});
+export const WORK_BILL_GET_HEADERS = Object.freeze({'Content-Type': 'application/json; charset=utf-8', 'X-Content-Type-Options': 'nosniff',
+  'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
+export const WORK_BILL_POST_HEADERS = Object.freeze({'Content-Type': 'application/json; charset=utf-8', 'X-Content-Type-Options': 'nosniff',
+  'Cache-Control': 'no-store'});
+export const STANDING_BADGE_HEADERS = Object.freeze({'Content-Type': BADGE_TYPE, ...BADGE_HEADERS});
+const BADGE_ERROR_HEADERS = Object.freeze({...STANDING_BADGE_HEADERS, 'Cache-Control': 'no-store'});
+
+const GITBILLS_SITE = 'https://gitbills.com';
+const VALUN_SITE = 'https://valun.tech';
+const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+const SPONSOR_LINE_DEFAULT_MS = 90 * DAY_MS;
+const SPONSOR_LINE_MAX_MS = 365 * DAY_MS;
+const LOGIN_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,38}$/;
+const REPO_RE = /^([A-Za-z0-9_.-]{1,39})\/([A-Za-z0-9_.-]{1,100})$/;
+const SHA40_RE = /^[0-9a-f]{40}$/i;
+const SHA64_RE = /^[0-9a-f]{64}$/i;
+const STORED_SHA40_RE = /^[0-9a-f]{40}$/;
+const STORED_SHA64_RE = /^[0-9a-f]{64}$/;
+const RECEIPT_ID_RE = /^gbr_[0-9a-f]{16}$/;
+const AVAL_ID_RE = /^gba_[0-9a-f]{16}$/;
+const LINE_ID_RE = /^gbl_[0-9a-f]{16}$/;
+const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+const PR_NUMBER_MAX = 9_999_999;
+// The gate's forbidden words (test FORBIDDEN_RE): nothing this module publishes carries one.
+const FORBIDDEN_RE = /nanoerg|terg|ergo|test\s*coins|blockchain|on-chain|bitcoin|lightning|crypto|wallet|gas fees|tokens?|mainnet|testnet|satoshis?|\bsats\b/i;
+const FORBIDDEN_ALL = new RegExp(FORBIDDEN_RE.source, 'gi');
+// Controls, format characters (zero-width, bidirectional), private-use, unassigned and lone surrogate code points.
+const HIDDEN_RE = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Cs}]/gu;
+const LINK_OR_MARKUP_RE = /https?:|www\.|\]\(|!\[|[<>]/i;
+// A domain name, an e-mail address or an @mention: published text a person typed points nowhere (F-8).
+const DOMAIN_RE = /[a-z0-9-]+\.(?:com|org|net|io|dev|tech|xyz|app|ai|co|gg|me|info|link|click|example|top|site|online|biz|ru|cn|ly)\b/i;
+const AT_HANDLE_RE = /@\w/;
+const CLIENT_KEY_RE = /^[\x21-\x7e]{1,128}$/;
+const TRACKING_PARAM_RE = /^(?:utm_[a-z_]{1,32}|fbclid|gclid|msclkid|mc_[ce]id|ref|ref_src|s)$/;
+const QUERY_MAX = 512;
+const FORMATS = new Set(['html', 'json']);
+const DIRECTORY_FIELDS = new Set(['format', 'page']);
+const PASSPORT_FIELDS = new Set(['format']);
+const WORK_BILL_QUERY_FIELDS = new Set(['repo', 'proposer']);
+const WORK_BILL_FIELDS = new Set(['proposer_login', 'target_repo', 'target_pr_number', 'offer_kind', 'offer_summary', 'requested_action', 'expires_at']);
+const STORE_BRAND = Symbol('gitbills-standing-store');
+const BACKSLASH = String.fromCharCode(92);
+const MIDDOT = String.fromCodePoint(0xb7);
+const BADGE_LABEL = 'GitBills standing';
+const BADGE_LIVE = '#2f8f5b', BADGE_CAUTION = '#b7791f', BADGE_DUST = '#6b7280';
+
+// ------------------------------------------------------------------------------------------------ small helpers
+const plain = v => v !== null && typeof v === 'object' && !Array.isArray(v) && [Object.prototype, null].includes(Object.getPrototypeOf(v));
+const fail = (code, message, extra = {}) => { throw new PilotError(code, message, STANDING_ERRORS[code] ?? 400, extra); };
+const bad = message => fail('invalid_field', message);
+const iso = ms => new Date(ms).toISOString();
+const lower = s => s.toLowerCase();
+const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const deepFreeze = o => {
+  for (const v of Object.values(o)) if (v !== null && typeof v === 'object' && !Object.isFrozen(v)) deepFreeze(v);
+  return Object.freeze(o);
+};
+const repoParts = v => {
+  const m = typeof v === 'string' ? REPO_RE.exec(v) : null;
+  return m && ![m[1], m[2]].some(part => part === '.' || part === '..') ? m : null;
+};
+const isLogin = v => typeof v === 'string' && LOGIN_RE.test(v);
+const isRepoKey = v => typeof v === 'string' && v === v.toLowerCase() && repoParts(v) !== null;
+const isPr = v => Number.isSafeInteger(v) && v >= 1 && v <= PR_NUMBER_MAX;
+const isCents = v => Number.isSafeInteger(v) && v >= 0 && v <= MAX_FUNDED_CENTS;
+const isIso = v => typeof v === 'string' && v.length <= 40 && ISO_RE.test(v) && Number.isFinite(Date.parse(v));
+const isBps = v => Number.isSafeInteger(v) && v >= 0 && v <= UNDERWRITER_CARRY_BPS;
+const loginOf = (v, field) => (isLogin(v) ? v : bad(`${field} must be a GitHub login.`));
+const repoOf = (v, field) => (repoParts(v) ? v.toLowerCase() : bad(`${field} must be owner/repo.`));
+const prOf = (v, field) => (isPr(v) ? v : bad(`${field} must be a pull request number from 1 to 9,999,999.`));
+const sha40Of = (v, field) => (typeof v === 'string' && SHA40_RE.test(v) ? v.toLowerCase() : bad(`${field} must be a full 40-character commit SHA.`));
+const sha64Of = (v, field) => (typeof v === 'string' && SHA64_RE.test(v) ? v.toLowerCase() : bad(`${field} must be a 64-character sha256 in hex.`));
+const nowOf = v => (Number.isFinite(v) ? Math.floor(v) : bad('now must be a time in milliseconds.'));
+function timeOf(v, field) {
+  if (Number.isSafeInteger(v) && v > 0) return v;
+  if (isIso(v)) return Date.parse(v);
+  return bad(`${field} must be an ISO 8601 time or milliseconds since 1970.`);
+}
+const idOf = (prefix, fields) => `${prefix}_${sha256(canonical(fields)).slice(0, 16)}`;
+const prUrl = (repo, number) => `https://github.com/${repo}/pull/${number}`;
+const commas = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+const plural = (n, one, many = `${one}s`) => `${commas(n)} ${n === 1 ? one : many}`;
+const dollars = cents => `$${commas(Math.floor(cents / 100))}.${String(cents % 100).padStart(2, '0')}`;
+
+// Free text a person typed (an offer's summary, a sponsor's note): one line, NFC, no hidden characters, no link and
+// no markup, no domain name, e-mail address or @mention, and none of the forbidden words, each also once compatibility
+// forms are folded (NFKC: full-width letters, dots and at signs read as their plain twins).
+function cleanText(value, {field, min, max, code}) {
+  if (typeof value !== 'string') bad(`${field} must be text.`);
+  const text = value.normalize('NFC').replace(/\s+/gu, ' ').replace(HIDDEN_RE, '').replace(/ {2,}/g, ' ').trim();
+  if (text.length < min || text.length > max) bad(`${field} must be ${min} to ${max} characters of plain text.`);
+  const folded = text.normalize('NFKC');
+  if (FORBIDDEN_RE.test(text) || FORBIDDEN_RE.test(folded))
+    fail(code, `${field} holds a word GitBills never publishes; describe the work in plain terms.`);
+  if (LINK_OR_MARKUP_RE.test(text) || LINK_OR_MARKUP_RE.test(folded))
+    fail(code, `${field} must be plain text: no links, no HTML and no Markdown links or images.`);
+  if ([text, folded].some(s => DOMAIN_RE.test(s) || AT_HANDLE_RE.test(s)))
+    fail(code, `${field} must name no site, e-mail address or @handle: describe the work itself; the pull request it names is linked.`);
+  return text;
+}
+
+// ------------------------------------------------------------------------------------------------ published text
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const scrub = v => String(v ?? '').replace(FORBIDDEN_ALL, '[omitted]');
+// Text from GitHub (a login, a repository name) in a page: its forbidden words as [omitted], then escaped.
+const txt = v => esc(scrub(v));
+// A path holding a login or repository name: the letters of a forbidden word percent-encoded, so the link still opens
+// the same page while the page's text holds no such word.
+const pathSafe = p => String(p).replace(FORBIDDEN_ALL, word =>
+  [...word].map(c => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`).join(''));
+const hex4 = c => c.charCodeAt(0).toString(16).padStart(4, '0');
+
+// Which characters of a JSON text belong to an escape sequence (a backslash and the one character after it, or the six
+// of a \u escape).
+function escapeMask(text) {
+  const mask = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== BACKSLASH) continue;
+    const end = Math.min(text.length, i + (text[i + 1] === 'u' ? 6 : 2));
+    mask.fill(1, i, end);
+    i = end - 1;
+  }
+  return mask;
+}
+
+/**
+ * JSON for a response body, in plain ASCII (<, > and & and every character past U+007E as escapes), in which no run of
+ * characters reads as one of the forbidden words: one plain letter of each such run is written as a JSON escape.
+ * JSON.parse of the result gives back exactly the value given (a login like "tokenmaster" stays "tokenmaster").
+ */
+export function toWireJson(value) {
+  let out = JSON.stringify(value).replace(/[<>&]|[^\x00-\x7e]/g, c => `${BACKSLASH}u${hex4(c)}`);
+  // A match never holds a backslash, so only its first characters can be the tail of an escape; a later letter is plain.
+  for (let pass = 0; pass < 1000 && FORBIDDEN_RE.test(out); pass++) {
+    const mask = escapeMask(out);
+    out = out.replace(FORBIDDEN_ALL, (word, at) => {
+      for (let i = 0; i < word.length; i++) {
+        if (!mask[at + i] && /[A-Za-z]/.test(word[i])) return `${word.slice(0, i)}${BACKSLASH}u${hex4(word[i])}${word.slice(i + 1)}`;
+      }
+      return word;
+    });
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------------------------------------ the store
+const pilotOf = p => (p && plain(p.s) && typeof p.save === 'function' ? p : null);
+export const isStandingStore = v => v !== null && typeof v === 'object' && v[STORE_BRAND] === true;
+const assertStore = store => { if (!isStandingStore(store)) bad('store must be a gitbills-standing store (createStandingStore).'); };
+
+/**
+ * A bounded store of standing records. Options: maxContributors (4,096), maxWorkBills (1,024, pending and open bills
+ * together), maxReceipts (8,192), maxAvals (8,192), maxSponsorLines (256), maxCounters (16,384 scouts' lifetime
+ * judgements), minDistinctRepoOwners (2: the repository owners whose merges open a scout's own line; 1 to 20), and
+ * pilot: a pilot store (state in pilot.s, pilot.save()) whose pilot.s.gitbills_standing is read now and written by
+ * flushStandingStore.
+ */
+export function createStandingStore({maxContributors = 4096, maxWorkBills = 1024, maxReceipts = 8192, maxAvals = 8192,
+  maxSponsorLines = 256, maxCounters = 16_384, minDistinctRepoOwners = MIN_DISTINCT_REPO_OWNERS, pilot = null} = {}) {
+  const limits = {maxContributors, maxWorkBills, maxReceipts, maxAvals, maxSponsorLines, maxCounters};
+  for (const [name, value] of Object.entries(limits))
+    if (!Number.isSafeInteger(value) || value < 1 || value > 1_000_000) bad(`${name} must be an integer from 1 to 1,000,000.`);
+  if (!Number.isSafeInteger(minDistinctRepoOwners) || minDistinctRepoOwners < 1 || minDistinctRepoOwners > 20)
+    bad('minDistinctRepoOwners must be an integer from 1 to 20.');
+  if (pilot !== null && pilot !== undefined && !pilotOf(pilot)) bad('pilot must be a pilot store with its state (s) and save().');
+  const store = {
+    protocol: STANDING_PROTOCOL,
+    limits: Object.freeze({...limits, minDistinctRepoOwners}),
+    receipts: new Map(),       // receipt_id -> receipt, oldest first
+    avals: new Map(),          // aval_id -> aval, oldest first
+    workBills: new Map(),      // bill_id -> bill, oldest first (pending ones in memory only)
+    sponsorLines: new Map(),   // line_id -> line
+    logins: new Map(),         // lowercase login -> {login, last_ms}, least recently active first
+    counters: new Map(),       // lowercase login -> {login, judged, adverse, tripped_at}, least recently judged first
+    pilot: pilotOf(pilot),
+    revision: 0,
+    savedRevision: 0,
+    persisting: Promise.resolve(null),
+  };
+  Object.defineProperty(store, STORE_BRAND, {value: true});
+  if (store.pilot) loadSnapshot(store, store.pilot.s[STANDING_PILOT_KEY]);
+  return store;
+}
+
+const STORES_BY_PILOT = new WeakMap();
+/** The one standing store of a pilot (created on first use, then shared), so the webhook and the pages read the same. */
+export function standingStoreForPilot(pilot, options = {}) {
+  if (!pilotOf(pilot)) bad('standingStoreForPilot needs a pilot store with its state (s) and save().');
+  let store = STORES_BY_PILOT.get(pilot);
+  if (!store) {
+    store = createStandingStore({...(plain(options) ? options : {}), pilot});
+    STORES_BY_PILOT.set(pilot, store);
+  }
+  return store;
+}
+
+// A bill as it is saved: the open ones only (a pending bill lives in memory), field by field (never its client address).
+const persistedBill = b => ({bill_id: b.bill_id, proposer_login: b.proposer_login, target_repo: b.target_repo,
+  target_pr_number: b.target_pr_number, offer_kind: b.offer_kind, offer_summary: b.offer_summary, requested_action: b.requested_action,
+  status: b.status, created_at: b.created_at, confirmed_at: b.confirmed_at, expires_at: b.expires_at, confirm_by: b.confirm_by});
+
+function snapshot(store) {
+  return {
+    protocol: STANDING_PROTOCOL,
+    receipts: [...store.receipts.values()].map(r => ({...r})),
+    avals: [...store.avals.values()].map(a => ({...a})),
+    work_bills: [...store.workBills.values()].filter(b => b.status === 'open').map(persistedBill),
+    sponsor_lines: [...store.sponsorLines.values()].map(l => ({...l, repos: [...l.repos], scouts: [...l.scouts]})),
+    scout_counters: [...store.counters.values()].map(c => ({...c})),
+  };
+}
+
+// Saved records are read back field by field: anything malformed is left out, never trusted.
+function receiptRecord(r) {
+  if (!plain(r)) return null;
+  const ok = typeof r.receipt_id === 'string' && RECEIPT_ID_RE.test(r.receipt_id) && isLogin(r.login) && isRepoKey(r.repo)
+    && isPr(r.pr_number) && typeof r.head_sha === 'string' && STORED_SHA40_RE.test(r.head_sha)
+    && typeof r.diff_sha256 === 'string' && STORED_SHA64_RE.test(r.diff_sha256) && isIso(r.merged_at)
+    && (r.scout_login === null || isLogin(r.scout_login))
+    && (r.scout_aval_id === null || (typeof r.scout_aval_id === 'string' && AVAL_ID_RE.test(r.scout_aval_id)))
+    && [r.funded_amount_cents, r.builder_payout_cents, r.carry_earned_cents, r.platform_fee_cents].every(isCents)
+    && r.builder_payout_cents + r.carry_earned_cents + r.platform_fee_cents === r.funded_amount_cents;
+  return ok ? {receipt_id: r.receipt_id, login: r.login, repo: r.repo, pr_number: r.pr_number, head_sha: r.head_sha,
+    diff_sha256: r.diff_sha256, merged_at: r.merged_at, scout_login: r.scout_login, scout_aval_id: r.scout_aval_id,
+    funded_amount_cents: r.funded_amount_cents, builder_payout_cents: r.builder_payout_cents,
+    carry_earned_cents: r.carry_earned_cents, platform_fee_cents: r.platform_fee_cents} : null;
+}
+
+function avalRecord(a) {
+  if (!plain(a)) return null;
+  const ok = typeof a.aval_id === 'string' && AVAL_ID_RE.test(a.aval_id) && a.kind === 'scout_aval' && isLogin(a.by) && isLogin(a.author)
+    && lower(a.by) !== lower(a.author) && isRepoKey(a.repo) && isPr(a.pr_number)
+    && typeof a.head_sha === 'string' && STORED_SHA40_RE.test(a.head_sha) && typeof a.diff_sha256 === 'string' && STORED_SHA64_RE.test(a.diff_sha256)
+    && isBps(a.carry_bps) && (a.sponsor_line_id === null || (typeof a.sponsor_line_id === 'string' && LINE_ID_RE.test(a.sponsor_line_id)))
+    && SCOUT_AVAL_STATUSES.includes(a.status) && isIso(a.at)
+    && (a.status === 'open' ? a.resolved_at === null : isIso(a.resolved_at))
+    && (a.resolution_reason === null || (typeof a.resolution_reason === 'string' && /^[a-z_]{1,32}$/.test(a.resolution_reason)))
+    && isCents(a.carry_earned_cents) && isCents(a.funded_amount_cents)
+    && (a.basis === undefined || SCOUT_AVAL_BASES.includes(a.basis));
+  // A record saved without its basis builds no line: only a sponsor's line is known from the record itself.
+  const basis = a.basis ?? (a.sponsor_line_id === null ? 'bootstrap' : 'sponsor_line');
+  return ok ? {aval_id: a.aval_id, kind: 'scout_aval', by: a.by, author: a.author, repo: a.repo, pr_number: a.pr_number,
+    head_sha: a.head_sha, diff_sha256: a.diff_sha256, carry_bps: a.carry_bps, sponsor_line_id: a.sponsor_line_id, basis,
+    status: a.status, at: a.at, resolved_at: a.resolved_at, resolution_reason: a.resolution_reason,
+    carry_earned_cents: a.carry_earned_cents, funded_amount_cents: a.funded_amount_cents} : null;
+}
+
+// Only confirmed bills are saved; a pending one in an older snapshot is left out (it lapses within a day anyway).
+function billRecord(b) {
+  if (!plain(b)) return null;
+  let summary = null;
+  try { summary = cleanText(b.offer_summary, {field: 'offer_summary', min: 12, max: 280, code: 'offer_summary_refused'}); } catch { return null; }
+  const ok = typeof b.bill_id === 'string' && WORK_BILL_ID_RE.test(b.bill_id) && isLogin(b.proposer_login) && isRepoKey(b.target_repo)
+    && isPr(b.target_pr_number) && WORK_BILL_OFFER_KINDS.includes(b.offer_kind) && WORK_BILL_REQUESTED_ACTIONS.includes(b.requested_action)
+    && b.status === 'open' && isIso(b.created_at) && isIso(b.expires_at) && isIso(b.confirm_by) && isIso(b.confirmed_at);
+  return ok ? {bill_id: b.bill_id, proposer_login: b.proposer_login, target_repo: b.target_repo, target_pr_number: b.target_pr_number,
+    offer_kind: b.offer_kind, offer_summary: summary, requested_action: b.requested_action, status: b.status,
+    created_at: b.created_at, confirmed_at: b.confirmed_at, expires_at: b.expires_at, confirm_by: b.confirm_by} : null;
+}
+
+function lineRecord(l) {
+  if (!plain(l)) return null;
+  let note = '';
+  if (l.note !== '') {
+    try { note = cleanText(l.note, {field: 'note', min: 1, max: 140, code: 'invalid_field'}); } catch { return null; }
+  }
+  const ok = typeof l.line_id === 'string' && LINE_ID_RE.test(l.line_id) && isLogin(l.sponsor_login)
+    && Array.isArray(l.repos) && l.repos.length >= 1 && l.repos.length <= 20 && l.repos.every(isRepoKey)
+    && Array.isArray(l.scouts) && l.scouts.length <= 200 && l.scouts.every(s => isLogin(s) && s === s.toLowerCase())
+    && Number.isSafeInteger(l.capacity) && l.capacity >= 1 && l.capacity <= 1000 && isIso(l.created_at) && isIso(l.expires_at);
+  return ok ? {line_id: l.line_id, sponsor_login: l.sponsor_login, repos: [...l.repos], scouts: [...l.scouts], capacity: l.capacity,
+    created_at: l.created_at, expires_at: l.expires_at, note} : null;
+}
+
+function counterRecord(c) {
+  if (!plain(c)) return null;
+  const ok = isLogin(c.login) && Number.isSafeInteger(c.judged) && c.judged >= 0 && Number.isSafeInteger(c.adverse)
+    && c.adverse >= 0 && c.adverse <= c.judged && (c.tripped_at === null || isIso(c.tripped_at));
+  return ok ? {login: c.login, judged: c.judged, adverse: c.adverse, tripped_at: c.tripped_at} : null;
+}
+
+function loadSnapshot(store, saved) {
+  if (!plain(saved)) return;
+  const list = key => (Array.isArray(saved[key]) ? saved[key] : []);
+  for (const raw of list('receipts')) { const r = receiptRecord(raw); if (r && !store.receipts.has(r.receipt_id)) store.receipts.set(r.receipt_id, r); }
+  for (const raw of list('avals')) { const a = avalRecord(raw); if (a && !store.avals.has(a.aval_id)) store.avals.set(a.aval_id, a); }
+  for (const raw of list('work_bills')) { const b = billRecord(raw); if (b && !store.workBills.has(b.bill_id)) store.workBills.set(b.bill_id, b); }
+  for (const raw of list('sponsor_lines')) { const l = lineRecord(raw); if (l && !store.sponsorLines.has(l.line_id)) store.sponsorLines.set(l.line_id, l); }
+  for (const raw of list('scout_counters')) {
+    const c = counterRecord(raw), key = c && lower(c.login);
+    if (c && !store.counters.has(key)) store.counters.set(key, c);
+  }
+  // The judgements the saved records hold are a floor of the lifetime counts (a snapshot from before the counters
+  // existed holds only these): a scout whose counters say less takes the records' counts.
+  for (const [key, derived] of judgementsFromRecords(store)) {
+    const had = store.counters.get(key);
+    if (!had || had.judged < derived.judged || had.adverse < derived.adverse)
+      store.counters.set(key, {...derived, tripped_at: had?.tripped_at ?? derived.tripped_at});
+  }
+  trimCounters(store);
+  trimRecords(store);
+  while (store.workBills.size > store.limits.maxWorkBills) store.workBills.delete(store.workBills.keys().next().value);
+  while (store.sponsorLines.size > store.limits.maxSponsorLines) store.sponsorLines.delete(store.sponsorLines.keys().next().value);
+  // The contributors, least recently active first, from the times on their own records.
+  const seen = new Map();
+  const note = (login, at) => {
+    const key = lower(login), ms = Date.parse(at), had = seen.get(key);
+    if (!had || ms >= had.last_ms) seen.set(key, {login, last_ms: Math.max(ms, had?.last_ms ?? 0)});
+  };
+  for (const r of store.receipts.values()) note(r.login, r.merged_at);
+  for (const a of store.avals.values()) note(a.by, a.resolved_at ?? a.at);
+  for (const [key, entry] of [...seen].sort((x, y) => x[1].last_ms - y[1].last_ms)) store.logins.set(key, entry);
+  // Under a smaller bound than the records were saved with, the least recently active make room; a contributor with an
+  // open aval stays even past it, so a restart never fails over standing.
+  while (store.logins.size > store.limits.maxContributors) {
+    try { evictOne(store, null); } catch { break; }
+  }
+  store.savedRevision = store.revision;
+}
+
+async function writeToPilot(store) {
+  const pilot = store.pilot;
+  if (!pilot) return null;
+  if (store.savedRevision === store.revision) return true;
+  const write = () => {
+    const revision = store.revision;
+    if (store.savedRevision === revision) return true;
+    const state = pilot.s, had = Object.hasOwn(state, STANDING_PILOT_KEY), previous = state[STANDING_PILOT_KEY];
+    state[STANDING_PILOT_KEY] = snapshot(store);
+    try { pilot.save(); }
+    catch (error) {
+      if (had) state[STANDING_PILOT_KEY] = previous; else delete state[STANDING_PILOT_KEY];
+      throw error;
+    }
+    store.savedRevision = revision;
+    return true;
+  };
+  try {
+    if (typeof pilot.serial === 'function' && !(typeof pilot.holdsLock === 'function' && pilot.holdsLock()))
+      return await pilot.serial(async () => write());
+    return write();
+  } catch {
+    return false;   // the records still hold in memory; the next flush saves them
+  }
+}
+
+/**
+ * Saves the store's records into its pilot (pilot.s.gitbills_standing) when they changed since the last save, after
+ * any save already on its way. Resolves true (saved, or nothing new to save), false (the save failed; the old value was
+ * put back) or null (no pilot). Never rejects.
+ */
+export function flushStandingStore(store) {
+  assertStore(store);
+  const run = () => writeToPilot(store);
+  store.persisting = store.persisting.then(run, run).catch(() => false);
+  return store.persisting;
+}
+
+// A contributor's last activity, for the bound on contributors: the least recently active one with no open aval and
+// no sponsor line makes room, with their records.
+function touchLogin(store, login, nowMs) {
+  const key = lower(login), had = store.logins.get(key);
+  store.logins.delete(key);
+  store.logins.set(key, {login, last_ms: Math.max(nowMs, had?.last_ms ?? 0)});
+  if (!had && store.logins.size > store.limits.maxContributors) evictOne(store, key);
+}
+
+function evictOne(store, keep) {
+  const busy = new Set();
+  for (const a of store.avals.values()) if (a.status === 'open') busy.add(lower(a.by));
+  for (const l of store.sponsorLines.values()) busy.add(lower(l.sponsor_login));
+  for (const key of store.logins.keys()) {
+    if (key === keep || busy.has(key)) continue;
+    dropLogin(store, key);
+    return;
+  }
+  if (keep !== null) store.logins.delete(keep);
+  fail('standing_store_full', 'Standing is full: every contributor on record has an open aval or a sponsor line. Try again later.');
+}
+
+// A login's records go with it; its lifetime judgements stay (store.counters), so a closed line stays closed.
+function dropLogin(store, key) {
+  for (const [id, r] of [...store.receipts]) if (lower(r.login) === key) store.receipts.delete(id);
+  for (const [id, a] of [...store.avals]) if (lower(a.by) === key) store.avals.delete(id);
+  for (const [id, b] of [...store.workBills]) if (lower(b.proposer_login) === key) store.workBills.delete(id);
+  store.logins.delete(key);
+  store.revision++;
+}
+
+// Removes `excess` records from `map` (id -> record, oldest first): each time the oldest one of the owner holding the
+// most records evictable() takes (ties: the owner whose oldest is the older), so one busy login gives up its own records
+// before anyone else's (F-5). A max-heap of owners keeps each removal at O(log owners). Returns how many it removed.
+function evictHeaviest(map, excess, ownerOf, evictable) {
+  if (excess <= 0) return 0;
+  const lists = new Map();
+  let position = 0;
+  for (const [id, record] of map) {
+    position++;
+    if (!evictable(record)) continue;
+    const owner = ownerOf(record);
+    let list = lists.get(owner);
+    if (!list) lists.set(owner, list = {ids: [], at: 0});
+    list.ids.push([id, position]);
+  }
+  const heap = [...lists.values()];
+  const left = l => l.ids.length - l.at;
+  const before = (a, b) => left(a) > left(b) || (left(a) === left(b) && a.ids[a.at][1] < b.ids[b.at][1]);
+  const sink = i => {
+    for (;;) {
+      const l = 2 * i + 1, r = l + 1;
+      let top = i;
+      if (l < heap.length && before(heap[l], heap[top])) top = l;
+      if (r < heap.length && before(heap[r], heap[top])) top = r;
+      if (top === i) return;
+      [heap[i], heap[top]] = [heap[top], heap[i]];
+      i = top;
+    }
+  };
+  for (let i = (heap.length >> 1) - 1; i >= 0; i--) sink(i);
+  let removed = 0;
+  while (removed < excess && heap.length) {
+    const owner = heap[0];
+    map.delete(owner.ids[owner.at++][0]);
+    removed++;
+    if (left(owner) === 0) { heap[0] = heap[heap.length - 1]; heap.pop(); }
+    sink(0);
+  }
+  return removed;
+}
+
+// The receipts and avals past their bounds, the heaviest login's oldest first (an open aval only when every aval left
+// is open, then the oldest); then the contributors left with no record.
+function trimRecords(store) {
+  let trimmed = evictHeaviest(store.receipts, store.receipts.size - store.limits.maxReceipts, r => lower(r.login), () => true);
+  trimmed += evictHeaviest(store.avals, store.avals.size - store.limits.maxAvals, a => lower(a.by), a => a.status !== 'open');
+  while (store.avals.size > store.limits.maxAvals) {
+    store.avals.delete(store.avals.keys().next().value);
+    trimmed++;
+  }
+  if (!trimmed) return;
+  const holders = new Set();
+  for (const r of store.receipts.values()) holders.add(lower(r.login));
+  for (const a of store.avals.values()) holders.add(lower(a.by));
+  for (const key of [...store.logins.keys()]) if (!holders.has(key)) store.logins.delete(key);
+  store.revision++;
+}
+
+// ------------------------------------------------------------------------------------------------ the breaker's counts
+const crossed = (adverse, judged) => judged >= CIRCUIT_BREAKER_MIN_RESOLVED && adverse * 10_000 > judged * MAX_ADVERSE_BPS;
+
+// One judgement of `login`'s aval (merged: adverse false; rejected as slop: adverse true), counted for life (F-2):
+// judged and adverse only grow, and tripped_at, set when the running counts first cross the line, never clears.
+function countJudgement(store, login, adverse, nowMs) {
+  const key = lower(login), had = store.counters.get(key);
+  const c = {login, judged: (had?.judged ?? 0) + 1, adverse: (had?.adverse ?? 0) + (adverse ? 1 : 0), tripped_at: had?.tripped_at ?? null};
+  if (c.tripped_at === null && crossed(c.adverse, c.judged)) c.tripped_at = iso(nowMs);
+  store.counters.delete(key);
+  store.counters.set(key, c);
+  trimCounters(store);
+  store.revision++;
+}
+
+// Past its bound, the least recently judged scout whose line is clear goes first; a tripped one only when every one is.
+function trimCounters(store) {
+  while (store.counters.size > store.limits.maxCounters) {
+    let victim = null;
+    for (const [key, c] of store.counters) if (c.tripped_at === null) { victim = key; break; }
+    store.counters.delete(victim ?? store.counters.keys().next().value);
+  }
+}
+
+// The judgements the records hold, per scout, replayed in resolution order (tripped_at as the running counts first cross).
+function judgementsFromRecords(store) {
+  const byScout = new Map();
+  for (const a of store.avals.values()) {
+    if (a.status !== 'merged' && a.status !== 'rejected_slop') continue;
+    const key = lower(a.by);
+    if (!byScout.has(key)) byScout.set(key, {login: a.by, list: []});
+    byScout.get(key).list.push([a.resolved_at, a.status === 'rejected_slop']);
+  }
+  const out = new Map();
+  for (const [key, {login, list}] of byScout) {
+    let judged = 0, adverse = 0, trippedAt = null;
+    for (const [at, isAdverse] of list.sort((x, y) => byText(x[0], y[0]))) {
+      judged++;
+      if (isAdverse) adverse++;
+      if (trippedAt === null && crossed(adverse, judged)) trippedAt = at;
+    }
+    out.set(key, {login, judged, adverse, tripped_at: trippedAt});
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------------------------------------ avals and counts
+const avalEnd = a => Date.parse(a.at) + SCOUT_AVAL_TTL_MS;
+const effectiveStatus = (a, nowMs) => (a.status === 'open' && nowMs >= avalEnd(a) ? 'expired' : a.status);
+const openAvalsFor = (store, repo, number, nowMs) => [...store.avals.values()]
+  .filter(a => a.repo === repo && a.pr_number === number && effectiveStatus(a, nowMs) === 'open');
+
+// An open aval past its 30 days becomes expired (neutral) in the records: on every change, so a line is never held.
+function sweep(store, nowMs) {
+  for (const a of store.avals.values()) {
+    if (a.status !== 'open' || nowMs < avalEnd(a)) continue;
+    a.status = 'expired';
+    a.resolved_at = iso(avalEnd(a));
+    a.resolution_reason = 'aval_ttl';
+    store.revision++;
+  }
+}
+
+function supersede(store, a, nowMs, reason) {
+  a.status = 'expired';
+  a.resolved_at = iso(nowMs);
+  a.resolution_reason = reason;
+  store.revision++;
+}
+
+function emptyTally(login = null) {
+  return {login, records: 0, merged_prs: 0, repos: new Set(), owners: new Set(), builder_payout_cents: 0, scouted_merged_prs: 0,
+    scouted_merged_on_bootstrap: 0, scouted_rejected_prs: 0, scouted_closed_good_faith: 0, scouted_expired: 0, active_scout_avals: 0,
+    carry_earned_cents: 0};
+}
+function addReceipt(t, r) {
+  t.login = r.login; t.records++; t.merged_prs++; t.repos.add(r.repo); t.owners.add(r.repo.slice(0, r.repo.indexOf('/')));
+  t.builder_payout_cents += r.builder_payout_cents;
+}
+function addAval(t, a, nowMs) {
+  t.login = a.by; t.records++;
+  const status = effectiveStatus(a, nowMs);
+  if (status === 'open') t.active_scout_avals++;
+  else if (status === 'merged') {
+    t.scouted_merged_prs++;
+    if (a.basis === 'bootstrap') t.scouted_merged_on_bootstrap++;
+    t.carry_earned_cents += a.carry_earned_cents;
+  } else if (status === 'rejected_slop') t.scouted_rejected_prs++;
+  else if (status === 'closed_good_faith') t.scouted_closed_good_faith++;
+  else t.scouted_expired++;
+}
+function tallyLogin(store, key, nowMs) {
+  const t = emptyTally();
+  for (const r of store.receipts.values()) if (lower(r.login) === key) addReceipt(t, r);
+  for (const a of store.avals.values()) if (lower(a.by) === key) addAval(t, a, nowMs);
+  return t;
+}
+function tallyAll(store, nowMs) {
+  const rows = new Map();
+  const row = login => {
+    const key = lower(login);
+    if (!rows.has(key)) rows.set(key, emptyTally(login));
+    return rows.get(key);
+  };
+  for (const r of store.receipts.values()) addReceipt(row(r.login), r);
+  for (const a of store.avals.values()) addAval(row(a.by), a, nowMs);
+  return rows;
+}
+
+// The circuit breaker of one scout, from the lifetime counters (never from the bounded records): tripped once the
+// running counts crossed the line, and for good.
+function breakerOf(store, key) {
+  const c = store.counters.get(key);
+  const judged = c?.judged ?? 0, adverse = c?.adverse ?? 0, trippedAt = c?.tripped_at ?? null;
+  return {tripped: trippedAt !== null, adverse_rate: judged ? Number((adverse / judged).toFixed(4)) : 0, resolved_avals: judged,
+    rejected_avals: adverse, min_resolved_avals: CIRCUIT_BREAKER_MIN_RESOLVED, max_adverse_rate: MAX_ADVERSE_RATE, tripped_at: trippedAt};
+}
+// A scout's own line (F-1): verified merges from minDistinctRepoOwners repository owners, or a merged aval not drawn on
+// the bootstrap line, open the starter line; each such merged aval adds one, up to MAX_VOUCH_LINE.
+function lineCapacity(store, t) {
+  const grown = t.scouted_merged_prs - t.scouted_merged_on_bootstrap;
+  return t.owners.size >= store.limits.minDistinctRepoOwners || grown >= 1 ? Math.min(MAX_VOUCH_LINE, STARTER_VOUCH_LINE + grown) : 0;
+}
+
+// ------------------------------------------------------------------------------------------------ sponsor lines
+const lineEnd = l => Date.parse(l.expires_at);
+const drawnOn = (store, lineId, nowMs) => [...store.avals.values()]
+  .filter(a => a.sponsor_line_id === lineId && ['open', 'merged', 'rejected_slop'].includes(effectiveStatus(a, nowMs))).length;
+
+function lineProblem(store, lineId, repo, scoutKey, nowMs) {
+  const line = store.sponsorLines.get(lineId);
+  if (!line) return 'sponsor_line_not_found';
+  if (nowMs >= lineEnd(line)) return 'sponsor_line_expired';
+  if (!line.repos.includes(repo) || (line.scouts.length && !line.scouts.includes(scoutKey))) return 'sponsor_line_not_applicable';
+  if (drawnOn(store, lineId, nowMs) >= line.capacity) return 'sponsor_line_exhausted';
+  return null;
+}
+
+// A line that covers this repository and lends this scout an aval: one naming the scout first, then the one that ends first.
+function pickLine(store, repo, scoutKey, nowMs) {
+  const usable = [...store.sponsorLines.values()].filter(l => lineProblem(store, l.line_id, repo, scoutKey, nowMs) === null);
+  usable.sort((a, b) => (b.scouts.includes(scoutKey) - a.scouts.includes(scoutKey)) || (lineEnd(a) - lineEnd(b)) || byText(a.line_id, b.line_id));
+  return usable[0] ?? null;
+}
+
+const lineView = (store, l, nowMs) => {
+  const drawn = drawnOn(store, l.line_id, nowMs);
+  return {line_id: l.line_id, protocol: STANDING_PROTOCOL, kind: 'sponsor_newcomer_line', sponsor_login: l.sponsor_login,
+    repos: [...l.repos], scouts: [...l.scouts], capacity: l.capacity, drawn, remaining: Math.max(0, l.capacity - drawn),
+    created_at: l.created_at, expires_at: l.expires_at, active: nowMs < lineEnd(l) && drawn < l.capacity, note: l.note};
+};
+
+/**
+ * A sponsor (an org, a maintainer, a DevRel team) underwrites a pool of `capacity` newcomer Scout Avals on its own
+ * repositories (`repos`, 1 to 20), for every scout or only those it names (`scouts`), until `expiresAt` (90 days by
+ * default, at most 365). A scout with no record of their own may then co-sign there with the starter line of 2. No money
+ * is asked up front. Who may grant a line is the caller's to decide: this function trusts its caller.
+ */
+export function grantSponsorNewcomerLine(store, {sponsorLogin, repos, capacity = 10, scouts = [], expiresAt = null, note = '',
+  now = Date.now()} = {}) {
+  assertStore(store);
+  const sponsor = loginOf(sponsorLogin, 'sponsorLogin');
+  if (!Array.isArray(repos) || repos.length < 1 || repos.length > 20) bad('repos must list 1 to 20 owner/repo names.');
+  const repoKeys = [...new Set(repos.map(r => repoOf(r, 'repos')))];
+  if (!Number.isSafeInteger(capacity) || capacity < 1 || capacity > 1000) bad('capacity must be 1 to 1,000 avals.');
+  if (!Array.isArray(scouts) || scouts.length > 200) bad('scouts must list at most 200 GitHub logins.');
+  const scoutKeys = [...new Set(scouts.map(s => lower(loginOf(s, 'scouts'))))];
+  const nowMs = nowOf(now);
+  const expires = expiresAt === null || expiresAt === undefined ? nowMs + SPONSOR_LINE_DEFAULT_MS : timeOf(expiresAt, 'expiresAt');
+  if (expires <= nowMs || expires > nowMs + SPONSOR_LINE_MAX_MS) bad('expiresAt must fall within the next 365 days.');
+  const cleanNote = note === '' || note === null || note === undefined ? '' : cleanText(note, {field: 'note', min: 1, max: 140, code: 'invalid_field'});
+  for (const [id, l] of [...store.sponsorLines]) if (nowMs >= lineEnd(l)) { store.sponsorLines.delete(id); store.revision++; }
+  if (store.sponsorLines.size >= store.limits.maxSponsorLines) fail('standing_store_full', 'Every sponsor line slot is taken until one ends.');
+  const line = {line_id: idOf('gbl', {protocol: STANDING_PROTOCOL, kind: 'sponsor_newcomer_line', sponsor: lower(sponsor), repos: repoKeys,
+    capacity, scouts: scoutKeys, created_at: iso(nowMs)}), sponsor_login: sponsor, repos: repoKeys, capacity, scouts: scoutKeys,
+    created_at: iso(nowMs), expires_at: iso(expires), note: cleanNote};
+  store.sponsorLines.set(line.line_id, line);
+  store.revision++;
+  return deepFreeze(lineView(store, line, nowMs));
+}
+
+// ------------------------------------------------------------------------------------------------ scout eligibility
+const ELIGIBILITY_MESSAGES = Object.freeze({
+  scout_circuit_breaker_tripped: 'This scout line is closed for good: more than 22% of 3 or more judged avals were rejected as slop.',
+  scout_no_standing: 'A Scout Aval needs verified merges in repositories of 2 or more owners, a merged Scout Aval or a sponsor line first.',
+  scout_line_full: 'This scout line is full until one of its open avals settles.',
+  sponsor_line_not_found: 'No such sponsor line.',
+  sponsor_line_expired: 'This sponsor line has ended.',
+  sponsor_line_not_applicable: 'This sponsor line does not cover this repository or this scout.',
+  sponsor_line_exhausted: 'Every aval of this sponsor line is in use.',
+});
+
+function eligibility(store, {scoutKey, repo, bootstrap, sponsorLineId, findSponsorLine, nowMs}) {
+  const t = tallyLogin(store, scoutKey, nowMs);
+  const breaker = breakerOf(store, scoutKey);
+  const own = lineCapacity(store, t);
+  const out = {ok: false, reason: null, vouch_line_capacity: own, own_capacity: own, open_avals_count: t.active_scout_avals,
+    circuit_breaker: breaker, basis: own > 0 ? 'record' : null, sponsor_line_id: null};
+  if (breaker.tripped) return {...out, reason: 'scout_circuit_breaker_tripped'};
+  if (sponsorLineId) {
+    const problem = lineProblem(store, sponsorLineId, repo, scoutKey, nowMs);
+    if (problem) return {...out, reason: problem};
+    out.sponsor_line_id = sponsorLineId;
+    if (own < STARTER_VOUCH_LINE) { out.vouch_line_capacity = STARTER_VOUCH_LINE; out.basis = own > 0 ? 'record' : 'sponsor_line'; }
+  } else if (own === 0 && findSponsorLine) {
+    const line = pickLine(store, repo, scoutKey, nowMs);
+    if (line) { out.sponsor_line_id = line.line_id; out.vouch_line_capacity = STARTER_VOUCH_LINE; out.basis = 'sponsor_line'; }
+  }
+  if (out.vouch_line_capacity === 0 && bootstrap) { out.vouch_line_capacity = STARTER_VOUCH_LINE; out.basis = 'bootstrap'; }
+  if (out.vouch_line_capacity === 0) return {...out, reason: 'scout_no_standing'};
+  if (t.active_scout_avals >= out.vouch_line_capacity) return {...out, reason: 'scout_line_full'};
+  return {...out, ok: true};
+}
+
+/**
+ * Whether `scoutLogin` may record a Scout Aval on `repo` now, without recording one: {ok, reason, vouch_line_capacity,
+ * own_capacity, open_avals_count, circuit_breaker, basis ('record' | 'sponsor_line' | 'bootstrap'), sponsor_line_id}.
+ * A line of one's own needs verified merges from 2 repository owners (minDistinctRepoOwners) or a merged aval not on
+ * the bootstrap line. findSponsorLine: true looks for a sponsor line when the scout has no line of their own;
+ * bootstrap: true lends the starter line to a scout with none (the operator's allowBootstrapScouts).
+ */
+export function checkScoutEligibility(store, {scoutLogin, repo, bootstrap = false, sponsorLineId = null, findSponsorLine = false,
+  now = Date.now()} = {}) {
+  assertStore(store);
+  const scout = loginOf(scoutLogin, 'scoutLogin'), repoKey = repoOf(repo, 'repo');
+  if (sponsorLineId !== null && (typeof sponsorLineId !== 'string' || !LINE_ID_RE.test(sponsorLineId))) bad('sponsorLineId must be a gbl_ line id.');
+  return deepFreeze(eligibility(store, {scoutKey: lower(scout), repo: repoKey, bootstrap: bootstrap === true, sponsorLineId,
+    findSponsorLine: findSponsorLine === true, nowMs: nowOf(now)}));
+}
+
+// ------------------------------------------------------------------------------------------------ records and views
+const avalView = (a, nowMs) => {
+  const status = effectiveStatus(a, nowMs);
+  return {aval_id: a.aval_id, protocol: SCOUT_AVAL_PROTOCOL, kind: 'scout_aval', by: a.by, author: a.author, repo: a.repo,
+    pr_number: a.pr_number, pr_url: prUrl(a.repo, a.pr_number), head_sha: a.head_sha, diff_sha256: a.diff_sha256, carry_bps: a.carry_bps,
+    sponsor_line_id: a.sponsor_line_id, basis: a.basis, status, at: a.at, ends_at: iso(avalEnd(a)),
+    resolved_at: status === a.status ? a.resolved_at : iso(avalEnd(a)),
+    resolution_reason: status === a.status ? a.resolution_reason : 'aval_ttl',
+    carry_earned_cents: a.carry_earned_cents, funded_amount_cents: a.funded_amount_cents};
+};
+const receiptView = r => ({receipt_id: r.receipt_id, protocol: STANDING_PROTOCOL, kind: 'merge_receipt', login: r.login, repo: r.repo,
+  pr_number: r.pr_number, pr_url: prUrl(r.repo, r.pr_number), head_sha: r.head_sha, diff_sha256: r.diff_sha256, merged_at: r.merged_at,
+  scout_login: r.scout_login, scout_aval_id: r.scout_aval_id, funded_amount_cents: r.funded_amount_cents,
+  builder_payout_cents: r.builder_payout_cents, carry_earned_cents: r.carry_earned_cents, platform_fee_cents: r.platform_fee_cents});
+const frozenAval = (a, nowMs) => deepFreeze(avalView(a, nowMs));
+
+/**
+ * The Underwriter Carry split of a funded amount, in integer cents (exact for any amount up to MAX_FUNDED_CENTS):
+ * scouted (a Scout Aval on the merged commit): builder floor(85%), scout carry floor(carryBps, 10% by default);
+ * unscouted: builder floor(95%), no carry; the platform takes the rest (5%, and the rounding). Bookkeeping only.
+ */
+export function splitFundedAmount(fundedAmountCents, {scouted = true, carryBps = UNDERWRITER_CARRY_BPS} = {}) {
+  if (!isCents(fundedAmountCents)) bad(`fundedAmountCents must be whole cents from 0 to ${commas(MAX_FUNDED_CENTS)}.`);
+  if (!isBps(carryBps)) bad(`carryBps must be 0 to ${UNDERWRITER_CARRY_BPS} basis points.`);
+  const funded = BigInt(fundedAmountCents), carryShare = scouted === true ? BigInt(carryBps) : 0n;
+  const carry = funded * carryShare / 10_000n;
+  const builder = funded * (10_000n - BigInt(PLATFORM_FEE_BPS) - carryShare) / 10_000n;
+  return {funded_amount_cents: Number(funded), builder_payout_cents: Number(builder), carry_earned_cents: Number(carry),
+    platform_fee_cents: Number(funded - builder - carry)};
+}
+
+/**
+ * Records `login`'s Portable Merge Receipt for one merged pull request (repo, prNumber, its 40-hex head commit and
+ * the sha256 of its diff). The open Scout Aval pinned to that commit settles as merged and earns the carry of
+ * `fundedAmountCents` (splitFundedAmount); scoutLogin, when given, must name its scout (scout_aval_mismatch), and a
+ * scoutLogin with no aval on that commit is left out. Open avals pinned to another commit of the pull request expire.
+ * The same receipt again is answered with the record it made; another author or commit for the same pull request is
+ * merge_receipt_conflict. Returns the receipt (frozen).
+ */
+export function recordVerifiedMergeReceipt(store, {login, repo, prNumber, headSha, diffSha256, scoutLogin = null, fundedAmountCents = 0,
+  now = Date.now()} = {}) {
+  assertStore(store);
+  const author = loginOf(login, 'login'), repoKey = repoOf(repo, 'repo'), number = prOf(prNumber, 'prNumber');
+  const head = sha40Of(headSha, 'headSha'), diff = sha64Of(diffSha256, 'diffSha256');
+  const scout = scoutLogin === null || scoutLogin === undefined ? null : loginOf(scoutLogin, 'scoutLogin');
+  if (scout && lower(scout) === lower(author)) bad('scoutLogin cannot be the pull request\'s author.');
+  if (!isCents(fundedAmountCents)) bad(`fundedAmountCents must be whole cents from 0 to ${commas(MAX_FUNDED_CENTS)}.`);
+  const nowMs = nowOf(now);
+  sweep(store, nowMs);
+  for (const r of store.receipts.values()) {
+    if (r.repo !== repoKey || r.pr_number !== number) continue;
+    if (lower(r.login) === lower(author) && r.head_sha === head) return deepFreeze(receiptView(r));
+    fail('merge_receipt_conflict', 'This pull request already holds a merge receipt for another author or commit.');
+  }
+  const open = openAvalsFor(store, repoKey, number, nowMs);
+  // The aval on the merged commit: an open one, or one already resolved as merged without a receipt.
+  const match = open.find(a => a.head_sha === head) ?? [...store.avals.values()].find(a => a.repo === repoKey && a.pr_number === number
+    && a.head_sha === head && a.status === 'merged' && a.resolution_reason !== 'merge_receipt') ?? null;
+  if (match && scout && lower(match.by) !== lower(scout)) fail('scout_aval_mismatch', 'The Scout Aval on this commit names another scout.');
+  touchLogin(store, author, nowMs);
+  for (const a of open) if (a !== match) supersede(store, a, nowMs, 'head_moved');
+  const split = splitFundedAmount(fundedAmountCents, {scouted: Boolean(match), carryBps: match ? match.carry_bps : UNDERWRITER_CARRY_BPS});
+  if (match) {
+    // Judged once: an aval already resolved as merged (resolveScoutAvalOutcome) was counted then.
+    if (match.status === 'open') countJudgement(store, match.by, false, nowMs);
+    match.status = 'merged';
+    match.resolved_at = iso(nowMs);
+    match.resolution_reason = 'merge_receipt';
+    match.carry_earned_cents = split.carry_earned_cents;
+    match.funded_amount_cents = split.funded_amount_cents;
+    touchLogin(store, match.by, nowMs);
+  }
+  const receipt = {
+    receipt_id: idOf('gbr', {protocol: STANDING_PROTOCOL, kind: 'merge_receipt', login: lower(author), repo: repoKey, pr_number: number, head_sha: head}),
+    login: author, repo: repoKey, pr_number: number, head_sha: head, diff_sha256: diff, merged_at: iso(nowMs),
+    scout_login: match ? match.by : null, scout_aval_id: match ? match.aval_id : null, ...split,
+  };
+  store.receipts.set(receipt.receipt_id, receipt);
+  store.revision++;
+  trimRecords(store);
+  return deepFreeze(receiptView(receipt));
+}
+
+/**
+ * Records `scoutLogin`'s Scout Aval on `authorLogin`'s pull request, pinned to its 40-hex head commit and diff sha256.
+ * Refuses: the author co-signing their own (scout_self_vouch_refused), another scout's open aval on the same commit
+ * (scout_aval_exists), a tripped circuit breaker, no line (scout_no_standing: no line of one's own, no usable
+ * sponsorLineId and no bootstrap), a full line (scout_line_full), and a sponsor line that does not apply. The same aval
+ * again is answered with the record it made; an open aval pinned to another commit or diff expires first. Returns the
+ * aval (frozen): {aval_id, kind: 'scout_aval', by, head_sha, diff_sha256, carry_bps, basis, at, status, ...}. The
+ * caller decides who may co-sign where: the webhook never records one for a repository's own collaborator.
+ */
+export function recordScoutAval(store, {scoutLogin, authorLogin, repo, prNumber, headSha, diffSha256, carryBps = UNDERWRITER_CARRY_BPS,
+  sponsorLineId = null, bootstrap = false, now = Date.now()} = {}) {
+  assertStore(store);
+  const scout = loginOf(scoutLogin, 'scoutLogin'), author = loginOf(authorLogin, 'authorLogin');
+  if (lower(scout) === lower(author)) fail('scout_self_vouch_refused', 'A scout never co-signs their own pull request.');
+  const repoKey = repoOf(repo, 'repo'), number = prOf(prNumber, 'prNumber');
+  const head = sha40Of(headSha, 'headSha'), diff = sha64Of(diffSha256, 'diffSha256');
+  if (!isBps(carryBps)) bad(`carryBps must be 0 to ${UNDERWRITER_CARRY_BPS} basis points.`);
+  if (sponsorLineId !== null && (typeof sponsorLineId !== 'string' || !LINE_ID_RE.test(sponsorLineId))) bad('sponsorLineId must be a gbl_ line id.');
+  if (typeof bootstrap !== 'boolean') bad('bootstrap must be true or false.');
+  const nowMs = nowOf(now);
+  sweep(store, nowMs);
+  for (const a of openAvalsFor(store, repoKey, number, nowMs)) {
+    if (a.head_sha === head && a.diff_sha256 === diff) {
+      if (lower(a.by) === lower(scout)) return frozenAval(a, nowMs);
+      fail('scout_aval_exists', 'Another scout already co-signed this commit.');
+    }
+    supersede(store, a, nowMs, 'head_moved');
+  }
+  const e = eligibility(store, {scoutKey: lower(scout), repo: repoKey, bootstrap, sponsorLineId, findSponsorLine: false, nowMs});
+  if (!e.ok) fail(e.reason, ELIGIBILITY_MESSAGES[e.reason]);
+  touchLogin(store, scout, nowMs);
+  const at = iso(nowMs);
+  const aval = {
+    aval_id: idOf('gba', {protocol: SCOUT_AVAL_PROTOCOL, by: lower(scout), repo: repoKey, pr_number: number, head_sha: head, diff_sha256: diff, at}),
+    kind: 'scout_aval', by: scout, author, repo: repoKey, pr_number: number, head_sha: head, diff_sha256: diff, carry_bps: carryBps,
+    sponsor_line_id: e.sponsor_line_id, basis: e.basis, status: 'open', at, resolved_at: null, resolution_reason: null, carry_earned_cents: 0,
+    funded_amount_cents: 0,
+  };
+  store.avals.set(aval.aval_id, aval);
+  store.revision++;
+  trimRecords(store);
+  return frozenAval(aval, nowMs);
+}
+
+/**
+ * Settles an open Scout Aval: 'merged', 'closed_good_faith' (neutral: it frees the line and is never judged) or
+ * 'rejected_slop' (adverse: it counts toward the 22% circuit breaker). The same outcome again is answered with the
+ * record; another outcome for a settled aval is scout_aval_resolved. Returns the aval (frozen).
+ */
+export function resolveScoutAvalOutcome(store, {avalId, outcome, now = Date.now()} = {}) {
+  assertStore(store);
+  if (typeof avalId !== 'string' || !AVAL_ID_RE.test(avalId)) bad('avalId must be a gba_ aval id.');
+  if (!SCOUT_AVAL_OUTCOMES.includes(outcome)) bad(`outcome must be one of ${SCOUT_AVAL_OUTCOMES.join(', ')}.`);
+  const nowMs = nowOf(now);
+  sweep(store, nowMs);
+  const a = store.avals.get(avalId);
+  if (!a) fail('scout_aval_not_found', 'No such Scout Aval.');
+  if (a.status === outcome) return frozenAval(a, nowMs);
+  if (a.status !== 'open') fail('scout_aval_resolved', `This Scout Aval already ended (${a.status}).`);
+  a.status = outcome;
+  a.resolved_at = iso(nowMs);
+  a.resolution_reason = 'outcome';
+  if (outcome !== 'closed_good_faith') countJudgement(store, a.by, outcome === 'rejected_slop', nowMs);
+  touchLogin(store, a.by, nowMs);
+  store.revision++;
+  return frozenAval(a, nowMs);
+}
+
+/**
+ * A repository maintainer's judgement, `/gitbills reject-slop` on a pull request (F-2): its newest Scout Aval becomes
+ * rejected_slop, adverse for the scout's 22% circuit breaker, when it is open or was closed in good faith within
+ * REJECT_SLOP_WINDOW_MS (7 days; that close was neutral and counted nothing, so the judgement counts once). byLogin is
+ * never the scout nor the pull request's author (reject_slop_refused), so neither can judge their own; who else may is
+ * the caller's to decide (the webhook takes a repository's owners, members and collaborators only). The same
+ * judgement again is answered with the record, counted once. Refuses scout_aval_not_found (no aval on the pull
+ * request) and scout_aval_resolved (merged, expired, or closed longer ago). Returns the aval (frozen).
+ */
+export function rejectScoutAvalAsSlop(store, {repo, prNumber, byLogin, now = Date.now()} = {}) {
+  assertStore(store);
+  const repoKey = repoOf(repo, 'repo'), number = prOf(prNumber, 'prNumber'), judge = lower(loginOf(byLogin, 'byLogin'));
+  const nowMs = nowOf(now);
+  sweep(store, nowMs);
+  let a = null;
+  for (const x of store.avals.values()) if (x.repo === repoKey && x.pr_number === number) a = x;
+  if (!a) fail('scout_aval_not_found', 'No Scout Aval is on record for this pull request.');
+  if (judge === lower(a.by) || judge === lower(a.author))
+    fail('reject_slop_refused', 'Neither the scout nor the pull request\'s author can judge this Scout Aval.');
+  if (a.status === 'rejected_slop') return frozenAval(a, nowMs);
+  const closedAt = a.status === 'closed_good_faith' ? Date.parse(a.resolved_at) : NaN;
+  const judgeable = a.status === 'open' || (nowMs >= closedAt && nowMs - closedAt <= REJECT_SLOP_WINDOW_MS);
+  if (!judgeable) fail('scout_aval_resolved', `This Scout Aval already ended (${a.status}) and can no longer be judged.`);
+  a.status = 'rejected_slop';
+  a.resolved_at = iso(nowMs);
+  a.resolution_reason = 'reject_slop';
+  countJudgement(store, a.by, true, nowMs);
+  touchLogin(store, a.by, nowMs);
+  store.revision++;
+  return frozenAval(a, nowMs);
+}
+
+/**
+ * Forgets one repository (F-10), for one GitHub reports made private or deleted: its merge receipts, its Scout Avals
+ * (open ones too), its work bills (pending ones too) and its place on every sponsor line (a line left with no
+ * repository ends), then the contributors left with no record. Standing never names a private repository, also when it
+ * goes private later. The scouts' lifetime judgements stay: they name no repository. Returns the counts removed:
+ * {merge_receipts, scout_avals, work_bills, sponsor_lines}.
+ */
+export function purgeRepositoryRecords(store, {repo} = {}) {
+  assertStore(store);
+  const repoKey = repoOf(repo, 'repo');
+  const out = {merge_receipts: 0, scout_avals: 0, work_bills: 0, sponsor_lines: 0};
+  for (const [id, r] of [...store.receipts]) if (r.repo === repoKey) { store.receipts.delete(id); out.merge_receipts++; }
+  for (const [id, a] of [...store.avals]) if (a.repo === repoKey) { store.avals.delete(id); out.scout_avals++; }
+  for (const [id, b] of [...store.workBills]) if (b.target_repo === repoKey) { store.workBills.delete(id); out.work_bills++; }
+  for (const [id, l] of [...store.sponsorLines]) {
+    if (!l.repos.includes(repoKey)) continue;
+    const repos = l.repos.filter(r => r !== repoKey);
+    if (repos.length) store.sponsorLines.set(id, {...l, repos}); else store.sponsorLines.delete(id);
+    out.sponsor_lines++;
+  }
+  if (!Object.values(out).some(n => n > 0)) return Object.freeze(out);
+  const holders = new Set();
+  for (const r of store.receipts.values()) holders.add(lower(r.login));
+  for (const a of store.avals.values()) holders.add(lower(a.by));
+  for (const key of [...store.logins.keys()]) if (!holders.has(key)) store.logins.delete(key);
+  store.revision++;
+  return Object.freeze(out);
+}
+
+/** Expires (neutral) the open avals on one pull request pinned to another head commit, or to another diff when
+ * diffSha256 is given. Returns the avals it ended. */
+export function expireSupersededScoutAvals(store, {repo, prNumber, headSha, diffSha256 = null, now = Date.now()} = {}) {
+  assertStore(store);
+  const repoKey = repoOf(repo, 'repo'), number = prOf(prNumber, 'prNumber'), head = sha40Of(headSha, 'headSha');
+  const diff = diffSha256 === null || diffSha256 === undefined ? null : sha64Of(diffSha256, 'diffSha256');
+  const nowMs = nowOf(now);
+  sweep(store, nowMs);
+  const ended = [];
+  for (const a of openAvalsFor(store, repoKey, number, nowMs)) {
+    if (a.head_sha === head && (diff === null || a.diff_sha256 === diff)) continue;
+    supersede(store, a, nowMs, a.head_sha === head ? 'diff_changed' : 'head_moved');
+    ended.push(frozenAval(a, nowMs));
+  }
+  return ended;
+}
+
+/** The open Scout Aval of one pull request (pinned to headSha and diffSha256 when given), or null. */
+export function findOpenScoutAval(store, {repo, prNumber, headSha = null, diffSha256 = null, now = Date.now()} = {}) {
+  assertStore(store);
+  const repoKey = repoOf(repo, 'repo'), number = prOf(prNumber, 'prNumber');
+  const head = headSha === null || headSha === undefined ? null : sha40Of(headSha, 'headSha');
+  const diff = diffSha256 === null || diffSha256 === undefined ? null : sha64Of(diffSha256, 'diffSha256');
+  const nowMs = nowOf(now);
+  const found = openAvalsFor(store, repoKey, number, nowMs)
+    .find(a => (head === null || a.head_sha === head) && (diff === null || a.diff_sha256 === diff));
+  return found ? frozenAval(found, nowMs) : null;
+}
+
+/** One Scout Aval by id (frozen), or null. */
+export function getScoutAval(store, avalId, {now = Date.now()} = {}) {
+  assertStore(store);
+  const a = typeof avalId === 'string' ? store.avals.get(avalId) : undefined;
+  return a ? frozenAval(a, nowOf(now)) : null;
+}
+
+/**
+ * The gitbills-standing/1 Portable Standing Passport of @login (frozen): login, known (any record at all),
+ * vouch_line_capacity, open_avals_count, available_avals, circuit_breaker (from the lifetime counters), underwriter_carry_bps,
+ * stats, the newest 50 merge_receipts and scout_avals, the open work_bills it proposed, and the sponsor_lines it
+ * sponsors or is named on. A login with no record has a passport too: every count 0, as everyone starts.
+ */
+export function buildContributorStanding(store, login, {now = Date.now()} = {}) {
+  assertStore(store);
+  const name = loginOf(login, 'login'), key = lower(name), nowMs = nowOf(now);
+  const t = tallyLogin(store, key, nowMs);
+  const breaker = breakerOf(store, key);
+  const capacity = lineCapacity(store, t);
+  const receipts = [...store.receipts.values()].filter(r => lower(r.login) === key).reverse().slice(0, STANDING_LIST_MAX).map(receiptView);
+  const avals = [...store.avals.values()].filter(a => lower(a.by) === key).reverse().slice(0, STANDING_LIST_MAX).map(a => avalView(a, nowMs));
+  const lines = [...store.sponsorLines.values()].filter(l => lower(l.sponsor_login) === key || l.scouts.includes(key)).map(l => lineView(store, l, nowMs));
+  return deepFreeze({
+    protocol: STANDING_PROTOCOL,
+    login: t.login ?? store.logins.get(key)?.login ?? store.counters.get(key)?.login ?? name,
+    known: t.records > 0,
+    vouch_line_capacity: capacity,
+    open_avals_count: t.active_scout_avals,
+    available_avals: breaker.tripped ? 0 : Math.max(0, capacity - t.active_scout_avals),
+    circuit_breaker: breaker,
+    underwriter_carry_bps: UNDERWRITER_CARRY_BPS,
+    carry_split_bps: {builder: BUILDER_SHARE_BPS, scout_carry: UNDERWRITER_CARRY_BPS, platform: PLATFORM_FEE_BPS},
+    stats: {
+      merged_prs: t.merged_prs, distinct_repos: t.repos.size, distinct_repo_owners: t.owners.size, scouted_merged_prs: t.scouted_merged_prs,
+      bootstrap_scouted_merged_prs: t.scouted_merged_on_bootstrap,
+      scouted_rejected_prs: t.scouted_rejected_prs, scouted_closed_good_faith: t.scouted_closed_good_faith, scouted_expired: t.scouted_expired,
+      active_scout_avals: t.active_scout_avals, resolved_avals: breaker.resolved_avals, adverse_rate: breaker.adverse_rate,
+      carry_earned_cents: t.carry_earned_cents, builder_payout_cents: t.builder_payout_cents,
+    },
+    merge_receipts: receipts,
+    scout_avals: avals,
+    work_bills: listWorkBills(store, {proposer: name, now: nowMs}),
+    sponsor_lines: lines,
+    counts_are_receipts: true,
+    moves_money: false,
+  });
+}
+
+// ------------------------------------------------------------------------------------------------ work bills
+const billLapse = b => (b.status === 'open' ? Date.parse(b.expires_at) : Math.min(Date.parse(b.confirm_by), Date.parse(b.expires_at)));
+const billLapsed = (b, nowMs) => nowMs >= billLapse(b);
+const confirmCommand = id => `/gitbills work-bill ${id}`;
+const billView = (b, nowMs) => ({
+  bill_id: b.bill_id, protocol: WORK_BILL_PROTOCOL, kind: 'reciprocal_work_bill', proposer_login: b.proposer_login,
+  target_repo: b.target_repo, target_pr_number: b.target_pr_number, target_pr_url: prUrl(b.target_repo, b.target_pr_number),
+  offer_kind: b.offer_kind, offer_summary: b.offer_summary, requested_action: b.requested_action,
+  status: billLapsed(b, nowMs) ? 'expired' : b.status, proposer_verified: b.status === 'open',
+  created_at: b.created_at, confirmed_at: b.confirmed_at, expires_at: b.expires_at, confirm_by: b.confirm_by,
+  confirm_command: confirmCommand(b.bill_id),
+});
+const frozenBill = (b, nowMs) => deepFreeze(billView(b, nowMs));
+// The client address a pending bill was proposed from (the route passes lib/ipkey.mjs's key): never saved, never shown.
+const clientKeyOf = v => (typeof v === 'string' && CLIENT_KEY_RE.test(v) ? v : 'local');
+
+// Lapsed bills go; only an open bill's going changes what is saved.
+function purgeBills(store, nowMs) {
+  for (const [id, b] of [...store.workBills]) {
+    if (!billLapsed(b, nowMs)) continue;
+    store.workBills.delete(id);
+    if (b.status === 'open') store.revision++;
+  }
+}
+
+function createWorkBillRecord(store, input, clientKey) {
+  assertStore(store);
+  if (!plain(input)) bad('A work bill must be a JSON object.');
+  for (const key of Object.keys(input))
+    if (!WORK_BILL_FIELDS.has(key) && key !== 'now') bad(`Unknown field: ${/^[a-z_]{1,40}$/.test(key) ? key : 'a field'}.`);
+  const nowMs = nowOf(input.now ?? Date.now());
+  const proposer = loginOf(input.proposer_login, 'proposer_login');
+  const repoKey = repoOf(input.target_repo, 'target_repo');
+  const number = prOf(input.target_pr_number, 'target_pr_number');
+  if (!WORK_BILL_OFFER_KINDS.includes(input.offer_kind)) bad(`offer_kind must be one of ${WORK_BILL_OFFER_KINDS.join(', ')}.`);
+  if (!WORK_BILL_REQUESTED_ACTIONS.includes(input.requested_action)) bad(`requested_action must be one of ${WORK_BILL_REQUESTED_ACTIONS.join(', ')}.`);
+  const summary = cleanText(input.offer_summary, {field: 'offer_summary', min: 12, max: 280, code: 'offer_summary_refused'});
+  const expires = input.expires_at === undefined || input.expires_at === null ? nowMs + WORK_BILL_DEFAULT_TTL_MS : timeOf(input.expires_at, 'expires_at');
+  if (expires < nowMs + HOUR_MS || expires > nowMs + WORK_BILL_MAX_TTL_MS) bad('expires_at must fall between 1 hour and 30 days from now.');
+  purgeBills(store, nowMs);
+  const key = lower(proposer), client = clientKeyOf(clientKey);
+  const mine = [...store.workBills.values()].filter(b => lower(b.proposer_login) === key);
+  // The same offer for the same pull request again: the record it made (a pending one only to the address that
+  // proposed it, so nobody hands a proposer a bill they did not write).
+  const same = mine.find(b => b.target_repo === repoKey && b.target_pr_number === number && b.offer_kind === input.offer_kind
+    && b.requested_action === input.requested_action && (b.status === 'open' || b.client_key === client));
+  if (same) return {bill: frozenBill(same, nowMs), created: false};
+  if (mine.filter(b => b.status === 'open').length >= MAX_OPEN_WORK_BILLS)
+    fail('work_bill_limit_reached', `A proposer has at most ${MAX_OPEN_WORK_BILLS} open work bills at once.`);
+  const createdAt = iso(nowMs);
+  const billId = idOf('gbw', {protocol: WORK_BILL_PROTOCOL, proposer: key, target_repo: repoKey, target_pr_number: number,
+    offer_kind: input.offer_kind, requested_action: input.requested_action, offer_summary: summary, created_at: createdAt});
+  // The very same bill, written in the same millisecond from another address: the record already made.
+  const twin = store.workBills.get(billId);
+  if (twin) return {bill: frozenBill(twin, nowMs), created: false};
+  // A pending bill lives in memory only and counts against the address that proposed it (F-4): that address's oldest
+  // makes room for its new one, and no address ever pushes out another's.
+  const fromClient = [...store.workBills.values()].filter(b => b.status === 'pending_confirmation' && b.client_key === client);
+  if (fromClient.length >= MAX_PENDING_WORK_BILLS_PER_CLIENT) store.workBills.delete(fromClient[0].bill_id);
+  if (store.workBills.size >= store.limits.maxWorkBills) {
+    const own = [...store.workBills.values()].find(b => b.status === 'pending_confirmation' && b.client_key === client);
+    if (!own) fail('standing_store_full', 'Every work bill slot is taken until a pending bill lapses or an open one ends.');
+    store.workBills.delete(own.bill_id);
+  }
+  const bill = {
+    bill_id: billId, proposer_login: proposer, target_repo: repoKey, target_pr_number: number, offer_kind: input.offer_kind, offer_summary: summary,
+    requested_action: input.requested_action, status: 'pending_confirmation', created_at: createdAt, confirmed_at: null,
+    expires_at: iso(expires), confirm_by: iso(Math.min(expires, nowMs + WORK_BILL_CONFIRM_MS)), client_key: client,
+  };
+  store.workBills.set(bill.bill_id, bill);
+  // Nothing to save: a pending bill is saved only once its proposer confirms it.
+  return {bill: frozenBill(bill, nowMs), created: true};
+}
+
+/**
+ * Proposes a Reciprocal Work Bill: {proposer_login, target_repo, target_pr_number (the proposer's pull request that wants
+ * a review), offer_kind, offer_summary (12 to 280 characters of plain text, naming no site, e-mail address or @handle),
+ * requested_action, expires_at (optional: 1 hour to 30 days ahead, 14 days by default), now}. The bill waits in memory
+ * for its proposer's confirmation (confirmWorkBill) for 24 hours and is listed (and saved) only after it; at most 5
+ * pending bills per client address (clientKey; 'local' by default) and 5 open bills per proposer. Returns the bill
+ * (frozen).
+ */
+export function createWorkBill(store, input = {}, {clientKey = 'local'} = {}) {
+  return createWorkBillRecord(store, input, clientKey).bill;
+}
+
+/**
+ * Confirms a work bill from its proposer's own comment `/gitbills work-bill <id>` on the pull request it names (the
+ * webhook passes the comment's author, repository and number). prAuthor (the webhook passes the pull request's author,
+ * from the signed delivery) must then be the proposer, unless prAuthorIsMaintainer (the author is one of the
+ * repository's owners, members or collaborators), so nobody lists a bill on a stranger's pull request (F-8). Refuses:
+ * work_bill_not_found, work_bill_expired, work_bill_not_yours, work_bill_target_mismatch, work_bill_pr_not_yours,
+ * work_bill_limit_reached. Returns the bill (frozen), now open and saved with the store.
+ */
+export function confirmWorkBill(store, {billId, login, repo, prNumber, prAuthor, prAuthorIsMaintainer = false, now = Date.now()} = {}) {
+  assertStore(store);
+  if (typeof billId !== 'string' || !WORK_BILL_ID_RE.test(billId)) bad('billId must be a gbw_ work bill id.');
+  const who = loginOf(login, 'login'), repoKey = repoOf(repo, 'repo'), number = prOf(prNumber, 'prNumber'), nowMs = nowOf(now);
+  const b = store.workBills.get(billId);
+  if (!b) fail('work_bill_not_found', 'No such work bill: an unconfirmed bill lapses 24 hours after it is proposed.');
+  if (billLapsed(b, nowMs)) {
+    purgeBills(store, nowMs);
+    fail('work_bill_expired', 'This work bill has lapsed; propose it again.');
+  }
+  if (lower(b.proposer_login) !== lower(who)) fail('work_bill_not_yours', 'Only the proposer named on a work bill can confirm it.');
+  if (b.target_repo !== repoKey || b.target_pr_number !== number) fail('work_bill_target_mismatch', 'Confirm a work bill on the pull request it names.');
+  if (prAuthor !== undefined && prAuthorIsMaintainer !== true && !(isLogin(prAuthor) && lower(prAuthor) === lower(b.proposer_login)))
+    fail('work_bill_pr_not_yours', 'A work bill is confirmed on its proposer\'s own pull request.');
+  if (b.status === 'open') return frozenBill(b, nowMs);
+  const open = [...store.workBills.values()].filter(x => x.status === 'open' && !billLapsed(x, nowMs) && lower(x.proposer_login) === lower(who));
+  if (open.length >= MAX_OPEN_WORK_BILLS) fail('work_bill_limit_reached', `A proposer has at most ${MAX_OPEN_WORK_BILLS} open work bills at once.`);
+  b.status = 'open';
+  b.confirmed_at = iso(nowMs);
+  delete b.client_key;
+  store.revision++;
+  return frozenBill(b, nowMs);
+}
+
+/** The open (confirmed, unexpired) work bills, newest first, for one target repository and/or one proposer. */
+export function listWorkBills(store, {repo = null, proposer = null, now = Date.now(), limit = 100} = {}) {
+  assertStore(store);
+  const repoKey = repo === null || repo === undefined ? null : repoOf(repo, 'repo');
+  const who = proposer === null || proposer === undefined ? null : lower(loginOf(proposer, 'proposer'));
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) bad('limit must be 1 to 1,000.');
+  const nowMs = nowOf(now);
+  return Object.freeze([...store.workBills.values()]
+    .filter(b => b.status === 'open' && !billLapsed(b, nowMs) && (repoKey === null || b.target_repo === repoKey)
+      && (who === null || lower(b.proposer_login) === who))
+    .reverse().slice(0, limit).map(b => frozenBill(b, nowMs)));
+}
+
+// ------------------------------------------------------------------------------------------------ query and origin
+function queryEntries(query) {
+  if (query === undefined || query === null || query === '') return [];
+  if (typeof query === 'string') {
+    if (query.length > QUERY_MAX || /[\p{Cc}\p{Cf}\p{Cs}]/u.test(query)) return null;
+    return [...new URLSearchParams(query)];
+  }
+  if (query instanceof URLSearchParams) return query.toString().length > QUERY_MAX ? null : [...query];
+  if (plain(query)) {
+    const entries = [];
+    for (const key of Object.keys(query)) {
+      const d = Object.getOwnPropertyDescriptor(query, key);
+      if (!d || !Object.hasOwn(d, 'value') || typeof d.value !== 'string') return null;
+      entries.push([key, d.value]);
+    }
+    return entries;
+  }
+  return null;
+}
+// The fields a page takes, each at most once (link-tracking parameters ignored); null for anything else.
+function readQuery(query, fields) {
+  const entries = queryEntries(query);
+  if (entries === null) return null;
+  const out = {};
+  for (const [key, raw] of entries) {
+    if (TRACKING_PARAM_RE.test(key)) continue;
+    if (!fields.has(key) || Object.hasOwn(out, key)) return null;
+    out[key] = raw.trim();
+  }
+  return out;
+}
+function asksForJson(query) {
+  try {
+    const entries = queryEntries(query) ?? (typeof query === 'string' ? [...new URLSearchParams(query.slice(0, QUERY_MAX))] : []);
+    return entries.some(([key, value]) => key === 'format' && value.trim() === 'json');
+  } catch {
+    return false;
+  }
+}
+// The site's own origin for links: an https origin (http on a loopback name) with no path, else the host's default.
+function siteOrigin(origin, gitBills) {
+  const fallback = gitBills ? GITBILLS_SITE : VALUN_SITE;
+  if (typeof origin !== 'string' || !origin.trim()) return fallback;
+  const cleaned = cleanGateOrigin(origin);
+  return cleaned === VALUN_SITE && !/^\s*https:\/\/valun\.tech\/?\s*$/i.test(origin) ? fallback : cleaned;
+}
+// A login from a path segment: decoded once, then a GitHub login, else null.
+function loginFromParam(param) {
+  if (typeof param !== 'string' || !param || param.length > 160) return null;
+  let decoded;
+  try { decoded = decodeURIComponent(param); } catch { return null; }
+  return isLogin(decoded) ? decoded : null;
+}
+
+export const passportPath = login => `${CONTRIBUTORS_PATH}/${encodeURIComponent(login)}`;
+export const standingBadgePath = login => `${STANDING_BADGE_PREFIX}${encodeURIComponent(login)}.svg`;
+export const standingOgImagePath = login => `${STANDING_OG_PREFIX}${encodeURIComponent(login)}.png`;
+/** The README badge of @login as Markdown: the badge image, linked to the passport. */
+export const standingBadgeMarkdown = (login, origin = GITBILLS_SITE) =>
+  `[![${BADGE_LABEL}](${origin}${pathSafe(standingBadgePath(login))})](${origin}${pathSafe(passportPath(login))})`;
+
+// ------------------------------------------------------------------------------------------------ the payloads
+export const STANDING_NO_SCORE_NOTICE = 'No score and no rank: every number is a count of commit-pinned receipts, sorted by login.';
+// How Scout Aval & Underwriter Carry Works, as the page and its JSON say it.
+export const STANDING_HOW_IT_WORKS = deepFreeze([
+  {id: 'receipts', title: 'Every number is a receipt',
+    text: 'A Portable Merge Receipt is one merged pull request, pinned to its 40-character head commit and the sha256 of its diff. Your standing is the count of those receipts and of your Scout Avals. There is no score, no rank and no pedigree.'},
+  {id: 'zero', title: 'Everyone starts at zero',
+    text: 'A developer anywhere, or an agent with no history, starts with nothing on record. Get a pull request merged in a public repository that runs the GitBills App, as an outside contributor and by a maintainer who is not you (never by a bot), and you hold your first receipt.'},
+  {id: 'line', title: 'A starter Scout Vouch Line',
+    text: 'Receipts from repositories of 2 or more owners open a line of 2 Scout Avals at once; one owner\'s repositories alone never do. Each pull request you co-sign that merges adds one more, up to 10.'},
+  {id: 'aval', title: 'Co-sign one exact commit',
+    text: 'Comment the line below on a clean pull request by someone else, in a repository you do not maintain, naming its full head commit. The aval is pinned to that commit and its diff; a new commit, or 30 days open, ends it without penalty. Maintainers stay in charge: an aval is a co-signature, not a merge, and a maintainer\'s own vouch is a vouch, not an aval.',
+    command: '/gitbills vouch <40-hex head SHA> --scout'},
+  {id: 'carry', title: 'Underwriter Carry',
+    text: 'When the pull request of a funded issue merges with your aval on its commit: 85% to the builder, 10% carry to you, 5% to the platform, which also takes the rounding (under 2 cents). With no aval, the builder takes 95%. These are bookkeeping figures: nothing here moves money.'},
+  {id: 'breaker', title: 'The 22% circuit breaker',
+    text: 'A maintainer who rejects a co-signed pull request as slop comments the line below, within 7 days of closing it. Once 3 or more of your avals are judged (merged, or rejected as slop), a line where more than 22% were rejected as slop closes to new avals for good. A good-faith close and an expiry are neutral and never judged.',
+    command: '/gitbills reject-slop'},
+  {id: 'sponsors', title: 'Sponsor-backed newcomer lines',
+    text: 'An org, a maintainer or a DevRel team can sponsor a pool of newcomer avals on its own repositories, so a scout with no record yet can co-sign there, with no money up front.'},
+  {id: 'work-bills', title: 'Reciprocal Work Bills',
+    text: 'No cash? Offer work for a review: repro tests, issue triage, docs or types, or a security review, in exchange for a maintainer review within 48 hours or a Scout Aval. A bill is listed once its proposer confirms it with a comment on the pull request it names.',
+    command: '/gitbills work-bill <gbw_ id>'},
+]);
+const policyView = store => ({
+  starter_vouch_line: STARTER_VOUCH_LINE, max_vouch_line: MAX_VOUCH_LINE, min_distinct_repo_owners: store.limits.minDistinctRepoOwners,
+  vouch_line_growth: 'one more open aval per merged Scout Aval not drawn on the bootstrap line',
+  receipts_for: 'outside contributors, merged by a maintainer who is not the author and not a bot',
+  scout_aval_days: SCOUT_AVAL_TTL_MS / DAY_MS,
+  circuit_breaker: {min_resolved_avals: CIRCUIT_BREAKER_MIN_RESOLVED, max_adverse_rate: MAX_ADVERSE_RATE, judged: ['merged', 'rejected_slop'],
+    neutral: ['closed_good_faith', 'expired'], rejected_by: '/gitbills reject-slop', reject_window_days: REJECT_SLOP_WINDOW_MS / DAY_MS,
+    lifetime_counts: true},
+  underwriter_carry: {builder_bps: BUILDER_SHARE_BPS, scout_carry_bps: UNDERWRITER_CARRY_BPS, platform_bps: PLATFORM_FEE_BPS,
+    unscouted_builder_bps: 10_000 - PLATFORM_FEE_BPS, rounding: 'builder and carry are rounded down; the platform takes the rest'},
+  work_bills: {max_open_per_proposer: MAX_OPEN_WORK_BILLS, confirm_within_hours: WORK_BILL_CONFIRM_MS / HOUR_MS,
+    max_days: WORK_BILL_MAX_TTL_MS / DAY_MS, offer_kinds: [...WORK_BILL_OFFER_KINDS], requested_actions: [...WORK_BILL_REQUESTED_ACTIONS]},
+});
+const activeLines = (store, nowMs) => [...store.sponsorLines.values()].map(l => lineView(store, l, nowMs)).filter(l => l.active);
+const lineWords = r => (r.vouch_line_capacity > 0 ? `${r.active_scout_avals} of ${r.vouch_line_capacity}`
+  : r.active_scout_avals > 0 ? `${r.active_scout_avals} open, on a lent line` : 'none yet');
+
+function directoryPayload(store, {origin, page, nowMs}) {
+  const rows = [...tallyAll(store, nowMs).values()].filter(t => t.records > 0).sort((a, b) => byText(lower(a.login), lower(b.login)) || byText(a.login, b.login));
+  const pages = Math.max(1, Math.ceil(rows.length / STANDING_PAGE_SIZE));
+  const shown = rows.slice((page - 1) * STANDING_PAGE_SIZE, page * STANDING_PAGE_SIZE).map(t => {
+    const breaker = breakerOf(store, lower(t.login));
+    return {login: t.login, passport_url: `${origin}${pathSafe(passportPath(t.login))}`, merged_prs: t.merged_prs, distinct_repos: t.repos.size,
+      scouted_merged_prs: t.scouted_merged_prs, scouted_rejected_prs: t.scouted_rejected_prs, scouted_closed_good_faith: t.scouted_closed_good_faith,
+      scouted_expired: t.scouted_expired, active_scout_avals: t.active_scout_avals, vouch_line_capacity: lineCapacity(store, t),
+      circuit_breaker_tripped: breaker.tripped, adverse_rate: breaker.adverse_rate};
+  });
+  return {
+    protocol: STANDING_PROTOCOL, origin,
+    canonical_url: `${origin}${CONTRIBUTORS_PATH}`,
+    json_url: `${origin}${CONTRIBUTORS_PATH}?format=json`,
+    ordering: 'login', no_score: STANDING_NO_SCORE_NOTICE,
+    how_it_works: STANDING_HOW_IT_WORKS.map(h => ({...h})),
+    policy: policyView(store),
+    total: rows.length, page, pages, per_page: STANDING_PAGE_SIZE, contributors: shown,
+    work_bills: listWorkBills(store, {now: nowMs, limit: STANDING_LIST_MAX}),
+    sponsor_lines: activeLines(store, nowMs),
+    moves_money: false,
+    persisted: Boolean(store.pilot),
+  };
+}
+
+function passportPayload(standing, origin) {
+  const login = standing.login;
+  return {
+    ...standing,
+    passport_url: `${origin}${pathSafe(passportPath(login))}`,
+    json_url: `${origin}${pathSafe(passportPath(login))}?format=json`,
+    directory_url: `${origin}${CONTRIBUTORS_PATH}`,
+    og_image: `${origin}${pathSafe(standingOgImagePath(login))}`,
+    badge: {svg_url: `${origin}${pathSafe(standingBadgePath(login))}`, markdown: standingBadgeMarkdown(login, origin)},
+    no_score: STANDING_NO_SCORE_NOTICE,
+  };
+}
+
+// ------------------------------------------------------------------------------------------------ the pages
+const nav = isGitBillsHost => (isGitBillsHost ? gitBillsNav(CONTRIBUTORS_PATH) : productNav(CONTRIBUTORS_PATH));
+const code = v => `<code>${esc(v)}</code>`;
+const contributorLink = login => `<a href="${esc(pathSafe(passportPath(login)))}">${txt(`@${login}`)}</a>`;
+const prLink = (repo, number) => `<a href="${esc(pathSafe(prUrl(repo, number)))}">${txt(repo)}#${number}</a>`;
+const day = isoTime => esc(String(isoTime).slice(0, 10));
+const OFFER_WORDS = Object.freeze({write_repro_tests: 'write repro tests', triage_issues: 'triage issues', fix_docs_or_types: 'fix docs or types',
+  security_review: 'a security review'});
+const ASK_WORDS = Object.freeze({maintainer_review_48h: 'a maintainer review within 48 hours', scout_aval: 'a Scout Aval'});
+const AVAL_WORDS = Object.freeze({open: 'open', merged: 'merged', closed_good_faith: 'closed in good faith (neutral)',
+  rejected_slop: 'rejected as slop (adverse)', expired: 'expired (neutral)'});
+const OG_ALT = 'GitBills portable standing: counts of commit-pinned merge receipts and Scout Avals, no score and no rank.';
+
+function shell({title, description, canonicalUrl, ogTitle, ogImage, ogAlt, noindex, isGitBillsHost, main, footer}) {
+  const brand = isGitBillsHost ? 'GitBills' : 'Valun';
+  const social = ogImage ? `<meta property="og:type" content="profile">
+<meta property="og:site_name" content="${brand}">
+<meta property="og:url" content="${esc(canonicalUrl)}">
+<meta property="og:title" content="${esc(ogTitle)}">
+<meta property="og:description" content="${esc(description)}">
+<meta property="og:image" content="${esc(ogImage)}">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="${esc(ogAlt)}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${esc(ogTitle)}">
+<meta name="twitter:description" content="${esc(description)}">
+<meta name="twitter:image" content="${esc(ogImage)}">
+<meta name="twitter:image:alt" content="${esc(ogAlt)}">
+` : '';
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="${esc(STANDING_CSP)}">
+<meta name="referrer" content="no-referrer">
+${noindex ? '<meta name="robots" content="noindex">\n' : ''}<title>${esc(title)} &middot; ${brand}</title>
+<meta name="description" content="${esc(description)}">
+${canonicalUrl ? `<link rel="canonical" href="${esc(canonicalUrl)}">\n` : ''}<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+${social}<link rel="stylesheet" href="/site.css">
+<link rel="stylesheet" href="/bill.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><a class="brand" href="/">${brand}</a><nav aria-label="Main">${nav(isGitBillsHost)}</nav></header>
+<main id="main" class="bill">
+${main}
+</main>
+<footer class="foot"><p>${footer}</p></footer>
+</body>
+</html>`;
+}
+
+function howItWorks() {
+  const items = STANDING_HOW_IT_WORKS.map(h => `<li id="how-${esc(h.id)}"><strong>${esc(h.title)}.</strong> ${esc(h.text)}${h.command ? `<br>${code(h.command)}` : ''}</li>`);
+  return `<section class="section" aria-labelledby="how-head">
+<p class="eyebrow">${SCOUT_AVAL_PROTOCOL} &middot; aval and carry</p>
+<h2 id="how-head">How Scout Aval &amp; Underwriter Carry Works</h2>
+<ol class="list">
+${items.join('\n')}
+</ol>
+</section>`;
+}
+
+function workBillsTable(bills, {caption, emptyText}) {
+  if (!bills.length) return `<p class="small">${esc(emptyText)}</p>`;
+  const rows = bills.map(b => `<tr><th scope="row">${contributorLink(b.proposer_login)}</th><td>${prLink(b.target_repo, b.target_pr_number)}</td>`
+    + `<td>${esc(OFFER_WORDS[b.offer_kind])}: ${txt(b.offer_summary)}</td><td>${esc(ASK_WORDS[b.requested_action])}</td><td>${day(b.expires_at)}</td></tr>`);
+  return `<div class="table-wrap"><table class="plain">
+<caption>${caption}</caption>
+<thead><tr><th scope="col">Proposer</th><th scope="col">Pull request</th><th scope="col">Offers</th><th scope="col">Asks for</th><th scope="col">Until</th></tr></thead>
+<tbody>
+${rows.join('\n')}
+</tbody>
+</table></div>`;
+}
+
+function renderDirectory(p, {isGitBillsHost}) {
+  const rows = p.contributors.map(r => `<tr><th scope="row">${contributorLink(r.login)}</th><td class="num">${r.merged_prs}</td>`
+    + `<td class="num">${r.scouted_merged_prs} &middot; ${r.scouted_rejected_prs} &middot; ${r.active_scout_avals}</td>`
+    + `<td>${esc(lineWords(r))}</td><td>${r.circuit_breaker_tripped ? 'tripped' : 'clear'}</td></tr>`);
+  const table = rows.length ? `<div class="table-wrap"><table class="plain">
+<caption>Contributors on record &middot; page ${p.page} of ${p.pages} &middot; sorted by login</caption>
+<thead><tr><th scope="col">Contributor</th><th scope="col" class="num">Verified merges</th><th scope="col" class="num">Scouted (merged &middot; slop &middot; open)</th><th scope="col">Scout line</th><th scope="col">Breaker</th></tr></thead>
+<tbody>
+${rows.join('\n')}
+</tbody>
+</table></div>` : '<p class="small">No receipts are on record yet: the first merged pull request in a repository running the GitBills App starts the list.</p>';
+  const pager = p.pages > 1 ? `<p class="small">${p.page > 1 ? `<a href="${CONTRIBUTORS_PATH}?page=${p.page - 1}">Previous page</a>` : ''}${p.page > 1 && p.page < p.pages ? ' &middot; ' : ''}${p.page < p.pages ? `<a href="${CONTRIBUTORS_PATH}?page=${p.page + 1}">Next page</a>` : ''}</p>` : '';
+  const lines = p.sponsor_lines.length ? `<div class="table-wrap"><table class="plain">
+<caption>Sponsor-backed newcomer lines &middot; active</caption>
+<thead><tr><th scope="col">Sponsor</th><th scope="col">Repositories</th><th scope="col" class="num">Avals left</th><th scope="col">Until</th></tr></thead>
+<tbody>
+${p.sponsor_lines.map(l => `<tr><th scope="row">${contributorLink(l.sponsor_login)}</th><td>${l.repos.map(r => txt(r)).join(', ')}</td><td class="num">${l.remaining} of ${l.capacity}</td><td>${day(l.expires_at)}</td></tr>`).join('\n')}
+</tbody>
+</table></div>` : '<p class="small">No sponsor line is active right now.</p>';
+  const main = `<article aria-labelledby="standing-title">
+<header>
+<p class="eyebrow">${STANDING_PROTOCOL} &middot; Portable contributor standing &middot; counts of commit-pinned receipts &middot; no score, no rank</p>
+<h1 id="standing-title">Standing you can carry, one merged pull request at a time.</h1>
+<p class="lede">Every contributor here starts at zero and earns standing the same way: a merged pull request, pinned to its commit, or a co-signature on someone else&#39;s that merges. ${plural(p.total, 'contributor')} on record.</p>
+</header>
+${howItWorks()}
+<section class="section" aria-labelledby="directory-head">
+<p class="eyebrow">Directory</p>
+<h2 id="directory-head">Contributors on record</h2>
+<p class="measure">${esc(STANDING_NO_SCORE_NOTICE)} Open a login for its Portable Standing Passport, with every receipt behind its counts.</p>
+${table}
+${pager}
+</section>
+<section class="section" aria-labelledby="bills-head">
+<p class="eyebrow">${WORK_BILL_PROTOCOL}</p>
+<h2 id="bills-head">Open Reciprocal Work Bills</h2>
+<p class="measure">Work offered for a review, with no cash. Each bill was confirmed by its proposer on the pull request it names. Propose one with a JSON POST to ${code(WORK_BILLS_PATH)}, then comment its ${code('/gitbills work-bill')} line on that pull request within 24 hours.</p>
+${workBillsTable(p.work_bills, {caption: 'Open work bills &middot; newest first', emptyText: 'No work bill is open right now.'})}
+</section>
+<section class="section" aria-labelledby="lines-head">
+<p class="eyebrow">Sponsors</p>
+<h2 id="lines-head">Sponsor-backed newcomer lines</h2>
+${lines}
+</section>
+<section class="section" aria-labelledby="care-head">
+<p class="eyebrow">Read with care</p>
+<h2 id="care-head">What standing is, and what it is not</h2>
+<ol class="list">
+<li><strong>Counts, not judgments.</strong> A count is a number of receipts or avals, each listed on its passport with its commit and diff hash.</li>
+<li><strong>Bookkeeping, not payment.</strong> Carry and payout figures record how a funded issue would split; nothing on this page moves money.</li>
+<li><strong>Bounded.</strong> When a list is full, the contributor holding the most records gives up their oldest first; a contributor gone quiet for a long time may drop off a full list, never one with an open aval. A closed scout line stays closed either way.</li>
+</ol>
+</section>
+</article>`;
+  return shell({
+    title: 'Portable contributor standing', description: `Portable contributor standing on GitBills: counts of commit-pinned merge receipts and Scout Avals, no score and no rank. ${plural(p.total, 'contributor')} on record.`,
+    canonicalUrl: p.page > 1 ? `${p.canonical_url}?page=${p.page}` : p.canonical_url, ogTitle: 'Portable contributor standing on GitBills',
+    ogImage: `${p.origin}/${isGitBillsHost ? 'gitbills-gate-og.png' : 'og.png'}`, ogAlt: OG_ALT, noindex: false, isGitBillsHost, main,
+    footer: `${STANDING_PROTOCOL} &middot; <a href="${CONTRIBUTORS_PATH}?format=json${p.page > 1 ? `&amp;page=${p.page}` : ''}">This page as JSON</a> &middot; <a href="/gate">PR Gate</a> &middot; <a href="/app">Install hub</a>`,
+  });
+}
+
+function renderPassport(p, {isGitBillsHost}) {
+  const who = `@${p.login}`, st = p.stats, cb = p.circuit_breaker;
+  const card = (label, amount, small) => `<li class="badge"><span class="label">${label}</span><span class="index-amount">${amount}</span><span class="small">${small}</span></li>`;
+  const cards = [
+    card('Verified merges', commas(st.merged_prs), `in ${plural(st.distinct_repos, 'repository', 'repositories')}`),
+    card('Scouted merges', commas(st.scouted_merged_prs), `${st.scouted_rejected_prs} rejected as slop &middot; ${st.scouted_closed_good_faith + st.scouted_expired} neutral`),
+    card('Scout Vouch Line', p.vouch_line_capacity > 0 ? `${p.open_avals_count} of ${p.vouch_line_capacity}` : (p.open_avals_count > 0 ? `${p.open_avals_count} open` : 'not yet'),
+      p.vouch_line_capacity > 0 ? `open now &middot; one more per scouted merge, up to ${MAX_VOUCH_LINE}` : 'opens with verified merges from 2 repository owners'),
+    card('Circuit breaker', cb.tripped ? 'tripped' : 'clear', `${(cb.adverse_rate * 100).toFixed(1)}% adverse over ${plural(cb.resolved_avals, 'judged aval')} &middot; trips above 22% at 3 or more`),
+    card('Carry on record', dollars(st.carry_earned_cents), `${UNDERWRITER_CARRY_BPS / 100}% carry on funded merges &middot; bookkeeping`),
+  ].join('\n');
+  const receipts = p.merge_receipts.length ? `<div class="table-wrap"><table class="plain">
+<caption>Portable Merge Receipts &middot; newest first</caption>
+<thead><tr><th scope="col">Pull request</th><th scope="col">Commit</th><th scope="col">Diff sha256</th><th scope="col">Merged</th><th scope="col">Co-signed by</th><th scope="col">Split (builder &middot; carry &middot; platform)</th></tr></thead>
+<tbody>
+${p.merge_receipts.map(r => `<tr><th scope="row">${prLink(r.repo, r.pr_number)}</th><td>${code(r.head_sha.slice(0, 12))}</td><td>${code(`${r.diff_sha256.slice(0, 16)}`)}&hellip;</td><td>${day(r.merged_at)}</td>`
+  + `<td>${r.scout_login ? contributorLink(r.scout_login) : 'none'}</td><td>${r.funded_amount_cents ? `${dollars(r.builder_payout_cents)} &middot; ${dollars(r.carry_earned_cents)} &middot; ${dollars(r.platform_fee_cents)}` : 'not funded'}</td></tr>`).join('\n')}
+</tbody>
+</table></div>` : '<p class="small">No merge receipt yet.</p>';
+  const avals = p.scout_avals.length ? `<div class="table-wrap"><table class="plain">
+<caption>Scout Avals &middot; newest first</caption>
+<thead><tr><th scope="col">Pull request</th><th scope="col">Author</th><th scope="col">Commit</th><th scope="col">Status</th><th scope="col">Recorded</th><th scope="col">Carry</th></tr></thead>
+<tbody>
+${p.scout_avals.map(a => `<tr><th scope="row">${prLink(a.repo, a.pr_number)}</th><td>${contributorLink(a.author)}</td><td>${code(a.head_sha.slice(0, 12))}</td>`
+  + `<td>${esc(AVAL_WORDS[a.status])}</td><td>${day(a.at)}</td><td>${a.carry_earned_cents ? dollars(a.carry_earned_cents) : '&mdash;'}</td></tr>`).join('\n')}
+</tbody>
+</table></div>` : '<p class="small">No Scout Aval yet.</p>';
+  const lede = p.known
+    ? `${plural(st.merged_prs, 'verified merge')} in ${plural(st.distinct_repos, 'repository', 'repositories')}, ${plural(st.scouted_merged_prs, 'co-signed pull request')} merged and ${st.scouted_rejected_prs} rejected as slop. The receipts behind every count are listed below.`
+    : 'No receipts yet. Everyone starts here: one pull request merged in a public repository that runs the GitBills App, as an outside contributor and by a maintainer who is not its author, earns the first receipt.';
+  const main = `<article aria-labelledby="passport-title">
+<header>
+<p class="eyebrow">${STANDING_PROTOCOL} &middot; Portable Standing Passport &middot; counts of commit-pinned receipts</p>
+<h1 id="passport-title">${txt(who)}</h1>
+<p class="lede">${esc(lede)}</p>
+</header>
+<section aria-labelledby="counts-head">
+<h2 id="counts-head" class="sr-only">Counts</h2>
+<ul class="badges">
+${cards}
+</ul>
+</section>
+<section class="section" aria-labelledby="badge-head">
+<p class="eyebrow">README badge</p>
+<h2 id="badge-head">Show this standing anywhere</h2>
+<p class="measure">Paste this Markdown into a profile or a README. The badge reads the same counts, live.</p>
+<pre class="bill-cmd" aria-label="Markdown standing badge"><code>${txt(p.badge.markdown)}</code></pre>
+</section>
+<section class="section" aria-labelledby="receipts-head">
+<p class="eyebrow">Receipts</p>
+<h2 id="receipts-head">Portable Merge Receipts</h2>
+${receipts}
+</section>
+<section class="section" aria-labelledby="avals-head">
+<p class="eyebrow">${SCOUT_AVAL_PROTOCOL}</p>
+<h2 id="avals-head">Scout Avals</h2>
+${avals}
+</section>
+<section class="section" aria-labelledby="bills-head">
+<p class="eyebrow">${WORK_BILL_PROTOCOL}</p>
+<h2 id="bills-head">Open Reciprocal Work Bills</h2>
+${workBillsTable(p.work_bills, {caption: 'Open work bills by this contributor', emptyText: 'No open work bill.'})}
+</section>
+<section class="section" aria-labelledby="care-head">
+<p class="eyebrow">Read with care</p>
+<h2 id="care-head">How to read this passport</h2>
+<ol class="list">
+<li><strong>${esc(STANDING_NO_SCORE_NOTICE)}</strong></li>
+<li><strong>Receipts come from GitHub.</strong> A merge counts when GitHub reports an outside contributor&#39;s pull request merged by a person other than its author (never a bot), in a public repository running the GitBills App. A repository that goes private drops off.</li>
+<li><strong>Bookkeeping only.</strong> Carry and payout figures record how a funded issue splits; nothing on this page moves money.</li>
+</ol>
+<p class="small"><a href="${CONTRIBUTORS_PATH}">All contributors</a> &middot; <a href="${CONTRIBUTORS_PATH}#how-head">How Scout Aval &amp; Underwriter Carry Works</a></p>
+</section>
+</article>`;
+  const description = p.known
+    ? `${scrub(who)} on GitBills: ${plural(st.merged_prs, 'verified merge')}, ${plural(st.scouted_merged_prs, 'scouted merge')}, ${st.scouted_rejected_prs} rejected as slop. Counts of commit-pinned receipts, no score.`
+    : `${scrub(who)} has no receipts on GitBills yet. Everyone starts at zero: one merged pull request earns the first.`;
+  return shell({
+    title: `${scrub(who)}: Portable Standing Passport`, description, canonicalUrl: p.passport_url, ogTitle: `${scrub(who)}: portable standing on GitBills`,
+    ogImage: p.og_image, ogAlt: `${scrub(who)}: GitBills Portable Standing Passport, counts of commit-pinned receipts.`, noindex: !p.known, isGitBillsHost, main,
+    footer: `${STANDING_PROTOCOL} &middot; <a href="${esc(pathSafe(passportPath(p.login)))}?format=json">This passport as JSON</a> &middot; <a href="${CONTRIBUTORS_PATH}">All contributors</a> &middot; <a href="/gate">PR Gate</a>`,
+  });
+}
+
+function renderInvalidPage({isGitBillsHost, heading, message}) {
+  const main = `<article aria-labelledby="standing-invalid-title">
+<h1 id="standing-invalid-title">${esc(heading)}</h1>
+<p class="lede">${esc(message)}</p>
+<p class="cta"><a class="btn primary" href="${CONTRIBUTORS_PATH}">All contributors</a> <a class="btn" href="/gate">PR Gate</a></p>
+</article>`;
+  return shell({title: heading, description: message, canonicalUrl: null, ogImage: null, noindex: true, isGitBillsHost, main,
+    footer: `${STANDING_PROTOCOL} &middot; <a href="${CONTRIBUTORS_PATH}">All contributors</a>`});
+}
+
+// ------------------------------------------------------------------------------------------------ the routes
+const QUERY_HELP = 'The directory takes only format=html or format=json and page=N; a passport takes only format, each at most once. Link-tracking parameters are ignored.';
+const LOGIN_HELP = 'A contributor link names one GitHub login: letters, digits, hyphens and underscores, at most 39 characters.';
+const PAGE_RE = /^[1-9][0-9]{0,4}$/;
+
+/**
+ * GET /contributors (loginParam null: the directory) and GET /contributors/<login> (loginParam: the path segment, as
+ * sent or decoded). The query's format=html|json decides the format; the directory also takes page=N (100 per page).
+ * Options: store (a standing store), origin, isGitBillsHost, now. Returns {status, headers, body, payload}: 400
+ * invalid_query or invalid_login with fixed text that echoes nothing, as HTML or, when the query asks for it, as JSON.
+ */
+export function createStandingResponse({loginParam = null, query, store, origin = GITBILLS_SITE, isGitBillsHost = true, now = Date.now()} = {}) {
+  assertStore(store);
+  const gitBills = isGitBillsHost === true;
+  const site = siteOrigin(origin, gitBills);
+  const nowMs = nowOf(now);
+  const passport = loginParam !== null && loginParam !== undefined;
+  const q = readQuery(query, passport ? PASSPORT_FIELDS : DIRECTORY_FIELDS);
+  const refuse = (codeName, heading, message) => {
+    const error = {code: codeName, message};
+    if (asksForJson(query)) return {status: 400, headers: JSON_ERROR_HEADERS, body: toWireJson({error: codeName, message}), payload: null, error};
+    return {status: 400, headers: ERROR_HEADERS, body: renderInvalidPage({isGitBillsHost: gitBills, heading, message}), payload: null, error};
+  };
+  if (q === null || (q.format && !FORMATS.has(q.format))) return refuse('invalid_query', 'This standing link is not valid', QUERY_HELP);
+  const json = q.format === 'json';
+  if (passport) {
+    const login = loginFromParam(loginParam);
+    if (!login) return refuse('invalid_login', 'This contributor link is not valid', LOGIN_HELP);
+    const payload = passportPayload(buildContributorStanding(store, login, {now: nowMs}), site);
+    if (json) return {status: 200, headers: payload.known ? STANDING_JSON_HEADERS : NOINDEX_JSON_HEADERS, body: toWireJson(payload), payload};
+    return {status: 200, headers: payload.known ? STANDING_HEADERS : NOINDEX_HEADERS,
+      body: keepCodeWhole(renderPassport(payload, {isGitBillsHost: gitBills})), payload};
+  }
+  if (q.page !== undefined && q.page !== '' && !PAGE_RE.test(q.page)) return refuse('invalid_query', 'This standing link is not valid', QUERY_HELP);
+  const page = q.page ? Number(q.page) : 1;
+  const payload = directoryPayload(store, {origin: site, page, nowMs});
+  if (page > payload.pages) return refuse('invalid_query', 'This standing link is not valid', QUERY_HELP);
+  if (json) return {status: 200, headers: STANDING_JSON_HEADERS, body: toWireJson(payload), payload};
+  return {status: 200, headers: STANDING_HEADERS, body: keepCodeWhole(renderDirectory(payload, {isGitBillsHost: gitBills})), payload};
+}
+
+/** GET /badge/standing/<login>.svg: the README badge, counts only (no login in it). Returns {status, headers, body}. */
+export function createStandingBadgeResponse({loginParam, store, now = Date.now()} = {}) {
+  assertStore(store);
+  const login = loginFromParam(loginParam);
+  if (!login) return {status: 400, headers: BADGE_ERROR_HEADERS, body: renderBadge(BADGE_LABEL, 'invalid login', BADGE_DUST)};
+  const s = buildContributorStanding(store, login, {now});
+  const st = s.stats;
+  const right = s.circuit_breaker.tripped
+    ? `${plural(st.merged_prs, 'verified merge')} ${MIDDOT} line closed`
+    : `${plural(st.merged_prs, 'verified merge')} ${MIDDOT} ${commas(st.scouted_merged_prs)} scouted`;
+  const color = s.circuit_breaker.tripped ? BADGE_CAUTION : s.known ? BADGE_LIVE : BADGE_DUST;
+  return {status: 200, headers: STANDING_BADGE_HEADERS, body: renderBadge(BADGE_LABEL, right, color)};
+}
+
+// The cards' renders (F-3): the 400 card once, and each passport's card once per distinct set of counts it draws.
+const invalidStandingCard = oncePngCard(() => renderStandingPng({}));
+const STANDING_CARDS = createPngCardCache({max: 256});
+
+// What renderStandingPng draws from a passport, and nothing else: the card's cache key and its only input.
+function standingCardInput(store, login, nowMs) {
+  const key = lower(login), t = tallyLogin(store, key, nowMs), breaker = breakerOf(store, key);
+  return {login: t.login ?? store.logins.get(key)?.login ?? store.counters.get(key)?.login ?? login,
+    stats: {merged_prs: t.merged_prs, scouted_merged_prs: t.scouted_merged_prs, adverse_rate: breaker.adverse_rate},
+    circuit_breaker: {tripped: breaker.tripped, adverse_rate: breaker.adverse_rate},
+    vouch_line_capacity: lineCapacity(store, t), open_avals_count: t.active_scout_avals};
+}
+
+/**
+ * GET /og/standing/<login>.png: the passport's og:image, its 1200x630 card (gitbills-png-og.mjs renderStandingPng), counts
+ * only. A login it cannot take is the one 400 card that names nobody, rendered once, no-store; a login with no record
+ * yet is the card of every count at 0, as everyone starts, kept a minute as the passport is. A card is drawn once per
+ * distinct set of counts (a 256-card LRU) and carries the SHA-256 ETag of its bytes. Returns {status, headers, body}.
+ */
+export function createStandingCardResponse({loginParam, store, now = Date.now()} = {}) {
+  assertStore(store);
+  const login = loginFromParam(loginParam);
+  if (!login) {
+    const card = invalidStandingCard();
+    return {status: 400, headers: {...card.headers, 'Cache-Control': 'no-store'}, body: card.body};
+  }
+  const input = standingCardInput(store, login, nowOf(now));
+  const card = STANDING_CARDS.get(JSON.stringify(input), () => renderStandingPng(input));
+  return {status: 200, headers: {...card.headers, 'Cache-Control': 'public, max-age=60'}, body: card.body};
+}
+
+function readJsonBody(rawBody) {
+  let bytes;
+  if (typeof rawBody === 'string') bytes = Buffer.from(rawBody, 'utf8');
+  else if (rawBody instanceof Uint8Array) bytes = Buffer.from(rawBody.buffer, rawBody.byteOffset, rawBody.byteLength);
+  else fail('invalid_json', 'Send the work bill as a JSON object.');
+  if (bytes.byteLength > WORK_BILL_MAX_BYTES) fail('too_large', `A work bill is at most ${WORK_BILL_MAX_BYTES} bytes of JSON.`);
+  let value;
+  try { value = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes)); }
+  catch { fail('invalid_json', 'The body must be UTF-8 JSON.'); }
+  if (!plain(value)) fail('invalid_json', 'The body must be a JSON object.');
+  return value;
+}
+
+const WORK_BILL_QUERY_HELP = 'List work bills with repo=owner/repo and/or proposer=login, each at most once.';
+const headerOf = (headers, name) => {
+  if (!headers || typeof headers !== 'object') return undefined;
+  const value = typeof headers.get === 'function' ? headers.get(name) ?? undefined
+    : Object.hasOwn(headers, name) ? headers[name] : headers[Object.keys(headers).find(k => k.toLowerCase() === name)];
+  return Array.isArray(value) ? value.join(', ') : value;
+};
+
+/**
+ * The refusal of a work-bill POST its request headers decide (F-4), before any body is read: 415 json_required unless
+ * the Content-Type is application/json (a form or text/plain post, which a page elsewhere can send without asking, never
+ * proposes a bill), and 403 cross_origin when Sec-Fetch-Site says cross-site or an Origin header names another host
+ * than Host (Origin: null included). Returns the answer ({status, headers, body, payload: null, error}) or null.
+ */
+export function workBillPostRefusal(headers) {
+  const refuse = (code, message) => ({status: STANDING_ERRORS[code], headers: WORK_BILL_POST_HEADERS,
+    body: toWireJson({error: code, message}), payload: null, error: {code, message}});
+  if (!/^application\/json[ \t]*(?:;|$)/i.test(String(headerOf(headers, 'content-type') ?? '').trim()))
+    return refuse('json_required', 'Send the work bill as Content-Type: application/json.');
+  if (String(headerOf(headers, 'sec-fetch-site') ?? '').trim().toLowerCase() === 'cross-site')
+    return refuse('cross_origin', 'A work bill is proposed from GitBills itself or a client, never from another site.');
+  const origin = headerOf(headers, 'origin');
+  if (origin !== undefined) {
+    let same = false;
+    try {
+      const u = new URL(String(origin));
+      same = ['http:', 'https:'].includes(u.protocol) && !u.username && !u.password
+        && u.host.toLowerCase() === String(headerOf(headers, 'host') ?? '').trim().toLowerCase();
+    } catch { same = false; }
+    if (!same) return refuse('cross_origin', 'A work bill is proposed from GitBills itself or a client, never from another site.');
+  }
+  return null;
+}
+
+/**
+ * GET (and HEAD) /pilot/v1/gitbills/work-bills: the open work bills, newest first, for ?repo= and/or ?proposer=.
+ * POST /pilot/v1/gitbills/work-bills: a JSON object of at most 8 KiB with the fields of createWorkBill (no others):
+ * 201 with the pending bill and the comment that confirms it, or 200 with the bill an identical offer already made.
+ * headers (the request's; the route passes them): given, a POST must pass workBillPostRefusal first. clientKey: the
+ * address the pending bill counts against (createWorkBill). A pending bill lives in memory only, so a POST saves
+ * nothing (persisted: false); confirming it saves it. Anything else is 405 method_not_allowed (Allow: GET, HEAD,
+ * POST). Refusals answer {error, message} with their status (STANDING_ERRORS). Resolves {status, headers, body, payload}.
+ */
+export async function createWorkBillsResponse({method = 'GET', query, rawBody, headers = null, clientKey = 'local', store, origin = GITBILLS_SITE,
+  now = Date.now()} = {}) {
+  assertStore(store);
+  const site = siteOrigin(origin, true);
+  const nowMs = nowOf(now);
+  const verb = typeof method === 'string' ? method.toUpperCase() : '';
+  if (verb === 'POST' && headers !== null && headers !== undefined) {
+    const refused = workBillPostRefusal(headers);
+    if (refused) return refused;
+  }
+  try {
+    if (verb === 'GET' || verb === 'HEAD') {
+      const q = readQuery(query, WORK_BILL_QUERY_FIELDS);
+      if (q === null || (q.repo && !repoParts(q.repo)) || (q.proposer && !isLogin(q.proposer))) fail('invalid_query', WORK_BILL_QUERY_HELP);
+      const repo = q.repo ? lower(q.repo) : null, proposer = q.proposer || null;
+      const bills = listWorkBills(store, {repo, proposer, now: nowMs});
+      const payload = {protocol: WORK_BILL_PROTOCOL, origin: site, filters: {repo, proposer}, total: bills.length, work_bills: bills,
+        listed: 'open bills confirmed by their proposers, newest first', persisted: Boolean(store.pilot)};
+      return {status: 200, headers: WORK_BILL_GET_HEADERS, body: toWireJson(payload), payload};
+    }
+    if (verb === 'POST') {
+      const input = readJsonBody(rawBody);
+      for (const key of Object.keys(input))
+        if (!WORK_BILL_FIELDS.has(key)) bad(`Unknown field: ${/^[a-z_]{1,40}$/.test(key) ? key : 'a field'}.`);
+      const {bill, created} = createWorkBillRecord(store, {...input, now: nowMs}, clientKey);
+      // A pending bill is never saved (F-4): no state write, and the public read cache keeps its generation.
+      const persisted = bill.status === 'open' ? (store.pilot ? true : null) : false;
+      const payload = {protocol: WORK_BILL_PROTOCOL, ok: true, created, work_bill: bill,
+        next: bill.status === 'pending_confirmation'
+          ? {confirm_command: bill.confirm_command, comment_on: bill.target_pr_url, comment_by: bill.proposer_login, before: bill.confirm_by}
+          : null,
+        persisted};
+      return {status: created ? 201 : 200, headers: WORK_BILL_POST_HEADERS, body: toWireJson(payload), payload};
+    }
+    fail('method_not_allowed', 'Use GET to list work bills or POST to propose one.');
+  } catch (error) {
+    if (!(error instanceof PilotError) || !Object.hasOwn(STANDING_ERRORS, error.code)) throw error;
+    const headers = error.code === 'method_not_allowed' ? {...WORK_BILL_POST_HEADERS, Allow: 'GET, HEAD, POST'} : WORK_BILL_POST_HEADERS;
+    return {status: error.status, headers, body: toWireJson({error: error.code, message: error.message}), payload: null,
+      error: {code: error.code, message: error.message}};
+  }
+}

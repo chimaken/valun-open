@@ -19,7 +19,8 @@ import {PUBLIC_ORIGIN} from '../lib/pilot/units.mjs';
 import {productNav, gitBillsNav} from '../lib/pilot/product-nav.mjs';
 import {STUDY_CSP} from '../lib/pilot/gitbills-study.mjs';
 import {APP_CSP} from '../lib/pilot/gitbills-app-install.mjs';
-import {GATE_CSP} from '../lib/pilot/gitbills-gate.mjs';
+import {GATE_CSP, buildGatePayload} from '../lib/pilot/gitbills-gate.mjs';
+import {parseVouchCommand} from '../lib/pilot/gitbills-app-webhook.mjs';
 import {runDeepStaticSignals} from '../lib/pilot/tab-clearing.mjs';
 import {auditPrDiff} from '../lib/pilot/gitbills-audit.mjs';
 import {evaluatePrSlopGate} from '../lib/pilot/slop-gate.mjs';
@@ -272,7 +273,9 @@ test('constants: protocol, paths, reserved names, cache times and bounds, budget
     'coop', 'zcash', 'network', 'start', 'home', 'trust', 'demo', 'specialists', 'claim', 'probe', 'scan', 'cases', 'install', 'pioneer', 'agent',
     'backer', 'loop', 'bill', 'bills', 'counter', 'counters', 'maintainers', 'leaderboard', 'launch', 'topup', 'audit', 'badge', 'og', 'gitbills',
     'owner', 'admin', 'public', 'assets', 'media', '.well-known', 'favicon.ico', 'robots.txt', 'sitemap.xml', 'llms.txt', 'skill.md', 'agents.md',
-    'feed.xml', 'fonts', 'memory', 'verify', 'xray', 'cover', 'endorse', 'a2a']) {
+    'feed.xml', 'fonts', 'memory', 'verify', 'xray', 'cover', 'endorse', 'a2a',
+    // Waves 78 to 80: GitBills' own pages at the root of gitbills.com, and the bounty index's new home.
+    'docs', 'pricing', 'contributors', 'policy', 'overview', 'bounties']) {
     assert.ok(RESERVED_FIRST_SEGMENTS.includes(name), name);
   }
   assert.ok(RESERVED_FIRST_SEGMENTS.every(s => s === s.toLowerCase()), 'kept lowercase');
@@ -735,13 +738,15 @@ test('receipt page: no script, /study\'s CSP, each host\'s nav, the verdict bann
     assert.ok(html.includes('<a class="btn" href="/app?repo=acme/widgets">Install on every PR</a>'));
     assert.ok(html.includes('<a class="btn" href="/gate?pr=acme%2Fwidgets%232">Inspect on the PR Gate</a>'));
     assert.ok(html.includes(`<pre class="bill-cmd"><code>git diff origin/main...HEAD &gt; pr.diff\nnpx --yes @fitzdoud/valun@${VERSION} gate check --diff-file pr.diff --repo acme/widgets --security</code></pre>`));
-    // Unfurls: canonical, og and twitter tags, the card for og:image, nothing GitHub wrote.
+    // Unfurls: canonical, og and twitter tags, the PNG card (Wave 80) for og:image and twitter:image, nothing GitHub wrote.
     const title = `acme/widgets #2: AWAITING MAINTAINER VOUCH ${MIDDOT} PR Receipt | ${h.brand}`;
     assert.ok(html.includes(`<title>${title}</title>`) && html.includes(`<meta property="og:title" content="${title}">`));
     assert.ok(html.includes(`<link rel="canonical" href="${base}">`) && html.includes(`<meta property="og:url" content="${base}">`));
-    assert.ok(html.includes(`<meta property="og:image" content="${h.origin}/og/pr/acme/widgets/2.svg">`));
+    assert.ok(html.includes(`<meta property="og:image" content="${h.origin}/og/pr/acme/widgets/2.png">`));
+    assert.ok(html.includes('<meta property="og:image:type" content="image/png">'));
     assert.ok(html.includes('<meta name="twitter:card" content="summary_large_image">'));
-    assert.ok(html.includes(`<meta name="twitter:image" content="${h.origin}/${h.isGitBillsHost ? 'gitbills-gate-og.png' : 'og.png'}">`));
+    assert.ok(html.includes(`<meta name="twitter:image" content="${h.origin}/og/pr/acme/widgets/2.png">`));
+    assert.ok(!html.includes('/og/pr/acme/widgets/2.svg'), 'the SVG card stays served, but no tag names it');
     for (const tag of html.match(/<meta [^>]*>/g)) assert.ok(!tag.includes('off-by-one') && !tag.includes('newbie'), tag);
     assert.ok(html.includes(`<a href="${h.isGitBillsHost ? '' : '/gitbills'}/acme/widgets/pull/2?format=json">Data as JSON</a>`));
     assert.equal(FORBIDDEN_RE.exec(wordsChecked(html, h)), null, h.name);
@@ -749,8 +754,8 @@ test('receipt page: no script, /study\'s CSP, each host\'s nav, the verdict bann
     assert.deepEqual(hiddenIn(html), []);
   }
   // The pre-flight command follows the pinned client release, and the base branch the pull request names.
-  const bumped = await receiptPage(2, HOSTS[0], {client: 'valun==0.9.20'});
-  assert.ok(bumped.body.includes('npx --yes @fitzdoud/valun@0.9.20 gate check --diff-file pr.diff --repo acme/widgets --security'));
+  const bumped = await receiptPage(2, HOSTS[0], {client: 'valun==0.10.0'});
+  assert.ok(bumped.body.includes('npx --yes @fitzdoud/valun@0.10.0 gate check --diff-file pr.diff --repo acme/widgets --security'));
   const world = WORLDS();
   world['acme/widgets'].prs[2].meta.base.ref = 'release/2.x';
   const onBranch = await receiptPage(2, HOSTS[0], {gh: fakeGithub(world)});
@@ -789,7 +794,8 @@ test('receipt JSON: the receipt\'s fields, ASCII-safe, with the host\'s addresse
     assert.deepEqual(j, JSON.parse(JSON.stringify(r.payload)));
     const base = `${h.origin}${h.isGitBillsHost ? '' : '/gitbills'}/acme/widgets/pull/2`;
     assert.deepEqual([j.protocol, j.repo, j.repo_display, j.pr_number, j.pr_url], [PR_RECEIPT_PROTOCOL, 'acme/widgets', 'acme/widgets', 2, 'https://github.com/acme/widgets/pull/2']);
-    assert.deepEqual([j.receipt_url, j.json_url, j.og_image_url], [base, `${base}?format=json`, `${h.origin}/og/pr/acme/widgets/2.svg`]);
+    assert.deepEqual([j.receipt_url, j.json_url, j.og_image_url, j.card_svg_url],
+      [base, `${base}?format=json`, `${h.origin}/og/pr/acme/widgets/2.png`, `${h.origin}/og/pr/acme/widgets/2.svg`]);
     assert.deepEqual([j.verdict, j.verdict_label, j.vouch_command], ['awaiting_maintainer_vouch', 'AWAITING MAINTAINER VOUCH', `/valun vouch ${HEAD_SHA}`]);
     assert.equal(j.preflight_command, `npx --yes @fitzdoud/valun@${VERSION} gate check --diff-file pr.diff --repo acme/widgets --security`);
     assert.deepEqual(j.links, {repo_triage: h.isGitBillsHost ? `${h.origin}/acme/widgets` : `${h.origin}/triage?repo=acme/widgets`,
@@ -807,6 +813,29 @@ test('receipt JSON: the receipt\'s fields, ASCII-safe, with the host\'s addresse
   const upper = await prReceiptResponse({owner: 'Acme', repo: 'Widgets', number: '2'}, 'format=json', {cache, origin: 'https://gitbills.com',
     evaluate: ref => evaluatePublicPrReceipt(null, ref, {fetchImpl: gh.fetchImpl, now: NOW})});
   assert.deepEqual([upper.payload.repo, upper.payload.repo_display, upper.payload.receipt_url], ['acme/widgets', 'Acme/Widgets', 'https://gitbills.com/Acme/Widgets/pull/2']);
+});
+
+// REPORT-RT-GITBILLS section 4 (Dec 5) read the receipt's `/valun vouch <sha>` as a vouch the fitzss/gitbills Action
+// rejects. Its release v0.1.0 (74eb37e) reads both names, as the GitBills App does, while the fitzss/valun-open workflow
+// this site recommends starts only on `/valun vouch`: the receipt prints the one line every gate reads. The pattern
+// below is v0.1.0's comment grammar (src/vouch.js VOUCH_COMMENT_RE), as published; its workflow's job starts on any
+// comment holding ' vouch '.
+const GITBILLS_V010_VOUCH_COMMENT_RE = /^\/(?:gitbills|valun)[ \t]+vouch[ \t]+([0-9a-fA-F]{40})(?:[ \t]+(--scout))?[ \t]*$/;
+test('receipt vouch: one line that every gate reads as a vouch for the receipt\'s exact head commit', async () => {
+  const yaml = buildGatePayload({query: {}}).workflow_yaml;
+  const starts = [...yaml.matchAll(/contains\(github\.event\.comment\.body, '([^']+)'\)/g)].map(m => m[1]);
+  assert.ok(starts.length > 0, 'the recommended workflow starts on a comment');
+  for (const h of HOSTS) {
+    const j = JSON.parse((await receiptPage(2, h, {query: 'format=json'})).body);
+    assert.equal(j.head_sha, HEAD_SHA, h.name);
+    // The GitBills App (gitbills-app-webhook.mjs): a vouch for exactly that commit, never the head at run time.
+    assert.deepEqual({...parseVouchCommand(j.vouch_command)}, {sha: HEAD_SHA}, h.name);
+    // The fitzss/valun-open workflow /gate, /study and /check recommend: its job starts on the comment.
+    assert.ok(starts.some(s => j.vouch_command.includes(s)), `${h.name}: ${j.vouch_command} starts none of ${starts.join(', ')}`);
+    // fitzss/gitbills v0.1.0's Action: its job condition, then its comment grammar, for the same commit.
+    assert.ok(j.vouch_command.includes(' vouch '), h.name);
+    assert.equal(GITBILLS_V010_VOUCH_COMMENT_RE.exec(j.vouch_command)?.[1], HEAD_SHA, h.name);
+  }
 });
 
 test('receipt card: 1200x630 <svg>, <title>, <rect> and <text> only; the address, verdict, grade, Layer 1 score and head; nothing GitHub wrote', async () => {

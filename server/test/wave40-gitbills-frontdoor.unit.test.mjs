@@ -13,6 +13,7 @@ const {Pilot, PilotStore} = await import('../lib/pilot/core.mjs');
 const {createPilotRoutes} = await import('../lib/pilot/http.mjs');
 const {createHandler, GITBILLS_HOSTS} = await import('../lib/http.mjs');
 const {PUBLIC_ORIGIN} = await import('../lib/pilot/units.mjs');
+const {HOME_CSP} = await import('../lib/pilot/gitbills-home.mjs');
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_DIR = path.join(ROOT, 'public');
@@ -30,7 +31,7 @@ function makeRes() {
   };
 }
 
-test('Wave 40: gitbills.com, www.gitbills.com, and /gitbills serve CSP-clean GitBills front door', async () => {
+test('Wave 40 (Wave 78): gitbills.com\'s / is GitBills\' own front door; /bounties there and /gitbills on both hosts serve the CSP-clean bounty index', async () => {
   assert.equal(GITBILLS_HOSTS.has('gitbills.com'), true);
   assert.equal(GITBILLS_HOSTS.has('www.gitbills.com'), true);
 
@@ -48,10 +49,36 @@ test('Wave 40: gitbills.com, www.gitbills.com, and /gitbills serve CSP-clean Git
     pilotRoutes,
   });
 
+  // Wave 78: / on gitbills.com is GitBills' own front door (lib/pilot/gitbills-home.mjs): its own CSP, one script from
+  // this origin and no inline script or style, its canonical address the bare origin, and no word of Valun or the chain.
+  for (const host of ['gitbills.com', 'www.gitbills.com', 'gitbills.com:443']) {
+    const res = makeRes();
+    await handler({method: 'GET', url: '/', headers: {host}, socket: {remoteAddress: '127.0.0.1'}}, res);
+    assert.equal(res.status, 200, host);
+    assert.match(res.headers['Content-Type'] ?? '', /^text\/html/);
+    assert.equal(res.headers['Content-Security-Policy'], HOME_CSP);
+    assert.match(res.text, /<h1 id="gb-title">Code is free now\. Maintainer review isn&rsquo;t\.<\/h1>/);
+    assert.ok(res.text.includes('<link rel="canonical" href="https://gitbills.com">'), host);
+    assert.deepEqual([...res.text.matchAll(/<script\b[^>]*>/g)].map(m => m[0]), ['<script src="/gitbills-home.js" defer>']);
+    assert.equal(/<style\b/i.test(res.text), false, 'CSP forbids inline <style>');
+    assert.doesNotMatch(res.text, /\bErgo\b|\btERG\b|\bnanoERG\b|test coins/i, `${host} / must remain chain-invisible`);
+    assert.doesNotMatch(res.text, /Valun/, 'gitbills.com\'s front door never names Valun');
+    assert.doesNotMatch(res.text, /GitBills — Verified Pull Requests Paid in Compute-Backed Bearer Bills/);
+  }
+  const headRoot = makeRes();
+  await handler({method: 'HEAD', url: '/', headers: {host: 'gitbills.com'}, socket: {remoteAddress: '127.0.0.1'}}, headRoot);
+  assert.equal(headRoot.status, 200);
+  assert.ok(Number(headRoot.headers['Content-Length']) > 1000);
+  // /bounties is gitbills.com's own path for the bounty index, never valun.tech's.
+  const valunBounties = makeRes();
+  await handler({method: 'GET', url: '/bounties', headers: {host: 'valun.tech'}, socket: {remoteAddress: '127.0.0.1'}}, valunBounties);
+  assert.equal(valunBounties.status, 404);
+
   for (const [reqUrl, host, expectedCanonical] of [
-    ['/', 'gitbills.com', 'https://gitbills.com'],
-    ['/', 'www.gitbills.com', 'https://gitbills.com'],
-    ['/', 'gitbills.com:443', 'https://gitbills.com'],
+    ['/bounties', 'gitbills.com', 'https://gitbills.com/bounties'],
+    ['/bounties', 'www.gitbills.com', 'https://gitbills.com/bounties'],
+    ['/bounties', 'gitbills.com:443', 'https://gitbills.com/bounties'],
+    ['/gitbills', 'gitbills.com', 'https://gitbills.com/bounties'],
     ['/gitbills', 'valun.tech', `${PUBLIC_ORIGIN}/gitbills`],
   ]) {
     const res = makeRes();
@@ -60,7 +87,7 @@ test('Wave 40: gitbills.com, www.gitbills.com, and /gitbills serve CSP-clean Git
     assert.match(res.headers['Content-Type'] ?? '', /^text\/html/);
     assert.match(res.text, /GitBills — Verified Pull Requests Paid in Compute-Backed Bearer Bills/);
     assert.match(res.text, new RegExp(`rel="canonical" href="${expectedCanonical.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`));
-    assert.match(res.text, /valun==0\.9\.20/);
+    assert.match(res.text, /valun==0\.9\.21/);
     assert.match(res.text, /accept-payout DEAL_ID --wait/);
     assert.match(res.text, /No crypto wallet, no gas fees, no tokens to buy\./);
     assert.match(res.text, /Signed locally with secp256k1/);

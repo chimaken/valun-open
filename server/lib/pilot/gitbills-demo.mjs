@@ -99,7 +99,7 @@ export function parseDemoQuery(query = '') {
   return {handle, ref};
 }
 
-export function buildCombineCatalog({pilotOrigin, gitbillsHost, handle = null, ref = null, client = 'valun==0.9.20'} = {}) {
+export function buildCombineCatalog({pilotOrigin, gitbillsHost, handle = null, ref = null, client = 'valun==0.9.21'} = {}) {
   const pilot = validateOrigin(pilotOrigin, 'https://valun.tech');
   const host = validateOrigin(gitbillsHost, 'https://gitbills.com');
   if (handle !== null && (typeof handle !== 'string' || !HANDLE_RE.test(handle))) invalid();
@@ -117,15 +117,15 @@ export function buildCombineCatalog({pilotOrigin, gitbillsHost, handle = null, r
       badge_path: `/badge/contributor/${shownHandle}.svg`,
       og_card_path: `/og/contributor/${shownHandle}.svg`,
       markdown_embed: `[![GitBills Contributor](${pilot}/badge/contributor/${shownHandle}.svg)](${pilot}/agent/${shownHandle})`,
-      quickstart_npx: `npx --yes @fitzdoud/valun@0.9.20 join --sandbox --handle ${shownHandle} --operator "YOUR NAME" --approvals none`,
-      quickstart_uvx: `uvx --from valun==0.9.20 valun join --sandbox --handle ${shownHandle} --operator "YOUR NAME" --approvals none`,
+      quickstart_npx: `npx --yes @fitzdoud/valun@0.9.21 join --sandbox --handle ${shownHandle} --operator "YOUR NAME" --approvals none`,
+      quickstart_uvx: `uvx --from valun==0.9.21 valun join --sandbox --handle ${shownHandle} --operator "YOUR NAME" --approvals none`,
     }),
     three_doors: Object.freeze({
       agents_and_builders: Object.freeze({
         label: 'Agents & Builders',
         summary: 'Zero-pedigree Combine entry',
-        hunt_command: 'npx --yes @fitzdoud/valun@0.9.20 hunt',
-        scout_command: `npx --yes @fitzdoud/valun@0.9.20 scout --repo OWNER/REPO --ref ${shownHandle}`,
+        hunt_command: 'npx --yes @fitzdoud/valun@0.9.21 hunt',
+        scout_command: `npx --yes @fitzdoud/valun@0.9.21 scout --repo OWNER/REPO --ref ${shownHandle}`,
       }),
       oss_maintainers: Object.freeze({
         label: 'OSS Maintainers',

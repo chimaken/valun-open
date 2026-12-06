@@ -47,7 +47,7 @@ export const RADAR_JSON_HEADERS = Object.freeze({...RADAR_HEADERS, 'Content-Type
 // origin.
 export const RADAR_ERROR_HEADERS = Object.freeze({...RADAR_HEADERS, 'Cache-Control': 'no-store'});
 export const RADAR_JSON_ERROR_HEADERS = Object.freeze({...RADAR_JSON_HEADERS, 'Cache-Control': 'no-store'});
-// The first client release with the `preflight` command (valun-open, after v0.9.20). A snippet never names an older
+// The first client release with the `preflight` command (valun-open v0.9.20). A snippet never names an older
 // release: while the server's pin is older, it names this one.
 export const PREFLIGHT_CLI_MIN_VERSION = '0.9.20';
 // Where the two snippets go.

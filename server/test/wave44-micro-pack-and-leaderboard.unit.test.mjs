@@ -333,7 +333,8 @@ test('Wave 44 leaderboard pages: host-scoped aliases, GET and HEAD, safe navigat
     assert.match(get.text, /include_operator=1/);
     const head = await w.call('HEAD', `${base}/leaderboard`, {host}); cleanPage(head);
     assert.equal(head.text, ''); assert.equal(head.headers['Content-Length'], get.headers['Content-Length']);
-    const landing = await w.call('GET', base || '/', {host}); cleanPage(landing);
+    // gitbills.com's bounty index is /bounties since Wave 78 made its / GitBills' own front door.
+    const landing = await w.call('GET', base || '/bounties', {host}); cleanPage(landing);
     assert.ok(decode(landing.text).includes(`href="${base}/leaderboard"`), 'front door links to the host-appropriate leaderboard');
     cleanPage(await w.call('GET', `${base}/leaderboard?include_operator=1`, {host}));
     cleanPage(await w.call('GET', `${base}/leaderboard?include_operator=bad`, {host}), 400);

@@ -165,9 +165,10 @@ test('constants: protocol, path, /study\'s CSP, frozen headers, and the first cl
   assert.ok(notOlder(PREFLIGHT_CLI_MIN_VERSION, lastWithout) && PREFLIGHT_CLI_MIN_VERSION !== lastWithout);
   assert.equal(PR_TEMPLATE_PATH, '.github/PULL_REQUEST_TEMPLATE.md');
   assert.deepEqual([...AGENT_RULE_FILES], ['AGENTS.md', 'CLAUDE.md']);
-  // The radar joins neither nav (product-nav.mjs as Wave 75 left it).
-  assert.ok(!PRODUCT_NAV.some(([href]) => href === '/radar') && !GITBILLS_NAV.some(([href]) => href === '/radar'));
-  assert.deepEqual([GITBILLS_NAV.length, PRODUCT_NAV.length], [9, 14]);
+  // Wave 78 puts the radar in GITBILLS_NAV, third after Home and Triage; PRODUCT_NAV is as Wave 75 left it.
+  assert.ok(!PRODUCT_NAV.some(([href]) => href === '/radar'));
+  assert.deepEqual(GITBILLS_NAV[2], ['/radar', 'Radar']);
+  assert.deepEqual([GITBILLS_NAV.length, PRODUCT_NAV.length], [8, 14]);
 });
 
 // ======================================================================================================================
@@ -263,7 +264,9 @@ test('the page on both hosts: no script, /study\'s CSP, its own nav, the swap, t
     assert.ok(html.includes(`<meta http-equiv="Content-Security-Policy" content="${RADAR_CSP.replace(/'/g, '&#39;')}">`));
     assert.doesNotMatch(html, /<script\b|<style\b|\sstyle\s*=|\son[a-z]+\s*=|javascript:|<iframe|<object|<embed|<img\b/i);
     assert.ok(html.includes(`<nav aria-label="Main">${h.nav}</nav>`), `${h.name}: its own nav`);
-    assert.ok(!html.includes('aria-current'), '/radar is in neither nav');
+    // Wave 78: /radar is in GITBILLS_NAV, the page's one aria-current on gitbills.com; PRODUCT_NAV has none.
+    assert.equal((html.match(/aria-current/g) ?? []).length, h.isGitBillsHost ? 1 : 0, `${h.name}: aria-current`);
+    if (h.isGitBillsHost) assert.ok(html.includes('<a href="/radar" aria-current="page">Radar</a>'));
     assert.ok(html.includes(`<a class="brand" href="/">${h.brand}</a>`));
     assert.ok(html.includes(`<link rel="canonical" href="${h.origin}/radar">`));
     assert.ok(html.includes(`<meta property="og:image" content="${h.origin}/${h.isGitBillsHost ? 'gitbills-gate-og.png' : 'og.png'}">`));
@@ -586,7 +589,8 @@ test('/app opens with the hub-to-bills note linking the radar; its three paths a
       assert.ok(html.indexOf('<p class="lede">Every path reads pull requests') < at && at < html.indexOf('</header>\n\n<section aria-labelledby="paths-head">'), 'in the header, after the lede');
       const paths = [...html.matchAll(/<li class="path( live)?">\n<p class="eyebrow">(Path \d) &middot; ([^<]+)<\/p>/g)].map(m => [m[2], m[3]]);
       assert.deepEqual(paths, [['Path 1', 'Zero YAML'], ['Path 2', 'Read-only Action'], ['Path 3', 'Zero install']]);
-      assert.ok(!html.includes('aria-current'));
+      // Wave 78: /app is GITBILLS_NAV's install hub, so gitbills.com marks it current there; valun.tech's nav has none.
+      assert.equal((html.match(/aria-current/g) ?? []).length, h.isGitBillsHost ? 1 : 0);
       const nav = h.isGitBillsHost ? gitBillsNav('/app') : productNav('/app');
       assert.doesNotMatch(h.isGitBillsHost ? html : html.split(nav).join(''), FORBIDDEN_RE);
     }

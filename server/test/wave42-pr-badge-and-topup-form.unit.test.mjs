@@ -241,7 +241,8 @@ test('Wave 42 failed audit cache entries fall back through ordinary read budgets
 
 test('Wave 42 page navigation: host-aware audit forms, sample links, badge preview and Markdown embed', async () => {
   const w = world({config: {publicCacheMs: 60_000}});
-  for (const [host, base, landing] of [['valun.tech', '/gitbills', '/gitbills'], ['gitbills.com', '', '/'], ['www.gitbills.com', '', '/']]) {
+  // gitbills.com's bounty index (with its audit form) is /bounties since Wave 78 made its / GitBills' own front door.
+  for (const [host, base, landing] of [['valun.tech', '/gitbills', '/gitbills'], ['gitbills.com', '', '/bounties'], ['www.gitbills.com', '', '/bounties']]) {
     for (const url of new Set([landing, '/gitbills', `${base}/audit`])) {
       const page = await w.call('GET', url, {host}); cleanPage(page);
       assert.match(page.text, new RegExp(`<form\\b[^>]*action="${base}/audit"`));

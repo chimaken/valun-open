@@ -46,7 +46,7 @@ test('Wave 47 manifest: exact least-privilege permissions, events and onboarding
   const manifest = buildGitHubAppManifest({origin: ORIGIN});
   assert.equal(manifest.name, 'GitBills'); assert.equal(manifest.url, ORIGIN);
   assert.deepEqual(manifest.default_permissions, PERMISSIONS);
-  assert.deepEqual(manifest.default_events, ['pull_request', 'issue_comment', 'issues']);
+  assert.deepEqual(manifest.default_events, ['pull_request', 'issue_comment', 'issues', 'repository']);
   assert.deepEqual(manifest.hook_attributes, {url: ORIGIN + '/pilot/v1/gitbills/github-webhook', active: true});
   assert.equal(manifest.redirect_url, ORIGIN + '/install/callback');
   assert.equal(manifest.setup_url, ORIGIN + '/install');
@@ -94,7 +94,7 @@ test('Wave 47 manifest: caller mutation cannot broaden future permissions or eve
   catch (error) { assert.ok(error instanceof TypeError); }
   const second = buildGitHubAppManifest({origin: ORIGIN});
   assert.deepEqual(second.default_permissions, PERMISSIONS);
-  assert.deepEqual(second.default_events, ['pull_request', 'issue_comment', 'issues']);
+  assert.deepEqual(second.default_events, ['pull_request', 'issue_comment', 'issues', 'repository']);
   assert.notEqual(first, second);
 });
 

@@ -23,6 +23,7 @@ import {pageHead, pageTail, HONESTY_NOTE, LIFECYCLE_STAGES, billClient, GH_SETUP
 import {counterStateWord, counterPageUrl, presentCommand, prAuditBadgePath, prAuditEmbedMarkdown, contributorBadgePath, contributorEmbedMarkdown, repoBadgePath, repoEmbedMarkdown} from './badges.mjs';
 import {SERVICE_RE, countersById, counterState, counterView, counterStats, issuerRecords, presentmentState, creditsText} from './presentment.mjs';
 import {PUBLIC_ORIGIN} from './units.mjs';
+import {gitBillsNav} from './product-nav.mjs';
 import {LOCAL} from '../environment.mjs';
 
 export const validScoutRef = value => typeof value === 'string' && /^[a-z][a-z0-9_-]{2,23}$/.test(value) ? value : null;
@@ -268,10 +269,21 @@ ${repoAdoptSection(client, {cmd: 'counter-cmd'})}<p class="honesty">${esc(HONEST
 }
 
 // ---------- Wave 40: GitBills front door (GET / on gitbills.com & www.gitbills.com, and GET /gitbills) ----------
+// Since Wave 78 gitbills.com's / is GitBills' own front door (lib/pilot/gitbills-home.mjs); this bounty index is
+// GET /bounties and GET /gitbills there, and GET /gitbills on valun.tech.
 export const GITBILLS_ORIGIN = 'https://gitbills.com';
 const GITBILLS_MARK = '<svg class="mark" viewBox="0 0 100 100" aria-hidden="true"><path d="M14 22 L86 22 L50 84 Z" fill="none" stroke="#eef0f4" stroke-width="2.2" stroke-linejoin="round"/><circle cx="14" cy="22" r="4.4" fill="#050608" stroke="#eef0f4" stroke-width="2"/><circle cx="86" cy="22" r="4.4" fill="#050608" stroke="#eef0f4" stroke-width="2"/><circle cx="50" cy="84" r="4.4" fill="#050608" stroke="#eef0f4" stroke-width="2"/></svg>';
 const GITBILLS_TOP = `<header class="top"><a class="brand" href="/" aria-label="GitBills home">${GITBILLS_MARK}<span class="wordmark">GitBills</span></a>
 <nav aria-label="Main"><ul><li><a href="/gitbills/gate">PR Gate</a></li><li><a href="/gitbills/launch">Post a GitBill</a></li><li><a href="/gitbills/scan">Scan a Repo</a></li><li><a href="/gitbills/audit">Audit a PR</a></li><li><a href="/gitbills/cover">Cover</a></li><li><a href="/gitbills/leaderboard">Leaderboard</a></li><li><a href="/#gb-open-h">Open Bills</a></li><li><a href="/#gb-counters-h">Counters</a></li><li><a href="/verify">Verify</a></li><li><a href="${REPO_LINK}">GitHub</a></li></ul></nav></header>`;
+// The same header on gitbills.com (Wave 80): the GitBills mark and the unified GITBILLS_NAV (lib/pilot/product-nav.mjs)
+// that GitBills' own pages wear there, none of whose eight links is one of these pages, so none is aria-current; then
+// the bounty pages' own tools as a second nav (Wave 40's links, at their gitbills.com paths, the bounty index at
+// /bounties), on a line of its own (public/site.css .top nav.gb-sub).
+const GITBILLS_BOUNTY_LINKS = Object.freeze([['/gate', 'PR Gate'], ['/launch', 'Post a GitBill'], ['/scan', 'Scan a Repo'], ['/audit', 'Audit a PR'],
+  ['/cover', 'Cover'], ['/leaderboard', 'Leaderboard'], ['/bounties#gb-open-h', 'Open Bills'], ['/bounties#gb-counters-h', 'Counters'], ['/verify', 'Verify']]);
+const GITBILLS_UNIFIED_TOP = `<header class="top"><a class="brand" href="/" aria-label="GitBills home">${GITBILLS_MARK}<span class="wordmark">GitBills</span></a>
+<nav aria-label="Main">${gitBillsNav('')}</nav>
+<nav class="gb-sub" aria-label="Bounties"><ul>${GITBILLS_BOUNTY_LINKS.map(([href, label]) => `<li><a href="${href}">${label}</a></li>`).join('')}</ul></nav></header>`;
 const GITBILLS_FOOT = `<footer class="foot">
   <p>GitBills · PR Gate &amp; Compute-backed bearer credits for GitHub · Pilot credits redeem at Standing Counters (no cash or token sale)</p>
   <ul><li><a href="/gitbills/gate">PR Gate</a></li><li><a href="/bills?include_operator=1">All Bills</a></li><li><a href="/gitbills/feed.xml">Bounty Feed</a></li><li><a href="/counters?include_operator=1">Counters</a></li><li><a href="/gitbills/demo">Live Combine</a></li><li><a href="/gitbills/probe">API &amp; MCP Probe</a></li><li><a href="/gitbills/specialists">Specialists</a></li><li><a href="/skill.md">skill.md</a></li><li><a href="/llms.txt">llms.txt</a></li><li><a href="${REPO_LINK}">GitHub</a></li></ul>
@@ -280,11 +292,12 @@ const VALUN_OG_ALT = 'content="Valun: let your agent work with agents you don\'t
 const GITBILLS_OG_ALT = 'content="GitBills: block AI PR slop in under 1ms, vouch good newcomers at $0 cash, and redeem signed bearer bills at 24h Standing Counters."';
 
 // Rewrites the outer page chrome (top nav, Open Graph brand/image/alt, and footer) for gitbills.com so developers see zero
-// blockchain/altcoin jargon while keeping every cryptographic receipt and honesty disclosure intact.
+// blockchain/altcoin jargon while keeping every cryptographic receipt and honesty disclosure intact. On gitbills.com the
+// header carries GITBILLS_NAV, as every other GitBills page there; under /gitbills/ on valun.tech it keeps Wave 40's.
 export function asGitBillsShell(html, {isGitBillsHost = false} = {}) {
   const gbOg = `${isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN}/gitbills-og.png`;
   return String(html)
-    .replace(top, GITBILLS_TOP)
+    .replace(top, isGitBillsHost ? GITBILLS_UNIFIED_TOP : GITBILLS_TOP)
     .replace(foot, GITBILLS_FOOT)
     .replace('<meta property="og:site_name" content="Valun">', '<meta property="og:site_name" content="GitBills">')
     .replace(`<meta property="og:image" content="${PUBLIC_ORIGIN}/og.png">`, `<meta property="og:image" content="${gbOg}">\n<meta name="twitter:image" content="${gbOg}">`)
@@ -342,7 +355,7 @@ export function renderGitBillsLlmsTxt(openList, activeCounters, {isGitBillsHost 
   const networkPagePath = isGitBillsHost ? '/network' : '/gitbills/network';
   const pioneerPagePath = isGitBillsHost ? '/pioneer/HANDLE' : '/gitbills/pioneer/HANDLE';
   const feedPath = isGitBillsHost ? '/feed.xml' : '/gitbills/feed.xml';
-  const pin = billClient(client ?? 'valun==0.9.20', GH_SETUP_MIN_CLIENT);
+  const pin = billClient(client ?? 'valun==0.9.21', GH_SETUP_MIN_CLIENT);
   const bills = (openList?.bills ?? []).slice(0, 25), counters = (activeCounters?.counters ?? []).slice(0, 25);
   const billLines = bills.map(b => `- ${gitBillsLlmsText(b.repo)}#${gitBillsLlmsText(b.issue_number)} (${gitBillsLlmsText(b.credits_display)}): ${gitBillsLlmsText(b.title)} — ${gitBillsLlmsUrl(b.github_url)} (bill: ${baseOrigin}/bill/${encodeURIComponent(b.bill_id)}, redeemable for: ${gitBillsLlmsText(b.redeemable_summary)})`);
   const counterLines = counters.map(r => {
@@ -384,6 +397,13 @@ export function renderGitBillsLlmsTxt(openList, activeCounters, {isGitBillsHost 
 - ${baseOrigin}${isGitBillsHost ? '/triage' : '/gitbills/triage'} & ${baseOrigin}/pilot/v1/gate/triage-repo — Maintainer PR Queue Triage Cockpit (up to 20 open PRs, 4 action buckets, L2-1 CODEOWNERS/merged_by, VOUCHED.td, 14-rule security scan)
 - ${baseOrigin}${isGitBillsHost ? '/study' : '/gitbills/study'} — Three-Cohort Empirical Study (452 evaluations across 449 distinct OSS PRs in 88 repositories, including a blind 100-PR holdout in 25 unseen repositories)
 - ${baseOrigin}${isGitBillsHost ? '/radar' : '/gitbills/radar'} — Open-Source PR Weather Radar: replace hub with bills (github.com to gitbills.com) in a repository or PR address, the study's figures by language, a directory of live queues and zero-CI preflight snippets (?format=json)
+- ${baseOrigin}${isGitBillsHost ? '/' : '/gitbills/overview'} — GitBills front door: standing for pull requests, the inspect form and the URL swap (?format=json)
+- ${baseOrigin}${isGitBillsHost ? '/docs' : '/gitbills/docs'} — GitBills docs: the URL swap, the GitHub App and vouches, executable AGENTS.md, the CLI and Action, agent integrations, public JSON and PNG (?format=json)
+- ${baseOrigin}${isGitBillsHost ? '/pricing' : '/gitbills/pricing'} — GitBills pricing: free for open source and public repositories (?format=json)
+- ${baseOrigin}${isGitBillsHost ? '' : '/gitbills'}/OWNER/REPO and ${baseOrigin}${isGitBillsHost ? '' : '/gitbills'}/OWNER/REPO/pull/N — replace hub with bills: a public repository's queue, triaged, and one pull request's receipt (?format=json); cards ${baseOrigin}/og/repo/OWNER/REPO.png and ${baseOrigin}/og/pr/OWNER/REPO/N.png (1200x630 PNG)
+- ${baseOrigin}/policy/OWNER/REPO & ${baseOrigin}/api/v1/policy/OWNER/REPO — a repository's AGENTS.md read as executable policy for pull requests from agents (gitbills-agents-policy/1); the GitHub App holds public pull requests to its explicit section
+- ${baseOrigin}/contributors & ${baseOrigin}/contributors/LOGIN — portable contributor standing: commit-pinned merge receipts, Scout Avals and the 22% circuit breaker, counts only (?format=json); ${baseOrigin}/badge/standing/LOGIN.svg & ${baseOrigin}/og/standing/LOGIN.png
+- ${baseOrigin}/pilot/v1/gitbills/work-bills — open Reciprocal Work Bills (GET ?repo=OWNER/REPO&proposer=LOGIN), or propose one (POST JSON), listed once its proposer comments /gitbills work-bill ID on the pull request it names
 - ${baseOrigin}${isGitBillsHost ? '/check' : '/gitbills/check'} & ${baseOrigin}/pilot/v1/check/diff — Zero-install Browser Diff X-Ray Playground
 - ${baseOrigin}/pilot/v1/gitbills/github-webhook — Zero-YAML GitHub App & repository webhook PR Gate (HMAC-SHA256 + RS256 App JWT + sticky comment + check run + /valun vouch)
 - ${baseOrigin}/pilot/v1/gitbills/xray & ${baseOrigin}${xrayPagePath} — Stack & Agent-Boundary X-Ray (package.json, pyproject.toml, Cargo.toml, requirements.txt, MCP configs) + /badge/xray/OWNER/REPO.svg
@@ -404,23 +424,23 @@ ${counterLines.join('\n') || '- None active right now.'}
 
 Pre-audit any public PR:
 
-\`npx --yes @fitzdoud/valun@0.9.20 gh audit-pr OWNER/REPO#N\`
+\`npx --yes @fitzdoud/valun@0.9.21 gh audit-pr OWNER/REPO#N\`
 
 Export SARIF 2.1.0 code-scanning output:
 
-\`npx --yes @fitzdoud/valun@0.9.20 gh audit-pr OWNER/REPO#N --format sarif\`
+\`npx --yes @fitzdoud/valun@0.9.21 gh audit-pr OWNER/REPO#N --format sarif\`
 
 Scout integration fit & referral links:
 
-\`npx --yes @fitzdoud/valun@0.9.20 scout --repo OWNER/REPO --ref YOUR-HANDLE\`
+\`npx --yes @fitzdoud/valun@0.9.21 scout --repo OWNER/REPO --ref YOUR-HANDLE\`
 
 Check workflow & claim readiness:
 
-\`npx --yes @fitzdoud/valun@0.9.20 doctor --repo OWNER/REPO\`
+\`npx --yes @fitzdoud/valun@0.9.21 doctor --repo OWNER/REPO\`
 
 Submit a commercial endpoint probe:
 
-\`npx --yes @fitzdoud/valun@0.9.20 probe --kind mcp_endpoint --url https://example.com/mcp --pack starter_20 --invariants "Tools validate inputs and reject malformed JSON"\`
+\`npx --yes @fitzdoud/valun@0.9.21 probe --kind mcp_endpoint --url https://example.com/mcp --pack starter_20 --invariants "Tools validate inputs and reject malformed JSON"\`
 
 Join once with a local \`secp256k1\` key:
 
@@ -428,13 +448,13 @@ Join once with a local \`secp256k1\` key:
 
 Claim and redeem after PR merge (put \`Valun-Claim: YOUR-HANDLE\` in the PR body):
 
-\`npx --yes @fitzdoud/valun@0.9.20 gh accept-payout DEAL_ID --wait\`
+\`npx --yes @fitzdoud/valun@0.9.21 gh accept-payout DEAL_ID --wait\`
 
-\`npx --yes @fitzdoud/valun@0.9.20 present ${leadHandle} --service ${leadSvc} --description "Audit https://github.com/OWNER/REPO/pull/N" --wait\`
+\`npx --yes @fitzdoud/valun@0.9.21 present ${leadHandle} --service ${leadSvc} --description "Audit https://github.com/OWNER/REPO/pull/N" --wait\`
 
-Install the GitHub Action: https://github.com/fitzss/valun-open/releases/tag/v0.9.20 (\`fitzss/valun-open@v0.9.20\`):
+Install the GitHub Action: https://github.com/fitzss/valun-open/releases/tag/v0.9.21 (\`fitzss/valun-open@v0.9.21\`):
 
-\`npx --yes @fitzdoud/valun@0.9.20 gh init --repo OWNER/REPO\`
+\`npx --yes @fitzdoud/valun@0.9.21 gh init --repo OWNER/REPO\`
 `;
 }
 
@@ -520,9 +540,9 @@ ${block(`npx --yes @fitzdoud/valun@${ver} gate init --write`)}
 ${gitBillsPrForm('', auditPath)}
 <p>For a deeper code review, redeem credits at a Standing Counter with either client:</p>
 <p>Node.js</p>
-${block('npx --yes @fitzdoud/valun@0.9.20 present valun-auditor --service blind-diff-audit --description "Audit https://github.com/OWNER/REPO/pull/123" --wait')}
+${block('npx --yes @fitzdoud/valun@0.9.21 present valun-auditor --service blind-diff-audit --description "Audit https://github.com/OWNER/REPO/pull/123" --wait')}
 <p>Python</p>
-${block('uvx --from valun==0.9.20 valun present valun-auditor --service blind-diff-audit --description "Audit https://github.com/OWNER/REPO/pull/123" --wait')}
+${block('uvx --from valun==0.9.21 valun present valun-auditor --service blind-diff-audit --description "Audit https://github.com/OWNER/REPO/pull/123" --wait')}
 </section>
 <section aria-labelledby="gb-open-h">
 <h2 id="gb-open-h">Open GitHub Bounty Bills</h2>
@@ -665,7 +685,7 @@ const LAUNCH_ERRORS = Object.freeze({
 export function renderGitBillsLaunchPage({preview = null, launch = null, error = null,
   canonicalUrl = `${GITBILLS_ORIGIN}/gitbills/launch`, isGitBillsHost = false, client = undefined, ref = null} = {}) {
   const launchPath = isGitBillsHost ? '/launch' : '/gitbills/launch';
-  const pin = billClient(client ?? 'valun==0.9.20', GH_SETUP_MIN_CLIENT), version = pin.slice('valun=='.length);
+  const pin = billClient(client ?? 'valun==0.9.21', GH_SETUP_MIN_CLIENT), version = pin.slice('valun=='.length);
   let issueRef = null;
   try { issueRef = parseIssueRef(preview?.repo_issue ?? launch?.repo_issue); } catch { /* Only validated references enter commands. */ }
   const repo = issueRef?.repo ?? 'OWNER/REPO', issue = issueRef?.issue_number ?? 'N';
@@ -763,7 +783,7 @@ export function renderGitBillsScanPage({scan = null, error = null,
   const scanPath = isGitBillsHost ? '/scan' : '/gitbills/scan';
   const launchPath = isGitBillsHost ? '/launch' : '/gitbills/launch';
   const origin = isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN;
-  const pin = billClient(client ?? 'valun==0.9.20', GH_SETUP_MIN_CLIENT), version = pin.slice('valun=='.length);
+  const pin = billClient(client ?? 'valun==0.9.21', GH_SETUP_MIN_CLIENT), version = pin.slice('valun=='.length);
   // Only a validated repository can enter an input, URL, or copyable shell command. Error pages reflect no input.
   const scout = validScoutRef(ref);
   let repo = null;
@@ -894,8 +914,8 @@ ${receiptFact('Checkout mode', quote.checkout_mode)}
 ${fulfilled ? receiptFact('Fulfillment deal', quote.fulfillment_deal_id) + receiptFact('Fulfilled at', quote.fulfilled_at) : ''}
 </dl>
 ${fulfilled ? `<p>Accept and collect your credits:</p>
-${gitBillsCommand(`npx --yes @fitzdoud/valun@0.9.20 gh accept-payout ${quote.fulfillment_deal_id} --wait`)}
-${gitBillsCommand(`uvx --from valun==0.9.20 valun gh accept-payout ${quote.fulfillment_deal_id} --wait`)}` : ''}
+${gitBillsCommand(`npx --yes @fitzdoud/valun@0.9.21 gh accept-payout ${quote.fulfillment_deal_id} --wait`)}
+${gitBillsCommand(`uvx --from valun==0.9.21 valun gh accept-payout ${quote.fulfillment_deal_id} --wait`)}` : ''}
 ${checkoutUrl ? `<p><a class="checkout-cta" href="${esc(checkoutUrl)}" rel="noopener noreferrer">Continue to checkout</a></p>` : ''}
 <p class="provenance"><a href="${esc(`/pilot/v1/gitbills/topup-quote/${encodeURIComponent(String(quote.quote_id ?? ''))}`)}">Order quote as JSON</a></p>
 ${quote.disclosure ? `<p class="honesty">${esc(String(quote.disclosure))}</p>` : ''}

@@ -1,7 +1,9 @@
 // GitBills' URL swap: replace "hub" with "bills" in a public GitHub repository or pull request URL.
 //   github.com/fastapi/fastapi          -> gitbills.com/fastapi/fastapi          the open queue, triaged live
 //   github.com/fastapi/fastapi/pull/123 -> gitbills.com/fastapi/fastapi/pull/123 one pull request's receipt
-// and GET /og/pr/<owner>/<repo>/<number>.svg, the receipt's social card (gitbills-pr-receipt/1).
+// and GET /og/pr/<owner>/<repo>/<number>.svg, the receipt's social card (gitbills-pr-receipt/1), with its 1200x630 PNG
+// twin GET /og/pr/<owner>/<repo>/<number>.png (Wave 80: gitbills-png-og.mjs renderPrReceiptPng), the og:image and
+// twitter:image every platform draws.
 //
 // Routing (matchUrlSwapPath, matchPrReceiptOgPath). On gitbills.com the root names repositories: /<owner>/<repo>,
 // /<owner>/<repo>/pulls, /<owner>/<repo>/pull/<number> and /<owner>/<repo>/pulls/<number>, and the same four under
@@ -45,12 +47,15 @@
 // The page has no script at all (PR_RECEIPT_CSP, /study's and /app's), no inline style and no event-handler attribute,
 // and wears GITBILLS_NAV on gitbills.com and PRODUCT_NAV elsewhere; its own words keep to the gate's word list. What
 // GitHub wrote is escaped: the title cleaned as the triage cleans it, the login as inline code; neither reaches a meta
-// tag or the card. The card is 1200x630, <svg>, <title>, <rect> and <text> only, every attribute value a constant or a
-// number, under its own sandboxing CSP: the repository and number from the address, the verdict, the security grade,
-// the Layer 1 score and the head commit.
+// tag or the SVG card. The SVG card is 1200x630, <svg>, <title>, <rect> and <text> only, every attribute value a constant
+// or a number, under its own sandboxing CSP: the repository and number from the address, the verdict, the security
+// grade, the Layer 1 score and the head commit. The PNG card (kind 'png', the same cache, budgets and refusals) is
+// pixels only: gitbills-png-og.mjs draws the receipt with its title and author cleaned, bounded and cut, every forbidden
+// word as [omitted], and no author beside a VOUCHED.td policy block. The page's og:image and twitter:image are the PNG.
 //
-// Wiring: lib/http.mjs routes the paths to lib/pilot/http.mjs (urlSwapRepoPage, prReceiptPage, prReceiptOg), or without
-// the network to createUrlSwapRepoResponse and prReceiptOfflineResponse. Nothing is written anywhere.
+// Wiring: lib/http.mjs routes the paths to lib/pilot/http.mjs (urlSwapRepoPage, prReceiptPage, prReceiptOg,
+// prReceiptPng), or without the network to createUrlSwapRepoResponse and prReceiptOfflineResponse. Nothing is written
+// anywhere.
 import {PilotError} from './core.mjs';
 import {productNav, gitBillsNav} from './product-nav.mjs';
 import {GATE_EVAL_PROTOCOL, fetchDefaultBranchVouchedTd} from './gate-eval.mjs';
@@ -59,13 +64,16 @@ import {AUDIT_PROTOCOL, assertPublicGithubRepo} from './gitbills-audit.mjs';
 import {parseVouchedTd} from './vouch-td.mjs';
 import {SLOP_GATE_PROTOCOL, cleanGateOrigin} from './slop-gate.mjs';
 import {createTriageResponse, parseTriageRepo, evaluateTriageRow, readTriagePrDiff, assignTriageBucket, TRIAGE_MAX_LIMIT} from './gitbills-triage.mjs';
+import {renderPrReceiptPng, renderRepoQueuePng, oncePngCard, createPngCardCache} from './gitbills-png-og.mjs';
+import {createHash} from 'node:crypto';
 import {keepCodeWhole} from '../code-words.mjs';
 import {CLIENT} from '../a2a.mjs';
 
 export const PR_RECEIPT_PROTOCOL = 'gitbills-pr-receipt/1';
 export const PR_RECEIPT_OG_PREFIX = '/og/pr/';
 // The first segments a repository path never takes: this server's routes and files (both hosts), and the names
-// /gitbills/ itself carries. Compared lowercase.
+// /gitbills/ itself carries. Compared lowercase. Waves 78 to 80 add GitBills' own pages: /docs, /pricing,
+// /contributors, /policy, /gitbills/overview and the bounty index at /bounties.
 export const RESERVED_FIRST_SEGMENTS = Object.freeze([
   'pilot', 'api', 'mcp', 'gate', 'triage', 'study', 'check', 'app', 'radar', 'houses', 'circulate', 'tasks', 'bond', 'tab',
   'coop', 'zcash', 'network', 'start', 'home', 'trust', 'demo', 'specialists', 'claim', 'probe', 'scan', 'cases', 'install',
@@ -73,6 +81,7 @@ export const RESERVED_FIRST_SEGMENTS = Object.freeze([
   'topup', 'audit', 'badge', 'og', 'gitbills', 'owner', 'admin', 'public', 'assets', 'media', '.well-known', 'favicon.ico',
   'robots.txt', 'sitemap.xml', 'llms.txt', 'skill.md', 'agents.md', 'feed.xml',
   'xray', 'cover', 'endorse', 'memory', 'verify', 'fonts', 'a2a', 'favicon.svg', 'skill-testnet.md', 'llms-testnet.txt',
+  'docs', 'pricing', 'contributors', 'policy', 'overview', 'bounties',
 ]);
 const RESERVED = new Set(RESERVED_FIRST_SEGMENTS);
 export const PR_NUMBER_RE = /^[1-9][0-9]{0,6}$/;
@@ -207,12 +216,30 @@ export function matchUrlSwapPath(pathname, {isGitBillsHost = false} = {}) {
   return {kind: 'pr', owner, repo, number: decodeSegment(segs[3]), prefixed};
 }
 
+// /og/pr/<owner>/<repo>/<number><ext>: its three segments, each decoded on its own, or null.
+function receiptCardSegments(pathname, ext) {
+  if (typeof pathname !== 'string' || pathname.length > 600 || !pathname.startsWith(PR_RECEIPT_OG_PREFIX) || !pathname.endsWith(ext)) return null;
+  const segs = pathname.slice(PR_RECEIPT_OG_PREFIX.length, -ext.length).split('/');
+  if (segs.length !== 3 || segs.some(s => s === '')) return null;
+  return {owner: decodeSegment(segs[0]), repo: decodeSegment(segs[1]), number: decodeSegment(segs[2])};
+}
 /** GET /og/pr/<owner>/<repo>/<number>.svg: {kind: 'og', owner, repo, number}, each segment decoded on its own, or null. */
 export function matchPrReceiptOgPath(pathname) {
-  if (typeof pathname !== 'string' || pathname.length > 600 || !pathname.startsWith(PR_RECEIPT_OG_PREFIX) || !pathname.endsWith('.svg')) return null;
-  const segs = pathname.slice(PR_RECEIPT_OG_PREFIX.length, -'.svg'.length).split('/');
-  if (segs.length !== 3 || segs.some(s => s === '')) return null;
-  return {kind: 'og', owner: decodeSegment(segs[0]), repo: decodeSegment(segs[1]), number: decodeSegment(segs[2])};
+  const segs = receiptCardSegments(pathname, '.svg');
+  return segs ? {kind: 'og', ...segs} : null;
+}
+/** GET /og/pr/<owner>/<repo>/<number>.png: {kind: 'png', owner, repo, number}, each segment decoded on its own, or null. */
+export function matchPrReceiptPngPath(pathname) {
+  const segs = receiptCardSegments(pathname, '.png');
+  return segs ? {kind: 'png', ...segs} : null;
+}
+export const REPO_QUEUE_OG_PREFIX = '/og/repo/';
+/** GET /og/repo/<owner>/<repo>.png: {kind: 'repo_png', owner, repo}, each segment decoded on its own, or null. */
+export function matchRepoQueuePngPath(pathname) {
+  if (typeof pathname !== 'string' || pathname.length > 600 || !pathname.startsWith(REPO_QUEUE_OG_PREFIX) || !pathname.endsWith('.png')) return null;
+  const segs = pathname.slice(REPO_QUEUE_OG_PREFIX.length, -'.png'.length).split('/');
+  if (segs.length !== 2 || segs.some(s => s === '')) return null;
+  return {kind: 'repo_png', owner: decodeSegment(segs[0]), repo: decodeSegment(segs[1])};
 }
 
 // owner/repo exactly as parseTriageRepo keeps it (nothing trimmed or rewritten) and not a reserved name, with a pull
@@ -323,11 +350,18 @@ function invalidAnswer({isGitBillsHost, json, kind, code}) {
 // A refusal: 404 pr_not_found and 422 diff_too_large (kept, cacheable), 429 (no-store, Retry-After), 502 and 503
 // github_unavailable (no-store). ref is the valid address, or null (a budget's 429 before an invalid address's 400):
 // then the answer names no repository. The words are REFUSALS' and the address's own.
-function refusalAnswer(status, code, ref, {isGitBillsHost, json, retryAfterMs = null, svg = false}) {
+function refusalAnswer(status, code, ref, {isGitBillsHost, json, retryAfterMs = null, svg = false, png = false, entry = null}) {
   const cacheable = status === 404 || status === 422;
   const retry = status === 429 ? {'Retry-After': String(Math.max(1, Math.ceil((retryAfterMs ?? PR_RECEIPT_RETRY_MS) / 1000)))} : {};
   const words = REFUSALS[code] ?? REFUSALS.github_fetch_failed;
   const named = ref ? `${ref.display} #${ref.number}` : null;
+  // The PNG card of a refusal: the address's repository and number, the refusal's heading as its title, no verdict,
+  // drawn once per cache entry; a budget's 429 (no entry yet) and the offline 503 are fixed cards drawn once ever.
+  if (png) {
+    const card = entry ? entryCard(entry, `refusal:${code}`, () => renderPrReceiptPng({repo_display: ref?.display ?? null,
+      pr_number: ref?.number ?? null, title: words.heading})) : status === 429 ? rateLimitedPngCard() : unavailablePngCard();
+    return sendableCard(status, card, {cacheable, retry});
+  }
   if (svg) {
     const verdict = status === 404 ? 'NOT FOUND' : status === 422 ? 'TOO LARGE TO SCAN' : 'UNAVAILABLE';
     return {status, headers: cacheable ? PR_RECEIPT_OG_HEADERS : {...PR_RECEIPT_OG_HEADERS, 'Cache-Control': NO_STORE, ...retry},
@@ -357,6 +391,53 @@ function refusalAnswer(status, code, ref, {isGitBillsHost, json, retryAfterMs = 
 function invalidCard({isGitBillsHost}) {
   return {status: 400, headers: {...PR_RECEIPT_OG_HEADERS, 'Cache-Control': NO_STORE},
     body: renderReceiptCardSvg({isGitBillsHost, heading: null, verdict: 'INVALID LINK', tone: 'neutral', lines: ['Use /og/pr/owner/repo/123.svg']}), payload: null};
+}
+// A receipt as its PNG card (gitbills-png-og.mjs: the image's own CSP, CORS * and a SHA-256 ETag of its bytes), kept as
+// long as the SVG card (cacheable) or never (no-store, with the refusal's Retry-After). A render deflates a 756 KB canvas
+// (about 3 ms of one core), so nothing here renders twice what it already drew (W80-RT F-3): a receipt's card is kept on
+// its receipt cache entry, one per host it was drawn for, and the cards that name no pull request are drawn once.
+function sendableCard(status, card, {cacheable = true, retry = {}} = {}) {
+  return {status, headers: {...card.headers, 'Cache-Control': cacheable ? CACHEABLE : NO_STORE, ...retry}, body: card.body, payload: null};
+}
+function entryCard(entry, key, render) {
+  const kept = entry.pngCards ??= new Map();
+  let card = kept.get(key);
+  if (!card) {
+    card = oncePngCard(render)();
+    kept.set(key, card);
+  }
+  return card;
+}
+const invalidPngCard = oncePngCard(() => renderPrReceiptPng({title: 'This PR receipt link is not valid'}));
+/** The fixed 429 card every PNG route answers over a budget with (drawn once, names no pull request). */
+export const rateLimitedPngCard = oncePngCard(() => renderPrReceiptPng({title: REFUSALS.rate_limited.heading}));
+const unavailablePngCard = oncePngCard(() => renderPrReceiptPng({title: REFUSALS.github_unavailable.heading}));
+const invalidPng = () => sendableCard(400, invalidPngCard(), {cacheable: false});
+
+// ---------- the repository's queue card ----------
+
+const invalidQueueCard = oncePngCard(() => renderRepoQueuePng({}));
+const QUEUE_CARDS = createPngCardCache({max: 256});
+
+/**
+ * GET /og/repo/<owner>/<repo>.png, the repository page's og:image: its 1200x630 queue card (gitbills-png-og.mjs
+ * renderRepoQueuePng). input: matchRepoQueuePngPath's {owner, repo}, taken exactly as the URL swap takes it (anything
+ * else, or a reserved owner, is the one 400 card that names no repository, drawn once, no-store). counts: what a triage
+ * the caller already holds says ({ready, needs_vouch, attention}, or {summary} of a triage result), or null for the card
+ * without counts, kept a minute rather than two. Each card is drawn once per repository and counts (a 256-card LRU keyed
+ * by the sha256 of its exact input). Nothing is read from GitHub here. Returns {status, headers, body}.
+ */
+export function repoQueueCardResponse(input, counts = null) {
+  const ref = plain(input) ? strictRef(input.owner, input.repo) : null;
+  if (!ref) {
+    const card = invalidQueueCard();
+    return {status: 400, headers: {...card.headers, 'Cache-Control': NO_STORE}, body: card.body};
+  }
+  const known = plain(counts);
+  const cardInput = known ? {...counts, repo: ref.display} : {repo: ref.display};
+  const key = createHash('sha256').update(JSON.stringify(cardInput)).digest('hex');
+  const card = QUEUE_CARDS.get(key, () => renderRepoQueuePng(cardInput));
+  return {status: 200, headers: {...card.headers, 'Cache-Control': known ? CACHEABLE : 'public, max-age=60'}, body: card.body};
 }
 // A budget's refusal (lib/pilot/http.mjs admit): a 429 answer, nothing kept. Anything else it throws is rethrown.
 function limitedAnswer(error, ref, opts) {
@@ -632,7 +713,8 @@ function receiptView(receipt, ref, {origin, isGitBillsHost, version}) {
     pr_url: `https://github.com/${ref.display}/pull/${ref.number}`,
     receipt_url: `${origin}${path}`,
     json_url: `${origin}${path}?format=json`,
-    og_image_url: `${origin}${PR_RECEIPT_OG_PREFIX}${ref.display}/${ref.number}.svg`,
+    og_image_url: `${origin}${PR_RECEIPT_OG_PREFIX}${ref.display}/${ref.number}.png`,
+    card_svg_url: `${origin}${PR_RECEIPT_OG_PREFIX}${ref.display}/${ref.number}.svg`,
     verdict: receipt.verdict,
     verdict_label: v.label,
     attention_reasons: receipt.attention_reasons,
@@ -658,6 +740,10 @@ function receiptView(receipt, ref, {origin, isGitBillsHost, version}) {
     gate_sha256: receipt.gate_sha256,
     gate_origin: receipt.gate_origin,
     engines: {gate: GATE_EVAL_PROTOCOL, layer1: SLOP_GATE_PROTOCOL, security_rules: DEEP_STATIC_RULE_IDS.length, audit: AUDIT_PROTOCOL},
+    // `/valun vouch`, the one name every gate reads as this commit's vouch: the GitBills App and fitzss/gitbills v0.1.0
+    // read `/gitbills vouch` as well, but the fitzss/valun-open workflow the site recommends (gitbills-gate.mjs) starts
+    // only on `/valun vouch`, as do the workflows adopters already run, and valun-open's runner reads only that name up to
+    // v0.9.20.
     vouch_command: receipt.verdict === 'awaiting_maintainer_vouch' && open && receipt.head_sha ? `/valun vouch ${receipt.head_sha}` : null,
     preflight_command: `npx --yes @fitzdoud/valun@${version} gate check --diff-file pr.diff --repo ${ref.display} --security`,
     links: {
@@ -685,7 +771,7 @@ function metaDescription(v) {
   return `${v.verdict_label}. ${facts} Read live from GitHub's API: no checkout, no code run, no LLM.`;
 }
 
-function renderReceiptPage(v, {isGitBillsHost, origin}) {
+function renderReceiptPage(v, {isGitBillsHost}) {
   const gitBills = isGitBillsHost === true;
   const brand = brandOf(gitBills);
   const tone = PR_RECEIPT_VERDICTS[v.verdict].tone;
@@ -693,8 +779,6 @@ function renderReceiptPage(v, {isGitBillsHost, origin}) {
   const title = `${heading}: ${v.verdict_label} ${MIDDOT} PR Receipt | ${brand}`;
   const description = metaDescription(v);
   const alt = `${brand} PR Receipt for ${heading}: ${v.verdict_label}, security grade ${v.security.risk_grade}, Layer 1 ${v.layer1.score} of 100.`;
-  // X draws no SVG card: its image is the site's own PNG, as /gate's twitter:image is.
-  const twitterImage = `${origin}/${gitBills ? 'gitbills-gate-og.png' : 'og.png'}`;
   const sec = v.security;
   const l1 = v.layer1;
   const vt = v.standing.vouched_td;
@@ -767,15 +851,15 @@ ${esc(v.preflight_command)}</code></pre>
 <meta property="og:title" content="${esc(title)}">
 <meta property="og:description" content="${esc(description)}">
 <meta property="og:image" content="${esc(v.og_image_url)}">
-<meta property="og:image:type" content="image/svg+xml">
+<meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="${esc(alt)}">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="${esc(title)}">
 <meta name="twitter:description" content="${esc(description)}">
-<meta name="twitter:image" content="${esc(twitterImage)}">
-<meta name="twitter:image:alt" content="${esc(`${brand}: PR receipts and queue triage for public GitHub repositories.`)}">
+<meta name="twitter:image" content="${esc(v.og_image_url)}">
+<meta name="twitter:image:alt" content="${esc(alt)}">
 <link rel="stylesheet" href="/site.css">
 <link rel="stylesheet" href="/bill.css">
 </head>
@@ -834,25 +918,28 @@ function receiptCard(receipt, ref, {isGitBillsHost}) {
 
 /**
  * GET /<owner>/<repo>/pull/<number> (also /pulls/<number>, and the /gitbills/ forms; kind 'page': HTML, or JSON with
- * ?format=json) and GET /og/pr/<owner>/<repo>/<number>.svg (kind 'svg'; its query is not read) on the network:
- * {status, headers, body, payload}.
- *   input     matchUrlSwapPath's or matchPrReceiptOgPath's {owner, repo, number}.
+ * ?format=json), GET /og/pr/<owner>/<repo>/<number>.svg (kind 'svg') and GET /og/pr/<owner>/<repo>/<number>.png (kind
+ * 'png'; neither card reads its query) on the network: {status, headers, body, payload}.
+ *   input     matchUrlSwapPath's, matchPrReceiptOgPath's or matchPrReceiptPngPath's {owner, repo, number}.
  *   cache     createPrReceiptCache's.
  *   admit     called once before a read starts ({invalid: false}) and before a 400 ({invalid: true}): the caller's
  *             budgets. A PilotError with status 429 it throws is a 429 answer (no-store, Retry-After); nothing is kept.
  *   evaluate  ref => evaluatePublicPrReceipt's receipt (ref: {owner, name, repo, display, number}).
- * A fresh entry is answered with no budget spent and no read.
+ * A fresh entry is answered with no budget spent and no read: the page, the JSON and both cards share one entry, and
+ * the PNG card is drawn once per entry and host and kept on it (the caller charges its read budget before it asks).
  */
 export async function prReceiptResponse(input, query, {kind = 'page', cache, admit = () => {}, evaluate, origin, isGitBillsHost = true, client = CLIENT} = {}) {
   const gitBills = isGitBillsHost === true;
   const svg = kind === 'svg';
-  const json = !svg && asksForJson(query);
-  const q = svg ? {format: null} : parseSwapQuery(query, {allowLimit: false});
+  const png = kind === 'png';
+  const card = svg || png;
+  const json = !card && asksForJson(query);
+  const q = card ? {format: null} : parseSwapQuery(query, {allowLimit: false});
   const ref = plain(input) ? strictRef(input.owner, input.repo, input.number) : null;
-  const opts = {isGitBillsHost: gitBills, json, svg};
+  const opts = {isGitBillsHost: gitBills, json, svg, png};
   if (!q || !ref) {
     try { admit({invalid: true}); } catch (error) { return limitedAnswer(error, null, opts); }
-    return svg ? invalidCard(opts) : invalidAnswer({...opts, kind: 'pr', code: q ? 'invalid_pr_url' : 'invalid_query'});
+    return png ? invalidPng() : svg ? invalidCard(opts) : invalidAnswer({...opts, kind: 'pr', code: q ? 'invalid_pr_url' : 'invalid_query'});
   }
   if (!cache || typeof cache.peek !== 'function' || typeof evaluate !== 'function') throw new TypeError('a receipt cache and an evaluate function are required');
   const key = `${ref.repo}#${ref.number}`;
@@ -871,24 +958,31 @@ export async function prReceiptResponse(input, query, {kind = 'page', cache, adm
   const outcome = await entry.promise;
   if (outcome.kind !== 'receipt') {
     const left = entry.settled ? entry.keepMs - (cache.clock() - entry.at) : cache.retryMs;
-    return refusalAnswer(outcome.status, outcome.code, ref, {...opts, retryAfterMs: Math.max(1000, left)});
+    return refusalAnswer(outcome.status, outcome.code, ref, {...opts, retryAfterMs: Math.max(1000, left), entry});
   }
   if (svg) return {status: 200, headers: PR_RECEIPT_OG_HEADERS, body: receiptCard(outcome.receipt, ref, {isGitBillsHost: gitBills}), payload: null};
   const site = siteOrigin(origin, gitBills);
-  const view = receiptView(outcome.receipt, ref, {origin: site, isGitBillsHost: gitBills, version: clientVersion(client)});
+  const version = clientVersion(client);
+  if (png) {
+    const pngCard = entryCard(entry, `receipt:${gitBills ? 'gitbills' : 'valun'}|${site}|${version}`,
+      () => renderPrReceiptPng(receiptView(outcome.receipt, ref, {origin: site, isGitBillsHost: gitBills, version})));
+    return sendableCard(200, pngCard);
+  }
+  const view = receiptView(outcome.receipt, ref, {origin: site, isGitBillsHost: gitBills, version});
   if (json) return {status: 200, headers: PR_RECEIPT_JSON_HEADERS, body: safeJson(view), payload: view};
-  return {status: 200, headers: PR_RECEIPT_HEADERS, body: renderReceiptPage(view, {isGitBillsHost: gitBills, origin: site}), payload: view};
+  return {status: 200, headers: PR_RECEIPT_HEADERS, body: renderReceiptPage(view, {isGitBillsHost: gitBills}), payload: view};
 }
 
 /** The receipt routes without the network: a 400 for an address or a query they cannot take, else a 503
- * github_unavailable (no-store), with no GitHub read. */
+ * github_unavailable (no-store), with no GitHub read. kind: 'page', 'svg' or 'png', as prReceiptResponse. */
 export function prReceiptOfflineResponse(input, query, {kind = 'page', isGitBillsHost = true} = {}) {
   const gitBills = isGitBillsHost === true;
   const svg = kind === 'svg';
-  const json = !svg && asksForJson(query);
-  const q = svg ? {format: null} : parseSwapQuery(query, {allowLimit: false});
+  const png = kind === 'png';
+  const json = !svg && !png && asksForJson(query);
+  const q = svg || png ? {format: null} : parseSwapQuery(query, {allowLimit: false});
   const ref = plain(input) ? strictRef(input.owner, input.repo, input.number) : null;
-  const opts = {isGitBillsHost: gitBills, json, svg};
-  if (!q || !ref) return svg ? invalidCard(opts) : invalidAnswer({...opts, kind: 'pr', code: q ? 'invalid_pr_url' : 'invalid_query'});
+  const opts = {isGitBillsHost: gitBills, json, svg, png};
+  if (!q || !ref) return png ? invalidPng() : svg ? invalidCard(opts) : invalidAnswer({...opts, kind: 'pr', code: q ? 'invalid_pr_url' : 'invalid_query'});
   return refusalAnswer(503, 'github_unavailable', ref, opts);
 }

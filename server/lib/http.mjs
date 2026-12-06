@@ -24,9 +24,13 @@ import {createCheckResponse, renderCheckClientScript, evaluateDiffPlayground, CH
 import {createTriageResponse, renderTriageClientScript, TRIAGE_SCRIPT_HEADERS, TRIAGE_REPO_PATH} from './pilot/gitbills-triage.mjs';
 import {GITHUB_WEBHOOK_PATH, githubWebhookOptionsFromEnv} from './pilot/gitbills-app-webhook.mjs';
 import {APP_INFO_PATH, createAppInfoResponse, createAppInstallResponse, githubAppOptionsFromEnv, githubAppStatus, triageBadgeOfflineResponse} from './pilot/gitbills-app-install.mjs';
-import {matchUrlSwapPath, matchPrReceiptOgPath, createUrlSwapRepoResponse, prReceiptOfflineResponse} from './pilot/gitbills-url-swap.mjs';
+import {matchUrlSwapPath, matchPrReceiptOgPath, matchPrReceiptPngPath, matchRepoQueuePngPath, createUrlSwapRepoResponse, prReceiptOfflineResponse, repoQueueCardResponse} from './pilot/gitbills-url-swap.mjs';
 import {createStudyResponse} from './pilot/gitbills-study.mjs';
 import {RADAR_PAGE_PATH, createRadarResponse} from './pilot/gitbills-radar.mjs';
+import {createGitBillsHomeResponse, createGitBillsDocsResponse, createGitBillsPricingResponse, renderGitBillsHomeClientScript, HOME_SCRIPT_HEADERS, GITBILLS_HOME_SCRIPT_PATH, GITBILLS_OG_IMAGE_PATH} from './pilot/gitbills-home.mjs';
+import {renderBrandOgPng, pngOgHeaders, pngOgNotModified} from './pilot/gitbills-png-og.mjs';
+import {createAgentsPolicyCache, createAgentsPolicyResponse, matchAgentsPolicyPath} from './pilot/gitbills-agents-policy.mjs';
+import {createStandingStore, createStandingResponse, createStandingBadgeResponse, createStandingCardResponse} from './pilot/gitbills-standing.mjs';
 import {createPortableCoverResponse} from './pilot/gitbills-cover.mjs';
 import {createProbePreviewResponse} from './pilot/gitbills-probe-preview.mjs';
 import {createXrayResponse, renderXrayBadgeSvg, renderXrayOgSvg} from './pilot/gitbills-xray.mjs';
@@ -74,6 +78,7 @@ const STATIC = new Map([['/', 'index.html'], ['/app.js', 'app.js'], ['/styles.cs
   ['/bill.css', 'bill.css'],   // a bounty bill's page (GET /bill/<id>, lib/pilot/bills.mjs; Wave 33)
   ['/counter.css', 'counter.css'],   // a Standing Redemption Counter's page (GET /counter/<handle>, lib/pilot/badges.mjs; Wave 34)
   ['/houses.css', 'houses.css'],   // the Acceptance House Observatory (GET /houses, lib/pilot/houses.mjs; Wave 73)
+  ['/gitbills-home.css', 'gitbills-home.css'],   // GitBills' front door, docs and pricing (lib/pilot/gitbills-home.mjs; Wave 78)
   // The film on the landing (public/home.html #film): its poster and English captions; the video is streamed (STREAMED).
   // A copy without the media (the published one) answers 404 for them.
   ['/media/at-par-poster.jpg', 'media/at-par-poster.jpg'], ['/media/at-par.vtt', 'media/at-par.vtt'],
@@ -216,7 +221,25 @@ export const LOCAL_NO_DESK = Object.freeze({error: 'not_found', message: 'this l
 // by `name` (its file in public/, or 'maintainers'): every command in the profile local and naming this server, the
 // prompts reading this server's skill.md, its canonical and og tags naming it, and what needs the chain marked.
 const ownPage = (html, name) => (STAGING ? stagingPage(html, PUBLIC_ORIGIN) : LOCAL ? localPage(name, html, PUBLIC_ORIGIN) : html);
+// GitBills' own pages (Wave 78, lib/pilot/gitbills-home.mjs) by path: /, /docs and /pricing on gitbills.com (/ not on a
+// local server, whose / is its own landing on any host), and /gitbills/overview, /gitbills/docs and /gitbills/pricing
+// on both hosts. null for any other path.
+const GITBILLS_HOME_PAGES = Object.freeze({home: createGitBillsHomeResponse, docs: createGitBillsDocsResponse, pricing: createGitBillsPricingResponse});
+function gitBillsHomePageOf(p, isGitBillsHost) {
+  if (p === '/gitbills/overview') return 'home';
+  if (p === '/gitbills/docs') return 'docs';
+  if (p === '/gitbills/pricing') return 'pricing';
+  if (!isGitBillsHost) return null;
+  if (p === '/') return LOCAL ? null : 'home';
+  return p === '/docs' ? 'docs' : p === '/pricing' ? 'pricing' : null;
+}
+// The flagship social card (GET /og/gitbills.png): the same bytes every time, rendered once.
+let brandOgPng = null;
 export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null, a2a = null, deskAvailable = null}) {
+  // Waves 79 and 80 without the network: AGENTS.md policies read through this handler's own outcome cache and budgets,
+  // and standing from an empty store (every count 0, as everyone starts). The network has its own (lib/pilot/http.mjs).
+  const agentsPolicyCache = createAgentsPolicyCache();
+  const offlineStanding = createStandingStore();
   const send = (res, status, body, type = 'application/json; charset=utf-8', extra = {}) => {
     // Every HTML page leaves through here, the files of public/ and the rendered ones alike (the pilot's routes are
     // handed this send): on staging and on a local server each opens with its banner (lib/environment.mjs); elsewhere
@@ -496,6 +519,70 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
       const r = createRadarResponse(url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, client: CLIENT});
       return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
     }
+    // W78: GitBills' front door (lib/pilot/gitbills-home.mjs): / on gitbills.com and /gitbills/overview on both hosts,
+    // /docs and /pricing on gitbills.com and /gitbills/docs and /gitbills/pricing on both, and the one script they load
+    // (public/gitbills-home.css is in STATIC). They read nothing, so they are served without the network too; ?q= on the
+    // home page is a 302 to the swapped address. The bounty index that was / on gitbills.com is /bounties there.
+    if (GH && p === GITBILLS_HOME_SCRIPT_PATH) {
+      return send(res, 200, renderGitBillsHomeClientScript(), HOME_SCRIPT_HEADERS['Content-Type'], HOME_SCRIPT_HEADERS);
+    }
+    const homePage = GH ? gitBillsHomePageOf(p, isGitBillsHost) : null;
+    if (homePage) {
+      if (pilotRoutes?.gitBillsHomePage) return pilotRoutes.gitBillsHomePage(req, res, url, send, clientIp, {page: homePage, isGitBillsHost});
+      const r = GITBILLS_HOME_PAGES[homePage](url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost,
+        app: {appSlug: githubAppOptionsFromEnv().appSlug}});
+      return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+    }
+    // W79: AGENTS.md as executable policy (lib/pilot/gitbills-agents-policy.mjs) on both hosts: /policy and
+    // /gitbills/policy (pages) and /api/v1/policy (JSON), each alone or with /{owner}/{repo}. /pilot/v1/gitbills/policy
+    // is the network's own route (lib/pilot/http.mjs), answered here only without the network.
+    const policyRoute = GH ? matchAgentsPolicyPath(p) : null;
+    if (policyRoute && (!pilotRoutes || !p.startsWith('/pilot/v1/'))) {
+      if (pilotRoutes?.agentsPolicy) return pilotRoutes.agentsPolicy(req, res, policyRoute, url, send, clientIp, {isGitBillsHost});
+      const r = await createAgentsPolicyResponse({repoParam: policyRoute.repoParam, query: url.searchParams, origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
+        isGitBillsHost, cache: agentsPolicyCache, fetchImpl: cfg.fetchImpl ?? globalThis.fetch, clientIpKey: clientIp(req), format: policyRoute.format});
+      return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+    }
+    // W80: portable contributor standing (lib/pilot/gitbills-standing.mjs) on both hosts: the directory and a passport
+    // (/contributors, /contributors/{login}, also under /gitbills/), a passport's README badge and its PNG card. The path
+    // segment goes as sent: the module decodes and checks it. Without the network they read an empty store.
+    let sm;
+    if (GH && (sm = /^\/(?:gitbills\/)?contributors(?:\/([^/]{1,160}))?$/.exec(p))) {
+      const loginParam = sm[1] ?? null;
+      if (pilotRoutes?.contributorsPage) return pilotRoutes.contributorsPage(req, res, loginParam, url, send, clientIp, {isGitBillsHost});
+      const r = createStandingResponse({loginParam, query: url.searchParams, store: offlineStanding, origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost});
+      return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+    }
+    if (GH && (sm = /^\/badge\/standing\/([^/]{1,160})\.svg$/.exec(p))) {
+      if (pilotRoutes?.standingBadge) return pilotRoutes.standingBadge(req, res, sm[1], send, clientIp);
+      const r = createStandingBadgeResponse({loginParam: sm[1], store: offlineStanding});
+      return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+    }
+    // W78/W80: the 1200x630 PNG social cards (lib/pilot/gitbills-png-og.mjs), which X, Slack, Discord, Telegram and
+    // LinkedIn all draw: GitBills' own, a pull request's receipt, a repository's queue and a contributor's standing. Each
+    // is drawn once and kept (W80-RT F-3), and a request whose If-None-Match names its ETag is a 304 with no body. On the
+    // network, lib/pilot/http.mjs spends the per-address read budget before anything is drawn.
+    const sendPng = r => (r.status === 200 && pngOgNotModified(req.headers['if-none-match'], r.headers.ETag)
+      ? send(res, 304, null, r.headers['Content-Type'], r.headers) : send(res, r.status, r.body, r.headers['Content-Type'], r.headers));
+    if (GH && p === GITBILLS_OG_IMAGE_PATH) {
+      brandOgPng ??= {body: renderBrandOgPng(), headers: null};
+      brandOgPng.headers ??= pngOgHeaders(brandOgPng.body);
+      return sendPng({status: 200, body: brandOgPng.body, headers: brandOgPng.headers});
+    }
+    if (GH && (sm = /^\/og\/standing\/([^/]{1,160})\.png$/.exec(p))) {
+      if (pilotRoutes?.standingPng) return pilotRoutes.standingPng(req, res, sm[1], send, clientIp);
+      return sendPng(createStandingCardResponse({loginParam: sm[1], store: offlineStanding}));
+    }
+    const prPng = GH ? matchPrReceiptPngPath(p) : null;
+    if (prPng) {
+      if (pilotRoutes?.prReceiptPng) return pilotRoutes.prReceiptPng(req, res, prPng, send, clientIp, {isGitBillsHost});
+      return sendPng(prReceiptOfflineResponse(prPng, null, {kind: 'png', isGitBillsHost}));
+    }
+    const repoPng = GH ? matchRepoQueuePngPath(p) : null;
+    if (repoPng) {
+      if (pilotRoutes?.repoQueuePng) return pilotRoutes.repoQueuePng(req, res, repoPng, send, clientIp);
+      return sendPng(repoQueueCardResponse(repoPng, null));
+    }
     if (GH && (p === '/gitbills/network' || (p === '/network' && isGitBillsHost))) {
       if (pilotRoutes?.gitBillsNetworkPage) return pilotRoutes.gitBillsNetworkPage(req, res, url, send, clientIp, {isGitBillsHost});
       const r = createNetworkResponse(url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, format: 'html'});
@@ -568,8 +655,10 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
         return send(res, 503, renderGitBillsProbePage({isGitBillsHost, error: {code: 'probe_unavailable', message: 'Probe requests are temporarily unavailable.'}}), HTML);
       }
     }
-    if (GH && (p === '/gitbills' || (p === '/' && !LOCAL && GITBILLS_HOSTS.has(hostName)))) {
-      if (pilotRoutes?.gitBillsPage) return pilotRoutes.gitBillsPage(req, res, send, clientIp, {isRoot: p === '/' && isGitBillsHost, isGitBillsHost});
+    // The bounty index (Wave 40's front door): /gitbills on both hosts and /bounties on gitbills.com, whose / is GitBills'
+    // own front door since Wave 78 (above).
+    if (GH && (p === '/gitbills' || (p === '/bounties' && isGitBillsHost))) {
+      if (pilotRoutes?.gitBillsPage) return pilotRoutes.gitBillsPage(req, res, send, clientIp, {isRoot: p === '/bounties', isGitBillsHost});
       return send(res, 404, renderIndexUnavailable('bills'), HTML);
     }
     if (p === '/' && GH && (LOCAL || HOME_HOSTS.has(hostName))) {

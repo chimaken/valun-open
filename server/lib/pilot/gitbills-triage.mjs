@@ -198,7 +198,7 @@ const MAX_SIGNALS_SHOWN = 12;
 const MAX_PATHS_SHOWN = 12;
 const MAX_LOGINS_SHOWN = 100;
 const DIFF_CONCURRENCY = 6;
-const DEFAULT_VERSION = '0.9.20';
+const DEFAULT_VERSION = '0.9.21';
 const CLIENT_RE = /^valun==((?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,3}))$/;
 const OWNER_SEG_RE = /^[A-Za-z0-9_.-]{1,39}$/;
 const REPO_SEG_RE = /^[A-Za-z0-9_.-]{1,100}$/;
@@ -983,7 +983,7 @@ export async function triagePublicGithubRepo(pilot, body, {
   now,
   fetchImpl = globalThis.fetch,
   githubToken,
-  client = 'valun==0.9.20',
+  client = 'valun==0.9.21',
   actionSha,
   cache = null,
   cacheTtlMs = 60_000,
@@ -1669,7 +1669,8 @@ function renderInvalidLinkPage({isGitBillsHost}) {
 // swap builds it from a validated repository. createTriageResponse takes nothing else as canonicalPath.
 const CANONICAL_PATH_RE = /^\/(?:gitbills\/)?[A-Za-z0-9_.-]{1,39}\/[A-Za-z0-9_.-]{1,100}$/;
 // What a URL-swap page changes on this page, for the repository `display` served at `path` (both validated): its
-// titles, headline and description, a banner, and the form naming the repository (/triage.js runs it on load).
+// titles, headline and description, a banner, the form naming the repository (/triage.js runs it on load), and its
+// og:image and twitter:image, the repository's 1200x630 queue card (Wave 80: /og/repo/<owner>/<repo>.png).
 function urlSwapView(display, path, origin, gitBills) {
   const brand = gitBills ? 'GitBills' : 'Valun';
   const swapUrl = `${origin}${path}`;
@@ -1678,6 +1679,7 @@ function urlSwapView(display, path, origin, gitBills) {
   return {
     repo: display,
     path,
+    ogImage: `${origin}/og/repo/${display}.png`,
     title: `${display} · PR Queue Triage | ${brand}`,
     headline: `${display}: open pull requests, triaged live`,
     description: `Live PR queue triage of ${display}: its newest open pull requests are read through GitHub's API and sorted into four action buckets `
@@ -1693,7 +1695,7 @@ function urlSwapView(display, path, origin, gitBills) {
 function renderTriagePage(p, {isGitBillsHost, swap = null}) {
   const brand = isGitBillsHost ? 'GitBills' : 'Valun';
   const jsonPath = `${swap ? swap.path : TRIAGE_PAGE_PATH}?format=json`;
-  const ogImage = `${p.origin}/${isGitBillsHost ? 'gitbills-gate-og.png' : 'og.png'}`;
+  const ogImage = swap ? swap.ogImage : `${p.origin}/${isGitBillsHost ? 'gitbills-gate-og.png' : 'og.png'}`;
   const ogAlt = isGitBillsHost ? OG_ALT : VALUN_OG_ALT;
   const limits = [...new Set([6, TRIAGE_DEFAULT_LIMIT, TRIAGE_MAX_LIMIT, p.selected_limit])].sort((a, b) => a - b);
   const options = limits.map(n => `<option value="${n}"${n === p.selected_limit ? ' selected' : ''}>${n}${n === TRIAGE_DEFAULT_LIMIT ? ' (default)' : ''}</option>`).join('');
@@ -1829,7 +1831,7 @@ ${p.github_app ? `<p class="note" id="triage-app"><span class="label">Zero YAML<
 // /gitbills/owner/repo, CANONICAL_PATH_RE; anything else is ignored) becomes canonical_url and json_url; with
 // urlSwapBanner true and a repo, the page takes urlSwapView's titles, headline, banner and form attribute, and the
 // descriptor a url_swap object. Left out, the page and its JSON are byte for byte as before.
-export function createTriageResponse(query, {origin, isGitBillsHost = true, format = 'html', client = 'valun==0.9.20', actionSha, githubApp = null,
+export function createTriageResponse(query, {origin, isGitBillsHost = true, format = 'html', client = 'valun==0.9.21', actionSha, githubApp = null,
   canonicalPath = null, urlSwapBanner = false} = {}) {
   const gitBills = isGitBillsHost === true;
   const fallbackFormat = FORMATS.has(format) ? format : 'html';

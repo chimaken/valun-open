@@ -72,6 +72,9 @@ p { margin: 0 0 1rem; }
 .top nav a { display: inline-block; padding: 0.6rem 0; color: var(--dust); text-decoration: none; }
 .top nav a:hover { color: var(--line); }
 .top nav a[aria-current="page"] { color: var(--line); text-decoration: underline; text-decoration-color: var(--dust); text-underline-offset: 6px; }
+/* a section's own tools under the main nav, on a line of their own (GitBills' bounty pages on gitbills.com) */
+.top nav.gb-sub { flex-basis: 100%; }
+.top nav.gb-sub ul { font-size: 0.88rem; }
 
 /* buttons */
 .cta { display: flex; flex-wrap: wrap; gap: 0.8rem; }

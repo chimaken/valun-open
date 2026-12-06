@@ -48,9 +48,14 @@ import {createCheckResponse, evaluateDiffPlayground, CHECK_JSON_HEADERS, CHECK_R
 import {createTriageResponse, triagePublicGithubRepo, TRIAGE_PER_MINUTE, TRIAGE_REQUEST_MAX_BYTES, TRIAGE_RESULT_HEADERS} from './gitbills-triage.mjs';
 import {handleGithubPrGateWebhook, githubWebhookOptionsFromEnv, createGithubDeliveryCache, createGithubVouchStore} from './gitbills-app-webhook.mjs';
 import {createAppInfoResponse, createAppInstallResponse, createTriageBadgeCache, triageBadgeResponse, githubAppOptionsFromEnv, githubAppStatus} from './gitbills-app-install.mjs';
-import {createUrlSwapRepoResponse, createPrReceiptCache, evaluatePublicPrReceipt, prReceiptResponse, PR_RECEIPT_PER_MINUTE, PR_RECEIPT_IP_PER_MINUTE, PR_RECEIPT_MAX_GITHUB_REQUESTS} from './gitbills-url-swap.mjs';
+import {createUrlSwapRepoResponse, createPrReceiptCache, evaluatePublicPrReceipt, prReceiptResponse, repoQueueCardResponse, rateLimitedPngCard, PR_RECEIPT_PER_MINUTE, PR_RECEIPT_IP_PER_MINUTE, PR_RECEIPT_MAX_GITHUB_REQUESTS} from './gitbills-url-swap.mjs';
+import {pngOgNotModified} from './gitbills-png-og.mjs';
 import {createStudyResponse} from './gitbills-study.mjs';
 import {createRadarResponse} from './gitbills-radar.mjs';
+// Waves 78 to 80: GitBills' front door, its PNG cards, AGENTS.md as executable policy, and portable standing.
+import {createGitBillsHomeResponse, createGitBillsDocsResponse, createGitBillsPricingResponse} from './gitbills-home.mjs';
+import {createAgentsPolicyCache, createAgentsPolicyResponse, matchAgentsPolicyPath} from './gitbills-agents-policy.mjs';
+import {standingStoreForPilot, createStandingResponse, createStandingBadgeResponse, createStandingCardResponse, createWorkBillsResponse, workBillPostRefusal, WORK_BILL_MAX_BYTES} from './gitbills-standing.mjs';
 import {createPortableCoverResponse} from './gitbills-cover.mjs';
 import {createProbePreviewResponse} from './gitbills-probe-preview.mjs';
 import {buildXrayReport, fetchRepoManifests, createXrayResponse, renderXrayBadgeSvg, renderXrayOgSvg} from './gitbills-xray.mjs';
@@ -533,6 +538,10 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
   const prReceiptIpPerMinute = cfg.pilotPrReceiptIpLimitPerMinute ?? PR_RECEIPT_IP_PER_MINUTE;
   const receiptsPerHour = Math.max(1, Math.floor((cfg.pilotAnonGithubReadsPerHour ?? 2400) / PR_RECEIPT_MAX_GITHUB_REQUESTS));
   const githubHour = slidingWindow({windowMs: 3_600_000});
+  // W79: the AGENTS.md policies' one outcome cache (GET /policy/{owner}/{repo} and its JSON), shared by every address and
+  // both hosts: 5 minutes for a policy, a minute for GitHub's limit and failures; a read GitHub has to answer spends its
+  // own budgets (10 a minute for one address, 30 for everyone) besides the per-address read budget.
+  const agentsPolicyCache = createAgentsPolicyCache({clock: () => (typeof pilot?.now === 'function' ? pilot.now() : Date.now())});
   // W76: the GitHub App's settings as the webhook route reads them (with cfg.githubWebhookOptions over the environment,
   // as githubPrWebhook merges them) and its public slug (cfg.githubAppOptions: tests). Read per request, so a change to
   // the environment applies at once; only githubAppStatus's boolean, slug and link ever leave this process.
@@ -614,6 +623,13 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
     return v;
   }
 
+  // A request body as bytes, at most `max` of them (more is 413 too_large), for a route that reads its own JSON.
+  async function readRawBody(req, max) {
+    let size = 0; const chunks = [];
+    for await (const c of req) { size += c.length; if (size > max) throw new PilotError('too_large', 'request body too large', 413); chunks.push(c); }
+    return Buffer.concat(chunks, size);
+  }
+
   // Signatures cover the exact wire bytes, never decoded or reserialized JSON. The transport bounds memory at
   // 256 KiB; the verifier separately enforces its existing 64 KiB payload limit. Keep the socket alive on refusal
   // long enough for lib/http.mjs to send its small JSON error, then close it instead of accepting an unread body.
@@ -678,6 +694,11 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
         deliveries: githubWebhookDeliveries,
         vouches: githubWebhookVouches,
         fetchImpl: cfg.fetchImpl ?? globalThis.fetch,
+        // W79/W80: public pull requests are held to their repository's AGENTS.md section (cfg.githubWebhookOptions may
+        // turn it off with agentsPolicy: false), read through the policy routes' own outcome cache (W80-RT F-9: one read
+        // per repository and branch per 5 minutes, and the last good policy for 24 hours when GitHub does not serve it).
+        agentsPolicy: true,
+        agentsPolicyCache,
         ...githubWebhookOptionsFromEnv(),
         ...(cfg.githubWebhookOptions || {}),
       });
@@ -823,6 +844,9 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       const r = createAppInfoResponse({origin: gHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost: gHost, app: githubAppOptions(), client: CLIENT});
       return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
     }
+    // W79: AGENTS.md as executable policy, as JSON (GET /gitbills/policy and /gitbills/policy/{owner}/{repo}; lib/http.mjs
+    // routes /api/v1/policy and the pages to handle.agentsPolicy too). It never authenticates.
+    if (R && url.pathname.startsWith('/pilot/v1/gitbills/policy') && (m = matchAgentsPolicyPath(url.pathname))) return handle.agentsPolicy(req, res, m, url, send, clientIp);
     const ip = clientIp(req);
     if (!R && (wait = limited(`ip:${ip}`, ipWritesPerMinute))) throw rateLimited(wait, {kind: 'writes', per: 'address', max: ipWritesPerMinute});
     // Every read counts against a per-IP read budget, whatever Authorization header it carries: public routes are
@@ -831,6 +855,20 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
     if (R && (wait = limited(`ipr:${ip}`, ipReadsPerMinute))) throw rateLimited(wait, {kind: 'reads', per: 'address', max: ipReadsPerMinute});
 
     // Public GitBills tools never authenticate or issue notes, even during tracker bootstrap.
+    // W80: Reciprocal Work Bills (lib/pilot/gitbills-standing.mjs), in the network's one standing store, the one the GitHub
+    // App webhook confirms them in: GET (and HEAD) the open bills (?repo=, ?proposer=; CORS *), POST a proposal (at most
+    // 8 KiB of JSON, a write against this address's budget above). W80-RT F-4: a POST that is not application/json is 415
+    // json_required and a cross-site one 403 cross_origin, both before the body is read; a pending bill lives in memory,
+    // counted against this address (never saved, so a POST writes no state and leaves the read cache's generation alone),
+    // and is saved when its proposer confirms it. Any other method is 405 method_not_allowed.
+    if (p === '/gitbills/work-bills') {
+      const early = P ? workBillPostRefusal(req.headers) : null;
+      if (early) return send(res, early.status, early.body, early.headers['Content-Type'], early.headers);
+      const rawBody = P ? await readRawBody(req, WORK_BILL_MAX_BYTES) : undefined;
+      const r = await createWorkBillsResponse({method: req.method, query: url.searchParams, rawBody, headers: req.headers, clientKey: ip,
+        store: standingStoreForPilot(pilot), origin: gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN});
+      return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+    }
     if (R && p === '/gitbills/repo-scan') {
       const repoMeta = await cachedRepoMeta(req, clientIp, repoScanInput(url));
       const r = await cachedRead(`gitbills-repo-scan:${repoMeta.repo}:${repoMeta.checked_at}`, async () => ({status: 200,
@@ -1003,8 +1041,8 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
         mainnet_proofs_url: `${origin}/pilot/v1/mainnet-proofs`,
         quickstart: {
           earn: openTasks[0]?.issue_url || `${origin}/tasks`,
-          endorse: `npx --yes @fitzdoud/valun@0.9.20 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
-          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.20 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
+          endorse: `npx --yes @fitzdoud/valun@0.9.21 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
+          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.21 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
         },
         tracker_mutated: false,
       }, undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
@@ -1998,9 +2036,11 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
     });
     return send(res, r.status, r.body, 'text/plain; charset=utf-8', {'Access-Control-Allow-Origin': '*'});
   };
+  // The bounty index (Wave 40's front door): GET /gitbills on both hosts and GET /bounties on gitbills.com, whose / is
+  // GitBills' own front door since Wave 78 (handle.gitBillsHomePage), so its canonical address there is /bounties.
   handle.gitBillsPage = async (req, res, send, clientIp, {isRoot = false, isGitBillsHost = false} = {}) => {
     readBudget(req, clientIp);
-    const canonicalUrl = isGitBillsHost ? GITBILLS_ORIGIN : `${PUBLIC_ORIGIN}/gitbills`;
+    const canonicalUrl = isGitBillsHost ? `${GITBILLS_ORIGIN}/bounties` : `${PUBLIC_ORIGIN}/gitbills`;
     const r = await cachedRead(`gitbills-page:${isRoot ? 'root' : 'sub'}:${isGitBillsHost ? 'gitbills' : 'valun'}`, async () => {
       const now = pilot.now();
       const openList = billList(pilot, {state: 'open', includeOperator: true}, now, {client: CLIENT});
@@ -2476,14 +2516,14 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
   // network's global receipt budget (pilotPrReceiptLimitPerMinute, 30 a minute unless set), then reads the pull request,
   // its diff and VOUCHED.td, with the server's GitHub credential when it has one. An invalid address or query spends the
   // read budget only.
-  const prReceiptOptions = (req, clientIp, isGitBillsHost) => ({
+  const prReceiptOptions = (req, clientIp, isGitBillsHost, {readCharged = false} = {}) => ({
     cache: prReceiptCache,
     isGitBillsHost,
     origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
     client: CLIENT,
     admit: ({invalid}) => {
       const ip = clientIp(req);
-      readBudget(req, clientIp);
+      if (!readCharged) readBudget(req, clientIp);
       if (invalid) return;
       const gateWait = limited(`ipg:${ip}`, gateUrlPerMinute);
       if (gateWait) throw rateLimited(gateWait);
@@ -2508,6 +2548,92 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
   handle.prReceiptOg = async (req, res, ref, send, clientIp, {isGitBillsHost = gitBillsHost(req)} = {}) => {
     const r = await prReceiptResponse(ref, null, {kind: 'svg', ...prReceiptOptions(req, clientIp, isGitBillsHost)});
     return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+  };
+  // W80-RT F-3: every PNG card spends the per-address read budget first, a fresh receipt's card included; over it, the
+  // fixed 429 card (drawn once, Retry-After). A card whose ETag the request's If-None-Match names is a 304 with no body.
+  // Nothing renders twice what it drew: the receipt's card is kept on its cache entry, the others in their LRUs.
+  const pngOverBudget = (req, res, send, clientIp) => {
+    const wait = limited(`ipr:${clientIp(req)}`, ipReadsPerMinute);
+    if (!wait) return false;
+    const card = rateLimitedPngCard();
+    send(res, 429, card.body, card.headers['Content-Type'], {...card.headers, 'Cache-Control': 'no-store', 'Retry-After': String(Math.max(1, Math.ceil(wait / 1000)))});
+    return true;
+  };
+  const sendPng = (req, res, send, r) => {
+    if (r.status === 200 && pngOgNotModified(req.headers['if-none-match'], r.headers.ETag))
+      return send(res, 304, null, r.headers['Content-Type'], r.headers);
+    return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+  };
+  // W80: the receipt's 1200x630 PNG card (GET /og/pr/{owner}/{repo}/{number}.png), the receipt page's og:image and
+  // twitter:image: the same cache, budgets and refusals as the page and the SVG card, drawn by gitbills-png-og.mjs.
+  handle.prReceiptPng = async (req, res, ref, send, clientIp, {isGitBillsHost = gitBillsHost(req)} = {}) => {
+    if (pngOverBudget(req, res, send, clientIp)) return undefined;
+    const r = await prReceiptResponse(ref, null, {kind: 'png', ...prReceiptOptions(req, clientIp, isGitBillsHost, {readCharged: true})});
+    return sendPng(req, res, send, r);
+  };
+  // W80: a repository's 1200x630 queue card (GET /og/repo/{owner}/{repo}.png), the repository page's og:image. Its counts
+  // come from a triage the network already holds: the README shield's settled outcome (10 minutes), else a queue triage
+  // run from the page within its minute (POST /gate/triage-repo). It never starts a triage, so a link preview spends no
+  // GitHub read; without one it is the card without counts. Counted against the per-address read budget.
+  const heldQueueCounts = async swap => {
+    const key = `${swap.owner}/${swap.repo}`.toLowerCase();
+    const badge = triageBadgeCache.peek(key);
+    if (badge?.settled) {
+      const outcome = await badge.promise.catch(() => null);
+      const view = outcome?.kind === 'counts' ? outcome.view : null;
+      if (view && view.tone !== 'neutral') return {ready: view.ready_for_review, needs_vouch: view.needs_vouch_or_bond, attention: view.attention_required};
+    }
+    const now = Date.now();
+    let newest = null;
+    for (const [cacheKey, hit] of triageRepoCache) {
+      if (cacheKey.startsWith(`${key}|`) && now >= hit.at && now - hit.at < 60_000 && hit.value?.summary && (!newest || hit.at > newest.at)) newest = hit;
+    }
+    return newest ? {summary: newest.value.summary} : null;
+  };
+  handle.repoQueuePng = async (req, res, swap, send, clientIp) => {
+    if (pngOverBudget(req, res, send, clientIp)) return undefined;
+    const r = repoQueueCardResponse(swap, await heldQueueCounts(swap));
+    return sendPng(req, res, send, r);
+  };
+  // W78: GitBills' front door, docs and pricing (lib/pilot/gitbills-home.mjs): / on gitbills.com, /docs and /pricing
+  // there, and /gitbills/overview, /gitbills/docs and /gitbills/pricing on both hosts. Static and read-only; the home
+  // page's ?q= answers a 302 to the swapped address. Counted against the per-address read budget.
+  const HOME_PAGES = Object.freeze({home: createGitBillsHomeResponse, docs: createGitBillsDocsResponse, pricing: createGitBillsPricingResponse});
+  handle.gitBillsHomePage = async (req, res, url, send, clientIp, {page = 'home', isGitBillsHost = false} = {}) => {
+    readBudget(req, clientIp);
+    const make = Object.hasOwn(HOME_PAGES, page) ? HOME_PAGES[page] : HOME_PAGES.home;
+    // Only the App's public slug reaches the page (its install link); no other setting does.
+    const r = make(url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, app: {appSlug: githubAppOptions().appSlug}});
+    return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+  };
+  // W79: AGENTS.md as executable policy (lib/pilot/gitbills-agents-policy.mjs): the reader and one repository's policy, as
+  // a page (/policy, /gitbills/policy) or JSON (/api/v1/policy, /pilot/v1/gitbills/policy), each alone or with
+  // /{owner}/{repo} (route: matchAgentsPolicyPath's). A fresh policy in agentsPolicyCache answers with no GitHub read.
+  handle.agentsPolicy = async (req, res, route, url, send, clientIp, {isGitBillsHost = gitBillsHost(req)} = {}) => {
+    readBudget(req, clientIp);
+    const r = await createAgentsPolicyResponse({repoParam: route.repoParam, query: url.searchParams, origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
+      isGitBillsHost, cache: agentsPolicyCache, fetchImpl: cfg.fetchImpl ?? globalThis.fetch, clientIpKey: clientIp(req), format: route.format});
+    return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+  };
+  // W80: portable contributor standing (lib/pilot/gitbills-standing.mjs), read from the network's one standing store, the
+  // one the GitHub App webhook records merge receipts and Scout Avals in: the directory (/contributors), a passport
+  // (/contributors/{login}), its README badge and its PNG card. loginParam: the path segment as sent. Each counted
+  // against the per-address read budget.
+  handle.contributorsPage = async (req, res, loginParam, url, send, clientIp, {isGitBillsHost = gitBillsHost(req)} = {}) => {
+    readBudget(req, clientIp);
+    const r = createStandingResponse({loginParam, query: url.searchParams, store: standingStoreForPilot(pilot),
+      origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost});
+    return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+  };
+  handle.standingBadge = async (req, res, loginParam, send, clientIp) => {
+    readBudget(req, clientIp);
+    const r = createStandingBadgeResponse({loginParam, store: standingStoreForPilot(pilot)});
+    return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+  };
+  handle.standingPng = async (req, res, loginParam, send, clientIp) => {
+    if (pngOverBudget(req, res, send, clientIp)) return undefined;
+    const r = createStandingCardResponse({loginParam, store: standingStoreForPilot(pilot)});
+    return sendPng(req, res, send, r);
   };
   // An Acceptance House's badge (GET /badge/underwriter/<handle>.svg): its live scorecard row through renderBadge, with
   // BADGE_HEADERS. Only a 200 is cached (keyed by host brand and handle; a save moves the generation and drops it); any

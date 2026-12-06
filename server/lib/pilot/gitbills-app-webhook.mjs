@@ -10,12 +10,54 @@
 //     VOUCHED.td from its default branch (never the PR head), and valun-gate/1 (evaluateUnifiedPrGate, with the
 //     returning-contributor and known-bot fast tracks) runs beside the 14 static security rules (runDeepStaticSignals).
 //     The head commit is read again after the diff: a pull request that moved meanwhile is left to the newer event.
-//   - issue_comment created, with a standalone `/valun vouch` line, by a repository OWNER, MEMBER or COLLABORATOR who is
-//     neither a bot nor the PR author: a maintainer vouch pinned to the PR's current 40-hex head commit (or to the one it
-//     names: `/valun vouch <sha>`, refused as head_sha_mismatch once the PR has moved). A vouch passes a clean diff that
-//     needs an endorsement or a bond (pass_maintainer_vouch, as the Action decides it); it never overrides slop, a
-//     VOUCHED.td denouncement or a high or critical security signal, and any new head commit expires it. Vouches live in
-//     memory and, given a pilot store, in its state (gitbills_github_vouches): repository, PR, commit, login and times.
+//   - issue_comment created, with a standalone `/gitbills vouch` or `/valun vouch` line (either prefix, in any case), by a
+//     repository OWNER, MEMBER or COLLABORATOR who is neither a bot nor the PR author: a maintainer vouch pinned to the
+//     PR's current 40-hex head commit (or to the one it names: `/gitbills vouch <sha>`, refused as head_sha_mismatch once
+//     the PR has moved). A vouch passes a clean diff that needs an endorsement or a bond (pass_maintainer_vouch, as the
+//     Action decides it); it never overrides slop, a VOUCHED.td denouncement or a high or critical security signal, and
+//     any new head commit expires it. Vouches live in memory and, given a pilot store, in its state
+//     (gitbills_github_vouches): repository, PR, commit, login and times.
+//   - `/gitbills vouch <40-hex sha> --scout` (gitbills-scout-aval/1, lib/pilot/gitbills-standing.mjs): a Scout Aval, a
+//     co-signature pinned to that exact head commit and the diff's sha256. It always names the full SHA (a bare `--scout`
+//     is scout_vouch_requires_sha), so nobody co-signs a commit they did not name. A non-collaborator (NONE, CONTRIBUTOR,
+//     FIRST_TIME_CONTRIBUTOR, FIRST_TIMER) may post one when their standing allows it (verified merges from 2 repository
+//     owners, a merged aval or a sponsor line; allowBootstrapScouts lends anyone the starter line) and the 22% circuit
+//     breaker has not closed their line: this is read before anything is read from GitHub. An aval is recorded only on a
+//     clean pull request that needs an endorsement or a bond (no slop, no denouncement, no high or critical signal, the
+//     whole diff read) in a public repository, and is shown in the sticky comment ("Scout Aval recorded by @scout for
+//     commit <sha>"). It passes the gate only with allowScoutPass: true; otherwise pass_maintainer_vouch stays the
+//     collaborators', and an aval satisfies an AGENTS.md vouch_required only where it passed the gate. A collaborator's
+//     --scout is their maintainer vouch and nothing more: no aval is recorded in a repository the scout maintains, so
+//     nobody builds standing in their own repositories. A new head commit or diff expires an aval (neutral).
+//   - `/gitbills reject-slop` (or `/valun reject-slop`), from a repository OWNER, MEMBER or COLLABORATOR who is neither a
+//     bot, the pull request's author nor its scout: the pull request's Scout Aval (open, or closed in good faith within 7
+//     days) is judged rejected_slop, adverse for the scout's 22% circuit breaker (the signed delivery names everyone; no
+//     GitHub read). An author closing their own pull request is never adverse.
+//   - pull_request closed: merged in a public repository, the author earns a Portable Merge Receipt pinned to the head
+//     commit and the diff's sha256, both read back from GitHub first, and the Scout Aval on that commit settles as merged,
+//     only for an outside contributor (author association NONE, CONTRIBUTOR, FIRST_TIME_CONTRIBUTOR or FIRST_TIMER: never
+//     an owner, member or collaborator) whose pull request a person other than its author merged (never a bot: a
+//     receipt is a maintainer's judgement). Closed unmerged, an open aval closes in good faith (neutral). With nothing to
+//     record, closed stays unsupported_action and nothing is read from GitHub.
+//   - repository privatized or deleted: every standing record naming the repository is forgotten (purgeRepositoryRecords),
+//     so a passport never names a repository that is not public.
+//   - `/gitbills work-bill <gbw_ id>`, from the proposer a Reciprocal Work Bill names, on the pull request it names when
+//     that pull request is the proposer's own (or a collaborator's): confirms the bill, so it is listed and saved (the
+//     signed delivery names the commenter and the pull request's author; nothing is read from GitHub).
+//   - AGENTS.md as executable policy (gitbills-agents-policy/1, lib/pilot/gitbills-agents-policy.mjs), with
+//     agentsPolicy: true (the network's route sets it): on a public repository the default branch's AGENTS.md is read
+//     beside the diff, from raw.githubusercontent.com with no credential (never for a private repository, and kept only
+//     while GitHub's own answer names the repository public), through the network's policy cache when the route gives
+//     one (agentsPolicyCache: one read per repository and branch per 5 minutes, and when GitHub does not serve the file
+//     the last policy read for that repository in the last 24 hours stands). An explicit section (a "Pull requests from
+//     agents" heading) is held against the pull request: its author's association and bot account, the author's open
+//     pull requests in the repository (one read with the route's credential when max_open_prs_per_author is set; unread,
+//     that rule is reported not_evaluated), its changed lines, whether it changes code and tests, the title and body
+//     (for a linked issue or a disclosure), and the maintainer vouch or Scout Aval in effect. A violation that blocks
+//     (blocked_policy) fails the check; any other (needs_vouch, needs_bond) holds it (neutral, or failure under enforce);
+//     either way the pull request does not pass until it meets the rules or a maintainer vouches for the commit, and a
+//     maintainer's vouch is then taken on a pull request the gate passes. Every violation is listed in the sticky
+//     comment's "AGENTS.md Policy" section and in the answer's agents_policy.
 //   - With a GitHub App installation (or a configured repository credential and postBack: true) the result is published
 //     as one sticky `<!-- valun-gate -->` PR comment, edited in place, and a `GitBills PR Gate` check run: failure for
 //     slop, a denounced author or a high or critical security signal; success for a pass; neutral otherwise (advisory,
@@ -33,6 +75,13 @@ import {VOUCHED_TD_PATHS, evaluateUnifiedPrGate, fetchDefaultBranchVouchedTd} fr
 import {auditPrDiff} from './gitbills-audit.mjs';
 import {cleanGateOrigin, safeMarkdownInline} from './slop-gate.mjs';
 import {runDeepStaticSignals} from './tab-clearing.mjs';
+import {
+  SCOUT_AVAL_PROTOCOL, UNDERWRITER_CARRY_BPS, STANDING_ERRORS, WORK_BILL_ID_RE, isStandingStore, createStandingStore,
+  standingStoreForPilot, flushStandingStore, checkScoutEligibility, recordScoutAval, findOpenScoutAval,
+  expireSupersededScoutAvals, resolveScoutAvalOutcome, recordVerifiedMergeReceipt, getScoutAval, confirmWorkBill,
+  rejectScoutAvalAsSlop, purgeRepositoryRecords,
+} from './gitbills-standing.mjs';
+import {AGENTS_POLICY_PROTOCOL, fetchDefaultBranchAgentsMd, parseAgentsMdPolicy, evaluatePrAgainstAgentsPolicy} from './gitbills-agents-policy.mjs';
 
 export const GITHUB_WEBHOOK_PROTOCOL = 'gitbills-github-webhook/1';
 export const GITHUB_WEBHOOK_PATH = '/pilot/v1/gitbills/github-webhook';
@@ -42,6 +91,11 @@ export const GITHUB_CHECK_RUN_NAME = 'GitBills PR Gate';
 export const GITHUB_STICKY_MARKER = '<!-- valun-gate -->';
 export const GITHUB_INSTALLATION_PERMISSIONS = Object.freeze({contents: 'read', pull_requests: 'write', checks: 'write'});
 export const GITHUB_VOUCH_ASSOCIATIONS = Object.freeze(['OWNER', 'MEMBER', 'COLLABORATOR']);
+// Who may post a Scout Aval (`/gitbills vouch <sha> --scout`) without being a collaborator, and whose merged pull request
+// earns a Portable Merge Receipt: the repository's outside contributors.
+export const GITHUB_SCOUT_ASSOCIATIONS = Object.freeze(['NONE', 'CONTRIBUTOR', 'FIRST_TIME_CONTRIBUTOR', 'FIRST_TIMER']);
+// The repository events that forget a repository's standing records.
+export const GITHUB_REPOSITORY_PURGE_ACTIONS = Object.freeze(['privatized', 'deleted']);
 export const GITHUB_PR_ACTIONS = Object.freeze(['opened', 'synchronize', 'reopened', 'edited']);
 // Every code this route refuses with (its HTTP status): for the route's error map and docs/PILOT-API.md.
 // github_postback_failed is an answer, not a throw: the evaluation ran, a write to GitHub failed for now.
@@ -69,6 +123,9 @@ const TOKEN_REFRESH_MS = 300_000;
 const VOUCH_COMMENT_MAX_AGE_MS = 600_000;
 const CLOCK_SKEW_MS = 300_000;
 const DEFAULT_TIMEOUT_MS = 8_000;
+// The last AGENTS.md policy read for a repository stands this long when GitHub does not serve the file (F-9).
+const POLICY_LAST_GOOD_MS = 86_400_000;
+const POLICY_LAST_GOOD_MAX = 1_024;
 
 const SIGNATURE_RE = /^sha256=[0-9a-fA-F]{64}$/;
 const DELIVERY_RE = /^[A-Za-z0-9_-]{1,128}$/;
@@ -78,17 +135,25 @@ const REPO_RE = /^([A-Za-z0-9_.-]{1,39})\/([A-Za-z0-9_.-]{1,100})$/;
 const LOGIN_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,38}(?:\[bot\])?$/;
 const APP_ID_RE = /^[1-9][0-9]{0,18}$/;
 const CREDENTIAL_RE = /^[\x21-\x7e]{1,1024}$/;
-// One standalone line: `/valun vouch`, optionally followed by a full commit SHA or (as the Action allows) an @handle;
-// `/valun unvouch` or `/valun vouch revoke` drops an active vouch. Indented (>= 4 spaces) or HTML-commented lines never match.
-const UNVOUCH_LINE_RE = /^ {0,3}\/valun[ \t]+(?:unvouch|vouch[ \t]+revoke)[ \t]*$/i;
-const VOUCH_LINE_RE = /^ {0,3}\/valun[ \t]+vouch(?:[ \t]+(@[A-Za-z0-9][A-Za-z0-9_-]{0,38}|[0-9a-f]{7,40}))?[ \t]*$/i;
+// One standalone line: `/gitbills vouch` or `/valun vouch` (either prefix, in any case), optionally followed by a full
+// commit SHA or (as the Action allows) an @handle, with `--scout` (a Scout Aval: a full SHA only) before or after it;
+// `/gitbills unvouch` or `/gitbills vouch revoke` drops an active vouch; `/gitbills reject-slop` judges the pull request's
+// Scout Aval as slop; `/gitbills work-bill <gbw_ id>` confirms a work bill. Indented (>= 4 spaces) or HTML-commented
+// lines never match.
+const UNVOUCH_LINE_RE = /^ {0,3}\/(gitbills|valun)[ \t]+(?:unvouch|vouch[ \t]+revoke)[ \t]*$/i;
+const REJECT_SLOP_LINE_RE = /^ {0,3}\/(gitbills|valun)[ \t]+reject-slop[ \t]*$/i;
+const VOUCH_LINE_RE = /^ {0,3}\/(gitbills|valun)[ \t]+vouch(?:[ \t]+(--scout))?(?:[ \t]+(@[A-Za-z0-9][A-Za-z0-9_-]{0,38}|[0-9a-f]{7,40}))?(?:[ \t]+(--scout))?[ \t]*$/i;
+const WORK_BILL_LINE_RE = /^ {0,3}\/(gitbills|valun)[ \t]+work-bill[ \t]+(gbw_[0-9a-f]{16})[ \t]*$/i;
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
 // The gate's forbidden words (test FORBIDDEN_RE): GitBills' published text never carries one.
 const FORBIDDEN_RE = /nanoerg|terg|ergo|test\s*coins|blockchain|on-chain|bitcoin|lightning|crypto|wallet|gas fees|tokens?|mainnet|testnet|satoshis?|\bsats\b/i;
 const FORBIDDEN_ALL = new RegExp(FORBIDDEN_RE.source, 'gi');
 const VOUCH_LIST_FILES = new Set(VOUCHED_TD_PATHS);
 const VOUCH_ASSOCIATIONS = new Set(GITHUB_VOUCH_ASSOCIATIONS);
+const SCOUT_ASSOCIATIONS = new Set(GITHUB_SCOUT_ASSOCIATIONS);
 const PR_ACTIONS = new Set(GITHUB_PR_ACTIONS);
+// Scout Avals without a pilot store or a standingStore option: in memory, like the vouches.
+const DEFAULT_STANDING = createStandingStore();
 
 const plain = value => value !== null && typeof value === 'object' && !Array.isArray(value)
   && [Object.prototype, null].includes(Object.getPrototypeOf(value));
@@ -476,16 +541,17 @@ function pullRequestFacts(pr, fromPayload) {
     createdAt: typeof pr.created_at === 'string' ? pr.created_at : undefined,
     defaultBranch: typeof baseRepo.default_branch === 'string' ? baseRepo.default_branch : null,
     isPrivate: baseRepo.private === true || (baseRepo.visibility !== undefined && baseRepo.visibility !== 'public'),
+    merged: pr.merged === true,
+    mergedBy: plain(pr.merged_by) && typeof pr.merged_by.login === 'string' ? pr.merged_by.login : null,
+    mergedByIsBot: plain(pr.merged_by) && (pr.merged_by.type === 'Bot'
+      || (typeof pr.merged_by.login === 'string' && /\[bot\]$/i.test(pr.merged_by.login))),
+    mergedAt: typeof pr.merged_at === 'string' ? pr.merged_at : null,
   };
 }
 
-/**
- * The `/valun vouch` command of a comment: the first line that is only the command, outside fenced code (a quoted
- * `> /valun vouch` is no command either). {sha: null} pins the PR's current head; {sha} the full commit SHA it names;
- * {invalid: 'vouch_sha_not_full'} for a shortened SHA, which is never matched by prefix. null: no command.
- */
-export function parseVouchCommand(body) {
-  if (typeof body !== 'string' || !body) return null;
+// The lines of a comment a command may stand on: outside fenced code and HTML comments, and not indented as code.
+function* commandLines(body) {
+  if (typeof body !== 'string' || !body) return;
   const stripped = body.slice(0, 65_536).replace(/<!--[\s\S]*?(?:-->|$)/g, '\n');
   let fence = null;
   for (const raw of stripped.split('\n')) {
@@ -499,14 +565,59 @@ export function parseVouchCommand(body) {
       continue;
     }
     if (fence !== null) continue;
-    if (UNVOUCH_LINE_RE.test(line)) return {unvouch: true};
+    yield line;
+  }
+}
+
+// A command's own keys, as Wave 75 shaped them, with `brand` and (when it is not a key already) `scout` readable but
+// not enumerable: {sha: null} stays exactly {sha: null} to deepEqual, JSON and spreading.
+function commandOf(fields, brand, scout) {
+  const out = {...fields};
+  Object.defineProperty(out, 'brand', {value: brand.toLowerCase(), enumerable: false});
+  if (!Object.hasOwn(out, 'scout')) Object.defineProperty(out, 'scout', {value: scout, enumerable: false});
+  return out;
+}
+
+/**
+ * The vouch command of a comment: the first line that is only `/gitbills vouch` or `/valun vouch` (either prefix, any
+ * case), outside fenced code (a quoted `> /gitbills vouch` is no command either).
+ *   {sha: null}                         pins the PR's current head (also for an @handle argument);
+ *   {sha}                               the full commit SHA it names;
+ *   {sha, scout: true}                  a Scout Aval (`--scout`, before or after the SHA) on that commit;
+ *   {unvouch: true}                     `unvouch` or `vouch revoke`;
+ *   {reject_slop: true}                 `reject-slop`: a maintainer judges the pull request's Scout Aval as slop;
+ *   {invalid: 'vouch_sha_not_full'}     a shortened SHA, which is never matched by prefix;
+ *   {invalid: 'scout_vouch_requires_sha'}  `--scout` without a full 40-hex SHA: a scout always names the commit.
+ * Every result also reads `brand` ('gitbills' | 'valun') and `scout` (true for any `--scout` line), as properties that
+ * are not enumerable, so the shapes above hold to the byte. null: no command (`--scout` twice is none either).
+ */
+export function parseVouchCommand(body) {
+  for (const line of commandLines(body)) {
+    const unvouch = UNVOUCH_LINE_RE.exec(line);
+    if (unvouch) return commandOf({unvouch: true}, unvouch[1], false);
+    const reject = REJECT_SLOP_LINE_RE.exec(line);
+    if (reject) return commandOf({reject_slop: true}, reject[1], false);
     const match = VOUCH_LINE_RE.exec(line);
     if (!match) continue;
-    const arg = match[1];
-    if (arg === undefined || arg.startsWith('@')) return {sha: null};
-    if (SHA40_RE.test(arg)) return {sha: arg.toLowerCase()};
-    if (/^[0-9a-f]{7,39}$/i.test(arg)) return {invalid: 'vouch_sha_not_full'};
+    const [, brand, scoutBefore, arg, scoutAfter] = match;
+    if (scoutBefore && scoutAfter) return null;
+    const scout = Boolean(scoutBefore || scoutAfter);
+    if (arg !== undefined && SHA40_RE.test(arg)) return commandOf(scout ? {sha: arg.toLowerCase(), scout: true} : {sha: arg.toLowerCase()}, brand, scout);
+    if (scout) return commandOf({invalid: 'scout_vouch_requires_sha'}, brand, true);
+    if (arg === undefined || arg.startsWith('@')) return commandOf({sha: null}, brand, false);
+    if (/^[0-9a-f]{7,39}$/i.test(arg)) return commandOf({invalid: 'vouch_sha_not_full'}, brand, false);
     return null;
+  }
+  return null;
+}
+
+/** The `/gitbills work-bill <gbw_ id>` (or `/valun work-bill`) line of a comment: {billId, brand}, or null. */
+export function parseWorkBillCommand(body) {
+  for (const line of commandLines(body)) {
+    const match = WORK_BILL_LINE_RE.exec(line);
+    if (!match) continue;
+    const billId = match[2].toLowerCase();
+    return WORK_BILL_ID_RE.test(billId) ? {billId, brand: match[1].toLowerCase()} : null;
   }
   return null;
 }
@@ -552,12 +663,116 @@ function touchesVouchList(text, changedPaths) {
   return false;
 }
 
+// ------------------------------------------------------------------------------------------------ AGENTS.md policy
+// One read of the default branch's AGENTS.md of a public repository: {kind: 'policy', policy} (the parsed policy, or
+// null for no file), or {kind: 'refused', state} when GitHub did not serve it (its limit, a failure, a timeout, a
+// redirect). fetchDefaultBranchAgentsMd reads raw.githubusercontent.com with no credential; a default branch it cannot
+// take as one ref (a name with a slash) is read as HEAD, which is that branch there. Never throws.
+async function readAgentsPolicyOnce(run, target, refs) {
+  for (const ref of refs) {
+    let read;
+    try {
+      read = await fetchDefaultBranchAgentsMd(target.owner, target.name, ref, {fetchImpl: run.fetchImpl, timeoutMs: run.timeoutMs});
+    } catch {
+      continue;
+    }
+    if (read?.state === 'found') {
+      try { return {kind: 'policy', policy: parseAgentsMdPolicy(read.text, {path: read.path, truncated: read.truncated})}; }
+      catch { return {kind: 'policy', policy: null}; }
+    }
+    if (read?.state === 'absent') return {kind: 'policy', policy: null};
+    return {kind: 'refused', state: read?.state === 'limited' ? 'limited' : 'unavailable'};
+  }
+  return {kind: 'policy', policy: null};
+}
+
+// The policy in effect: {policy, read} where read is 'read' (GitHub served the file, or said there is none),
+// 'last_known_good' (GitHub did not serve it; the last policy read for this repository within 24 hours stands: F-9) or
+// 'unavailable' (not served, and none read before). With run.agentsPolicyCache (the network's createAgentsPolicyCache,
+// the one /policy answers from) the outcome is shared by every delivery: a policy for 5 minutes, a refusal for one; the
+// keys (webhook:owner/repo@ref) never meet /policy's own. Without it every delivery reads the file and nothing is kept.
+const LAST_GOOD_BY_CACHE = new WeakMap();
+async function readAgentsPolicy(run, target, defaultBranch) {
+  const refs = typeof defaultBranch === 'string' && defaultBranch && defaultBranch !== 'HEAD' ? [defaultBranch, 'HEAD'] : ['HEAD'];
+  const cache = run.agentsPolicyCache;
+  if (!cache) {
+    const once = await readAgentsPolicyOnce(run, target, refs);
+    return once.kind === 'policy' ? {policy: once.policy, read: 'read'} : {policy: null, read: 'unavailable'};
+  }
+  const key = `webhook:${target.repo}@${refs[0]}`;
+  let outcome;
+  try {
+    const entry = cache.peek(key) ?? cache.begin(key, () => readAgentsPolicyOnce(run, target, refs));
+    outcome = await entry.promise;
+  } catch {
+    outcome = {kind: 'refused', state: 'unavailable'};
+  }
+  const lastGood = storeAuxMap(LAST_GOOD_BY_CACHE, cache);
+  if (outcome?.kind === 'policy') {
+    boundedSet(lastGood, target.repo, {policy: outcome.policy, at: run.nowMs}, POLICY_LAST_GOOD_MAX);
+    return {policy: outcome.policy, read: 'read'};
+  }
+  const kept = lastGood.get(target.repo);
+  if (kept && run.nowMs >= kept.at && run.nowMs - kept.at < POLICY_LAST_GOOD_MS) return {policy: kept.policy, read: 'last_known_good'};
+  return {policy: null, read: 'unavailable'};
+}
+
+// The author's open pull requests in the repository, this one included (F-7): one read of GitHub's first 100, with the
+// route's own credential, counted by login; null when GitHub does not answer with a list (the rule is then reported
+// not_evaluated, never guessed).
+async function countOpenPrsByAuthor(access, target, login) {
+  try {
+    const r = await access.gh('GET', `${repoPath(target)}/pulls?state=open&per_page=100`, {maxBytes: MAX_COMMENT_PAGE_BYTES});
+    if (!r.ok) return null;
+    const rows = JSON.parse(r.text);
+    if (!Array.isArray(rows)) return null;
+    const who = login.toLowerCase();
+    return rows.filter(row => plain(row) && plain(row.user) && typeof row.user.login === 'string' && row.user.login.toLowerCase() === who).length;
+  } catch {
+    return null;
+  }
+}
+
+// Whether a changed path is a test or a code file, by the slop gate's own rules (test, tests, __tests__, spec or specs
+// as a directory, or a test or spec file name; a code extension that is neither a test nor a type declaration).
+const TEST_DIRS = new Set(['test', 'tests', '__tests__', 'spec', 'specs']);
+const CODE_FILE_RE = /\.(?:js|mjs|cjs|ts|tsx|jsx|py|rs|go|zig|java|kt|scala|swift|c|cc|cpp|h|hpp|rb|php|cs|lua|ex|exs)$/;
+const isTestPath = path => {
+  const parts = String(path).toLowerCase().split('/');
+  return parts.some(part => TEST_DIRS.has(part)) || /(?:_test\.|\.test\.|_spec\.|\.spec\.|^test_)/.test(parts.at(-1));
+};
+const isCodePath = path => {
+  const low = String(path).toLowerCase();
+  return CODE_FILE_RE.test(low) && !low.endsWith('.d.ts') && !isTestPath(low);
+};
+
+// One evaluation's facts for evaluatePrAgainstAgentsPolicy, the vouch and the Scout Aval in effect left to the caller.
+// The author's open pull requests are the count read beside the policy, or null (not read: that rule is not checked).
+function agentsPolicyFacts(outcome) {
+  const gate = outcome.gate, pr = outcome.pr;
+  const paths = Array.isArray(gate.changed_paths) ? gate.changed_paths : [];
+  const count = v => (Number.isSafeInteger(v) && v > 0 ? v : 0);
+  return {
+    authorAssociation: pr.association, authorIsBot: pr.isBot || /\[bot\]$/i.test(pr.login),
+    hasMaintainerVouch: false, hasScoutAval: false,
+    openPrsByAuthor: Number.isSafeInteger(outcome.openPrsByAuthor) && outcome.openPrsByAuthor >= 0 ? outcome.openPrsByAuthor : null,
+    diffLines: count(gate.lines_added) + count(gate.lines_removed),
+    touchesCode: paths.some(isCodePath),
+    touchesTests: paths.some(isTestPath) || count(gate.added_test_assertions) > 0,
+    isVendorPr: outcome.scopeReasons.includes('vendor_integration_listing'),
+    title: pr.title, body: pr.body,
+  };
+}
+
 async function evaluateCurrent(run, access, target, before) {
   const number = before.number;
-  const [diff, list] = await Promise.all([
+  // The AGENTS.md policy is read beside the diff, only when the route asks for it and only for a public repository.
+  const readPolicy = run.agentsPolicy && !target.isPrivate && !before.isPrivate;
+  const [diff, list, policy] = await Promise.all([
     readDiff(access, target, number),
     fetchDefaultBranchVouchedTd(target.owner, target.name, before.defaultBranch,
       {fetchImpl: run.fetchImpl, githubToken: access.contentsToken ?? undefined, timeoutMs: run.timeoutMs}),
+    readPolicy ? readAgentsPolicy(run, target, before.defaultBranch) : null,
   ]);
   // Read again after the diff: the diff belongs to this head only if the head did not move meanwhile.
   const pr = await readPullRequest(access, target, number);
@@ -598,7 +813,14 @@ async function evaluateCurrent(run, access, target, before) {
     }
   }
   const blocking = [...security.signals.filter(s => s.severity === 'critical' || s.severity === 'high'), ...auditBlocking];
-  return {number, headSha: pr.headSha, pr, gate, listInfo, scopeReasons, truncated: diff.truncated, security, blocking};
+  // A policy is one explicit section, kept only while GitHub's own answer names the repository public.
+  const parsed = policy?.policy ?? null;
+  const agentsPolicy = !pr.isPrivate && parsed && parsed.present && parsed.source === 'explicit_section' ? parsed : null;
+  // A cap on the author's open pull requests is checked against GitHub's own list, read with the route's credential.
+  const openPrsByAuthor = agentsPolicy && agentsPolicy.rules.max_open_prs_per_author !== null && access.mode !== 'anonymous'
+    ? await countOpenPrsByAuthor(access, target, pr.login) : null;
+  return {number, headSha: pr.headSha, pr, gate, listInfo, scopeReasons, truncated: diff.truncated, security, blocking, agentsPolicy,
+    agentsPolicyRead: readPolicy ? policy?.read ?? 'unavailable' : null, openPrsByAuthor};
 }
 
 function checkConclusion({slopDetected, decision, pass, blocking, truncated, policyMode}) {
@@ -632,14 +854,41 @@ const ATTEMPT_NOTES = Object.freeze({
   already_passes: 'not needed: this pull request already passes.',
   not_applicable: 'not applied to this decision.',
 });
+// Why a `--scout` comment recorded no Scout Aval.
+const SCOUT_NOTES = Object.freeze({
+  slop_detected: 'a Scout Aval never co-signs a pull request the slop checks reject.',
+  author_denounced: 'the author is denounced in `VOUCHED.td`.',
+  security_blocked: 'a high or critical security signal blocks co-signing.',
+  diff_truncated: 'only the first 256 KiB of the diff was read, so it cannot be pinned whole.',
+  bot_author: 'a Scout Aval co-signs pull requests by people, not bots.',
+  already_passes: 'not needed: this pull request already passes.',
+  not_applicable: 'not applied to this decision.',
+  private_repository: 'standing never names a private repository.',
+  scout_aval_exists: 'another scout already co-signed this commit.',
+  scout_line_full: 'the scout line is full until one of its open avals settles.',
+  scout_no_standing: 'the scout has no verified merge, merged aval or sponsor line yet.',
+  scout_circuit_breaker_tripped: 'the scout line is closed by the 22% circuit breaker.',
+  scout_self_vouch_refused: 'a scout never co-signs their own pull request.',
+  standing_store_full: 'standing is full for now.',
+  repository_collaborator: 'a repository collaborator\'s `--scout` is their maintainer vouch here; Scout Avals build standing only in repositories the scout does not maintain.',
+});
+
+// The codes of the AGENTS.md violations that block the check (blocked_policy), in the evaluator's order, and of every
+// violation that holds it (any other status).
+const policyBlockCodes = view => (view.agentsPolicy?.evaluation.violations ?? []).filter(v => v.status === 'blocked_policy').map(v => v.code);
+const policyHoldCodes = view => (view.agentsPolicy?.evaluation.violations ?? []).map(v => v.code);
 
 function headline(view) {
   const g = view.gate;
   if (g.slop_detected) return 'Rejected (`slop_detected`)';
   if (view.decision === 'reject_denounced_author') return 'Rejected (Author Denounced in `VOUCHED.td`)';
   if (view.blocking.length) return `Security Review Required (${plural(view.blocking.length, 'high or critical signal')})`;
+  if (view.policyBlocked) return `Blocked by AGENTS.md Policy (${policyBlockCodes(view).map(c => `\`${c}\``).join(', ')})`;
+  if (view.policyHeld) return `Held by AGENTS.md Policy (${policyHoldCodes(view).map(c => `\`${c}\``).join(', ')})`;
   switch (view.decision) {
-    case 'pass_maintainer_vouch': return `Fast-Tracked by Collaborator Vouch (${shown(`@${view.vouch.by}`)} · commit \`${shortSha(view.headSha)}\`)`;
+    case 'pass_maintainer_vouch': return view.vouch.scout
+      ? `Fast-Tracked by Scout Aval (${shown(`@${view.vouch.by}`)} · commit \`${shortSha(view.headSha)}\`)`
+      : `Fast-Tracked by Collaborator Vouch (${shown(`@${view.vouch.by}`)} · commit \`${shortSha(view.headSha)}\`)`;
     case 'pass_maintainer': return 'Passed (`maintainer_exempt`)';
     case 'pass_endorsed_pr': return g.endorsement
       ? `Passed via Peer Endorsement (${shown(`@${g.endorsement.endorser_handle}`)} -> ${shown(`@${g.endorsement.endorsee_handle}`)})`
@@ -661,10 +910,13 @@ function checkTitle(view) {
   if (g.slop_detected) return `Rejected: slop detected (score ${g.slop_score}/100)`;
   if (view.decision === 'reject_denounced_author') return 'Rejected: author denounced in VOUCHED.td';
   if (view.blocking.length) return `Security review required: ${plural(view.blocking.length, 'high or critical signal')}`;
+  if (view.policyBlocked) return `Blocked by the repository's AGENTS.md policy: ${policyBlockCodes(view).join(', ')}`;
+  if (view.policyHeld) return `Held by the repository's AGENTS.md policy: ${policyHoldCodes(view).join(', ')}`;
   if (view.pass && view.truncated) return 'Partial check: only the first 256 KiB of the diff was read';
-  if (view.pass) return `Passed: ${PASS_LABELS[view.decision] ?? view.decision}`;
+  if (view.pass) return view.vouch?.scout ? 'Passed: scout aval for this commit' : `Passed: ${PASS_LABELS[view.decision] ?? view.decision}`;
   if (view.decision === 'revision_required_microtask') return 'Revision required before this micro-task passes';
-  return 'Needs a maintainer vouch, a peer endorsement or a refundable bond';
+  return view.scoutAval ? 'Scout Aval recorded; needs a maintainer vouch, a peer endorsement or a refundable bond'
+    : 'Needs a maintainer vouch, a peer endorsement or a refundable bond';
 }
 
 function securityLines(view) {
@@ -678,6 +930,25 @@ function securityLines(view) {
   if (view.blocking.length > shownSignals.length) lines.push(`- and ${view.blocking.length - shownSignals.length} more`);
   const lower = view.security.signal_count - view.blocking.length;
   if (lower > 0) lines.push('', `_${plural(lower, 'lower-severity signal')} not listed._`);
+  return lines;
+}
+
+// The sticky comment's AGENTS.md section, for an explicit section that states at least one directive: the status, the
+// directives as the file states them (each a value the policy module checked), and each violation with its own fixed
+// words. Nothing of the pull request is put into it.
+function agentsPolicyLines(view) {
+  const p = view.agentsPolicy;
+  if (!p || !p.policy.explicit_keys.length) return [];
+  const {policy, evaluation} = p;
+  const lines = ['', '### AGENTS.md Policy',
+    `- **Status:** \`${evaluation.status}\` (\`${AGENTS_POLICY_PROTOCOL}\` from ${shown(policy.path, 80)} on the default branch, policy sha256 \`${policy.policy_sha256.slice(0, 16)}…\`)`,
+    `- **Rules:** ${policy.explicit_keys.map(key => shown(`${key}: ${policy.rules[key] === null ? 'null' : policy.rules[key]}`, 80)).join(', ')}`];
+  if (evaluation.exempt === 'maintainer') lines.push('- **Exempt:** the author is a repository owner, member or collaborator.');
+  for (const v of evaluation.violations) lines.push(`- **${v.status === 'blocked_policy' ? 'Blocks' : 'Holds'}:** \`${v.code}\` (${v.severity}, \`${v.status}\`): ${v.message}`);
+  for (const rule of p.notEvaluated ?? []) lines.push(`- **Not checked:** \`${rule}\` (GitHub did not list the author's open pull requests).`);
+  if (p.read === 'last_known_good') lines.push('- **Read:** GitHub did not serve the file just now; the policy read for this repository in the last 24 hours applies.');
+  if (view.policyBlocked) lines.push('', `_The check fails until the pull request meets these rules or a maintainer vouches for commit \`${shortSha(view.headSha)}\`._`);
+  else if (view.policyHeld) lines.push('', `_This pull request does not pass until it meets these rules or a maintainer vouches for commit \`${shortSha(view.headSha)}\`._`);
   return lines;
 }
 
@@ -698,6 +969,9 @@ function nextStepLines(view) {
   lines.push(`3. **Earn a Permanent \`0\`-Bond Clean-PR Passport:** ship a clean micro-task at ${origin}/tasks`,
     `4. **Post a Refundable PR Bond:** 100% released on merge or good-faith close at ${origin}/bond`);
   if (view.listInfo) lines.push('5. **Get Vouched in `VOUCHED.td`:** a maintainer adds your GitHub login to this repository\'s `VOUCHED.td`');
+  if (view.allowScoutPass) {
+    lines.push(`${view.listInfo ? 6 : 5}. **Scout Aval (\`/gitbills vouch ${view.headSha} --scout\`):** a contributor with GitBills standing co-signs commit \`${shortSha(view.headSha)}\` only.`);
+  }
   return lines;
 }
 
@@ -722,10 +996,17 @@ function renderGateBody(view) {
     lines.push(`- **Commit binding:** \`${view.headSha}\` vouched by ${shown(`@${view.vouch.by}`)} (a new commit expires this vouch until a maintainer vouches again)`);
   }
   if (view.attempt && !view.attempt.applied) {
-    lines.push(`- **Vouch:** ${shown(`@${view.attempt.by}`)} commented \`/valun vouch\`; ${ATTEMPT_NOTES[view.attempt.reason] ?? ATTEMPT_NOTES.not_applicable}`);
+    lines.push(`- **Vouch:** ${shown(`@${view.attempt.by}`)} commented \`/${view.command} vouch\`; ${ATTEMPT_NOTES[view.attempt.reason] ?? ATTEMPT_NOTES.not_applicable}`);
+  }
+  if (view.scoutAval) {
+    const a = view.scoutAval;
+    lines.push(`- **Scout Aval:** Scout Aval recorded by ${shown(`@${a.by}`)} for commit \`${shortSha(a.head_sha)}\` (\`${SCOUT_AVAL_PROTOCOL}\`, diff sha256 \`${a.diff_sha256.slice(0, 16)}…\`, underwriter carry ${a.carry_bps / 100}% of a funded issue on merge); a new commit ends it without penalty.`);
+  }
+  if (view.scoutAttempt && !view.scoutAttempt.recorded) {
+    lines.push(`- **Scout Aval:** ${shown(`@${view.scoutAttempt.by}`)} commented \`/${view.command} vouch <sha> --scout\`; not recorded: ${SCOUT_NOTES[view.scoutAttempt.reason] ?? SCOUT_NOTES.not_applicable}`);
   }
   if (view.truncated) lines.push('- **Partial check:** the diff is larger than 256 KiB; the rest needs a maintainer\'s review.');
-  lines.push(...securityLines(view), ...nextStepLines(view));
+  lines.push(...securityLines(view), ...agentsPolicyLines(view), ...nextStepLines(view));
   const links = view.scorecardUrl ? ` · [Live Scorecard](${view.scorecardUrl})` : '';
   lines.push('', `<sub>GitBills App, zero YAML · fork-safe deterministic check (zero untrusted code execution)${links} · [Install on your repo](${view.origin}/gate)</sub>`);
   return lines.join('\n');
@@ -740,21 +1021,28 @@ function publishable(text, max = TEXT_MAX_CHARS) {
 }
 
 function stickyComment(view) {
-  const binding = view.vouch && !FORBIDDEN_RE.test(view.vouch.by)
+  const binding = view.vouch && !view.vouch.scout && !FORBIDDEN_RE.test(view.vouch.by)
     ? `<!-- valun-vouch:v1 sha=${view.headSha} by=${view.vouch.by.replace(/[^A-Za-z0-9_-]/g, '')} -->\n` : '';
-  return publishable(`${GITHUB_STICKY_MARKER}\n${binding}${renderGateBody(view)}`);
+  const aval = view.scoutAval;
+  const scoutBinding = aval && !FORBIDDEN_RE.test(aval.by)
+    ? `<!-- gitbills-scout-aval:v1 sha=${aval.head_sha} by=${aval.by.replace(/[^A-Za-z0-9_-]/g, '')} -->\n` : '';
+  return publishable(`${GITHUB_STICKY_MARKER}\n${binding}${scoutBinding}${renderGateBody(view)}`);
 }
 
-function buildView(run, target, outcome, {decision, pass, bondAction, conclusion, vouch, attempt}) {
+function buildView(run, target, outcome, {decision, pass, bondAction, conclusion, vouch, attempt, scoutAval = null, scoutAttempt = null,
+  command = 'valun', agentsPolicy = null, policyBlocked = false, policyHeld = false}) {
   const linksAllowed = !target.isPrivate && !outcome.pr.isPrivate && !FORBIDDEN_RE.test(run.origin);
   const at = `${target.repo}#${outcome.number}`;
   const scorecardUrl = linksAllowed ? `${run.origin}${urlSafe(`/gate?pr=${encodeURIComponent(at)}`)}` : null;
-  const badgeUrl = linksAllowed && decision !== 'reject_denounced_author'
+  // No gate badge beside a policy block or hold: the badge draws the gate's decision, which the policy overrules here.
+  const badgeUrl = linksAllowed && decision !== 'reject_denounced_author' && !policyBlocked && !policyHeld
     ? `${run.origin}${urlSafe(`/badge/gate.svg?decision=${encodeURIComponent(decision)}&score=${outcome.gate.slop_score}&repo=${encodeURIComponent(target.repo)}&pr=${outcome.number}`)}`
     : null;
   return {origin: run.origin, repo: target.repo, number: outcome.number, headSha: outcome.headSha, gate: outcome.gate,
     decision, pass, bondAction, conclusion, vouch, attempt, listInfo: outcome.listInfo, scopeReasons: outcome.scopeReasons,
-    truncated: outcome.truncated, security: outcome.security, blocking: outcome.blocking, scorecardUrl, badgeUrl};
+    truncated: outcome.truncated, security: outcome.security, blocking: outcome.blocking, scorecardUrl, badgeUrl,
+    scoutAval, scoutAttempt, command: command === 'gitbills' ? 'gitbills' : 'valun', allowScoutPass: run.allowScoutPass,
+    agentsPolicy, policyBlocked, policyHeld};
 }
 
 // ------------------------------------------------------------------------------------------------ publishing
@@ -824,7 +1112,55 @@ async function githubAccess(run, payload, target) {
 const notApplied = gate => (gate.slop_detected ? 'slop_detected'
   : gate.decision === 'reject_denounced_author' ? 'author_denounced' : gate.pass ? 'already_passes' : 'not_applicable');
 
-// The stored vouch (expired on a new head), a vouch being made now, the decision and check, and the post-back.
+// Why a `--scout` comment may record no aval on this evaluation, or null when it may.
+function scoutRefusal(target, outcome, applicable) {
+  const gate = outcome.gate;
+  if (target.isPrivate || outcome.pr.isPrivate) return 'private_repository';
+  if (gate.slop_detected) return 'slop_detected';
+  if (gate.decision === 'reject_denounced_author') return 'author_denounced';
+  if (outcome.blocking.length) return 'security_blocked';
+  if (outcome.truncated) return 'diff_truncated';
+  if (outcome.pr.isBot || /\[bot\]$/i.test(outcome.pr.login)) return 'bot_author';
+  if (!applicable) return gate.pass ? 'already_passes' : 'not_applicable';
+  return null;
+}
+
+// The Scout Aval side of one evaluation (gitbills-standing.mjs): the pull request's avals pinned to another head commit
+// or diff expire (neutral); a `--scout` comment from an outside contributor records one on a pull request that may be
+// co-signed (a collaborator's is their maintainer vouch and records none: F-1); and the open aval of this exact head
+// and diff is the one shown. A change is saved before the answer.
+async function concludeScout(run, target, outcome, comment, applicable) {
+  const standing = run.standing, gate = outcome.gate;
+  const pin = {repo: target.repo, prNumber: outcome.number, headSha: outcome.headSha, diffSha256: gate.diff_sha256, now: run.nowMs};
+  let ended = [];
+  try { ended = expireSupersededScoutAvals(standing, pin); }
+  catch (error) { if (!(error instanceof PilotError)) throw error; return {aval: null, attempt: null, expired: false}; }
+  let attempt = null;
+  if (comment && comment.scout) {
+    const by = comment.login, refused = comment.collaborator ? 'repository_collaborator' : scoutRefusal(target, outcome, applicable);
+    if (refused) attempt = {by, applied: false, recorded: false, reason: refused};
+    else {
+      try {
+        const aval = recordScoutAval(standing, {scoutLogin: by, authorLogin: outcome.pr.login, repo: target.repo, prNumber: outcome.number,
+          headSha: outcome.headSha, diffSha256: gate.diff_sha256, carryBps: UNDERWRITER_CARRY_BPS, sponsorLineId: comment.sponsorLineId ?? null,
+          bootstrap: run.allowBootstrapScouts, now: run.nowMs});
+        attempt = {by, applied: false, recorded: true, aval_id: aval.aval_id};
+      } catch (error) {
+        if (!(error instanceof PilotError) || !Object.hasOwn(STANDING_ERRORS, error.code)) throw error;
+        attempt = {by, applied: false, recorded: false, reason: error.code === 'invalid_field' ? 'not_applicable' : error.code};
+      }
+    }
+  }
+  const aval = target.isPrivate || outcome.pr.isPrivate ? null : findOpenScoutAval(standing, pin);
+  if (ended.length || attempt?.recorded) {
+    const persisted = await flushStandingStore(standing);
+    if (attempt?.recorded) attempt.persisted = persisted;
+  }
+  return {aval, attempt, expired: ended.length > 0};
+}
+
+// The stored vouch (expired on a new head), a vouch being made now, the Scout Aval of this head, the decision and
+// check, and the post-back.
 async function conclude(run, access, target, outcome, comment) {
   const key = prKey(target.repo, outcome.number);
   const vouchDiffs = storeAuxMap(VOUCH_DIFF_SHAS_BY_STORE, run.vouches);
@@ -839,7 +1175,13 @@ async function conclude(run, access, target, outcome, comment) {
     vouch = null; expired = true;
   }
   const gate = outcome.gate;
-  const applicable = !gate.slop_detected && gate.decision === 'needs_endorsement_or_bond';
+  // The repository's AGENTS.md policy (an explicit section, public repositories only): a pull request it blocks or holds
+  // without a vouch is one a maintainer may vouch for even when the gate passes it, since a maintainer's vouch is what
+  // clears it.
+  const policy = outcome.agentsPolicy ?? null;
+  const policyFacts = policy ? agentsPolicyFacts(outcome) : null;
+  const heldByPolicy = Boolean(policy) && evaluatePrAgainstAgentsPolicy(policy, policyFacts).status !== 'pass';
+  const applicable = !gate.slop_detected && (gate.decision === 'needs_endorsement_or_bond' || (gate.pass === true && heldByPolicy));
   let attempt = null;
   if (comment && comment.unvouch) {
     if (vouch) {
@@ -848,7 +1190,8 @@ async function conclude(run, access, target, outcome, comment) {
       vouch = null; expired = true;
     }
     attempt = {by: comment.login, unvouched: true, applied: false, recorded: false};
-  } else if (comment) {
+  } else if (comment && (!comment.scout || comment.collaborator)) {
+    // A collaborator's command is a maintainer vouch, with --scout or without; anyone else's --scout is an aval only.
     if (applicable) {
       const record = {key, repo: target.repo, pull_number: outcome.number, head_sha: outcome.headSha, by: comment.login,
         comment_id: comment.id, vouched_at: iso(run.nowMs)};
@@ -860,14 +1203,32 @@ async function conclude(run, access, target, outcome, comment) {
       attempt = {by: comment.login, applied: false, recorded: false, reason: notApplied(gate)};
     }
   }
+  const scout = await concludeScout(run, target, outcome, comment, applicable);
   boundedSet(pubHeads, key, {sha: outcome.headSha, diffSha256: outcome.gate.diff_sha256, at: run.nowMs});
-  const applied = Boolean(vouch && applicable);
+  // pass_maintainer_vouch is the collaborators': a Scout Aval passes the gate only where allowScoutPass says so, and never
+  // in a repository whose AGENTS.md disables scout vouches.
+  const maintainerApplied = Boolean(vouch && applicable);
+  const scoutApplied = !maintainerApplied && run.allowScoutPass && Boolean(scout.aval) && applicable && policy?.rules?.scout_vouches !== 'disabled';
+  if (scout.attempt?.recorded) scout.attempt.applied = scoutApplied;
+  const applied = maintainerApplied || scoutApplied;
+  const shownVouch = maintainerApplied ? vouch : scoutApplied ? {by: scout.aval.by, head_sha: scout.aval.head_sha, scout: true} : null;
   const decision = applied ? 'pass_maintainer_vouch' : gate.decision;
-  const pass = applied ? true : gate.pass;
-  const bondAction = applied ? 'maintainer_comment_vouch' : gate.bond_action;
-  const conclusion = checkConclusion({slopDetected: gate.slop_detected, decision, pass, blocking: outcome.blocking.length,
+  // The policy with the vouch and the Scout Aval in effect. A Scout Aval counts toward vouch_required only where it
+  // passed the gate (allowScoutPass and scout_vouches allow it: F-6), never merely for being recorded. A violation that
+  // still blocks fails the check; any other still holds it (neutral, or failure under enforce: F-7); either way the pull
+  // request does not pass, whatever the gate decided, until it meets the rules or a maintainer vouches for the commit.
+  const policyEval = policy ? evaluatePrAgainstAgentsPolicy(policy, {...policyFacts, hasMaintainerVouch: maintainerApplied, hasScoutAval: Boolean(scoutApplied)}) : null;
+  const policyBlocked = policyEval?.status === 'blocked_policy';
+  const policyHeld = Boolean(policyEval) && !policyBlocked && policyEval.status !== 'pass' && !maintainerApplied;
+  const pass = policyBlocked || policyHeld ? false : applied ? true : gate.pass;
+  const bondAction = maintainerApplied ? 'maintainer_comment_vouch' : scoutApplied ? 'scout_comment_aval' : gate.bond_action;
+  const conclusion = policyBlocked ? 'failure' : checkConclusion({slopDetected: gate.slop_detected, decision, pass, blocking: outcome.blocking.length,
     truncated: outcome.truncated, policyMode: run.policyMode});
-  const view = buildView(run, target, outcome, {decision, pass, bondAction, conclusion, vouch: applied ? vouch : null, attempt});
+  const notEvaluated = policy && policy.rules.max_open_prs_per_author !== null && policyFacts.openPrsByAuthor === null ? ['max_open_prs_per_author'] : [];
+  const policyRead = outcome.agentsPolicyRead === 'last_known_good' ? 'last_known_good' : 'read';
+  const view = buildView(run, target, outcome, {decision, pass, bondAction, conclusion, vouch: shownVouch, attempt,
+    scoutAval: scout.aval, scoutAttempt: scout.attempt, command: comment?.brand,
+    agentsPolicy: policyEval ? {policy, evaluation: policyEval, notEvaluated, read: policyRead} : null, policyBlocked, policyHeld});
   let posted = {comment: null, check_run: null};
   if (access.postBack) {
     const commentResult = await upsertStickyComment(access, run, target, outcome.number, stickyComment(view));
@@ -882,9 +1243,22 @@ async function conclude(run, access, target, outcome, comment) {
     scope_reasons: outcome.scopeReasons, truncated_diff: outcome.truncated,
     security: {signal_count: outcome.security.signal_count, blocking_signals: outcome.blocking.length, risk_grade: outcome.security.risk_grade},
     vouched_td: outcome.listInfo ? {path: outcome.listInfo.path, status: outcome.listInfo.status} : null,
-    vouch: applied ? {by: vouch.by, head_sha: vouch.head_sha, applied: true} : null,
+    vouch: applied ? {by: shownVouch.by, head_sha: shownVouch.head_sha, applied: true, ...(scoutApplied ? {scout: true} : {})} : null,
     ...(expired ? {vouch_expired: true} : {}),
     ...(attempt ? {vouch_attempt: attempt} : {}),
+    ...(scout.aval ? {scout_aval: scout.aval} : {}),
+    ...(scout.expired ? {scout_aval_expired: true} : {}),
+    ...(scout.attempt ? {scout_attempt: scout.attempt} : {}),
+    ...(policyEval ? {agents_policy: {
+      protocol: AGENTS_POLICY_PROTOCOL, path: policy.path, source: policy.source, policy_sha256: policy.policy_sha256,
+      explicit_keys: [...policy.explicit_keys], status: policyEval.status, compliant: policyEval.compliant, exempt: policyEval.exempt,
+      violations: policyEval.violations.map(v => ({code: v.code, rule: v.rule, severity: v.severity, status: v.status})),
+      blocks_check: policyBlocked,
+      ...(policyHeld ? {holds_check: true} : {}),
+      ...(notEvaluated.length ? {not_evaluated: notEvaluated} : {}),
+      ...(policyRead === 'last_known_good' ? {read: 'last_known_good'} : {}),
+    }} : {}),
+    ...(outcome.agentsPolicyRead === 'unavailable' ? {agents_policy_unavailable: true} : {}),
     post_back: access.postBack, comment: posted.comment, check_run: posted.check_run,
   };
   if ([posted.comment, posted.check_run].some(p => p?.transient)) {
@@ -904,8 +1278,89 @@ function skipped(run, target, outcome) {
     ...(outcome.payloadHeadSha ? {payload_head_sha: outcome.payloadHeadSha} : {})});
 }
 
+const standingRefusal = error => error instanceof PilotError && Object.hasOwn(STANDING_ERRORS, error.code)
+  && error.code !== 'invalid_field' && error.status < 500;
+
+// Why a merged pull request earns no Portable Merge Receipt (F-1), from its facts (the signed payload's, then GitHub's
+// own answer), or null when it earns one: a receipt is an outside contributor's pull request (never an owner's,
+// member's or collaborator's: those merge their own work), merged by a person other than its author (never a bot).
+function receiptRefusal(pr) {
+  if (pr.isBot || /\[bot\]$/i.test(pr.login)) return 'bot_account';
+  if (pr.association === 'OWNER') return 'repository_owner';
+  if (VOUCH_ASSOCIATIONS.has(pr.association)) return 'repository_maintainer';
+  if (!SCOUT_ASSOCIATIONS.has(pr.association)) return 'not_an_outside_contributor';
+  if (pr.mergedByIsBot) return 'bot_merged';
+  if (pr.mergedBy && pr.mergedBy.toLowerCase() === pr.login.toLowerCase()) return 'self_merged';
+  return null;
+}
+
+// pull_request closed (gitbills-standing.mjs): merged, the author's Portable Merge Receipt and the settling of the Scout
+// Aval on the merged commit, from GitHub's own answer, for an outside contributor merged by another person (receiptRefusal:
+// refused from the signed payload before any GitHub read, then from GitHub's answer); closed unmerged, the open aval
+// closes in good faith (neutral, whoever closed it: an author closing their own pull request is never adverse). With
+// nothing to record (no standing, no aval, an unreadable payload), unsupported_action as before, and nothing read.
+async function onPullRequestClosed(run, payload) {
+  const standing = run.standing;
+  let target, pr;
+  try {
+    target = repositoryTarget(payload.repository);
+    pr = pullRequestFacts(payload.pull_request, true);
+  } catch {
+    return ignored(run, 'unsupported_action');
+  }
+  const merged = payload.pull_request.merged === true;
+  const where = {repo: target.repo, pull_number: pr.number};
+  const key = prKey(target.repo, pr.number);
+  const openAval = () => {
+    try { return findOpenScoutAval(standing, {repo: target.repo, prNumber: pr.number, now: run.nowMs}); } catch { return null; }
+  };
+  if (!merged) {
+    if (!openAval()) return ignored(run, 'unsupported_action');
+    return withPrLock(key, async () => {
+      const aval = openAval();
+      if (!aval) return ignored(run, 'unsupported_action');
+      const closed = resolveScoutAvalOutcome(standing, {avalId: aval.aval_id, outcome: 'closed_good_faith', now: run.nowMs});
+      const persisted = await flushStandingStore(standing);
+      return respond(200, {protocol: GITHUB_WEBHOOK_PROTOCOL, ok: true, event: run.event, action: run.action, delivery_id: run.deliveryId,
+        ...where, merged: false, scout_aval: closed, persisted});
+    });
+  }
+  // Standing never names a private repository, and a receipt is an outside contributor's work merged by someone else.
+  if (target.isPrivate || pr.isPrivate) return ignored(run, 'private_repository', where);
+  const early = receiptRefusal(pr);
+  if (early) return ignored(run, 'merge_receipt_refused', {...where, detail: early});
+  return withPrLock(key, async () => {
+    const access = await githubAccess(run, payload, target);
+    const meta = await readPullRequest(access, target, pr.number);
+    const at = {...where, head_sha: meta.headSha};
+    if (!meta.merged) return ignored(run, 'pull_request_not_merged', at);
+    if (meta.headSha !== pr.headSha) return ignored(run, 'head_moved', {...at, payload_head_sha: pr.headSha});
+    if (meta.isPrivate) return ignored(run, 'private_repository', at);
+    const refused = receiptRefusal(meta) ?? (meta.mergedBy ? null : 'merger_unknown');
+    if (refused) return ignored(run, 'merge_receipt_refused', {...at, detail: refused});
+    const diff = await readDiff(access, target, pr.number);
+    if (diff.tooLarge || diff.truncated) return ignored(run, 'diff_too_large', at);
+    if (!diff.text.trim()) return ignored(run, 'empty_diff', at);
+    const mergedMs = meta.mergedAt ? Date.parse(meta.mergedAt) : NaN;
+    const when = Number.isFinite(mergedMs) && mergedMs <= run.nowMs + CLOCK_SKEW_MS ? Math.min(mergedMs, run.nowMs) : run.nowMs;
+    const aval = findOpenScoutAval(standing, {repo: target.repo, prNumber: pr.number, headSha: meta.headSha, now: run.nowMs});
+    let receipt;
+    try {
+      receipt = recordVerifiedMergeReceipt(standing, {login: meta.login, repo: target.repo, prNumber: pr.number, headSha: meta.headSha,
+        diffSha256: auditPrDiff(diff.text).diff_sha256, scoutLogin: aval ? aval.by : null, fundedAmountCents: 0, now: when});
+    } catch (error) {
+      if (standingRefusal(error)) return ignored(run, error.code, at);
+      throw error;
+    }
+    const persisted = await flushStandingStore(standing);
+    return respond(200, {protocol: GITHUB_WEBHOOK_PROTOCOL, ok: true, event: run.event, action: run.action, delivery_id: run.deliveryId,
+      ...at, merged: true, merge_receipt: receipt, scout_aval: receipt.scout_aval_id ? getScoutAval(standing, receipt.scout_aval_id, {now: run.nowMs}) : null,
+      persisted});
+  });
+}
+
 async function onPullRequest(run, payload) {
-  if (!PR_ACTIONS.has(run.action)) return ignored(run, 'unsupported_action');
+  if (!PR_ACTIONS.has(run.action)) return run.action === 'closed' ? onPullRequestClosed(run, payload) : ignored(run, 'unsupported_action');
   const target = repositoryTarget(payload.repository);
   const pr = pullRequestFacts(payload.pull_request, true);
   if (payload.number !== undefined && payload.number !== pr.number) bad('The pull request numbers disagree.');
@@ -919,13 +1374,99 @@ async function onPullRequest(run, payload) {
   });
 }
 
+// `/gitbills work-bill <gbw_ id>`: the proposer named on a Reciprocal Work Bill confirms it on the pull request it names,
+// which must be the proposer's own (or a repository collaborator's: F-8). The signed delivery names the commenter and
+// the pull request's author, so nothing is read from GitHub.
+async function onWorkBillComment(run, payload, command) {
+  const {issue, comment} = payload;
+  const target = repositoryTarget(payload.repository);
+  if (!Number.isSafeInteger(issue.number) || issue.number < 1) bad('issue.number must be a positive integer.');
+  const where = {repo: target.repo, pull_number: issue.number};
+  const user = plain(comment.user) ? comment.user : {};
+  if (typeof user.login !== 'string' || !LOGIN_RE.test(user.login)) bad('comment.user.login must be a GitHub login.');
+  if (user.type === 'Bot' || /\[bot\]$/i.test(user.login)) return ignored(run, 'work_bill_unauthorized', {...where, detail: 'bot_account'});
+  if (comment.performed_via_github_app !== undefined && comment.performed_via_github_app !== null)
+    return ignored(run, 'work_bill_unauthorized', {...where, detail: 'app_comment'});
+  const createdMs = typeof comment.created_at === 'string' ? Date.parse(comment.created_at) : NaN;
+  if (!Number.isFinite(createdMs) || run.nowMs - createdMs > run.vouchCommentMaxAgeMs || createdMs - run.nowMs > CLOCK_SKEW_MS)
+    return ignored(run, 'work_bill_comment_stale', where);
+  if (target.isPrivate) return ignored(run, 'private_repository', where);
+  const prAuthor = plain(issue.user) && typeof issue.user.login === 'string' ? issue.user.login : null;
+  const prAuthorAssociation = typeof issue.author_association === 'string' ? issue.author_association.trim().toUpperCase() : 'NONE';
+  try {
+    const bill = confirmWorkBill(run.standing, {billId: command.billId, login: user.login, repo: target.repo, prNumber: issue.number,
+      prAuthor, prAuthorIsMaintainer: VOUCH_ASSOCIATIONS.has(prAuthorAssociation), now: run.nowMs});
+    const persisted = await flushStandingStore(run.standing);
+    return respond(200, {protocol: GITHUB_WEBHOOK_PROTOCOL, ok: true, event: run.event, action: run.action, delivery_id: run.deliveryId,
+      ...where, work_bill: bill, persisted});
+  } catch (error) {
+    if (standingRefusal(error)) return ignored(run, error.code, where);
+    throw error;
+  }
+}
+
+// `/gitbills reject-slop` (F-2): a repository OWNER, MEMBER or COLLABORATOR who is neither a bot, the pull request's
+// author nor its scout judges the pull request's Scout Aval as slop (rejectScoutAvalAsSlop: open, or closed in good
+// faith within 7 days), adverse for the scout's 22% circuit breaker. On an open or a closed pull request alike; the
+// signed delivery names the commenter and the author, and the aval names its scout, so nothing is read from GitHub.
+async function onRejectSlopComment(run, payload) {
+  const {issue, comment} = payload;
+  const target = repositoryTarget(payload.repository);
+  if (!Number.isSafeInteger(issue.number) || issue.number < 1) bad('issue.number must be a positive integer.');
+  const where = {repo: target.repo, pull_number: issue.number};
+  const user = plain(comment.user) ? comment.user : {};
+  if (typeof user.login !== 'string' || !LOGIN_RE.test(user.login)) bad('comment.user.login must be a GitHub login.');
+  const login = user.login;
+  const association = typeof comment.author_association === 'string' ? comment.author_association.trim().toUpperCase() : 'NONE';
+  const refuse = detail => ignored(run, 'reject_slop_unauthorized', {...where, detail});
+  if (!VOUCH_ASSOCIATIONS.has(association)) return refuse('not_a_maintainer');
+  if (user.type === 'Bot' || /\[bot\]$/i.test(login)) return refuse('bot_account');
+  if (comment.performed_via_github_app !== undefined && comment.performed_via_github_app !== null) return refuse('app_comment');
+  const author = plain(issue.user) && typeof issue.user.login === 'string' ? issue.user.login : '';
+  if (author && author.toLowerCase() === login.toLowerCase()) return refuse('pull_request_author');
+  const createdMs = typeof comment.created_at === 'string' ? Date.parse(comment.created_at) : NaN;
+  if (!Number.isFinite(createdMs) || run.nowMs - createdMs > run.vouchCommentMaxAgeMs || createdMs - run.nowMs > CLOCK_SKEW_MS)
+    return ignored(run, 'reject_slop_comment_stale', where);
+  if (target.isPrivate) return ignored(run, 'private_repository', where);
+  return withPrLock(prKey(target.repo, issue.number), async () => {
+    let aval;
+    try {
+      aval = rejectScoutAvalAsSlop(run.standing, {repo: target.repo, prNumber: issue.number, byLogin: login, now: run.nowMs});
+    } catch (error) {
+      if (error instanceof PilotError && error.code === 'reject_slop_refused') return refuse('scout_or_author');
+      if (standingRefusal(error)) return ignored(run, error.code, where);
+      throw error;
+    }
+    const persisted = await flushStandingStore(run.standing);
+    return respond(200, {protocol: GITHUB_WEBHOOK_PROTOCOL, ok: true, event: run.event, action: run.action, delivery_id: run.deliveryId,
+      ...where, rejected_by: login, scout_aval: aval, persisted});
+  });
+}
+
+// repository privatized or deleted (F-10): every standing record naming the repository is forgotten, so no passport, card,
+// badge or list names a repository that is not public; the scouts' lifetime judgements stay (they name no repository).
+async function onRepository(run, payload) {
+  if (!GITHUB_REPOSITORY_PURGE_ACTIONS.includes(run.action)) return ignored(run, 'unsupported_action');
+  let target;
+  try { target = repositoryTarget(payload.repository); } catch { return ignored(run, 'unsupported_action'); }
+  const purged = purgeRepositoryRecords(run.standing, {repo: target.repo});
+  const changed = Object.values(purged).some(n => n > 0);
+  const persisted = changed ? await flushStandingStore(run.standing) : (run.standing.pilot ? true : null);
+  return respond(200, {protocol: GITHUB_WEBHOOK_PROTOCOL, ok: true, event: run.event, action: run.action, delivery_id: run.deliveryId,
+    repo: target.repo, purged: {...purged}, persisted});
+}
+
 async function onIssueComment(run, payload) {
   if (run.action !== 'created') return ignored(run, 'unsupported_action');
   const {issue, comment} = payload;
   if (!plain(issue) || !plain(comment)) bad('issue_comment needs an issue and a comment.');
   if (!plain(issue.pull_request)) return ignored(run, 'not_a_pull_request');
   const command = parseVouchCommand(comment.body);
-  if (!command) return ignored(run, 'no_vouch_command');
+  if (!command) {
+    const bill = parseWorkBillCommand(comment.body);
+    return bill ? onWorkBillComment(run, payload, bill) : ignored(run, 'no_vouch_command');
+  }
+  if (command.reject_slop) return onRejectSlopComment(run, payload);
   const target = repositoryTarget(payload.repository);
   if (!Number.isSafeInteger(issue.number) || issue.number < 1) bad('issue.number must be a positive integer.');
   const number = issue.number;
@@ -934,7 +1475,11 @@ async function onIssueComment(run, payload) {
   if (typeof user.login !== 'string' || !LOGIN_RE.test(user.login)) bad('comment.user.login must be a GitHub login.');
   const login = user.login;
   const association = typeof comment.author_association === 'string' ? comment.author_association.trim().toUpperCase() : 'NONE';
-  if (!VOUCH_ASSOCIATIONS.has(association)) return ignored(run, 'vouch_unauthorized', {...where, detail: 'not_a_maintainer'});
+  // A collaborator's command is a maintainer's; anyone else's counts only as a Scout Aval (`--scout`).
+  const collaborator = VOUCH_ASSOCIATIONS.has(association);
+  const scout = command.scout === true;
+  if (!collaborator && !(scout && SCOUT_ASSOCIATIONS.has(association)))
+    return ignored(run, 'vouch_unauthorized', {...where, detail: scout ? 'not_a_scout' : 'not_a_maintainer'});
   if (user.type === 'Bot' || /\[bot\]$/i.test(login)) return ignored(run, 'vouch_unauthorized', {...where, detail: 'bot_account'});
   if (comment.performed_via_github_app !== undefined && comment.performed_via_github_app !== null)
     return ignored(run, 'vouch_unauthorized', {...where, detail: 'app_comment'});
@@ -948,10 +1493,21 @@ async function onIssueComment(run, payload) {
   if (!Number.isFinite(createdMs) || run.nowMs - createdMs > run.vouchCommentMaxAgeMs || createdMs - run.nowMs > CLOCK_SKEW_MS)
     return ignored(run, 'vouch_comment_stale', where);
   if (target.isPrivate && !run.allowPrivate) return ignored(run, 'private_repository', where);
+  // Standing never names a private repository: an outsider's aval there is refused, whatever allowPrivateRepos says.
+  const scoutOnly = scout && !collaborator;
+  if (scoutOnly && target.isPrivate) return ignored(run, 'private_repository', where);
   const commentId = Number.isSafeInteger(comment.id) && comment.id > 0 ? comment.id : null;
   const commentKey = commentId !== null ? `${commentId}|${createdMs}` : null;
   const usedComments = storeAuxMap(USED_COMMENTS_BY_STORE, run.vouches);
   if (commentKey !== null && usedComments.has(commentKey)) return ignored(run, 'vouch_comment_replayed', where);
+  // An outsider's standing is read before anything is read from GitHub: without a line, the comment costs no GitHub call.
+  let sponsorLineId = null;
+  if (scoutOnly) {
+    const line = checkScoutEligibility(run.standing, {scoutLogin: login, repo: target.repo, bootstrap: run.allowBootstrapScouts,
+      findSponsorLine: true, now: run.nowMs});
+    if (!line.ok) return ignored(run, line.reason, {...where, scout: login});
+    sponsorLineId = line.sponsor_line_id;
+  }
   return withPrLock(prKey(target.repo, number), async () => {
     const key = prKey(target.repo, number);
     if (commentKey !== null && usedComments.has(commentKey)) return ignored(run, 'vouch_comment_replayed', where);
@@ -966,25 +1522,32 @@ async function onIssueComment(run, payload) {
     }
     if (before.login.toLowerCase() === login.toLowerCase()) return ignored(run, 'vouch_self_refused', at);
     if (before.state !== 'open') return ignored(run, 'pull_request_not_open', at);
-    if (before.isPrivate && !run.allowPrivate) return ignored(run, 'private_repository', at);
+    if (before.isPrivate && (!run.allowPrivate || scoutOnly)) return ignored(run, 'private_repository', at);
     const outcome = await evaluateCurrent(run, access, target, before);
     if (outcome.skip) return skipped(run, target, outcome);
     if (commentKey !== null) boundedSet(usedComments, commentKey, run.nowMs);
-    return conclude(run, access, target, outcome, {login, id: commentId, unvouch: Boolean(command.unvouch)});
+    return conclude(run, access, target, outcome, {login, id: commentId, unvouch: Boolean(command.unvouch), scout, collaborator,
+      brand: command.brand, sponsorLineId});
   });
 }
 
 /**
  * The route: authenticates the delivery (verifyGithubAppWebhookSignature), drops duplicates, then dispatches.
- *   ping -> 200 {protocol, ok, event: 'ping'}; pull_request and issue_comment as described at the top of this file;
- *   anything else -> 200 {ok: true, ignored: true, reason}.
+ *   ping -> 200 {protocol, ok, event: 'ping'}; pull_request, issue_comment and repository (privatized, deleted) as
+ *   described at the top of this file; anything else -> 200 {ok: true, ignored: true, reason}.
  * Options: rawBody (the exact request bytes), headers (Node's req.headers or a Headers), secret; GitHub App mode with
  * appId and privateKeyPem (installation access per event, cached until 5 minutes before it ends), or a repository
  * webhook with githubToken (read; postBack: true to publish too); pilot (endorsements, passports, bonds and the
  * persisted vouches), origin, policyMode ('advisory' | 'enforce'), botLogin (the login whose sticky comment is edited,
  * when it is not the App's own), allowPrivateRepos (false: private repositories are ignored), fetchImpl, now,
- * timeoutMs, and the shared state (deliveries, vouches, tokens) for tests. Resolves {status, body}; refusals throw a
- * PilotError (GITHUB_WEBHOOK_ERRORS).
+ * timeoutMs, and the shared state (deliveries, vouches, tokens) for tests. Scout Avals and merge receipts:
+ * standingStore (a gitbills-standing.mjs store; by default the pilot's own, standingStoreForPilot, else one in memory),
+ * allowScoutPass (false: an aval is recorded and shown but passes nothing) and allowBootstrapScouts (false: an outsider
+ * needs verified merges from 2 repository owners, a merged aval or a sponsor line before their first aval). agentsPolicy
+ * (false: no AGENTS.md is read; lib/pilot/http.mjs sets it true) holds public pull requests to their repository's
+ * AGENTS.md section, read with fetchImpl, through agentsPolicyCache when given (createAgentsPolicyCache's: the outcome
+ * shared across deliveries, and the last good policy standing for 24 hours when GitHub does not serve the file).
+ * Resolves {status, body}; refusals throw a PilotError (GITHUB_WEBHOOK_ERRORS).
  */
 export async function handleGithubPrGateWebhook(options = {}) {
   if (!plain(options)) bad('The webhook options must be an object.');
@@ -1014,6 +1577,7 @@ async function dispatch(options, nowMs, deliveryId, event) {
   if (event === 'ping') return respond(200, {protocol: GITHUB_WEBHOOK_PROTOCOL, ok: true, event: 'ping'});
   if (event === 'pull_request') return onPullRequest(run, payload);
   if (event === 'issue_comment') return onIssueComment(run, payload);
+  if (event === 'repository') return onRepository(run, payload);
   return ignored(run, 'unsupported_event');
 }
 
@@ -1035,8 +1599,19 @@ function runOptions(options, nowMs, deliveryId, event, action) {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60_000) unconfigured('timeoutMs must be 1 to 60,000.');
   const maxAge = options.vouchCommentMaxAgeMs ?? VOUCH_COMMENT_MAX_AGE_MS;
   if (!Number.isSafeInteger(maxAge) || maxAge < 1) unconfigured('vouchCommentMaxAgeMs must be a positive integer.');
+  const standingStore = options.standingStore ?? null;
+  if (standingStore !== null && !isStandingStore(standingStore)) unconfigured('standingStore must be a gitbills-standing store (createStandingStore).');
+  const policyCache = options.agentsPolicyCache ?? null;
+  if (policyCache !== null && !(typeof policyCache === 'object' && typeof policyCache.peek === 'function' && typeof policyCache.begin === 'function'))
+    unconfigured('agentsPolicyCache must come from createAgentsPolicyCache.');
+  const pilot = pilotStore(options.pilot);
   return {
     event, action, deliveryId, nowMs, fetchImpl, timeoutMs, policyMode,
+    standing: standingStore ?? (pilot ? standingStoreForPilot(pilot) : DEFAULT_STANDING),
+    allowScoutPass: options.allowScoutPass === true,
+    allowBootstrapScouts: options.allowBootstrapScouts === true,
+    agentsPolicy: options.agentsPolicy === true,
+    agentsPolicyCache: policyCache,
     origin: cleanGateOrigin(options.origin ?? 'https://valun.tech'),
     pilot: options.pilot ?? null,
     acceptPilotPasses: options.acceptPilotPasses === true,

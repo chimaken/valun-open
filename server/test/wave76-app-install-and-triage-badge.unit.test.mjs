@@ -233,7 +233,7 @@ async function withServer(cfg, fn, {clock = () => Date.now()} = {}) {
 test('constants: protocols, paths, the App\'s events, permissions and commands, /study\'s CSP and the shield\'s headers', () => {
   assert.deepEqual([APP_INFO_PROTOCOL, APP_PAGE_PROTOCOL], ['gitbills-app-info/1', 'gitbills-app-install/1']);
   assert.deepEqual([APP_INFO_PATH, APP_PAGE_PATH, READONLY_WORKFLOW_PATH], ['/pilot/v1/gitbills/app-info', '/app', '.github/workflows/gitbills-gate-readonly.yml']);
-  assert.deepEqual([...APP_EVENTS], ['pull_request', 'issue_comment']);
+  assert.deepEqual([...APP_EVENTS], ['pull_request', 'issue_comment', 'repository']);
   assert.deepEqual({...APP_PERMISSIONS}, {metadata: 'read', contents: 'read', pull_requests: 'write', checks: 'write', issues: 'read'});
   assert.deepEqual([...APP_COMMANDS], ['/valun vouch <head_sha>', '/valun unvouch']);
   for (const frozen of [APP_EVENTS, APP_PERMISSIONS, APP_COMMANDS, APP_HEADERS, APP_JSON_HEADERS, APP_ERROR_HEADERS, APP_INFO_HEADERS,
@@ -266,7 +266,7 @@ test('app-info: the exact descriptor, host-aware webhook URL, SHA-pinned fallbac
       assert.deepEqual(j, {
         protocol: 'gitbills-app-info/1', configured, app_slug: slug, install_url: configured && slug ? INSTALL_URL : null,
         webhook_url: `${h.origin}${GITHUB_WEBHOOK_PATH}`,
-        events: ['pull_request', 'issue_comment'],
+        events: ['pull_request', 'issue_comment', 'repository'],
         permissions: {metadata: 'read', contents: 'read', pull_requests: 'write', checks: 'write', issues: 'read'},
         commands: ['/valun vouch <head_sha>', '/valun unvouch'],
         fallback_action: {uses: `fitzss/valun-open@${ACTION_COMMIT_SHA}`, client: CLIENT},
@@ -363,7 +363,9 @@ test('/app: no script, /study\'s CSP, each host\'s nav and card, three paths sid
       assert.ok(html.includes(`<meta http-equiv="Content-Security-Policy" content="${APP_CSP.replace(/'/g, '&#39;')}">`));
       assert.doesNotMatch(html, /<script\b|<style\b|\sstyle\s*=|\son[a-z]+\s*=|javascript:|<iframe|<object|<embed/i);
       assert.ok(html.includes(`<nav aria-label="Main">${h.nav}</nav>`), `${h.name}: its own nav`);
-      assert.ok(!html.includes('aria-current'), '/app is in neither nav');
+      // Wave 78: /app is GITBILLS_NAV's install hub, the page's one aria-current on gitbills.com; PRODUCT_NAV has none.
+      assert.equal((html.match(/aria-current/g) ?? []).length, h.isGitBillsHost ? 1 : 0, `${h.name}: aria-current`);
+      if (h.isGitBillsHost) assert.ok(html.includes('<a href="/app" aria-current="page">Install</a>'));
       assert.ok(html.includes(`<a class="brand" href="/">${h.brand}</a>`));
       assert.ok(html.includes(`<link rel="canonical" href="${h.origin}/app">`));
       assert.ok(html.includes(`<meta property="og:image" content="${h.origin}/${h.isGitBillsHost ? 'gitbills-gate-og.png' : 'og.png'}">`));
@@ -379,9 +381,9 @@ test('/app: no script, /study\'s CSP, each host\'s nav and card, three paths sid
       assert.equal(privateHit(json.body), null);
     }
   }
-  // The navs are as Wave 75 left them (wave57 and W74-RT-09 hold them whole): /app joins neither.
-  assert.ok(!PRODUCT_NAV.some(([href]) => href === '/app') && !GITBILLS_NAV.some(([href]) => href === '/app'));
-  assert.equal(GITBILLS_NAV.length, 9);
+  // Wave 78's GITBILLS_NAV ends with /app (Install); PRODUCT_NAV is as Wave 75 left it (W74-RT-09 holds both whole).
+  assert.ok(!PRODUCT_NAV.some(([href]) => href === '/app') && GITBILLS_NAV.at(-1)[0] === '/app');
+  assert.equal(GITBILLS_NAV.length, 8);
   assert.equal(PRODUCT_NAV.length, 14);
 });
 
