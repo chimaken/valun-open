@@ -400,14 +400,16 @@ test('Wave 78 CLI: an AGENTS.md reached through a symbolic link or a junction is
       t.skip('symbolic links are not available here');
       return;
     }
-    // A new AGENTS.md is never created through a linked folder: named by --file, or as the folder --cwd names.
-    let r;
-    for (const args of [['--file', 'linked/AGENTS.md'], ['--cwd', 'linked']]) {
-      r = await cli(['policy', '--init', '--write', ...args], {cwd: work});
-      assert.deepEqual([r.code, r.out], [2, ''], args.join(' '));
-      assert.match(r.err, /symbolic link/, args.join(' '));
-    }
+    // A new AGENTS.md is never created through a linked folder --file names; --cwd naming that folder writes the repository
+    // root's AGENTS.md (W78-RT L5: the only one the App reads), never one behind the link.
+    let r = await cli(['policy', '--init', '--write', '--file', 'linked/AGENTS.md'], {cwd: work});
+    assert.deepEqual([r.code, r.out], [2, '']);
+    assert.match(r.err, /symbolic link/);
+    r = await cli(['policy', '--init', '--write', '--cwd', 'linked'], {cwd: work});
+    assert.deepEqual([r.code, r.out.split('\n')[0]], [0, 'Created AGENTS.md:']);
+    assert.ok(fs.statSync(path.join(work, 'AGENTS.md')).isFile());
     assert.deepEqual(fs.readdirSync(empty), [], 'nothing was created through the link');
+    fs.rmSync(path.join(work, 'AGENTS.md'));
     // An existing one behind a linked .github is neither read nor written.
     dirLink(real, path.join(work, '.github'));
     r = await cli(['policy'], {cwd: work});
@@ -587,7 +589,8 @@ test('Wave 78 MCP: valun_repo_policy joins the gate toolset, pure and offline', 
   const tool = repoPolicyMcpTool();
   assert.deepEqual(gateMcpTools().map(t => t.name), [...GATE_TOOL_NAMES]);
   assert.deepEqual(gateMcpTools().at(-1), tool);
-  assert.deepEqual(Object.keys(tool.inputSchema.properties), ['agents_md', 'path', 'title', 'body', 'diff_lines', 'touches_code', 'touches_tests']);
+  assert.deepEqual(Object.keys(tool.inputSchema.properties), ['agents_md', 'path', 'title', 'body', 'diff_lines', 'touches_code', 'touches_tests',
+    'author_is_bot']);
   assert.deepEqual(tool.inputSchema.required, ['agents_md']);
   assert.equal(tool.inputSchema.additionalProperties, false);
   assert.deepEqual(tool.annotations, {readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false});
@@ -636,7 +639,7 @@ test('Wave 78 exports: the SDK surface, the typings, a browser-safe engine and p
   assert.equal(api.agentsPolicy.parseAgentsMdPolicy, ap.parseAgentsMdPolicy);
   assert.equal(api.AGENTS_POLICY_PROTOCOL, 'gitbills-agents-policy/1');
   assert.deepEqual(PKG.exports['./policy'], {types: './src/agents_policy.d.ts', default: './src/agents_policy.js'});
-  assert.deepEqual(PKG.bin, {valun: './src/cli.js', gitbills: './src/cli.js'});
+  assert.deepEqual(PKG.bin, {valun: './src/cli.js', gitbills: './src/gitbills.js'});   // W78-RT INFO 1
   const src = fs.readFileSync(path.join(ROOT, 'js', 'src', 'agents_policy.js'), 'utf8');
   assert.ok(!/['"]node:/.test(src) && !/\bBuffer\b/.test(src) && !/\bprocess\./.test(src), 'agents_policy.js stays browser-safe');
   assert.deepEqual([...src.matchAll(/^import .* from '(.+)';$/gm)].map(m => m[1]), ['./sha256.js', './bytes.js']);

@@ -14,7 +14,7 @@ test('package.json: name, version, ESM, MIT, node >= 18, no dependencies of any 
   assert.equal(pkg.name, '@fitzdoud/valun');
   assert.equal(pkg.version, '0.9.20');
   assert.equal(pkg.bin.valun, './src/cli.js');
-  assert.equal(pkg.bin.gitbills, './src/cli.js');
+  assert.equal(pkg.bin.gitbills, './src/gitbills.js');   // W78-RT INFO 1: the gitbills brand even through npm's Windows shim
   assert.equal(pkg.type, 'module');
   assert.equal(pkg.license, 'MIT');
   assert.equal(pkg.engines.node, '>=18');

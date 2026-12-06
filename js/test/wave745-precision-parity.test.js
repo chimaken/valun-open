@@ -154,7 +154,7 @@ test('Wave 74.5: the repository gate workflow lets no PR comment cancel a gate r
   const wf = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'valun-gate.yml'), 'utf8');
   // Workflow-level concurrency would put every issue_comment (even one the job skips) in the group, cancelling the gate.
   assert.doesNotMatch(wf, /^concurrency:/m);
-  assert.match(wf, /^ {4}if: github\.event_name != 'issue_comment' \|\| \(github\.event\.issue\.pull_request && contains\(github\.event\.comment\.body, '\/valun vouch'\)\)$/m);
+  assert.match(wf, /^ {4}if: github\.event_name != 'issue_comment' \|\| \(github\.event\.issue\.pull_request && \(contains\(github\.event\.comment\.body, '\/valun vouch'\) \|\| contains\(github\.event\.comment\.body, '\/gitbills vouch'\)\)\)$/m);
   assert.match(wf, /^ {4}concurrency:\n {6}group: valun-gate-\$\{\{ github\.event\.pull_request\.number \|\| github\.event\.issue\.number \}\}\n {6}cancel-in-progress: \$\{\{ github\.event_name == 'pull_request_target' && github\.event\.action == 'synchronize' \}\}$/m);
   assert.ok(!wf.includes('actions/checkout'));
 });

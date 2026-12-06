@@ -9126,8 +9126,9 @@ def _gate_init_notes(repo, repo_source, mode, vouch_file, badge, version, read_o
                      'VOUCHED.td: none found (add .github/VOUCHED.td or pass --vouch-file PATH to honor mitchellh/vouch lists)')
     elif mode == 'action':
         notes.append(f"Workflow: fitzss/valun-open v{pin['version']} pinned to commit {pin['sha']} (unified-gate: "
-                     'pull_request_target + /valun vouch comments, zero checkout)' if pin else
-                     f'Workflow: fitzss/valun-open@v{version} (unified-gate: pull_request_target + /valun vouch comments, zero checkout)')
+                     'pull_request_target + /gitbills vouch or /valun vouch comments, zero checkout)' if pin else
+                     f'Workflow: fitzss/valun-open@v{version} (unified-gate: pull_request_target + /gitbills vouch or /valun vouch '
+                     'comments, zero checkout)')
         notes.append(f'VOUCHED.td: {vouch_file} (read from the default branch through the GitHub API, never from the PR head)'
                      if vouch_file else
                      'VOUCHED.td: none found (add .github/VOUCHED.td or pass --vouch-file PATH to honor mitchellh/vouch lists)')
@@ -9244,8 +9245,13 @@ def _is_link_or_junction(path, st):
 
 
 def _doctor_read(root, rel, max_bytes):
-    """{'bytes', 'size'} of root/rel (`/`-separated), or {'error': 'missing' | 'symlink' | 'not_regular' | 'too_large' (with
-    'size') | 'unreadable'}: every component is lstat'ed, so no symbolic link (or junction) on the path is followed."""
+    """{'bytes', 'size', 'identity'} of root/rel (`/`-separated), or {'error': 'missing' | 'symlink' | 'not_regular' |
+    'too_large' (with 'size') | 'unreadable'}: every component is lstat'ed, so no symbolic link (or junction, or mount
+    point: _is_link_or_junction reads the reparse tag) on the path is followed. W78-RT L2: the file is opened without
+    following a link and without blocking (O_NOFOLLOW and O_NONBLOCK where the platform has them), then fstat'ed: anything
+    but the regular file lstat saw (a FIFO, or on Windows a link swapped in, which O_NOFOLLOW cannot refuse there) is
+    refused. identity, (st_dev, st_ino, st_size, st_mtime_ns) of that fstat, is what _append_to_agents_md holds the file
+    to. cli.js doctorRead is the same."""
     import stat as _stat
     parts = rel.split('/')
     p = root
@@ -9266,12 +9272,19 @@ def _doctor_read(root, rel, max_bytes):
         if st.st_size > max_bytes:
             return {'error': 'too_large', 'size': st.st_size}
         try:
-            fd = os.open(p, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0))
+            fd = os.open(p, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_BINARY', 0))
             with os.fdopen(fd, 'rb') as f:
+                now = os.fstat(f.fileno())
+                if not _stat.S_ISREG(now.st_mode):
+                    return {'error': 'not_regular'}
+                if (now.st_dev, now.st_ino) != (st.st_dev, st.st_ino):
+                    return {'error': 'unreadable'}
                 data = f.read(max_bytes + 1)
         except OSError:
             return {'error': 'unreadable'}
-        return {'error': 'too_large', 'size': len(data)} if len(data) > max_bytes else {'bytes': data, 'size': len(data)}
+        if len(data) > max_bytes:
+            return {'error': 'too_large', 'size': len(data)}
+        return {'bytes': data, 'size': len(data), 'identity': (now.st_dev, now.st_ino, now.st_size, now.st_mtime_ns)}
     return {'error': 'missing'}
 
 
@@ -9618,11 +9631,14 @@ def _add_triage_arguments(parser):
 # are parsed here, not by argparse, so that both CLIs read them alike.
 # Wave 78: the AGENTS.md policy joins the check: --agents-md FILE, else with git and no --diff the checkout's AGENTS.md or
 # .github/AGENTS.md (_find_agents_md), unless --no-agents-md; a blocked_policy check exits 1 as a blocked diff does.
+# W78-RT M3: with --base, AGENTS.md (else .github/AGENTS.md) is read from the base commit through git
+# (_preflight_base_agents_md), as the GitBills App reads the default branch's: a branch that edits AGENTS.md cannot relax
+# its own check, and a note says so when the change edits it. --author-is-bot checks the rules as for a bot's pull request.
 def preflight_usage(cmd='valun'):
     """The usage text, naming the command as cmd (valun or gitbills); cli.js preflightUsage writes the same."""
     return '\n'.join([
         f'Usage: {cmd} preflight [--diff FILE|-] [--base REF] [--title TEXT] [--body TEXT] [--repo OWNER/REPO] [--pr N] [--cwd DIR]',
-        ' ' * (18 + len(cmd)) + '[--agents-md FILE | --no-agents-md] [--json | --markdown]',
+        ' ' * (18 + len(cmd)) + '[--agents-md FILE | --no-agents-md] [--author-is-bot] [--json | --markdown]',
         f'       {cmd} preflight --claude-rule [--repo OWNER/REPO] [--cwd DIR]',
         'Check your own change before you open a pull request, offline (nothing is sent): AI scratch files, comment-only fixes,',
         'weakened tests, leaked secrets, Trojan Source bidi, downloads piped to a shell, unpinned GitHub Actions and prompt',
@@ -9633,7 +9649,9 @@ def preflight_usage(cmd='valun'):
         '  --title, --body  the pull request title and body (Layer 1 reads them too)',
         '  --repo, --pr     for the GitBills receipt URLs (default repository: the git origin remote)',
         '  --agents-md FILE check the change against the "## Pull requests from agents" rules of this AGENTS.md (with git',
-        "                   and no --diff: the checkout's AGENTS.md or .github/AGENTS.md); --no-agents-md: no AGENTS.md",
+        '                   and no --diff: AGENTS.md or .github/AGENTS.md as --base holds it, as the GitBills App reads the',
+        "                   default branch's, else the checkout's); --no-agents-md: no AGENTS.md",
+        '  --author-is-bot  check those rules as for a pull request from a bot account (require_disclosure binds bots only)',
         '  --json           the valun-preflight/1 report; --markdown: the receipt for the pull request description',
         '  --claude-rule    print the CLAUDE.md / AGENTS.md rule that runs this before every pull request',
         'Exit 0: ready, review recommended or nothing to check; 1: blocked (slop, security or the AGENTS.md policy);',
@@ -9644,7 +9662,7 @@ def preflight_usage(cmd='valun'):
 
 _PREFLIGHT_USAGE = preflight_usage('valun')
 _PREFLIGHT_VALUE_FLAGS = frozenset({'--diff', '--base', '--title', '--body', '--repo', '--pr', '--cwd', '--agents-md'})
-_PREFLIGHT_BOOL_FLAGS = frozenset({'--json', '--markdown', '--claude-rule', '--no-agents-md'})
+_PREFLIGHT_BOOL_FLAGS = frozenset({'--json', '--markdown', '--claude-rule', '--no-agents-md', '--author-is-bot'})
 _PREFLIGHT_BASE_RE = re.compile(r'[A-Za-z0-9_@][A-Za-z0-9._/@{}~^+-]{0,254}')
 _PREFLIGHT_GIT_TIMEOUT_S = 120
 _PREFLIGHT_ROOT_NAME_RE = re.compile(r'[A-Za-z0-9._-]{1,100}')
@@ -9656,6 +9674,23 @@ _PREFLIGHT_DIFF_READ_ERRORS = {
     'not_regular': 'not a regular file: use - to read standard input',
     'unreadable': 'the file cannot be read',
 }
+# W78-RT L3: a path option (--file, --agents-md, --diff) is never a network share or a device: a UNC path (\\host\share,
+# //host/share, \\?\..., \\.\...) or an NT path (\??\...) on any platform (Windows sends this user's NTLM credentials to a
+# named host), and on Windows a device name in any part of it (CON, PRN, AUX, NUL, COM0-9, LPT0-9 and the superscript
+# COM and LPT ports, CONIN$ and CONOUT$, with any extension or trailing spaces, in any case). cli.js pathOptionRefusal.
+_UNC_OR_NT_PATH_RE = re.compile(r'(?:[\\/]{2}|[\\/]\?\?[\\/])')
+_SUPERSCRIPT_DIGITS = chr(0xB9) + chr(0xB2) + chr(0xB3)
+_DOS_DEVICE_NAME_RE = re.compile('(?:con|prn|aux|nul|conin\\$|conout\\$|com[0-9' + _SUPERSCRIPT_DIGITS + ']|lpt[0-9'
+                                 + _SUPERSCRIPT_DIGITS + '])(?:[ .:].*)?', re.I | re.A | re.S)
+
+
+def _path_option_refusal(raw):
+    """Why a path option is refused (see _UNC_OR_NT_PATH_RE), or None."""
+    if _UNC_OR_NT_PATH_RE.match(raw):
+        return 'a network (UNC) or device path is not read'
+    if os.name == 'nt' and any(_DOS_DEVICE_NAME_RE.fullmatch(part) for part in re.split(r'[\\/]', raw)):
+        return 'a Windows device name is not a file'
+    return None
 
 
 def _parse_preflight_args(args):
@@ -9727,12 +9762,21 @@ def _find_git(env, untrusted_dirs=()):
     return None
 
 
-_PREFLIGHT_GIT_ENV = {'GIT_TERMINAL_PROMPT': '0', 'GIT_OPTIONAL_LOCKS': '0', 'GIT_NO_LAZY_FETCH': '1'}
+# W77-RT M1 & L2: core.fsmonitor off and lazy fetches off. W78-RT M1: what a checkout could still run through git, its
+# post-index-change hook (git diff refreshes a stat-dirty index; a core.hooksPath inside the checkout too) and a
+# submodule's diff.external (diff.submodule=diff runs git diff inside the submodule, where --no-ext-diff does not reach):
+# hooks are looked for in the null device, the index is never refreshed, a submodule is one short line, and an external
+# diff is unset in any git this one starts (-c reaches it through GIT_CONFIG_PARAMETERS). GIT_ALLOW_PROTOCOL=none stops a
+# lazy fetch on a git older than 2.45 as well, which ignores GIT_NO_LAZY_FETCH. cli.js PREFLIGHT_GIT_PRE is the same.
+_PREFLIGHT_GIT_PRE = ('-c', 'core.fsmonitor=', '-c', 'core.hooksPath=' + ('NUL' if os.name == 'nt' else '/dev/null'),
+                      '-c', 'diff.autoRefreshIndex=false', '-c', 'diff.submodule=short', '-c', 'diff.external=')
+_PREFLIGHT_GIT_ENV = {'GIT_TERMINAL_PROMPT': '0', 'GIT_OPTIONAL_LOCKS': '0', 'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': 'none'}
 
 
-def _run_preflight_git(git, args, cwd, env, max_bytes, pre=(), extra_env=None):
+def _run_preflight_git(git, args, cwd, env, max_bytes, pre=(), extra_env=None, truncate=False):
     """{'ok': True, 'bytes'} | {'ok': False, 'over': True} (more than max_bytes) | {'ok': False}: no shell, standard input
-    and standard error closed, core.fsmonitor and lazy fetches off, killed past the deadline."""
+    and standard error closed, the fixed _PREFLIGHT_GIT_PRE options first, killed past the deadline. truncate: more than
+    max_bytes is {'ok': True, 'bytes': the first max_bytes, 'truncated': True} (git is stopped there)."""
     import subprocess
     import threading
     git_env = dict(env)
@@ -9740,7 +9784,7 @@ def _run_preflight_git(git, args, cwd, env, max_bytes, pre=(), extra_env=None):
     if extra_env:
         git_env.update(extra_env)
     try:
-        proc = subprocess.Popen([git, '-c', 'core.fsmonitor=', *pre, *args], cwd=cwd, env=git_env, stdin=subprocess.DEVNULL,
+        proc = subprocess.Popen([git, *_PREFLIGHT_GIT_PRE, *pre, *args], cwd=cwd, env=git_env, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, shell=False)
     except (OSError, ValueError):
         return {'ok': False}
@@ -9751,7 +9795,7 @@ def _run_preflight_git(git, args, cwd, env, max_bytes, pre=(), extra_env=None):
         if len(data) > max_bytes:
             proc.kill()
             proc.wait()
-            return {'ok': False, 'over': True}
+            return {'ok': True, 'bytes': data[:max_bytes], 'truncated': True} if truncate else {'ok': False, 'over': True}
         code = proc.wait()
     finally:
         timer.cancel()
@@ -9853,12 +9897,19 @@ def preflight_cli(argv, label='preflight', read_stdin=None, env=None, command='v
     if '--json' in o and '--markdown' in o:
         return bad('--json and --markdown cannot be combined')
     if '--claude-rule' in o and any(k in o for k in ('--json', '--markdown', '--diff', '--base', '--title', '--body', '--pr',
-                                                    '--agents-md', '--no-agents-md')):
+                                                    '--agents-md', '--no-agents-md', '--author-is-bot')):
         return bad('--claude-rule takes only --repo and --cwd')
     if '--diff' in o and '--base' in o:
         return bad('--diff and --base cannot be combined (--base checks git diff BASE...HEAD)')
     if '--agents-md' in o and '--no-agents-md' in o:
         return bad('--agents-md and --no-agents-md cannot be combined')
+    if '--author-is-bot' in o and '--no-agents-md' in o:
+        return bad('--author-is-bot checks the AGENTS.md policy: it cannot be combined with --no-agents-md')
+    for flag in ('--diff', '--agents-md'):
+        why = _path_option_refusal(o[flag]) if flag in o else None
+        if why:
+            from .triage import triage_display_text
+            return bad(f'{flag} {triage_display_text(o[flag], 200)}: {why}')
     work_dir = os.path.abspath(o.get('--cwd', '.'))
     if not os.path.isdir(work_dir):
         return bad('--cwd is not a folder')
@@ -9886,7 +9937,7 @@ def preflight_cli(argv, label='preflight', read_stdin=None, env=None, command='v
         print(rule)
         return 0
 
-    roots, note = [], None
+    roots, note, git_ctx = [], None, None
     if '--diff' in o:
         src = o['--diff']
         if src == '':
@@ -9917,6 +9968,7 @@ def preflight_cli(argv, label='preflight', read_stdin=None, env=None, command='v
             return bad("this checkout's git config names a filter driver preflight cannot switch off: pass --diff FILE")
         base = None
         attr_source = 'HEAD'
+        base_commit = None
         if '--base' in o:
             base = o['--base']
             if not _PREFLIGHT_BASE_RE.fullmatch(base) or '..' in base:
@@ -9928,8 +9980,11 @@ def preflight_cli(argv, label='preflight', read_stdin=None, env=None, command='v
             resolved = rev['bytes'].decode('utf-8', 'replace').strip()
             if re.fullmatch(r'[0-9a-fA-F]{40}', resolved):
                 attr_source = resolved
+            # The commit whose AGENTS.md is read (W78-RT M3): the one --base resolved to (SHA-1 or SHA-256).
+            base_commit = (resolved.lower() if re.fullmatch(r'[0-9a-fA-F]{40}|[0-9a-fA-F]{64}', resolved)
+                           else base + '^{commit}')
         rng = 'HEAD' if base is None else f'{base}...HEAD'
-        r = _run_preflight_git(git, ['--no-pager', 'diff', '--no-ext-diff', '--no-textconv', '--no-color',
+        r = _run_preflight_git(git, ['--no-pager', 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--submodule=short',
                                      '--ignore-submodules=dirty', '--src-prefix=a/', '--dst-prefix=b/', rng, '--'],
                                work_dir, env, vp.PREFLIGHT_MAX_DIFF_BYTES, pre=neut_pre,
                                extra_env={'GIT_ATTR_SOURCE': attr_source})
@@ -9943,12 +9998,14 @@ def preflight_cli(argv, label='preflight', read_stdin=None, env=None, command='v
         roots = _preflight_base_ai_roots(git, base or 'HEAD', work_dir, env, pre=neut_pre)
         if base is None:
             note = _preflight_untracked_note(git, work_dir, env, label, pre=neut_pre)
-    # The AGENTS.md policy (Wave 78): {'policy', 'evaluation'} once one is read.
-    agents, agents_note = None, None
+        git_ctx = {'git': git, 'pre': neut_pre, 'base': base, 'base_commit': base_commit}
+    # The AGENTS.md policy (Wave 78): {'policy', 'evaluation'} once one is read. W78-RT M3: with git and --base, the base
+    # commit's AGENTS.md (as the GitBills App reads the default branch's); with git alone, the checkout's; --agents-md names one.
+    agents, agents_note, edit_note = None, None, None
     if '--no-agents-md' not in o:
         from .triage import triage_display_text
         root = (_detect_github_repo(work_dir) or {}).get('root') or work_dir
-        found = None
+        found, source = None, None
         if '--agents-md' in o:
             src = o['--agents-md']
             if src == '':
@@ -9958,24 +10015,46 @@ def preflight_cli(argv, label='preflight', read_stdin=None, env=None, command='v
             if r.get('error'):
                 why = _AGENTS_MD_READ_ERRORS.get(r['error'], _AGENTS_MD_READ_ERRORS['unreadable'])
                 return bad(f'--agents-md {triage_display_text(src, 200)}: {why}')
-            found = (r['bytes'].decode('utf-8', 'replace'), _agents_md_label(abs_path, root))
-        elif '--diff' not in o:
+            text, truncated = _agents_md_text(r['bytes'])
+            found = {'text': text, 'truncated': truncated, 'label': _agents_md_label(abs_path, root)}
+        elif git_ctx is not None and git_ctx['base'] is not None:
+            source = 'base'
+            r = _preflight_base_agents_md(git_ctx['git'], git_ctx['base_commit'], work_dir, env, pre=git_ctx['pre'])
+            if r is not None and 'error' in r:
+                agents_note = (f"{label}: note: {r['rel']} of --base {git_ctx['base']} was not read "
+                               f"({_AGENTS_MD_BASE_ERRORS[r['error']]}): pass --agents-md FILE, or --no-agents-md")
+            elif r is not None:
+                found = {'text': r['text'], 'truncated': r['truncated'], 'label': r['rel']}
+        elif git_ctx is not None:
+            source = 'checkout'
             r = _find_agents_md(root)
             if r is not None and 'error' in r:
                 why = _AGENTS_MD_READ_ERRORS.get(r['error'], _AGENTS_MD_READ_ERRORS['unreadable'])
                 agents_note = f"{label}: note: {r['rel']} was not read ({why}): pass --agents-md FILE, or --no-agents-md"
             elif r is not None:
-                found = (r['text'], r['rel'])
+                found = {'text': r['text'], 'truncated': r['truncated'], 'label': r['rel']}
         if found is not None:
-            agents = {'policy': ap.parse_agents_md_policy(found[0], path=found[1]), 'evaluation': None}
+            agents = {'policy': ap.parse_agents_md_policy(found['text'], path=found['label'], truncated=found['truncated']),
+                      'evaluation': None}
+        edited = [] if source is None or agents_note is not None else _agents_md_paths_in(diff)
+        if edited and source == 'base':
+            held = (f"--base {git_ctx['base']} holds no AGENTS.md, so no policy is checked" if found is None else
+                    f"the policy checked is {found['label']} as --base {git_ctx['base']} holds it")
+            edit_note = (f"{label}: note: this change edits {' and '.join(edited)}: {held}, as the GitBills App reads the "
+                         "default branch's (the edit applies once merged)")
+        elif edited:
+            edit_note = (f"{label}: note: this change edits {' and '.join(edited)}, and the policy checked is the checkout's, "
+                         "with the edit: the GitBills App reads the default branch's (pass --base origin/main to check against it)")
     try:
         report = vp.evaluate_pr_preflight(diff=diff, title=o.get('--title', ''), body=o.get('--body', ''), repo=repo,
                                           pr_number=pr_number, known_ai_config_roots=roots, allow_empty=True)
         if agents is not None and report['verdict'] != 'empty_diff':
             facts = ap.summarize_diff_for_agents_policy(diff)
-            agents['evaluation'] = ap.evaluate_pr_against_agents_policy(agents['policy'], {
-                'title': o.get('--title', ''), 'body': o.get('--body', ''), 'diff_lines': facts['diff_lines'],
-                'touches_code': facts['touches_code'], 'touches_tests': facts['touches_tests']})
+            pr_facts = {'title': o.get('--title', ''), 'body': o.get('--body', ''), 'diff_lines': facts['diff_lines'],
+                        'touches_code': facts['touches_code'], 'touches_tests': facts['touches_tests']}
+            if '--author-is-bot' in o:
+                pr_facts['author_is_bot'] = True
+            agents['evaluation'] = ap.evaluate_pr_against_agents_policy(agents['policy'], pr_facts)
     except (vp.PreflightError, ap.AgentsPolicyError) as e:
         return bad(e.message)
     if hasattr(sys.stdout, 'reconfigure'):
@@ -9997,17 +10076,22 @@ def preflight_cli(argv, label='preflight', read_stdin=None, env=None, command='v
         print(note, file=sys.stderr)
     if agents_note is not None:
         print(agents_note, file=sys.stderr)
+    if edit_note is not None:
+        print(edit_note, file=sys.stderr)
     blocked = agents is not None and agents['evaluation'] is not None and agents['evaluation']['status'] == 'blocked_policy'
     return 0 if report['ok'] and not blocked else 1
 
 
 # ---------- Wave 78: `valun policy` and `valun gate policy` (JavaScript twin: cli.js runPolicy) ----------
-# AGENTS.md comes from --file PATH, else AGENTS.md or .github/AGENTS.md in --cwd (or the current folder), else in the
-# repository root: each named in exactly that case (GitHub's paths are case-sensitive) and read as a regular file through
-# no symbolic link or junction, at most 4 MiB (the engine reads the first 262,144 bytes). --init prints the "## Pull
-# requests from agents" block; --init --write appends it to that AGENTS.md (or creates AGENTS.md), never through a link,
-# never into a file that changed since it was read, and never when a policy section is there already. Nothing is sent,
-# and no profile is read.
+# AGENTS.md comes from --file PATH, else AGENTS.md or .github/AGENTS.md in the repository root (W78-RT L5: the only ones
+# GitHub and the GitBills App read; outside a checkout, --cwd or the current folder; a folder below the root that holds
+# its own is named in a note): each named in exactly that case (GitHub's paths are case-sensitive) and read as a regular
+# file through no symbolic link, junction or mount point, at most 4 MiB, of which the first 262,144 bytes are read as the
+# App reads them (_agents_md_text). --init prints the "## Pull requests from agents" block; --init --write appends it to
+# that AGENTS.md (or creates AGENTS.md at the root): only to a file named AGENTS.md inside the repository (L3), never
+# through a link, never into a file that changed since it was read or that has another hard link (L2), never when a
+# policy section is there already, and only when the file with the block reads as that block's policy (L4).
+# --author-is-bot checks the rules as for a bot's pull request. Nothing is sent, and no profile is read.
 _AGENTS_MD_PATHS = ('AGENTS.md', '.github/AGENTS.md')
 _AGENTS_MD_MAX_BYTES = 4_194_304
 _AGENTS_MD_READ_ERRORS = {
@@ -10017,22 +10101,26 @@ _AGENTS_MD_READ_ERRORS = {
     'too_large': 'over 4 MiB',
     'unreadable': 'the file cannot be read',
 }
+_AGENTS_MD_BASE_ERRORS = {'symlink': 'a symbolic link is not read', 'unreadable': 'git could not read it'}
 _POLICY_VALUE_FLAGS = frozenset({'--file', '--title', '--body', '--diff', '--cwd'})
-_POLICY_BOOL_FLAGS = frozenset({'--init', '--write', '--json'})
+_POLICY_BOOL_FLAGS = frozenset({'--init', '--write', '--json', '--author-is-bot'})
+_NOT_FOLLOWED = 'a symbolic link or junction on its path is not followed'
 
 
 def policy_usage(cmd='valun'):
     """The usage text, naming the command as cmd (valun or gitbills); cli.js policyUsage writes the same."""
     return '\n'.join([
-        f'Usage: {cmd} policy [--file PATH] [--title TEXT] [--body TEXT] [--diff FILE|-] [--cwd DIR] [--json]',
+        f'Usage: {cmd} policy [--file PATH] [--title TEXT] [--body TEXT] [--diff FILE|-] [--author-is-bot] [--cwd DIR] [--json]',
         f'       {cmd} policy --init [--write] [--file PATH] [--cwd DIR]',
         'Read AGENTS.md as executable pull request policy (gitbills-agents-policy/1): the eight rules of its',
         '"## Pull requests from agents" section, ignored directives and prose hints. Offline: nothing is sent.',
-        '  --file PATH      the AGENTS.md to read (default: AGENTS.md, else .github/AGENTS.md, in --cwd, else in the',
-        '                   repository root)',
+        '  --file PATH      the AGENTS.md to read (default: AGENTS.md, else .github/AGENTS.md, in the repository root, as',
+        '                   the GitBills App reads them; outside a checkout, in --cwd)',
         '  --title, --body  check a pull request against the rules, as an outside contributor',
         '  --diff FILE|-    and its unified diff: the lines it changes, code and test files (- for standard input)',
-        '  --json           {"policy": ..., "evaluation": ...} (evaluation null without --title, --body or --diff)',
+        '  --author-is-bot  and as a pull request from a bot account (require_disclosure binds bots only)',
+        '  --json           {"policy": ..., "evaluation": ...} (evaluation null without --title, --body, --diff or',
+        '                   --author-is-bot)',
         '  --init           print the six-line "## Pull requests from agents" block; --write appends it to AGENTS.md (or',
         '                   creates AGENTS.md), and writes nothing when a policy section is there already',
         'Exit 0: read, printed or written; 1: the pull request is blocked by the policy; 2: a bad option or an unreadable file.',
@@ -10040,9 +10128,74 @@ def policy_usage(cmd='valun'):
     ])
 
 
+def _agents_md_text(data, truncated=False):
+    """W78-RT M3: AGENTS.md bytes as the GitBills App reads them (fetchDefaultBranchAgentsMd in valun-app): at most
+    AGENTS_POLICY_MAX_BYTES, a cut read losing the last character it holds only part of, decoded as TextDecoder does: one
+    leading byte-order mark dropped (a second one is the engine's to drop, as on the server), an invalid byte read as
+    U+FFFD. truncated: the bytes are a cut read already. (text, truncated); cli.js agentsMdText is the same."""
+    from . import agents_policy as ap
+    end, cut = len(data), bool(truncated)
+    if end > ap.AGENTS_POLICY_MAX_BYTES:
+        end, cut = ap.AGENTS_POLICY_MAX_BYTES, True
+    if cut:
+        k, back = end - 1, 0
+        while k >= 0 and back < 3 and (data[k] & 0xC0) == 0x80:
+            k -= 1
+            back += 1
+        if k >= 0:
+            lead = data[k]
+            need = 1 if lead < 0x80 else 4 if lead >= 0xF0 else 3 if lead >= 0xE0 else 2 if lead >= 0xC0 else 1
+            if k + need > end:
+                end = k
+    chunk = bytes(data[:end])
+    if chunk.startswith(b'\xef\xbb\xbf'):
+        chunk = chunk[3:]
+    return chunk.decode('utf-8', 'replace'), cut
+
+
+def _agents_md_paths_in(diff):
+    """W78-RT M3: which of AGENTS.md and .github/AGENTS.md a git diff adds, changes, renames or removes (its
+    `diff --git a/X b/Y` lines), in that order."""
+    lines = [line for line in diff.split('\n') if line.startswith('diff --git ')]
+    return [rel for rel in _AGENTS_MD_PATHS
+            if any(line.startswith(f'diff --git a/{rel} ') or line.endswith(f' b/{rel}') for line in lines)]
+
+
+def _preflight_base_agents_md(git, commit, cwd, env, pre=()):
+    """W78-RT M3: AGENTS.md (else .github/AGENTS.md) as the --base commit holds it, read through the hardened git as the
+    GitBills App reads the default branch's: a folder or submodule of that name counts as none (GitHub serves no file
+    there), a symbolic link (mode 120000) is never read, and cat-file reads at most AGENTS_POLICY_MAX_BYTES of the blob.
+    {'text', 'truncated', 'rel'} | {'error': 'symlink' | 'unreadable', 'rel'} | None (neither is there)."""
+    from . import agents_policy as ap
+    r = _run_preflight_git(git, ['ls-tree', '-z', '--full-tree', commit, '--', *_AGENTS_MD_PATHS], cwd, env, 65_536, pre=pre)
+    if not r['ok']:
+        return {'error': 'unreadable', 'rel': _AGENTS_MD_PATHS[0]}
+    entries = {}
+    for entry in r['bytes'].decode('utf-8', 'replace').split('\0'):
+        tab = entry.find('\t')
+        if tab > 0:
+            entries[entry[tab + 1:]] = entry[:tab].split(' ')
+    for rel in _AGENTS_MD_PATHS:
+        meta = entries.get(rel, [])
+        mode, kind, oid = (meta + [None, None, None])[:3]
+        if kind != 'blob':
+            continue
+        if mode == '120000':
+            return {'error': 'symlink', 'rel': rel}
+        if not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', oid or ''):
+            return {'error': 'unreadable', 'rel': rel}
+        blob = _run_preflight_git(git, ['cat-file', 'blob', oid], cwd, env, ap.AGENTS_POLICY_MAX_BYTES, pre=pre, truncate=True)
+        if not blob['ok']:
+            return {'error': 'unreadable', 'rel': rel}
+        text, truncated = _agents_md_text(blob['bytes'], blob.get('truncated') is True)
+        return {'text': text, 'truncated': truncated, 'rel': rel}
+    return None
+
+
 def _find_agents_md(folder, root=None):
-    """folder/AGENTS.md, else folder/.github/AGENTS.md: {'text', 'rel', 'abs'} | {'error', 'rel'} | None (neither is
-    there). Each is read through no link anywhere below the repository root (_read_no_links)."""
+    """folder/AGENTS.md, else folder/.github/AGENTS.md: {'text', 'truncated', 'rel', 'abs', 'identity'} | {'error', 'rel'}
+    | None (neither is there). Each is read through no link anywhere below the repository root (_read_no_links), as
+    _agents_md_text reads it."""
     root = folder if root is None else root
     for rel in _AGENTS_MD_PATHS:
         if not _doctor_listed(folder, rel):
@@ -10051,17 +10204,19 @@ def _find_agents_md(folder, root=None):
         r = _read_no_links(abs_path, root, _AGENTS_MD_MAX_BYTES)
         if r.get('error'):
             return {'error': r['error'], 'rel': rel}
-        return {'text': r['bytes'].decode('utf-8', 'replace'), 'rel': rel, 'abs': abs_path}
+        text, truncated = _agents_md_text(r['bytes'])
+        return {'text': text, 'truncated': truncated, 'rel': rel, 'abs': abs_path, 'identity': r['identity']}
     return None
 
 
 def _inside_rel(path, root):
-    """path relative to root, when it is inside it (not root itself), else None."""
+    """path relative to root, when it is inside it (not root itself), else None. W78-RT L6: a folder whose name starts with
+    `..` (such as `..x`) is inside."""
     try:
         rel = os.path.relpath(path, root)
     except ValueError:
         return None
-    return None if rel in ('', '.') or rel.startswith('..') or os.path.isabs(rel) else rel
+    return None if rel in ('', '.', '..') or rel.startswith('..' + os.sep) or os.path.isabs(rel) else rel
 
 
 def _read_no_links(abs_path, root, max_bytes):
@@ -10074,8 +10229,9 @@ def _read_no_links(abs_path, root, max_bytes):
 
 
 def _link_free_parents(abs_path, root):
-    """Whether no folder from the repository root down to abs_path's folder is a link or junction (a file outside the
-    repository: True, its folder as named; a missing folder: True, and creating the file then fails on its own)."""
+    """Whether no folder from the repository root down to abs_path's folder is a link, junction or mount point (a file
+    outside the repository: True, its folder as named; a missing folder: True, and creating the file then fails on its
+    own)."""
     import stat as _stat
     rel = _inside_rel(os.path.dirname(abs_path), root)
     if rel is None:
@@ -10095,37 +10251,42 @@ def _link_free_parents(abs_path, root):
 def _agents_md_label(abs_path, root):
     """The path a policy names: relative to the repository root, with /, when the file is inside it, else its file name;
     AGENTS.md when that is no repository path the engine takes (letters, digits, ., _ and -, at most 5 parts)."""
-    try:
-        rel = os.path.relpath(abs_path, root)
-    except ValueError:
-        rel = ''
-    inside = rel not in ('', '.') and not rel.startswith('..') and not os.path.isabs(rel)
-    label = rel.replace(os.sep, '/') if inside else os.path.basename(abs_path)
+    rel = _inside_rel(abs_path, root)
+    label = rel.replace(os.sep, '/') if rel is not None else os.path.basename(abs_path)
     ok = (re.fullmatch(r'[A-Za-z0-9_.-]{1,100}(?:/[A-Za-z0-9_.-]{1,100}){0,4}', label) is not None
           and all(s not in ('.', '..') for s in label.split('/')))
     return label if ok else 'AGENTS.md'
 
 
-def _append_to_agents_md(abs_path, data, existed):
-    """Append to the regular file read before (never through a link, and only while it is still that file), or create a
-    new one (never over anything that exists)."""
+def _append_to_agents_md(abs_path, data, expected, root):
+    """Append to the regular file read before, or create a new one (never over anything that exists). W78-RT L2: an
+    append goes only into the file that was read: the fstat after the open must give the read's identity (expected:
+    _doctor_read's (st_dev, st_ino, st_size, st_mtime_ns)), and a file with another hard link (a second name elsewhere) is
+    never written. The folders from the repository root down are checked for links, junctions and mount points just
+    before the open, and again after a create (a folder swapped in between leaves at most an empty file, never the block,
+    behind the link). cli.js appendToAgentsMd is the same."""
     import stat as _stat
-    flags = os.O_WRONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0)
-    if existed:
+    flags = os.O_WRONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_BINARY', 0)
+    if not _link_free_parents(abs_path, root):
+        raise OSError(_NOT_FOLLOWED)
+    if expected is not None:
         before = os.lstat(abs_path)
         if _is_link_or_junction(abs_path, before) or not _stat.S_ISREG(before.st_mode):
             raise OSError('it is no longer a regular file')
         fd = os.open(abs_path, flags | os.O_APPEND)
-        try:
-            now = os.fstat(fd)
-            if not _stat.S_ISREG(now.st_mode) or (now.st_ino, now.st_dev) != (before.st_ino, before.st_dev):
-                raise OSError('it changed while it was read')
-        except BaseException:
-            os.close(fd)
-            raise
     else:
         fd = os.open(abs_path, flags | os.O_CREAT | os.O_EXCL, 0o644)
     try:
+        now = os.fstat(fd)
+        if not _stat.S_ISREG(now.st_mode):
+            raise OSError('it is no longer a regular file')
+        if now.st_nlink != 1:
+            raise OSError('it has another hard link')
+        if expected is not None:
+            if (now.st_dev, now.st_ino, now.st_size, now.st_mtime_ns) != tuple(expected):
+                raise OSError('it changed since it was read')
+        elif now.st_size != 0 or not _link_free_parents(abs_path, root):
+            raise OSError(_NOT_FOLLOWED)
         view = memoryview(data)
         while view:
             view = view[os.write(fd, view):]
@@ -10159,37 +10320,49 @@ def policy_cli(argv, label='policy', read_stdin=None, command='valun'):
     o = parsed['opts']
     if '--write' in o and '--init' not in o:
         return bad('--write needs --init')
-    if '--init' in o and any(k in o for k in ('--title', '--body', '--diff', '--json')):
+    if '--init' in o and any(k in o for k in ('--title', '--body', '--diff', '--json', '--author-is-bot')):
         return bad('--init takes only --write, --file and --cwd')
+    for flag in ('--file', '--diff'):
+        why = _path_option_refusal(o[flag]) if flag in o else None
+        if why:
+            return bad(f'{flag} {triage_display_text(o[flag], 200)}: {why}')
     work_dir = os.path.abspath(o.get('--cwd', '.'))
     if not os.path.isdir(work_dir):
         return bad('--cwd is not a folder')
     root = (_detect_github_repo(work_dir) or {}).get('root') or work_dir
 
-    # The AGENTS.md: (abs_path, label, text) (text None: there is none yet).
+    # The AGENTS.md: (abs_path, label, text, truncated, identity) (text None: there is none yet).
     if '--file' in o:
         src = o['--file']
         if src == '':
             return bad('--file needs a path')
         abs_path = os.path.abspath(src)
+        if '--write' in o and (os.path.basename(abs_path) != 'AGENTS.md' or _inside_rel(abs_path, root) is None):
+            return bad(f'--file {triage_display_text(src, 200)}: --init --write writes only a file named AGENTS.md inside the '
+                       'repository (outside a checkout: inside --cwd)')
         r = _read_no_links(abs_path, root, _AGENTS_MD_MAX_BYTES)
         if r.get('error') and not (r['error'] == 'missing' and '--init' in o):
             why = _AGENTS_MD_READ_ERRORS.get(r['error'], _AGENTS_MD_READ_ERRORS['unreadable'])
             return bad(f'--file {triage_display_text(src, 200)}: {why}')
-        target = (abs_path, _agents_md_label(abs_path, root), None if r.get('error') else r['bytes'].decode('utf-8', 'replace'))
+        if r.get('error'):
+            target = (abs_path, _agents_md_label(abs_path, root), None, False, None)
+        else:
+            target = (abs_path, _agents_md_label(abs_path, root), *_agents_md_text(r['bytes']), r['identity'])
     else:
-        found = None
-        for d in ([work_dir] if os.path.normcase(work_dir) == os.path.normcase(root) else [work_dir, root]):
-            found = _find_agents_md(d, root)
-            if found is not None:
-                break
+        found = _find_agents_md(root)
         if found is not None and 'error' in found:
             why = _AGENTS_MD_READ_ERRORS.get(found['error'], _AGENTS_MD_READ_ERRORS['unreadable'])
             return bad(f"{found['rel']}: {why}")
-        abs_path = os.path.join(work_dir, 'AGENTS.md') if found is None else found['abs']
-        target = (abs_path, _agents_md_label(abs_path, root), None if found is None else found['text'])
-    abs_path, target_label, text = target
-    policy = ap.parse_agents_md_policy(text, path=target_label)
+        nested = None if os.path.normcase(work_dir) == os.path.normcase(root) else next(
+            (rel for rel in _AGENTS_MD_PATHS if _doctor_listed(work_dir, rel)), None)
+        if nested is not None:
+            print(f"{label}: note: {_agents_md_label(os.path.join(work_dir, *nested.split('/')), root)} is not read: the GitBills "
+                  'App reads AGENTS.md or .github/AGENTS.md at the repository root only (--file reads another)', file=sys.stderr)
+        abs_path = os.path.join(root, 'AGENTS.md') if found is None else found['abs']
+        target = ((abs_path, _agents_md_label(abs_path, root), None, False, None) if found is None else
+                  (abs_path, _agents_md_label(abs_path, root), found['text'], found['truncated'], found['identity']))
+    abs_path, target_label, text, truncated, identity = target
+    policy = ap.parse_agents_md_policy(text, path=target_label, truncated=truncated)
     if hasattr(sys.stdout, 'reconfigure'):
         try:
             sys.stdout.reconfigure(newline='\n')
@@ -10209,13 +10382,23 @@ def policy_cli(argv, label='policy', read_stdin=None, command='valun'):
         if policy['truncated']:
             return bad(f'{target_label} is over 262,144 bytes: a block at its end would not be read; add it near the top by hand')
         if text is None and not _link_free_parents(abs_path, root):
-            return bad(f'{target_label}: nothing written (a symbolic link or junction on its path is not followed)')
+            return bad(f'{target_label}: nothing written ({_NOT_FOLLOWED})')
         existing = text or ''
         eol = '\r\n' if '\r\n' in existing else '\n'
         tail = existing.replace('\r\n', '\n')
         sep = '' if tail == '' or tail.endswith('\n\n') else '\n' if tail.endswith('\n') else '\n\n'
+        data = (sep + block + '\n').replace('\n', eol)
+        # W78-RT L4: written only when the file with the block reads as that block's policy: one that ends inside an open
+        # code fence or HTML comment would swallow the block (and each run would append it again).
+        after = ap.parse_agents_md_policy(existing + data, path=target_label)
+        if after['truncated']:
+            return bad(f'{target_label} would be over 262,144 bytes with the block: a block at its end would not be read; add '
+                       'it near the top by hand')
+        if after['source'] != 'explicit_section' or after['policy_sha256'] != ap.parse_agents_md_policy(block)['policy_sha256']:
+            return bad(f'{target_label}: nothing written (it ends inside an open code fence or HTML comment, where the block '
+                       'would not be read: close it, or add the block by hand)')
         try:
-            _append_to_agents_md(abs_path, (sep + block + '\n').replace('\n', eol).encode('utf-8'), text is not None)
+            _append_to_agents_md(abs_path, data.encode('utf-8'), None if text is None else identity, root)
         except FileExistsError:
             return bad(f'{target_label}: nothing written (it was created meanwhile)')
         except FileNotFoundError:
@@ -10227,8 +10410,8 @@ def policy_cli(argv, label='policy', read_stdin=None, command='valun'):
         return 0
 
     evaluation = None
-    if any(k in o for k in ('--title', '--body', '--diff')):
-        facts = {}
+    if any(k in o for k in ('--title', '--body', '--diff', '--author-is-bot')):
+        facts = {'author_is_bot': True} if '--author-is-bot' in o else {}
         if '--diff' in o:
             src = o['--diff']
             if src == '':
@@ -10248,7 +10431,7 @@ def policy_cli(argv, label='policy', read_stdin=None, command='valun'):
                     return bad(f'--diff {triage_display_text(src, 200)}: {why}')
                 data = r['bytes']
             s = ap.summarize_diff_for_agents_policy(data.decode('utf-8', 'replace'))
-            facts = {'diff_lines': s['diff_lines'], 'touches_code': s['touches_code'], 'touches_tests': s['touches_tests']}
+            facts.update(diff_lines=s['diff_lines'], touches_code=s['touches_code'], touches_tests=s['touches_tests'])
         try:
             evaluation = ap.evaluate_pr_against_agents_policy(policy, {'title': o.get('--title', ''), 'body': o.get('--body', ''),
                                                                       **facts})
@@ -10312,8 +10495,8 @@ For maintainers:
       sort the open pull request queue: security scan, anti-slop gate, VOUCHED.td, bursts and vendor listings
   gitbills gate init [--write]    a fork-safe pull request gate (GitHub Action) for this repository
   gitbills gate doctor            check this checkout's gate setup
-  /gitbills vouch <sha>           comment on a pull request to fast-track that one commit (GitBills App;
-                                  the gate workflow reads /valun vouch <sha>)
+  /gitbills vouch <sha>           comment on a pull request to fast-track that one commit (the GitBills App and
+                                  the gate workflow; a workflow from an older gate init reads only /valun vouch)
 
   --version, -V    print the version
   --help, -h       print this help'''
@@ -10347,6 +10530,12 @@ def _take_brand(raw_args):
         rest.append(a)
         i += 1
     return brand, rest, None
+
+
+def gitbills_main(argv=None):
+    """The `gitbills` console script (W78-RT INFO 1): main() named gitbills whatever path it runs from, as the npm bin
+    js/src/gitbills.js is (--brand valun still names it valun)."""
+    return main(argv, prog='gitbills')
 
 
 def main(argv=None, prog=None):

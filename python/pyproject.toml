@@ -27,7 +27,7 @@ ergo = ["ergo-lib-python==0.28.0"]
 
 [project.scripts]
 valun = "valun.cli:main"
-gitbills = "valun.cli:main"
+gitbills = "valun.cli:gitbills_main"
 
 [project.urls]
 Homepage = "https://github.com/fitzss/valun-open"

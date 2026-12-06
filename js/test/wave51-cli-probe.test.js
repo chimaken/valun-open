@@ -59,7 +59,9 @@ test('probe help and package aliases expose both public command spellings', asyn
   assert.match(result.output.join('\n'), /gh probe/);
   const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal(pkg.bin.valun, './src/cli.js');
-  assert.equal(pkg.bin.gitbills, pkg.bin.valun);
+  // W78-RT INFO 1: the gitbills bin is the same CLI, named gitbills (js/src/gitbills.js runs cli.js's runCli).
+  assert.equal(pkg.bin.gitbills, './src/gitbills.js');
+  assert.match(fs.readFileSync(new URL('../src/gitbills.js', import.meta.url), 'utf8'), /import \{runCli\} from '\.\/cli\.js';/);
 });
 
 test('both probe aliases POST anonymous public requests with exact defaults and compact JSON', async () => {

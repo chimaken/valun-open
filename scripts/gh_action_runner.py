@@ -29,7 +29,9 @@ through `env:` and runs `python "${GITHUB_ACTION_PATH}/scripts/gh_action_runner.
                   span (no HTML, link or @mention renders), and it is capped at SCORECARD_MAX_BYTES. post-comment 'false',
                   or a token that may not comment (HTTP 403, a fork's read-only `pull_request` token), is a ::notice::
                   pointing at the Job Summary, never a failure. `/valun vouch <head_sha>` vouches for that commit only: a
-                  head that moved since is vouch_stale_commit, and nothing is passed.
+                  head that moved since is vouch_stale_commit, and nothing is passed. `/gitbills vouch` is the same command
+                  (W78-RT M2), read as the GitBills App reads it: one in a code block, an HTML comment or an indented line
+                  is no command, a handle needs its @, and a shortened SHA is vouch_short_sha.
   gate-pr         the cold pull-request gate (gh.evaluate_pr_gate) with ZERO Valun secrets and ZERO code checkout: the
                   pull request is read from $GITHUB_EVENT_PATH (or the GitHub REST API), a Valun-Presentment line is
                   checked against INPUT_PAYEE through the server's public reads, and with INPUT_POST_COMMENT 'true' one
@@ -520,9 +522,105 @@ _VOUCH_ASSOC = frozenset({'OWNER', 'MEMBER', 'COLLABORATOR'})
 # Wave 76: `/valun vouch <head_sha>` (the scorecard's copy-paste command) binds the vouch to the commit the maintainer
 # reviewed: it applies only while that commit is the pull request's head. A bare `/valun vouch` binds to the head at run
 # time, as before.
-_VOUCH_CMD_RE = re.compile(r'^[ \t]*/valun[ \t]+vouch(?:[ \t]+(?:([0-9a-fA-F]{7,40})|@?([A-Za-z0-9][A-Za-z0-9_-]{0,38})))?[ \t]*$', re.I | re.M)
+# W78-RT M2: the command is read as the GitBills App reads it (lib/pilot/gitbills-app-webhook.mjs commandLines and
+# parseVouchCommand, valun-app 5e35bde), so that no comment the App ignores passes a pull request here. Of the comment's
+# first 65,536 UTF-16 units, with each HTML comment (`<!--` to `-->`, or to the end) cut out, the lines outside a fenced
+# code block (``` or ~~~) and not indented as code (4 spaces or a tab) are read in order; the first that is only
+# `/gitbills vouch` or `/valun vouch` (either prefix, any ASCII case, at most 3 leading spaces) decides. Its one argument
+# is a full commit SHA (`--scout` before or after it: a collaborator's Scout Aval is a maintainer vouch), an @handle (the
+# head at run time, as no argument), or a shortened SHA of 7 to 39 hex digits (refused, never read as a login); anything
+# else makes the line no command. `/gitbills unvouch` and `/gitbills vouch revoke` are commands too.
+_VOUCH_COMMENT_MAX_UNITS = 65_536
+_UNVOUCH_LINE_RE = re.compile(r' {0,3}/(gitbills|valun)[ \t]+(?:unvouch|vouch[ \t]+revoke)[ \t]*', re.I | re.A)
+_VOUCH_LINE_RE = re.compile(r' {0,3}/(gitbills|valun)[ \t]+vouch(?:[ \t]+(--scout))?(?:[ \t]+(@[A-Za-z0-9][A-Za-z0-9_-]{0,38}'
+                            r'|[0-9a-f]{7,40}))?(?:[ \t]+(--scout))?[ \t]*', re.I | re.A)
+_VOUCH_FENCE_RE = re.compile(r' {0,3}(`{3,}|~{3,})')
+_VOUCH_FENCE_CLOSE_RE = re.compile(r' {0,3}(?:`{3,}|~{3,})[ \t]*')
+_VOUCH_SHA40_RE = re.compile(r'[0-9a-f]{40}', re.I | re.A)
+_VOUCH_SHORT_SHA_RE = re.compile(r'[0-9a-f]{7,39}', re.I | re.A)
 _VOUCH_MARKER_RE = re.compile(r'<!--\s*valun-vouch:v1\s+sha=([0-9a-f]{40})\s+by=([A-Za-z0-9_-]{1,39})\s*-->')
 _HEX40_RE = re.compile(r'^[0-9a-f]{40}$')
+
+
+def _strip_html_comments(text):
+    """text with each `<!--` ... `-->` (or `<!--` to the end) replaced by a newline, in one pass: the App's
+    body.replace(/<!--[\\s\\S]*?(?:-->|$)/g, '\\n')."""
+    out, i = [], 0
+    while True:
+        j = text.find('<!--', i)
+        if j < 0:
+            out.append(text[i:])
+            return ''.join(out)
+        out += [text[i:j], '\n']
+        k = text.find('-->', j + 4)
+        if k < 0:
+            return ''.join(out)
+        i = k + 3
+
+
+def _vouch_command_lines(body):
+    """The lines of a comment a command may stand on (the App's commandLines): outside fenced code and HTML comments, and
+    not indented as code."""
+    if not isinstance(body, str) or not body:
+        return
+    head = body[:_VOUCH_COMMENT_MAX_UNITS]          # at least as many UTF-16 units; cut as JavaScript cuts a string
+    if not head.isascii():
+        head = head.encode('utf-16-le', 'surrogatepass')[:2 * _VOUCH_COMMENT_MAX_UNITS].decode('utf-16-le', 'surrogatepass')
+    fence = None
+    for raw in _strip_html_comments(head).split('\n'):
+        line = raw[:-1] if raw.endswith('\r') else raw
+        if fence is None and (line.startswith('    ') or line.startswith('\t')):
+            continue
+        opener = _VOUCH_FENCE_RE.match(line)
+        if opener:
+            mark = opener.group(1)
+            if fence is None:
+                fence = (mark[0], len(mark))
+            elif mark[0] == fence[0] and len(mark) >= fence[1] and _VOUCH_FENCE_CLOSE_RE.fullmatch(line):
+                fence = None
+            continue
+        if fence is not None:
+            continue
+        yield line
+
+
+def _parse_vouch_command(body):
+    """The vouch command of a comment, as the App's parseVouchCommand reads it, or None (no command): {'sha': None} (the
+    head at run time; also for an @handle), {'sha': <40 lowercase hex>} (with 'scout': True for `--scout`),
+    {'unvouch': True}, {'invalid': 'vouch_sha_not_full'} or {'invalid': 'scout_vouch_requires_sha'}; each with 'brand'
+    ('gitbills' or 'valun')."""
+    for line in _vouch_command_lines(body):
+        m = _UNVOUCH_LINE_RE.fullmatch(line)
+        if m:
+            return {'unvouch': True, 'brand': m.group(1).lower()}
+        m = _VOUCH_LINE_RE.fullmatch(line)
+        if not m:
+            continue
+        brand, scout_before, arg, scout_after = m.group(1).lower(), m.group(2), m.group(3), m.group(4)
+        if scout_before and scout_after:
+            return None
+        scout = bool(scout_before or scout_after)
+        if arg is not None and _VOUCH_SHA40_RE.fullmatch(arg):
+            return {'sha': arg.lower(), 'scout': scout, 'brand': brand}
+        if scout:
+            return {'invalid': 'scout_vouch_requires_sha', 'brand': brand}
+        if arg is None or arg.startswith('@'):
+            return {'sha': None, 'brand': brand}
+        if _VOUCH_SHORT_SHA_RE.fullmatch(arg):
+            return {'invalid': 'vouch_sha_not_full', 'brand': brand}
+        return None
+    return None
+
+
+def _vouch_command_shas(body):
+    """The full commit SHAs (lowercase) every vouch command line of a comment names: the App reads the first line alone;
+    this runner also refuses a comment whose lines name more than one commit (Wave 76, vouch_ambiguous)."""
+    shas = set()
+    for line in _vouch_command_lines(body):
+        m = _VOUCH_LINE_RE.fullmatch(line)
+        if m and m.group(3) is not None and _VOUCH_SHA40_RE.fullmatch(m.group(3)):
+            shas.add(m.group(3).lower())
+    return shas
 
 
 def _find_trusted_bot_vouch(gh, repo, number, expected_sha):
@@ -732,7 +830,7 @@ def run_unified_gate(env, out, *, gh_client=None, remote_evaluator=None):
     if not vpr.repo_ok(repo):
         raise ActionError('bad_input', 'GITHUB_REPOSITORY is not owner/repo')
 
-    # Native GitHub PR comment slash-command (`/valun vouch`) handling on issue_comment events.
+    # Native GitHub PR comment slash-command (`/gitbills vouch` or `/valun vouch`) handling on issue_comment events.
     comment_voucher, vouch_pin_sha = None, None
     is_comment_event = isinstance(event.get('comment'), dict) and isinstance(event.get('issue'), dict)
     if is_comment_event:
@@ -741,27 +839,39 @@ def run_unified_gate(env, out, *, gh_client=None, remote_evaluator=None):
         if not isinstance(issue_obj.get('pull_request'), dict):
             return _emit_unified_noop(env, out, decision='ignored_non_pr', note='issue_comment is not on a pull request')
         comment_body = comment_obj.get('body') if isinstance(comment_obj.get('body'), str) else ''
-        if not _VOUCH_CMD_RE.search(comment_body):
-            return _emit_unified_noop(env, out, decision='ignored_comment', note='comment does not contain standalone /valun vouch command')
+        command = _parse_vouch_command(comment_body)       # W78-RT M2: as the GitBills App reads it
+        if command is None:
+            return _emit_unified_noop(env, out, decision='ignored_comment',
+                                      note='comment has no /gitbills vouch or /valun vouch command line (one in a code block, '
+                                           'an HTML comment or an indented line is no command)')
         c_user = comment_obj.get('user') if isinstance(comment_obj.get('user'), dict) else {}
         c_login = c_user.get('login') if isinstance(c_user.get('login'), str) else ''
         c_assoc = (comment_obj.get('author_association') or 'NONE').strip().upper() if isinstance(comment_obj.get('author_association'), str) else 'NONE'
-        if not c_login or c_user.get('type') == 'Bot' or c_assoc not in _VOUCH_ASSOC:
-            return _emit_unified_noop(env, out, decision='vouch_unauthorized', note='only non-bot OWNER/MEMBER/COLLABORATOR may /valun vouch')
+        # A bot account (as the App: its type, or a `[bot]` login) or a comment a GitHub App posted vouches for nothing.
+        if (not c_login or c_user.get('type') == 'Bot' or c_login.lower().endswith('[bot]') or c_assoc not in _VOUCH_ASSOC
+                or comment_obj.get('performed_via_github_app') is not None):
+            return _emit_unified_noop(env, out, decision='vouch_unauthorized',
+                                      note='only non-bot OWNER/MEMBER/COLLABORATOR may /gitbills vouch or /valun vouch')
         number = vc.js_safe_int(issue_obj.get('number'))
         if number is None or number < 1:
             raise ActionError('no_pull_request', 'issue_comment event has no valid pull request number')
         pr_event = None
         comment_voucher = re.sub(r'[^A-Za-z0-9_-]', '', c_login)[:39]
-        # Wave 76: `/valun vouch <head_sha>` vouches for that commit only (checked against the head below).
-        pinned = {m.group(1).lower() for m in _VOUCH_CMD_RE.finditer(comment_body) if m.group(1)}
-        if any(len(p) != 40 for p in pinned):
+        if command.get('unvouch'):
+            return _emit_unified_noop(env, out, decision='ignored_unvouch',
+                                      note='the gate workflow keeps a vouch only until the next push, and drops none on '
+                                           'request (the GitBills App reads /gitbills unvouch)')
+        if command.get('invalid') == 'vouch_sha_not_full':
             return _emit_unified_noop(env, out, decision='vouch_short_sha',
-                                      note='paste the full 40-hex head commit: /valun vouch <head_sha>')
-        if len(pinned) > 1:
+                                      note='paste the full 40-hex head commit: /gitbills vouch <head_sha>')
+        if command.get('invalid') == 'scout_vouch_requires_sha':
+            return _emit_unified_noop(env, out, decision='scout_vouch_requires_sha',
+                                      note='a --scout vouch names the full 40-hex head commit: /gitbills vouch --scout <head_sha>')
+        # Wave 76: `/gitbills vouch <head_sha>` vouches for that commit only (checked against the head below).
+        if len(_vouch_command_shas(comment_body)) > 1:
             return _emit_unified_noop(env, out, decision='vouch_ambiguous',
                                       note='the comment names more than one commit: vouch one head commit at a time')
-        vouch_pin_sha = next(iter(pinned), None)
+        vouch_pin_sha = command.get('sha')
     elif isinstance(event.get('pull_request'), dict):
         number = vc.js_safe_int(event['pull_request'].get('number'))
         if number is None or number < 1:
@@ -782,7 +892,7 @@ def run_unified_gate(env, out, *, gh_client=None, remote_evaluator=None):
     user_obj = pr.get('user') if isinstance(pr.get('user'), dict) else {}
     pr_author = user_obj.get('login') if isinstance(user_obj.get('login'), str) else ''
     if comment_voucher and pr_author and comment_voucher.lower() == pr_author.lower():
-        return _emit_unified_noop(env, out, decision='vouch_self_refused', note='PR author cannot self-vouch via /valun vouch')
+        return _emit_unified_noop(env, out, decision='vouch_self_refused', note='PR author cannot vouch for their own pull request')
     head_obj = pr.get('head') if isinstance(pr.get('head'), dict) else {}
     raw_head_sha = head_obj.get('sha') if isinstance(head_obj.get('sha'), str) else ''
     head_sha = raw_head_sha.lower() if _HEX40_RE.fullmatch(raw_head_sha.lower()) else None

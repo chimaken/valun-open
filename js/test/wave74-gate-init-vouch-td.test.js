@@ -315,7 +315,7 @@ test('Wave 74 JS CLI gate init: origin remote and worktree auto-detection, VOUCH
   const lines = r.out.split('\n');
   assert.equal(lines[0], `Created fork-safe unified PR gate: ${path.resolve(dir, '.github/workflows/valun-gate.yml')}`);
   assert.equal(lines[1], 'Repository: acme/widgets (detected from git remote origin)');
-  assert.equal(lines[2], 'Workflow: fitzss/valun-open@v0.9.16 (unified-gate: pull_request_target + /valun vouch comments, zero checkout)');
+  assert.equal(lines[2], 'Workflow: fitzss/valun-open@v0.9.16 (unified-gate: pull_request_target + /gitbills vouch or /valun vouch comments, zero checkout)');
   assert.equal(lines[3], 'VOUCHED.td: VOUCHED.td (read from the default branch through the GitHub API, never from the PR head)');
   assert.equal(lines[4], `README badge: ${gateReadmeBadgeMarkdown({repo: 'acme/widgets'})}`);
   const written = fs.readFileSync(path.join(dir, '.github', 'workflows', 'valun-gate.yml'), 'utf8');

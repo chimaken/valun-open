@@ -284,7 +284,8 @@ class Wave74GateInitTests(unittest.TestCase):
             self.assertTrue(lines[0].startswith('Created fork-safe unified PR gate: ') and lines[0].endswith('valun-gate.yml'))
             self.assertEqual(lines[1:], [
                 'Repository: acme/widgets (detected from git remote origin)',
-                f'Workflow: fitzss/valun-open@v{__version__} (unified-gate: pull_request_target + /valun vouch comments, zero checkout)',
+                f'Workflow: fitzss/valun-open@v{__version__} (unified-gate: pull_request_target + /gitbills vouch or /valun vouch '
+                'comments, zero checkout)',
                 'VOUCHED.td: VOUCHED.td (read from the default branch through the GitHub API, never from the PR head)',
                 f"README badge: {gate.gate_readme_badge_markdown(repo='acme/widgets')}",
             ])

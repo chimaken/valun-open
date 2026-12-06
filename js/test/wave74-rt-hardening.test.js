@@ -226,7 +226,8 @@ test('W74-RT-03: the workflow fails loudly in another repository and skips only 
   const yaml = renderUnifiedGateActionWorkflow({repo: 'Acme/Widgets', version: '0.9.16', vouchFile: '.github/VOUCHED.td'});
   const job = yaml.slice(yaml.indexOf('jobs:\n'));
   // The job is never skipped for the repository (a skipped job reports Success and passes a required check).
-  assert.match(job, /^ {4}if: github\.event_name == 'pull_request_target' \|\| \(github\.event\.issue\.pull_request && contains\(github\.event\.comment\.body, '\/valun vouch'\)\)$/m);
+  // W78-RT M2: a comment starts the job on /valun vouch or /gitbills vouch (the runner reads either as the GitBills App does).
+  assert.match(job, /^ {4}if: github\.event_name == 'pull_request_target' \|\| \(github\.event\.issue\.pull_request && \(contains\(github\.event\.comment\.body, '\/valun vouch'\) \|\| contains\(github\.event\.comment\.body, '\/gitbills vouch'\)\)\)$/m);
   assert.equal(job.match(/^ {4}if:.*$/m)[0].includes('github.repository'), false);
   assert.ok(job.includes([
     '    steps:',

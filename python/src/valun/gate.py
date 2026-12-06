@@ -94,6 +94,7 @@ GATE_ACTION_RELEASE_COMMITS = {
     '0.9.17': '2ab4b3cf9a5a002b8f1db7f65a9e5a8df2bdd6fb',
     '0.9.18': '554369ee8a1ab948be6f591c238dcd65d574cf79',
     '0.9.19': '2635df2b07c05760a7f2aaff901f3f6931019ef2',
+    '0.9.20': '0326e0c1d841488f1aa69bb26e642189006b0408',
 }
 _ACTION_SHA_RE = re.compile(r'[0-9a-f]{40}')
 _RELEASE_VERSION_RE = re.compile(r'([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})(?:-[A-Za-z0-9.-]+)?', re.A)
@@ -884,7 +885,8 @@ def render_unified_gate_action_workflow(
 ) -> str:
     """The canonical fork-safe `.github/workflows/valun-gate.yml` (Wave 74, `valun gate init` default): this repository's
     composite Action pinned at fitzss/valun-open@v{version} in mode unified-gate, on pull_request_target and on
-    `/valun vouch` pull-request comments. Zero checkout of pull-request code and zero Valun secrets; every value goes
+    `/gitbills vouch` and `/valun vouch` pull-request comments (W78-RT M2: the job's `if:` admits both commands, which the
+    Action's runner reads as the GitBills App does). Zero checkout of pull-request code and zero Valun secrets; every value goes
     through `with:` (the Action hands each to its runner through `env:`). The gate step runs only in `repo` itself
     (W74-RT-03): in a fork both steps skip, and in any other repository the first step fails, so a workflow generated for
     the wrong repository is a red check, never a skipped job GitHub reports as Success. With vouch_file, the Action reads
@@ -933,14 +935,14 @@ def render_unified_gate_action_workflow(
     elif clean_sha:
         lines.extend([
             f'# Fork-safe pull-request gate: fitzss/valun-open v{clean_version} by commit SHA (mode unified-gate) on pull_request_target and on',
-            '# `/valun vouch` pull-request comments. Zero checkout of pull-request code, zero Valun secrets: every value below',
-            '# reaches the Action through `with:` and its runner through `env:`, never a shell line.',
+            '# `/gitbills vouch` and `/valun vouch` pull-request comments. Zero checkout of pull-request code, zero Valun secrets:',
+            '# every value below reaches the Action through `with:` and its runner through `env:`, never a shell line.',
         ])
     else:
         lines.extend([
             f'# Fork-safe pull-request gate: fitzss/valun-open@v{clean_version} (mode unified-gate) on pull_request_target and on',
-            '# `/valun vouch` pull-request comments. Zero checkout of pull-request code, zero Valun secrets: every value below',
-            '# reaches the Action through `with:` and its runner through `env:`, never a shell line.',
+            '# `/gitbills vouch` and `/valun vouch` pull-request comments. Zero checkout of pull-request code, zero Valun secrets:',
+            '# every value below reaches the Action through `with:` and its runner through `env:`, never a shell line.',
         ])
     lines.extend([
         f'# The gate runs in {clean_repo} only: a fork skips it, and any other repository fails the first step (a skipped job',
@@ -979,7 +981,7 @@ def render_unified_gate_action_workflow(
             '',
             'jobs:',
             '  valun-gate:',
-            "    if: github.event_name == 'pull_request_target' || (github.event.issue.pull_request && contains(github.event.comment.body, '/valun vouch'))",
+            "    if: github.event_name == 'pull_request_target' || (github.event.issue.pull_request && (contains(github.event.comment.body, '/valun vouch') || contains(github.event.comment.body, '/gitbills vouch')))",
             '    runs-on: ubuntu-24.04',
             '    timeout-minutes: 5',
             '    concurrency:',

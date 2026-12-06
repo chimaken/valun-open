@@ -434,11 +434,16 @@ class Wave78CliTests(unittest.TestCase):
         _write(real, 'AGENTS.md', H + '\nagents: welcome\n')
         _write(work, '.git/config', '[remote "origin"]\n\turl = https://github.com/acme/widget.git\n')
         _dir_link_or_skip(self, empty, os.path.join(work, 'linked'))
-        for args in (['--file', 'linked/AGENTS.md'], ['--cwd', 'linked']):
-            code, out, err = _cli(['policy', '--init', '--write', *args], work)
-            self.assertEqual((code, out), (2, ''), args)
-            self.assertIn('symbolic link', err, args)
+        # A new AGENTS.md is never created through a linked folder --file names; --cwd naming that folder writes the
+        # repository root's AGENTS.md (W78-RT L5: the only one the App reads), never one behind the link.
+        code, out, err = _cli(['policy', '--init', '--write', '--file', 'linked/AGENTS.md'], work)
+        self.assertEqual((code, out), (2, ''))
+        self.assertIn('symbolic link', err)
+        code, out, _ = _cli(['policy', '--init', '--write', '--cwd', 'linked'], work)
+        self.assertEqual((code, out.split('\n')[0]), (0, 'Created AGENTS.md:'))
+        self.assertTrue(os.path.isfile(os.path.join(work, 'AGENTS.md')))
         self.assertEqual(os.listdir(empty), [])
+        os.remove(os.path.join(work, 'AGENTS.md'))
         _dir_link_or_skip(self, real, os.path.join(work, '.github'))
         code, out, err = _cli(['policy'], work)
         self.assertEqual((code, out), (2, ''))
@@ -541,7 +546,7 @@ class Wave78McpTests(unittest.TestCase):
         tool = flagship_mcp.repo_policy_mcp_tool()
         self.assertEqual(flagship_mcp.gate_mcp_tools()[-1], tool)
         self.assertEqual(list(tool['inputSchema']['properties']), ['agents_md', 'path', 'title', 'body', 'diff_lines', 'touches_code',
-                                                                   'touches_tests'])
+                                                                   'touches_tests', 'author_is_bot'])
         self.assertEqual(tool['annotations'], {'readOnlyHint': True, 'destructiveHint': False, 'idempotentHint': True,
                                                'openWorldHint': False})
         self.assertIn('valun_repo_policy', mcp_server.FLAGSHIP_DISPATCHED)

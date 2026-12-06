@@ -37,7 +37,7 @@ import {
 } from './preflight.js';
 import {
   AgentsPolicyError, parseAgentsMdPolicy, evaluatePrAgainstAgentsPolicy, renderAgentsMdSnippet, summarizeDiffForAgentsPolicy,
-  formatAgentsPolicyTerminal, agentsPolicyMarkdownLine, AGENTS_POLICY_SNIPPET_HEADING,
+  formatAgentsPolicyTerminal, agentsPolicyMarkdownLine, AGENTS_POLICY_SNIPPET_HEADING, AGENTS_POLICY_MAX_BYTES,
 } from './agents_policy.js';
 import {canonical, sha256} from './engine_common.js';
 
@@ -53,10 +53,10 @@ Public / offline commands (no local profile required):
     check this checkout's Valun gate: fitzss/valun-open workflows (commit-SHA pin, least-privilege permissions), VOUCHED.td, CODEOWNERS; offline unless --server
   gate check (--diff-file FILE | --demo-slop | --demo-clean) [--repo OWNER/REPO] [--pr-number N] [--pr-author U] [--pr-title TEXT] [--pr-body TEXT] [--valun-handle H] [--author-assoc ASSOC] [--task-id ID] [--post URL] [--security] [--json]
     --security: also run the local Diff X-Ray (14 static security rules, secrets, Trojan Source bidi, Layer 1 slop); exit 1 when it blocks on security
-  preflight [--diff FILE|-] [--base REF] [--title TEXT] [--body TEXT] [--repo OWNER/REPO] [--pr N] [--cwd DIR] [--agents-md FILE | --no-agents-md] [--json | --markdown]  (also: gate preflight)
+  preflight [--diff FILE|-] [--base REF] [--title TEXT] [--body TEXT] [--repo OWNER/REPO] [--pr N] [--cwd DIR] [--agents-md FILE | --no-agents-md] [--author-is-bot] [--json | --markdown]  (also: gate preflight)
     check your own change before you open a pull request, offline: AI scratch files, comment-only fixes, weakened tests,
     secrets, Trojan Source bidi, downloads piped to a shell, unpinned actions, prompt injection and the AGENTS.md policy; exit 1 when blocked. --claude-rule: the CLAUDE.md rule
-  policy [--file PATH] [--title TEXT] [--body TEXT] [--diff FILE|-] [--cwd DIR] [--json]  (also: gate policy)
+  policy [--file PATH] [--title TEXT] [--body TEXT] [--diff FILE|-] [--author-is-bot] [--cwd DIR] [--json]  (also: gate policy)
     read this repository's AGENTS.md as executable pull request policy ("## Pull requests from agents", gitbills-agents-policy/1)
     and check a pull request against it; policy --init [--write] prints (or appends to AGENTS.md) the six-line block
   triage OWNER/REPO [--limit 1..50] [--markdown | --json] [--token TOKEN]  (also: gate triage OWNER/REPO)
@@ -135,8 +135,8 @@ For maintainers:
       sort the open pull request queue: security scan, anti-slop gate, VOUCHED.td, bursts and vendor listings
   gitbills gate init [--write]    a fork-safe pull request gate (GitHub Action) for this repository
   gitbills gate doctor            check this checkout's gate setup
-  /gitbills vouch <sha>           comment on a pull request to fast-track that one commit (GitBills App;
-                                  the gate workflow reads /valun vouch <sha>)
+  /gitbills vouch <sha>           comment on a pull request to fast-track that one commit (the GitBills App and
+                                  the gate workflow; a workflow from an older gate init reads only /valun vouch)
 
   --version, -V    print the version
   --help, -h       print this help`;
@@ -354,29 +354,50 @@ const cpCompareNames = (a, b) => {
   return x.length - y.length;
 };
 
-// {bytes, size} of root/rel (`/`-separated), or {error: 'missing' | 'symlink' | 'not_regular' | 'too_large' (with size) |
-// 'unreadable'}: every component is lstat'ed, so no symbolic link (or junction) anywhere on the path is followed.
+// W78-RT L1: libuv's lstat reports a Windows mount point as a link only when its target looks like \??\C:\...; one that
+// names \??\Volume{GUID}\ or \??\GLOBALROOT\ (any user may set one on a folder of their own) reads as a plain folder. On
+// Windows a folder therefore also counts as linked when its real path is not its parent's real path joined with its own
+// name; a real path that cannot be read counts as linked too. (Python's _is_link_or_junction reads the reparse tag.)
+function mountedFolder(p) {
+  if (process.platform !== 'win32') return false;
+  try {
+    return !samePath(fs.realpathSync.native(p), path.join(fs.realpathSync.native(path.dirname(p)), path.basename(p)));
+  } catch {
+    return true;
+  }
+}
+
+// {bytes, size, identity} of root/rel (`/`-separated), or {error: 'missing' | 'symlink' | 'not_regular' | 'too_large'
+// (with size) | 'unreadable'}: every component is lstat'ed, so no symbolic link (or junction, or mount point) anywhere on
+// the path is followed. W78-RT L2: the file is opened without following a link and without blocking (O_NOFOLLOW and
+// O_NONBLOCK where the platform has them), then fstat'ed: anything but the regular file lstat saw (a FIFO, or on Windows a
+// link swapped in, which O_NOFOLLOW cannot refuse there) is refused. identity, {dev, ino, size, mtimeNs} of that fstat,
+// is what appendToAgentsMd holds the file to.
 function doctorRead(root, rel, maxBytes) {
   const parts = rel.split('/');
   let p = root;
   for (let k = 0; k < parts.length; k++) {
     p = path.join(p, parts[k]);
     let st;
-    try { st = fs.lstatSync(p); } catch { return {error: 'missing'}; }
+    try { st = fs.lstatSync(p, {bigint: true}); } catch { return {error: 'missing'}; }
     if (st.isSymbolicLink()) return {error: 'symlink'};
     if (k < parts.length - 1) {
       if (!st.isDirectory()) return {error: 'missing'};
+      if (mountedFolder(p)) return {error: 'symlink'};
       continue;
     }
     if (!st.isFile()) return {error: 'not_regular'};
-    if (st.size > maxBytes) return {error: 'too_large', size: st.size};
+    if (st.size > BigInt(maxBytes)) return {error: 'too_large', size: Number(st.size)};
     let fd;
     try {
-      fd = fs.openSync(p, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+      fd = fs.openSync(p, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
     } catch {
       return {error: 'unreadable'};
     }
     try {
+      const now = fs.fstatSync(fd, {bigint: true});
+      if (!now.isFile()) return {error: 'not_regular'};
+      if (now.dev !== st.dev || now.ino !== st.ino) return {error: 'unreadable'};
       // At most maxBytes + 1 bytes, in chunks (as Python's f.read(max_bytes + 1)): a file that grew since lstat is
       // still too_large, and no buffer is sized by the limit.
       const chunks = [];
@@ -388,7 +409,8 @@ function doctorRead(root, rel, maxBytes) {
         chunks.push(chunk.subarray(0, got));
         n += got;
       }
-      return n > maxBytes ? {error: 'too_large', size: n} : {bytes: Buffer.concat(chunks, n), size: n};
+      return n > maxBytes ? {error: 'too_large', size: n}
+        : {bytes: Buffer.concat(chunks, n), size: n, identity: {dev: now.dev, ino: now.ino, size: now.size, mtimeNs: now.mtimeNs}};
     } catch {
       return {error: 'unreadable'};
     } finally {
@@ -411,7 +433,13 @@ function gateDoctorInputs(base) {
   const inputs = {repo: detected?.repo ?? null, repoSource: detected ? (detected.repo ? 'git_remote' : 'no_github_remote') : 'not_a_checkout',
     workflows: [], workflowsNote: null, vouchedTd: null, codeowners: null, server: null};
   const linked = rel => {
-    try { return fs.lstatSync(path.join(root, ...rel.split('/'))).isSymbolicLink(); } catch { return false; }
+    const p = path.join(root, ...rel.split('/'));
+    try {
+      const st = fs.lstatSync(p);
+      return st.isSymbolicLink() || (st.isDirectory() && mountedFolder(p));   // W78-RT L1
+    } catch {
+      return false;
+    }
   };
   if (linked('.github') || linked('.github/workflows')) inputs.workflowsNote = 'symlink';
   else {
@@ -560,11 +588,14 @@ async function runGateDoctor(args, {out, err, cwd, fetchImpl}) {
 // engine's knownAiConfigRoots (as the server reads them from a default branch). Nothing is written or sent.
 // Wave 78: the AGENTS.md policy joins the check: --agents-md FILE, else with git and no --diff the checkout's AGENTS.md or
 // .github/AGENTS.md (findAgentsMd), unless --no-agents-md; a blocked_policy check exits 1 as a blocked diff does.
+// W78-RT M3: with --base, AGENTS.md (else .github/AGENTS.md) is read from the base commit through git
+// (preflightBaseAgentsMd), as the GitBills App reads the default branch's: a branch that edits AGENTS.md cannot relax
+// its own check, and a note says so when the change edits it. --author-is-bot checks the rules as for a bot's pull request.
 // The usage text names the command as `cmd` (valun or gitbills); cli.py preflight_usage writes the same.
 function preflightUsage(cmd) {
   return [
     `Usage: ${cmd} preflight [--diff FILE|-] [--base REF] [--title TEXT] [--body TEXT] [--repo OWNER/REPO] [--pr N] [--cwd DIR]`,
-    `${' '.repeat(18 + cmd.length)}[--agents-md FILE | --no-agents-md] [--json | --markdown]`,
+    `${' '.repeat(18 + cmd.length)}[--agents-md FILE | --no-agents-md] [--author-is-bot] [--json | --markdown]`,
     `       ${cmd} preflight --claude-rule [--repo OWNER/REPO] [--cwd DIR]`,
     'Check your own change before you open a pull request, offline (nothing is sent): AI scratch files, comment-only fixes,',
     'weakened tests, leaked secrets, Trojan Source bidi, downloads piped to a shell, unpinned GitHub Actions and prompt',
@@ -575,7 +606,9 @@ function preflightUsage(cmd) {
     '  --title, --body  the pull request title and body (Layer 1 reads them too)',
     '  --repo, --pr     for the GitBills receipt URLs (default repository: the git origin remote)',
     '  --agents-md FILE check the change against the "## Pull requests from agents" rules of this AGENTS.md (with git',
-    "                   and no --diff: the checkout's AGENTS.md or .github/AGENTS.md); --no-agents-md: no AGENTS.md",
+    '                   and no --diff: AGENTS.md or .github/AGENTS.md as --base holds it, as the GitBills App reads the',
+    "                   default branch's, else the checkout's); --no-agents-md: no AGENTS.md",
+    "  --author-is-bot  check those rules as for a pull request from a bot account (require_disclosure binds bots only)",
     '  --json           the valun-preflight/1 report; --markdown: the receipt for the pull request description',
     '  --claude-rule    print the CLAUDE.md / AGENTS.md rule that runs this before every pull request',
     'Exit 0: ready, review recommended or nothing to check; 1: blocked (slop, security or the AGENTS.md policy);',
@@ -584,7 +617,7 @@ function preflightUsage(cmd) {
   ].join('\n');
 }
 const PREFLIGHT_VALUE_FLAGS = new Set(['--diff', '--base', '--title', '--body', '--repo', '--pr', '--cwd', '--agents-md']);
-const PREFLIGHT_BOOL_FLAGS = new Set(['--json', '--markdown', '--claude-rule', '--no-agents-md']);
+const PREFLIGHT_BOOL_FLAGS = new Set(['--json', '--markdown', '--claude-rule', '--no-agents-md', '--author-is-bot']);
 const PREFLIGHT_BASE_RE = /^[A-Za-z0-9_@][A-Za-z0-9._/@{}~^+-]{0,254}$/;
 const PREFLIGHT_GIT_TIMEOUT_MS = 120_000;
 const PREFLIGHT_ROOT_NAME_RE = /^[A-Za-z0-9._-]{1,100}$/;
@@ -597,6 +630,22 @@ const PREFLIGHT_DIFF_READ_ERRORS = {
   unreadable: 'the file cannot be read',
 };
 const lenientUtf8 = bytes => new TextDecoder('utf-8', {ignoreBOM: true}).decode(bytes);
+
+// W78-RT L3: a path option (--file, --agents-md, --diff) is never a network share or a device: a UNC path (\\host\share,
+// //host/share, \\?\..., \\.\...) or an NT path (\??\...) on any platform (Windows sends this user's NTLM credentials to a
+// named host), and on Windows a device name in any part of it (CON, PRN, AUX, NUL, COM0-9, LPT0-9 and the superscript
+// COM and LPT ports, CONIN$ and CONOUT$, with any extension or trailing spaces, in any case). The reason, or null.
+const UNC_OR_NT_PATH_RE = /^(?:[\\/]{2}|[\\/]\?\?[\\/])/;
+const SUPERSCRIPT_DIGITS = String.fromCharCode(0xb9, 0xb2, 0xb3);
+const DOS_DEVICE_NAME_RE = new RegExp(
+  `^(?:con|prn|aux|nul|conin\\$|conout\\$|com[0-9${SUPERSCRIPT_DIGITS}]|lpt[0-9${SUPERSCRIPT_DIGITS}])(?:[ .:][\\s\\S]*)?$`, 'i');
+function pathOptionRefusal(raw) {
+  if (UNC_OR_NT_PATH_RE.test(raw)) return 'a network (UNC) or device path is not read';
+  if (process.platform === 'win32' && raw.split(/[\\/]/).some(part => DOS_DEVICE_NAME_RE.test(part))) {
+    return 'a Windows device name is not a file';
+  }
+  return null;
+}
 
 // {opts} or {help: true} or {error}: `--flag value` (a value may not start with --) or `--flag=value` (preflight and
 // policy share it).
@@ -651,19 +700,30 @@ function findGit(env, untrustedDirs = []) {
   return null;
 }
 
-const PREFLIGHT_GIT_ENV = Object.freeze({GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1'});
+// W77-RT M1 & L2: core.fsmonitor off and lazy fetches off. W78-RT M1: what a checkout could still run through git, its
+// post-index-change hook (git diff refreshes a stat-dirty index; a core.hooksPath inside the checkout too) and a
+// submodule's diff.external (diff.submodule=diff runs git diff inside the submodule, where --no-ext-diff does not reach):
+// hooks are looked for in the null device, the index is never refreshed, a submodule is one short line, and an external
+// diff is unset in any git this one starts (-c reaches it through GIT_CONFIG_PARAMETERS). GIT_ALLOW_PROTOCOL=none stops a
+// lazy fetch on a git older than 2.45 as well, which ignores GIT_NO_LAZY_FETCH. cli.py _PREFLIGHT_GIT_PRE is the same.
+const PREFLIGHT_GIT_PRE = Object.freeze(['-c', 'core.fsmonitor=', '-c', `core.hooksPath=${process.platform === 'win32' ? 'NUL' : '/dev/null'}`,
+  '-c', 'diff.autoRefreshIndex=false', '-c', 'diff.submodule=short', '-c', 'diff.external=']);
+const PREFLIGHT_GIT_ENV = Object.freeze({GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'none'});
 
-// {ok: true, bytes} | {ok: false, over: true} (more than maxBytes) | {ok: false}: no shell, stdin and stderr closed,
-// core.fsmonitor off and lazy fetches off (W77-RT M1 & L2).
-function runPreflightGit(git, args, {cwd, env, maxBytes, pre = [], extraEnv = {}}) {
+// {ok: true, bytes} | {ok: false, over: true} (more than maxBytes) | {ok: false}: no shell, stdin and stderr closed, the
+// fixed PREFLIGHT_GIT_PRE options first. truncate: more than maxBytes is {ok: true, bytes: the first maxBytes,
+// truncated: true} (git is stopped there).
+function runPreflightGit(git, args, {cwd, env, maxBytes, pre = [], extraEnv = {}, truncate = false}) {
   try {
-    const bytes = execFileSync(git, ['-c', 'core.fsmonitor=', ...pre, ...args], {
+    const bytes = execFileSync(git, [...PREFLIGHT_GIT_PRE, ...pre, ...args], {
       cwd, env: {...env, ...PREFLIGHT_GIT_ENV, ...extraEnv}, stdio: ['ignore', 'pipe', 'ignore'],
       maxBuffer: maxBytes, timeout: PREFLIGHT_GIT_TIMEOUT_MS, windowsHide: true, shell: false,
     });
     return {ok: true, bytes};
   } catch (e) {
-    return e?.code === 'ENOBUFS' ? {ok: false, over: true} : {ok: false};
+    if (e?.code !== 'ENOBUFS') return {ok: false};
+    return truncate && Buffer.isBuffer(e.stdout) && e.stdout.length > maxBytes
+      ? {ok: true, bytes: e.stdout.subarray(0, maxBytes), truncated: true} : {ok: false, over: true};
   }
 }
 
@@ -746,11 +806,17 @@ async function runPreflight(args, label, {out, err, cwd, env, pkgVersion, readSt
   const o = parsed.opts;
   const has = flag => Object.hasOwn(o, flag);
   if (has('--json') && has('--markdown')) return bad('--json and --markdown cannot be combined');
-  if (has('--claude-rule') && ['--json', '--markdown', '--diff', '--base', '--title', '--body', '--pr', '--agents-md', '--no-agents-md'].some(has)) {
+  if (has('--claude-rule') && ['--json', '--markdown', '--diff', '--base', '--title', '--body', '--pr', '--agents-md', '--no-agents-md',
+    '--author-is-bot'].some(has)) {
     return bad('--claude-rule takes only --repo and --cwd');
   }
   if (has('--diff') && has('--base')) return bad('--diff and --base cannot be combined (--base checks git diff BASE...HEAD)');
   if (has('--agents-md') && has('--no-agents-md')) return bad('--agents-md and --no-agents-md cannot be combined');
+  if (has('--author-is-bot') && has('--no-agents-md')) return bad('--author-is-bot checks the AGENTS.md policy: it cannot be combined with --no-agents-md');
+  for (const flag of ['--diff', '--agents-md']) {
+    const why = has(flag) ? pathOptionRefusal(o[flag]) : null;
+    if (why) return bad(`${flag} ${triageDisplayText(o[flag], 200)}: ${why}`);
+  }
   const workDir = path.resolve(cwd, has('--cwd') ? o['--cwd'] : '.');
   if (!fs.statSync(workDir, {throwIfNoEntry: false})?.isDirectory()) return bad('--cwd is not a folder');
   let prNumber = null;
@@ -772,7 +838,7 @@ async function runPreflight(args, label, {out, err, cwd, env, pkgVersion, readSt
     return 0;
   }
 
-  let diff, roots = [], note = null;
+  let diff, roots = [], note = null, gitCtx = null;
   if (has('--diff')) {
     const src = o['--diff'];
     if (src === '') return bad('--diff needs a file path, or - for standard input');
@@ -797,7 +863,7 @@ async function runPreflight(args, label, {out, err, cwd, env, pkgVersion, readSt
     const neut = localFilterNeutralizers(git, baseOpts);
     if (neut.refuse) return bad("this checkout's git config names a filter driver preflight cannot switch off: pass --diff FILE");
     const gitOpts = {...baseOpts, pre: neut.pre};
-    let base = null, attrSource = 'HEAD';
+    let base = null, attrSource = 'HEAD', baseCommit = null;
     if (has('--base')) {
       base = o['--base'];
       if (!PREFLIGHT_BASE_RE.test(base) || base.includes('..')) {
@@ -809,10 +875,13 @@ async function runPreflight(args, label, {out, err, cwd, env, pkgVersion, readSt
       }
       const resolved = lenientUtf8(rev.bytes).trim();
       if (/^[0-9a-f]{40}$/i.test(resolved)) attrSource = resolved;
+      // The commit whose AGENTS.md is read (W78-RT M3): the one --base resolved to (SHA-1 or SHA-256).
+      baseCommit = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(resolved) ? resolved.toLowerCase() : `${base}^{commit}`;
     }
     const range = base === null ? 'HEAD' : `${base}...HEAD`;
-    const r = runPreflightGit(git, ['--no-pager', 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--ignore-submodules=dirty',
-      '--src-prefix=a/', '--dst-prefix=b/', range, '--'], {...gitOpts, extraEnv: {GIT_ATTR_SOURCE: attrSource}, maxBytes: PREFLIGHT_MAX_DIFF_BYTES});
+    const r = runPreflightGit(git, ['--no-pager', 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--submodule=short',
+      '--ignore-submodules=dirty', '--src-prefix=a/', '--dst-prefix=b/', range, '--'],
+      {...gitOpts, extraEnv: {GIT_ATTR_SOURCE: attrSource}, maxBytes: PREFLIGHT_MAX_DIFF_BYTES});
     if (r.over) return bad(`git diff ${range} is over ${PREFLIGHT_MAX_DIFF_BYTES} bytes: check it in smaller parts with --diff`);
     if (!r.ok) {
       return bad(base === null ? 'git diff HEAD failed: run this in a git checkout with at least one commit, or pass --diff FILE'
@@ -821,27 +890,47 @@ async function runPreflight(args, label, {out, err, cwd, env, pkgVersion, readSt
     diff = lenientUtf8(r.bytes);
     roots = preflightBaseAiRoots(git, base ?? 'HEAD', gitOpts);
     if (base === null) note = preflightUntrackedNote(git, gitOpts, label);
+    gitCtx = {git, opts: gitOpts, base, baseCommit};
   }
-  // The AGENTS.md policy (Wave 78): {policy, evaluation} once one is read.
-  let agents = null, agentsNote = null;
+  // The AGENTS.md policy (Wave 78): {policy, evaluation} once one is read. W78-RT M3: with git and --base, the base commit's
+  // AGENTS.md (as the GitBills App reads the default branch's); with git alone, the checkout's; --agents-md names one.
+  let agents = null, agentsNote = null, editNote = null;
   if (!has('--no-agents-md')) {
     const root = detectGithubRepo(workDir)?.root ?? workDir;
-    let found = null;
+    let found = null, from = null;
     if (has('--agents-md')) {
       const src = o['--agents-md'];
       if (src === '') return bad('--agents-md needs a file path');
       const abs = path.resolve(cwd, src);
       const r = readNoLinks(abs, root, AGENTS_MD_MAX_BYTES);
       if (r.error) return bad(`--agents-md ${triageDisplayText(src, 200)}: ${AGENTS_MD_READ_ERRORS[r.error] ?? AGENTS_MD_READ_ERRORS.unreadable}`);
-      found = {text: lenientUtf8(r.bytes), label: agentsMdLabel(abs, root)};
-    } else if (!has('--diff')) {
+      found = {...agentsMdText(r.bytes), label: agentsMdLabel(abs, root)};
+    } else if (gitCtx !== null && gitCtx.base !== null) {
+      from = 'base';
+      const r = preflightBaseAgentsMd(gitCtx.git, gitCtx.baseCommit, gitCtx.opts);
+      if (r?.error) {
+        agentsNote = `${label}: note: ${r.rel} of --base ${gitCtx.base} was not read (${AGENTS_MD_BASE_ERRORS[r.error]}): `
+          + 'pass --agents-md FILE, or --no-agents-md';
+      } else if (r) found = {text: r.text, truncated: r.truncated, label: r.rel};
+    } else if (gitCtx !== null) {
+      from = 'checkout';
       const r = findAgentsMd(root);
       if (r?.error) {
         agentsNote = `${label}: note: ${r.rel} was not read (${AGENTS_MD_READ_ERRORS[r.error] ?? AGENTS_MD_READ_ERRORS.unreadable}): `
           + 'pass --agents-md FILE, or --no-agents-md';
-      } else if (r) found = {text: r.text, label: r.rel};
+      } else if (r) found = {text: r.text, truncated: r.truncated, label: r.rel};
     }
-    if (found !== null) agents = {policy: parseAgentsMdPolicy(found.text, {path: found.label}), evaluation: null};
+    if (found !== null) {
+      agents = {policy: parseAgentsMdPolicy(found.text, {path: found.label, truncated: found.truncated}), evaluation: null};
+    }
+    const edited = from === null || agentsNote !== null ? [] : agentsMdPathsIn(diff);
+    if (edited.length && from === 'base') {
+      editNote = `${label}: note: this change edits ${edited.join(' and ')}: ${found === null ? `--base ${gitCtx.base} holds no AGENTS.md, so no policy is checked`
+        : `the policy checked is ${found.label} as --base ${gitCtx.base} holds it`}, as the GitBills App reads the default branch's (the edit applies once merged)`;
+    } else if (edited.length) {
+      editNote = `${label}: note: this change edits ${edited.join(' and ')}, and the policy checked is the checkout's, with the edit: `
+        + "the GitBills App reads the default branch's (pass --base origin/main to check against it)";
+    }
   }
   let report;
   try {
@@ -850,7 +939,8 @@ async function runPreflight(args, label, {out, err, cwd, env, pkgVersion, readSt
     if (agents !== null && report.verdict !== 'empty_diff') {
       const facts = summarizeDiffForAgentsPolicy(diff);
       agents.evaluation = evaluatePrAgainstAgentsPolicy(agents.policy, {title: o['--title'] ?? '', body: o['--body'] ?? '',
-        diff_lines: facts.diff_lines, touches_code: facts.touches_code, touches_tests: facts.touches_tests});
+        diff_lines: facts.diff_lines, touches_code: facts.touches_code, touches_tests: facts.touches_tests,
+        ...(has('--author-is-bot') ? {author_is_bot: true} : {})});
     }
   } catch (e) {
     if (e instanceof PreflightError || e instanceof AgentsPolicyError) return bad(e.message);
@@ -865,16 +955,20 @@ async function runPreflight(args, label, {out, err, cwd, env, pkgVersion, readSt
   }
   if (note !== null) err(note);
   if (agentsNote !== null) err(agentsNote);
+  if (editNote !== null) err(editNote);
   return report.ok && agents?.evaluation?.status !== 'blocked_policy' ? 0 : 1;
 }
 
 // ---------- Wave 78: `valun policy` and `valun gate policy` (Python twin: cli.py policy_cli) ----------
-// AGENTS.md comes from --file PATH, else AGENTS.md or .github/AGENTS.md in --cwd (or the current folder), else in the
-// repository root: each named in exactly that case (GitHub's paths are case-sensitive) and read as a regular file through
-// no symbolic link or junction, at most 4 MiB (the engine reads the first 262,144 bytes). --init prints the "## Pull
-// requests from agents" block; --init --write appends it to that AGENTS.md (or creates AGENTS.md), never through a link,
-// never into a file that changed since it was read, and never when a policy section is there already. Nothing is sent,
-// and no profile is read.
+// AGENTS.md comes from --file PATH, else AGENTS.md or .github/AGENTS.md in the repository root (W78-RT L5: the only ones
+// GitHub and the GitBills App read; outside a checkout, --cwd or the current folder; a folder below the root that holds
+// its own is named in a note): each named in exactly that case (GitHub's paths are case-sensitive) and read as a regular
+// file through no symbolic link, junction or mount point, at most 4 MiB, of which the first 262,144 bytes are read as the
+// App reads them (agentsMdText). --init prints the "## Pull requests from agents" block; --init --write appends it to that
+// AGENTS.md (or creates AGENTS.md at the root): only to a file named AGENTS.md inside the repository (L3), never through a
+// link, never into a file that changed since it was read or that has another hard link (L2), never when a policy section
+// is there already, and only when the file with the block reads as that block's policy (L4). --author-is-bot checks the
+// rules as for a bot's pull request. Nothing is sent, and no profile is read.
 const AGENTS_MD_PATHS = Object.freeze(['AGENTS.md', '.github/AGENTS.md']);
 const AGENTS_MD_MAX_BYTES = 4_194_304;
 const AGENTS_MD_READ_ERRORS = {
@@ -884,21 +978,24 @@ const AGENTS_MD_READ_ERRORS = {
   too_large: 'over 4 MiB',
   unreadable: 'the file cannot be read',
 };
+const AGENTS_MD_BASE_ERRORS = {symlink: 'a symbolic link is not read', unreadable: 'git could not read it'};
 const POLICY_VALUE_FLAGS = new Set(['--file', '--title', '--body', '--diff', '--cwd']);
-const POLICY_BOOL_FLAGS = new Set(['--init', '--write', '--json']);
+const POLICY_BOOL_FLAGS = new Set(['--init', '--write', '--json', '--author-is-bot']);
 
 // The usage text, naming the command as `cmd` (valun or gitbills); cli.py policy_usage writes the same.
 function policyUsage(cmd) {
   return [
-    `Usage: ${cmd} policy [--file PATH] [--title TEXT] [--body TEXT] [--diff FILE|-] [--cwd DIR] [--json]`,
+    `Usage: ${cmd} policy [--file PATH] [--title TEXT] [--body TEXT] [--diff FILE|-] [--author-is-bot] [--cwd DIR] [--json]`,
     `       ${cmd} policy --init [--write] [--file PATH] [--cwd DIR]`,
     'Read AGENTS.md as executable pull request policy (gitbills-agents-policy/1): the eight rules of its',
     '"## Pull requests from agents" section, ignored directives and prose hints. Offline: nothing is sent.',
-    '  --file PATH      the AGENTS.md to read (default: AGENTS.md, else .github/AGENTS.md, in --cwd, else in the',
-    '                   repository root)',
+    '  --file PATH      the AGENTS.md to read (default: AGENTS.md, else .github/AGENTS.md, in the repository root, as',
+    '                   the GitBills App reads them; outside a checkout, in --cwd)',
     '  --title, --body  check a pull request against the rules, as an outside contributor',
     '  --diff FILE|-    and its unified diff: the lines it changes, code and test files (- for standard input)',
-    '  --json           {"policy": ..., "evaluation": ...} (evaluation null without --title, --body or --diff)',
+    '  --author-is-bot  and as a pull request from a bot account (require_disclosure binds bots only)',
+    '  --json           {"policy": ..., "evaluation": ...} (evaluation null without --title, --body, --diff or',
+    '                   --author-is-bot)',
     '  --init           print the six-line "## Pull requests from agents" block; --write appends it to AGENTS.md (or',
     '                   creates AGENTS.md), and writes nothing when a policy section is there already',
     'Exit 0: read, printed or written; 1: the pull request is blocked by the policy; 2: a bad option or an unreadable file.',
@@ -906,36 +1003,98 @@ function policyUsage(cmd) {
   ].join('\n');
 }
 
-// dir/AGENTS.md, else dir/.github/AGENTS.md: {text, rel, abs} | {error, rel} | null (neither is there). Each is read
-// through no link anywhere below the repository root (readNoLinks).
+// The path of abs below root (path.sep between its parts), or null when abs is root itself or outside it. W78-RT L6: a
+// folder whose name starts with `..` (such as `..x`) is inside.
+function relBelow(root, abs) {
+  const rel = path.relative(root, abs);
+  return rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel) ? null : rel;
+}
+
+// W78-RT M3: AGENTS.md bytes as the GitBills App reads them (fetchDefaultBranchAgentsMd in valun-app): at most
+// AGENTS_POLICY_MAX_BYTES, a cut read losing the last character it holds only part of, decoded by TextDecoder, which drops
+// one leading byte-order mark (a second one is the engine's to drop, as on the server) and reads an invalid byte as U+FFFD.
+// truncated: the bytes are a cut read already. {text, truncated}; cli.py _agents_md_text is the same.
+function agentsMdText(bytes, truncated = false) {
+  let end = bytes.length, cut = truncated;
+  if (end > AGENTS_POLICY_MAX_BYTES) {
+    end = AGENTS_POLICY_MAX_BYTES;
+    cut = true;
+  }
+  if (cut) {
+    let k = end - 1, back = 0;
+    while (k >= 0 && back < 3 && (bytes[k] & 0xc0) === 0x80) {
+      k--;
+      back++;
+    }
+    if (k >= 0) {
+      const lead = bytes[k];
+      const need = lead < 0x80 ? 1 : lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1;
+      if (k + need > end) end = k;
+    }
+  }
+  return {text: new TextDecoder('utf-8').decode(bytes.subarray(0, end)), truncated: cut};
+}
+
+// W78-RT M3: which of AGENTS.md and .github/AGENTS.md a git diff adds, changes, renames or removes (its `diff --git a/X b/Y`
+// lines), in that order.
+function agentsMdPathsIn(diff) {
+  const lines = diff.split('\n').filter(line => line.startsWith('diff --git '));
+  return AGENTS_MD_PATHS.filter(rel => lines.some(line => line.startsWith(`diff --git a/${rel} `) || line.endsWith(` b/${rel}`)));
+}
+
+// W78-RT M3: AGENTS.md (else .github/AGENTS.md) as the --base commit holds it, read through the hardened git as the
+// GitBills App reads the default branch's: a folder or submodule of that name counts as none (GitHub serves no file
+// there), a symbolic link (mode 120000) is never read, and cat-file reads at most AGENTS_POLICY_MAX_BYTES of the blob.
+// {text, truncated, rel} | {error: 'symlink' | 'unreadable', rel} | null (neither is there).
+function preflightBaseAgentsMd(git, commit, opts) {
+  const r = runPreflightGit(git, ['ls-tree', '-z', '--full-tree', commit, '--', ...AGENTS_MD_PATHS], {...opts, maxBytes: 65_536});
+  if (!r.ok) return {error: 'unreadable', rel: AGENTS_MD_PATHS[0]};
+  const entries = new Map();
+  for (const entry of lenientUtf8(r.bytes).split('\0')) {
+    const tab = entry.indexOf('\t');
+    if (tab > 0) entries.set(entry.slice(tab + 1), entry.slice(0, tab).split(' '));
+  }
+  for (const rel of AGENTS_MD_PATHS) {
+    const [mode, type, oid] = entries.get(rel) ?? [];
+    if (type !== 'blob') continue;
+    if (mode === '120000') return {error: 'symlink', rel};
+    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(oid ?? '')) return {error: 'unreadable', rel};
+    const blob = runPreflightGit(git, ['cat-file', 'blob', oid], {...opts, maxBytes: AGENTS_POLICY_MAX_BYTES, truncate: true});
+    if (!blob.ok) return {error: 'unreadable', rel};
+    return {...agentsMdText(blob.bytes, blob.truncated === true), rel};
+  }
+  return null;
+}
+
+// dir/AGENTS.md, else dir/.github/AGENTS.md: {text, truncated, rel, abs, identity} | {error, rel} | null (neither is
+// there). Each is read through no link anywhere below the repository root (readNoLinks), as agentsMdText reads it.
 function findAgentsMd(dir, root = dir) {
   for (const rel of AGENTS_MD_PATHS) {
     if (!doctorListed(dir, rel)) continue;
     const abs = path.join(dir, ...rel.split('/'));
     const r = readNoLinks(abs, root, AGENTS_MD_MAX_BYTES);
-    return r.error ? {error: r.error, rel} : {text: lenientUtf8(r.bytes), rel, abs};
+    return r.error ? {error: r.error, rel} : {...agentsMdText(r.bytes), rel, abs, identity: r.identity};
   }
   return null;
 }
 
 // doctorRead of abs with every component below the repository root lstat'ed (a file outside it: its last component).
 function readNoLinks(abs, root, maxBytes) {
-  const rel = path.relative(root, abs);
-  const inside = rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
-  return inside ? doctorRead(root, rel.split(path.sep).join('/'), maxBytes) : doctorRead(path.dirname(abs), path.basename(abs), maxBytes);
+  const rel = relBelow(root, abs);
+  return rel !== null ? doctorRead(root, rel.split(path.sep).join('/'), maxBytes) : doctorRead(path.dirname(abs), path.basename(abs), maxBytes);
 }
 
-// Whether no folder from the repository root down to abs's folder is a link or junction (a file outside the repository:
-// true, its folder as named; a missing folder: true, and creating the file then fails on its own).
+// Whether no folder from the repository root down to abs's folder is a link, junction or mount point (a file outside the
+// repository: true, its folder as named; a missing folder: true, and creating the file then fails on its own).
 function linkFreeParents(abs, root) {
-  const rel = path.relative(root, path.dirname(abs));
-  if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) return true;
+  const rel = relBelow(root, path.dirname(abs));
+  if (rel === null) return true;
   let p = root;
   for (const part of rel.split(path.sep)) {
     p = path.join(p, part);
     let st;
     try { st = fs.lstatSync(p); } catch { return true; }
-    if (st.isSymbolicLink() || !st.isDirectory()) return false;
+    if (st.isSymbolicLink() || !st.isDirectory() || mountedFolder(p)) return false;
   }
   return true;
 }
@@ -943,33 +1102,40 @@ function linkFreeParents(abs, root) {
 // The path a policy names: relative to the repository root, with /, when the file is inside it, else its file name;
 // AGENTS.md when that is no repository path the engine takes (letters, digits, ., _ and -, at most 5 parts).
 function agentsMdLabel(abs, root) {
-  const rel = path.relative(root, abs);
-  const inside = rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
-  const label = inside ? rel.split(path.sep).join('/') : path.basename(abs);
+  const rel = relBelow(root, abs);
+  const label = rel !== null ? rel.split(path.sep).join('/') : path.basename(abs);
   const ok = /^[A-Za-z0-9_.-]{1,100}(?:\/[A-Za-z0-9_.-]{1,100}){0,4}$/.test(label) && label.split('/').every(s => s !== '.' && s !== '..');
   return ok ? label : 'AGENTS.md';
 }
 
-// Append to the regular file read before (never through a link, and only while it is still that file), or create a new
-// one (never over anything that exists).
-function appendToAgentsMd(abs, data, existed) {
-  const nofollow = fs.constants.O_NOFOLLOW ?? 0;
+// Append to the regular file read before, or create a new one (never over anything that exists). W78-RT L2: an append
+// goes only into the file that was read: the fstat after the open must give the read's identity (expected: doctorRead's
+// {dev, ino, size, mtimeNs}), and a file with another hard link (a second name elsewhere) is never written. The folders
+// from the repository root down are checked for links, junctions and mount points (L1) just before the open, and again
+// after a create (a folder swapped in between leaves at most an empty file, never the block, behind the link).
+const NOT_FOLLOWED = 'a symbolic link or junction on its path is not followed';
+function appendToAgentsMd(abs, data, expected, root) {
+  const flags = fs.constants.O_WRONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
+  if (!linkFreeParents(abs, root)) throw new Error(NOT_FOLLOWED);
   let fd;
-  if (existed) {
-    const before = fs.lstatSync(abs, {bigint: true});
+  if (expected) {
+    const before = fs.lstatSync(abs);
     if (before.isSymbolicLink() || !before.isFile()) throw new Error('it is no longer a regular file');
-    fd = fs.openSync(abs, fs.constants.O_WRONLY | fs.constants.O_APPEND | nofollow);
-    try {
-      const now = fs.fstatSync(fd, {bigint: true});
-      if (!now.isFile() || now.ino !== before.ino || now.dev !== before.dev) throw new Error('it changed while it was read');
-    } catch (e) {
-      fs.closeSync(fd);
-      throw e;
-    }
+    fd = fs.openSync(abs, flags | fs.constants.O_APPEND);
   } else {
-    fd = fs.openSync(abs, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | nofollow, 0o644);
+    fd = fs.openSync(abs, flags | fs.constants.O_CREAT | fs.constants.O_EXCL, 0o644);
   }
   try {
+    const now = fs.fstatSync(fd, {bigint: true});
+    if (!now.isFile()) throw new Error('it is no longer a regular file');
+    if (now.nlink !== 1n) throw new Error('it has another hard link');
+    if (expected) {
+      if (now.dev !== expected.dev || now.ino !== expected.ino || now.size !== expected.size || now.mtimeNs !== expected.mtimeNs) {
+        throw new Error('it changed since it was read');
+      }
+    } else if (now.size !== 0n || !linkFreeParents(abs, root)) {
+      throw new Error(NOT_FOLLOWED);
+    }
     const bytes = Buffer.from(data, 'utf8');
     for (let n = 0; n < bytes.length;) n += fs.writeSync(fd, bytes, n, bytes.length - n);
   } finally {
@@ -986,33 +1152,44 @@ async function runPolicy(args, label, {out, err, cwd, readStdin, cmd = 'valun'})
   const o = parsed.opts;
   const has = flag => Object.hasOwn(o, flag);
   if (has('--write') && !has('--init')) return bad('--write needs --init');
-  if (has('--init') && ['--title', '--body', '--diff', '--json'].some(has)) return bad('--init takes only --write, --file and --cwd');
+  if (has('--init') && ['--title', '--body', '--diff', '--json', '--author-is-bot'].some(has)) return bad('--init takes only --write, --file and --cwd');
+  for (const flag of ['--file', '--diff']) {
+    const why = has(flag) ? pathOptionRefusal(o[flag]) : null;
+    if (why) return bad(`${flag} ${triageDisplayText(o[flag], 200)}: ${why}`);
+  }
   const workDir = path.resolve(cwd, has('--cwd') ? o['--cwd'] : '.');
   if (!fs.statSync(workDir, {throwIfNoEntry: false})?.isDirectory()) return bad('--cwd is not a folder');
   const root = detectGithubRepo(workDir)?.root ?? workDir;
 
-  // The AGENTS.md: {abs, label, text} (text null: there is none yet).
+  // The AGENTS.md: {abs, label, text, truncated, identity} (text null: there is none yet).
   let target;
   if (has('--file')) {
     const src = o['--file'];
     if (src === '') return bad('--file needs a path');
     const abs = path.resolve(cwd, src);
+    if (has('--write') && (path.basename(abs) !== 'AGENTS.md' || relBelow(root, abs) === null)) {
+      return bad(`--file ${triageDisplayText(src, 200)}: --init --write writes only a file named AGENTS.md inside the repository `
+        + '(outside a checkout: inside --cwd)');
+    }
     const r = readNoLinks(abs, root, AGENTS_MD_MAX_BYTES);
     if (r.error && !(r.error === 'missing' && has('--init'))) {
       return bad(`--file ${triageDisplayText(src, 200)}: ${AGENTS_MD_READ_ERRORS[r.error] ?? AGENTS_MD_READ_ERRORS.unreadable}`);
     }
-    target = {abs, label: agentsMdLabel(abs, root), text: r.error ? null : lenientUtf8(r.bytes)};
+    target = r.error ? {abs, label: agentsMdLabel(abs, root), text: null, truncated: false, identity: null}
+      : {abs, label: agentsMdLabel(abs, root), ...agentsMdText(r.bytes), identity: r.identity};
   } else {
-    let found = null;
-    for (const d of samePath(workDir, root) ? [workDir] : [workDir, root]) {
-      found = findAgentsMd(d, root);
-      if (found !== null) break;
-    }
+    const found = findAgentsMd(root);
     if (found?.error) return bad(`${found.rel}: ${AGENTS_MD_READ_ERRORS[found.error] ?? AGENTS_MD_READ_ERRORS.unreadable}`);
-    const abs = found === null ? path.join(workDir, 'AGENTS.md') : found.abs;
-    target = {abs, label: agentsMdLabel(abs, root), text: found === null ? null : found.text};
+    const nested = samePath(workDir, root) ? undefined : AGENTS_MD_PATHS.find(rel => doctorListed(workDir, rel));
+    if (nested !== undefined) {
+      err(`${label}: note: ${agentsMdLabel(path.join(workDir, ...nested.split('/')), root)} is not read: the GitBills App reads `
+        + 'AGENTS.md or .github/AGENTS.md at the repository root only (--file reads another)');
+    }
+    const abs = found === null ? path.join(root, 'AGENTS.md') : found.abs;
+    target = found === null ? {abs, label: agentsMdLabel(abs, root), text: null, truncated: false, identity: null}
+      : {abs, label: agentsMdLabel(abs, root), text: found.text, truncated: found.truncated, identity: found.identity};
   }
-  const policy = parseAgentsMdPolicy(target.text, {path: target.label});
+  const policy = parseAgentsMdPolicy(target.text, {path: target.label, truncated: target.truncated});
 
   if (has('--init')) {
     const block = renderAgentsMdSnippet();
@@ -1029,14 +1206,25 @@ async function runPolicy(args, label, {out, err, cwd, readStdin, cmd = 'valun'})
       return bad(`${target.label} is over 262,144 bytes: a block at its end would not be read; add it near the top by hand`);
     }
     if (target.text === null && !linkFreeParents(target.abs, root)) {
-      return bad(`${target.label}: nothing written (a symbolic link or junction on its path is not followed)`);
+      return bad(`${target.label}: nothing written (${NOT_FOLLOWED})`);
     }
     const existing = target.text ?? '';
     const eol = existing.includes('\r\n') ? '\r\n' : '\n';
     const tail = existing.replace(/\r\n/g, '\n');
     const sep = tail === '' || tail.endsWith('\n\n') ? '' : tail.endsWith('\n') ? '\n' : '\n\n';
+    const data = `${sep}${block}\n`.replace(/\n/g, eol);
+    // W78-RT L4: written only when the file with the block reads as that block's policy: one that ends inside an open code
+    // fence or HTML comment would swallow the block (and each run would append it again).
+    const after = parseAgentsMdPolicy(existing + data, {path: target.label});
+    if (after.truncated) {
+      return bad(`${target.label} would be over 262,144 bytes with the block: a block at its end would not be read; add it near the top by hand`);
+    }
+    if (after.source !== 'explicit_section' || after.policy_sha256 !== parseAgentsMdPolicy(block).policy_sha256) {
+      return bad(`${target.label}: nothing written (it ends inside an open code fence or HTML comment, where the block would not be `
+        + 'read: close it, or add the block by hand)');
+    }
     try {
-      appendToAgentsMd(target.abs, `${sep}${block}\n`.replace(/\n/g, eol), target.text !== null);
+      appendToAgentsMd(target.abs, data, target.text === null ? null : target.identity, root);
     } catch (e) {
       const why = e?.code === 'EEXIST' ? 'it was created meanwhile' : e?.code === 'ENOENT' ? 'its folder does not exist'
         : e?.code ? 'it cannot be written' : String(e?.message ?? e);
@@ -1047,8 +1235,8 @@ async function runPolicy(args, label, {out, err, cwd, readStdin, cmd = 'valun'})
   }
 
   let evaluation = null;
-  if (has('--title') || has('--body') || has('--diff')) {
-    const facts = {};
+  if (has('--title') || has('--body') || has('--diff') || has('--author-is-bot')) {
+    const facts = has('--author-is-bot') ? {author_is_bot: true} : {};
     if (has('--diff')) {
       const src = o['--diff'];
       if (src === '') return bad('--diff needs a file path, or - for standard input');
@@ -1097,8 +1285,8 @@ function gateInitNotes({repo, repoSource, mode, vouchFile, badge, version, readO
       : 'VOUCHED.td: none found (add .github/VOUCHED.td or pass --vouch-file PATH to honor mitchellh/vouch lists)');
   } else if (mode === 'action') {
     notes.push(pin
-      ? `Workflow: fitzss/valun-open v${pin.version} pinned to commit ${pin.sha} (unified-gate: pull_request_target + /valun vouch comments, zero checkout)`
-      : `Workflow: fitzss/valun-open@v${version} (unified-gate: pull_request_target + /valun vouch comments, zero checkout)`);
+      ? `Workflow: fitzss/valun-open v${pin.version} pinned to commit ${pin.sha} (unified-gate: pull_request_target + /gitbills vouch or /valun vouch comments, zero checkout)`
+      : `Workflow: fitzss/valun-open@v${version} (unified-gate: pull_request_target + /gitbills vouch or /valun vouch comments, zero checkout)`);
     notes.push(vouchFile
       ? `VOUCHED.td: ${vouchFile} (read from the default branch through the GitHub API, never from the PR head)`
       : 'VOUCHED.td: none found (add .github/VOUCHED.td or pass --vouch-file PATH to honor mitchellh/vouch lists)');

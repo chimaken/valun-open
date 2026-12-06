@@ -12,7 +12,7 @@
   "types": "./src/index.d.ts",
   "bin": {
     "valun": "./src/cli.js",
-    "gitbills": "./src/cli.js"
+    "gitbills": "./src/gitbills.js"
   },
   "exports": {
     ".": {

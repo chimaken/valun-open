@@ -167,8 +167,10 @@ class GateTests(unittest.TestCase):
     def test_rt03_the_workflow_fails_loudly_in_another_repository(self):
         yaml = gate.render_unified_gate_action_workflow(repo='Acme/Widgets', version='0.9.16', vouch_file='.github/VOUCHED.td')
         job = yaml[yaml.index('jobs:\n'):]
+        # W78-RT M2: a comment starts the job on /valun vouch or /gitbills vouch (the runner reads either as the App does).
         self.assertIn("    if: github.event_name == 'pull_request_target' || (github.event.issue.pull_request && "
-                      "contains(github.event.comment.body, '/valun vouch'))\n", job)
+                      "(contains(github.event.comment.body, '/valun vouch') || contains(github.event.comment.body, "
+                      "'/gitbills vouch')))\n", job)
         self.assertNotIn('github.repository', job.split('\n')[2])
         self.assertIn('\n'.join([
             '    steps:',

@@ -61,7 +61,8 @@ class TestWave41GitBillsAndAuditPr(unittest.TestCase):
         with open(os.path.join(REPO_ROOT, 'python', 'pyproject.toml'), encoding='utf-8') as f:
             toml = f.read()
         self.assertRegex(toml, r'(?m)^valun = "valun\.cli:main"$')
-        self.assertRegex(toml, r'(?m)^gitbills = "valun\.cli:main"$')
+        # W78-RT INFO 1: gitbills runs main() named gitbills, whatever path the console script has.
+        self.assertRegex(toml, r'(?m)^gitbills = "valun\.cli:gitbills_main"$')
         self.assertIn('GitBills', toml)
 
     def test_mcp_server_json_and_action_metadata_are_chain_invisible(self):

@@ -4857,5 +4857,5 @@ export function agentsPolicyOverridesFromHints(hints: readonly string[] | unknow
 export function summarizeDiffForAgentsPolicy(diff: string): import('./agents_policy.js').AgentsPolicyDiffSummary;
 export function formatAgentsPolicyTerminal(policy: unknown, evaluation?: unknown, options?: {command?: 'valun' | 'gitbills'; brief?: boolean}): string;
 export function agentsPolicyMarkdownLine(policy: unknown, evaluation: unknown): string;
-/** MCP valun_repo_policy ({agents_md, path?, title?, body?, diff_lines?, touches_code?, touches_tests?}; pure, offline), in the gate toolset. */
+/** MCP valun_repo_policy ({agents_md, path?, title?, body?, diff_lines? (0 to 1e9), touches_code?, touches_tests?, author_is_bot?}; pure, offline), in the gate toolset. */
 export function repoPolicyMcpTool(): Record<string, any>;

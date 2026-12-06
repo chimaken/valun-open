@@ -368,7 +368,7 @@ The gate step runs only in your repository; in a fork, the job does nothing. In 
 ```yaml
 jobs:
   valun-gate:
-    if: github.event_name == 'pull_request_target' || (github.event.issue.pull_request && contains(github.event.comment.body, '/valun vouch'))
+    if: github.event_name == 'pull_request_target' || (github.event.issue.pull_request && (contains(github.event.comment.body, '/valun vouch') || contains(github.event.comment.body, '/gitbills vouch')))
     runs-on: ubuntu-24.04
     steps:
       - name: Refuse a gate generated for another repository
@@ -415,6 +415,8 @@ The workflow runs `on: pull_request` with `permissions: contents: read, pull-req
 On every run, with or without a comment, `unified-gate` writes the **GitBills PR Gate Scorecard** to the run's Job Summary (`$GITHUB_STEP_SUMMARY`): the decision, Layer 1 anti-slop, the local 14-rule Diff X-Ray (grade `A` to `F`, each signal with its fix; also the `security-grade` output), Layer 2 standing and `VOUCHED.td`, and, for a clean pull request from a newcomer, a copy-paste `/valun vouch <head_sha>` line. Every pull-request title, login and path in it is an inline code span, so it renders no HTML, link, image or @mention. It is written only to a regular file (a symbolic link is refused with a warning, never followed) and is at most 64 KiB. `post-comment: 'false'`, or a token that may not comment (HTTP 403, as on a fork's `pull_request` run), is a `::notice::` pointing at the Job Summary, never a failed step.
 
 `/valun vouch <head_sha>` vouches for that commit only: when the pull request's head has moved since (a push after the comment), the run is `vouch_stale_commit` and nothing is passed. A bare `/valun vouch` still binds to the head at run time.
+
+`/gitbills vouch` is the same command, and the runner reads a comment as the GitBills App does: the first line that is only `/gitbills vouch` or `/valun vouch` (any letter case, at most 3 leading spaces) decides, and a command inside a fenced code block, an HTML comment or an indented (code) line is no command, so quoting or explaining it vouches for nothing. Its argument is the full 40-hex head commit, an `@handle` (the head at run time, as no argument), or nothing; a shortened SHA is `vouch_short_sha`, and a login without its `@` makes the line no command. `/gitbills unvouch` and `/gitbills vouch revoke` are `ignored_unvouch` (a vouch ends with the next push), and a comment from a bot account or one a GitHub App posted is `vouch_unauthorized`. A workflow written by an older `gate init` starts only on `/valun vouch`: run `gate init --write` again to take both.
 
 `valun gate doctor` checks a checkout's gate offline (`--json` for the `valun-gate-doctor/1` report; `--cwd DIR`; `--server URL` adds one bounded probe of `/pilot/v1/info`):
 
