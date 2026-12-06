@@ -9602,6 +9602,280 @@ def _add_triage_arguments(parser):
                         help='GitHub token (default: GITHUB_TOKEN, else GH_TOKEN; sent to https://api.github.com only)')
 
 
+# ---------- Wave 77: `valun preflight` and `valun gate preflight` (JavaScript twin: cli.js runPreflight) ----------
+# The diff comes from --diff FILE (a regular file, never through a symbolic link), --diff - (standard input), or git:
+# `git diff BASE...HEAD` with --base, else `git diff HEAD`. git is found on PATH by absolute path only (never the
+# current folder: a git.exe a checkout holds is never run), run without a shell, with --no-ext-diff --no-textconv
+# --no-color and standard a/ b/ prefixes, no optional locks, a 120 s deadline and at most 262,144 bytes read. --base
+# must name one revision: no leading -, no range. The AI-config roots the base tree tracks at its root become the
+# engine's known_ai_config_roots (as the server reads them from a default branch). Nothing is written or sent. The flags
+# are parsed here, not by argparse, so that both CLIs read them alike.
+_PREFLIGHT_USAGE = '\n'.join([
+    'Usage: valun preflight [--diff FILE|-] [--base REF] [--title TEXT] [--body TEXT] [--repo OWNER/REPO] [--pr N] [--cwd DIR]',
+    '                       [--json | --markdown]',
+    '       valun preflight --claude-rule [--repo OWNER/REPO] [--cwd DIR]',
+    'Check your own change before you open a pull request, offline (nothing is sent): AI scratch files, comment-only fixes,',
+    'weakened tests, leaked secrets, Trojan Source bidi, downloads piped to a shell, unpinned GitHub Actions and prompt',
+    'injection.',
+    '  --diff FILE|-    a unified diff file, or - for standard input (at most 262,144 bytes)',
+    '  --base REF       check git diff REF...HEAD (your branch against its base, such as origin/main)',
+    '                   (without --diff or --base: git diff HEAD, the uncommitted changes)',
+    '  --title, --body  the pull request title and body (Layer 1 reads them too)',
+    '  --repo, --pr     for the GitBills receipt URLs (default repository: the git origin remote)',
+    '  --json           the valun-preflight/1 report; --markdown: the receipt for the pull request description',
+    '  --claude-rule    print the CLAUDE.md / AGENTS.md rule that runs this before every pull request',
+    'Exit 0: ready, review recommended or nothing to check; 1: blocked (slop or security); 2: a bad option or input.',
+    'Also: valun gate preflight.',
+])
+_PREFLIGHT_VALUE_FLAGS = frozenset({'--diff', '--base', '--title', '--body', '--repo', '--pr', '--cwd'})
+_PREFLIGHT_BOOL_FLAGS = frozenset({'--json', '--markdown', '--claude-rule'})
+_PREFLIGHT_BASE_RE = re.compile(r'[A-Za-z0-9_@][A-Za-z0-9._/@{}~^+-]{0,254}')
+_PREFLIGHT_GIT_TIMEOUT_S = 120
+_PREFLIGHT_ROOT_NAME_RE = re.compile(r'[A-Za-z0-9._-]{1,100}')
+_PREFLIGHT_MAX_AI_ROOTS = 32
+_PREFLIGHT_UNTRACKED_SHOWN = 5
+_PREFLIGHT_DIFF_READ_ERRORS = {
+    'missing': 'no such file',
+    'symlink': 'a symbolic link is not read: pass the file itself, or - for standard input',
+    'not_regular': 'not a regular file: use - to read standard input',
+    'unreadable': 'the file cannot be read',
+}
+
+
+def _parse_preflight_args(args):
+    """{'opts'} or {'help': True} or {'error'}: `--flag value` (a value may not start with --) or `--flag=value`."""
+    from .triage import triage_display_text
+    opts = {}
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ('--help', '-h'):
+            return {'help': True}
+        if a in _PREFLIGHT_BOOL_FLAGS:
+            opts[a] = True
+            i += 1
+            continue
+        eq = a.find('=') if a.startswith('--') else -1
+        name = a[:eq] if eq > 0 else a
+        if name in _PREFLIGHT_VALUE_FLAGS:
+            if eq > 0:
+                opts[name] = a[eq + 1:]
+            else:
+                if i + 1 >= len(args) or args[i + 1].startswith('--'):
+                    return {'error': f'missing value for {name}'}
+                opts[name] = args[i + 1]
+                i += 1
+            i += 1
+            continue
+        if name in _PREFLIGHT_BOOL_FLAGS:
+            return {'error': f'{name} takes no value'}
+        return {'error': f"{'unknown option' if a.startswith('-') else 'unexpected argument'} {triage_display_text(a, 80)}"}
+    return {'opts': opts}
+
+
+def _find_git(env):
+    """git by absolute path from PATH, never from the current folder or a relative PATH entry (where Windows would look
+    first), or None."""
+    win = os.name == 'nt'
+    path_value = env.get('PATH') if env.get('PATH') is not None else env.get('Path')
+    for raw in (path_value or '').split(os.pathsep):
+        d = re.sub(r'^"|"\Z', '', raw)
+        if not d or not os.path.isabs(d):
+            continue
+        candidate = os.path.join(d, 'git.exe' if win else 'git')
+        if os.path.isfile(candidate) and (win or os.access(candidate, os.X_OK)):
+            return candidate
+    return None
+
+
+def _run_preflight_git(git, args, cwd, env, max_bytes):
+    """{'ok': True, 'bytes'} | {'ok': False, 'over': True} (more than max_bytes) | {'ok': False}: no shell, standard input
+    and standard error closed, killed past the deadline."""
+    import subprocess
+    import threading
+    git_env = dict(env)
+    git_env.update(GIT_TERMINAL_PROMPT='0', GIT_OPTIONAL_LOCKS='0')
+    try:
+        proc = subprocess.Popen([git, *args], cwd=cwd, env=git_env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, shell=False)
+    except (OSError, ValueError):
+        return {'ok': False}
+    timer = threading.Timer(_PREFLIGHT_GIT_TIMEOUT_S, proc.kill)
+    timer.start()
+    try:
+        data = proc.stdout.read(max_bytes + 1)
+        if len(data) > max_bytes:
+            proc.kill()
+            proc.wait()
+            return {'ok': False, 'over': True}
+        code = proc.wait()
+    finally:
+        timer.cancel()
+        proc.stdout.close()
+    return {'ok': True, 'bytes': data} if code == 0 else {'ok': False}
+
+
+def _preflight_base_ai_roots(git, ref, cwd, env):
+    """The AI-config roots the tree of ref holds at its root (the server's fetchDefaultBranchAiConfigRoots): folders
+    .claude, .cursor*, .windsurf* and .aider* as `name/`, such files and CLAUDE.md by name."""
+    r = _run_preflight_git(git, ['ls-tree', '-z', '--full-tree', ref], cwd, env, 4_194_304)
+    if not r['ok']:
+        return []
+    roots = set()
+    for entry in r['bytes'].decode('utf-8', 'replace').split('\0'):
+        tab = entry.find('\t')
+        if tab < 0:
+            continue
+        meta = entry[:tab].split(' ')
+        kind = meta[1] if len(meta) > 1 else None
+        name = entry[tab + 1:]
+        if not _PREFLIGHT_ROOT_NAME_RE.fullmatch(name):
+            continue
+        low = name.lower()
+        ai_name = low == '.claude' or low.startswith(('.cursor', '.windsurf', '.aider'))
+        if kind == 'tree' and ai_name:
+            roots.add(name + '/')
+        elif kind == 'blob' and (ai_name or low == 'claude.md'):
+            roots.add(name)
+    return sorted(roots)[:_PREFLIGHT_MAX_AI_ROOTS]
+
+
+def _preflight_untracked_note(git, cwd, env, label):
+    """What `git diff HEAD` leaves out: untracked files that are not ignored (an agent's new CLAUDE.md, say)."""
+    from .triage import triage_display_text
+    r = _run_preflight_git(git, ['ls-files', '-z', '--others', '--exclude-standard', '--full-name', '--', ':/'], cwd, env,
+                           1_048_576)
+    tail = 'are not in git diff HEAD: git add the ones the pull request needs, so that they are checked too'
+    if r.get('over'):
+        return f'{label}: note: many untracked files {tail}'
+    names = [n for n in r['bytes'].decode('utf-8', 'replace').split('\0') if n] if r['ok'] else []
+    if not names:
+        return None
+    shown = ', '.join(triage_display_text(n, 120) for n in names[:_PREFLIGHT_UNTRACKED_SHOWN])
+    more = f', and {len(names) - _PREFLIGHT_UNTRACKED_SHOWN} more' if len(names) > _PREFLIGHT_UNTRACKED_SHOWN else ''
+    return f'{label}: note: {len(names)} untracked file(s) {tail} ({shown}{more})'
+
+
+def _read_stdin_bounded(max_bytes):
+    stream = getattr(sys.stdin, 'buffer', None)
+    data = stream.read(max_bytes + 1) if stream is not None else b''
+    return {'over': True} if len(data) > max_bytes else {'bytes': data}
+
+
+def preflight_cli(argv, label='preflight', read_stdin=None, env=None):
+    """Wave 77: `valun preflight` / `valun gate preflight` (valun-preflight/1): check this change before opening a pull
+    request, offline. Exit 0 when it is not blocked (or for --claude-rule), 1 when it is blocked (slop or security), 2
+    for a bad option, an unreadable or oversized diff, or a git failure. Never reads or creates a profile. JavaScript
+    twin: cli.js runPreflight (the same flags, output and exit codes)."""
+    from . import preflight as vp
+    read_stdin = read_stdin or _read_stdin_bounded
+    env = os.environ if env is None else env
+    parsed = _parse_preflight_args(list(argv))
+    if parsed.get('help'):
+        print(_PREFLIGHT_USAGE)
+        return 0
+
+    def bad(message):
+        print(f'{label}: {message}', file=sys.stderr)
+        return 2
+
+    if 'error' in parsed:
+        return bad(parsed['error'] + '\n' + '\n'.join(_PREFLIGHT_USAGE.split('\n')[:3]))
+    o = parsed['opts']
+    if '--json' in o and '--markdown' in o:
+        return bad('--json and --markdown cannot be combined')
+    if '--claude-rule' in o and any(k in o for k in ('--json', '--markdown', '--diff', '--base', '--title', '--body', '--pr')):
+        return bad('--claude-rule takes only --repo and --cwd')
+    if '--diff' in o and '--base' in o:
+        return bad('--diff and --base cannot be combined (--base checks git diff BASE...HEAD)')
+    work_dir = os.path.abspath(o.get('--cwd', '.'))
+    if not os.path.isdir(work_dir):
+        return bad('--cwd is not a folder')
+    pr_number = None
+    if '--pr' in o:
+        if not re.fullmatch(r'[1-9][0-9]{0,6}', o['--pr']):
+            return bad('--pr must be a whole number from 1 to 9999999')
+        pr_number = int(o['--pr'])
+    if '--repo' in o:
+        try:
+            repo = vp.clean_preflight_repo(o['--repo'])
+        except vp.PreflightError as e:
+            return bad(e.message)
+    else:
+        detected = (_detect_github_repo(work_dir) or {}).get('repo')
+        try:
+            repo = None if detected is None else vp.clean_preflight_repo(detected)
+        except vp.PreflightError:
+            repo = None
+    if '--claude-rule' in o:
+        try:
+            rule = vp.render_claude_preflight_rule(version=__version__, repo=repo)
+        except vp.PreflightError:
+            rule = vp.render_claude_preflight_rule(repo=repo)
+        print(rule)
+        return 0
+
+    roots, note = [], None
+    if '--diff' in o:
+        src = o['--diff']
+        if src == '':
+            return bad('--diff needs a file path, or - for standard input')
+        if src == '-':
+            r = read_stdin(vp.PREFLIGHT_MAX_DIFF_BYTES)
+            if r.get('over'):
+                return bad(f'the diff is over {vp.PREFLIGHT_MAX_DIFF_BYTES} bytes (UTF-8): check it in smaller parts')
+            data = r['bytes']
+        else:
+            from .triage import triage_display_text
+            abs_path = os.path.abspath(src)
+            r = _doctor_read(os.path.dirname(abs_path), os.path.basename(abs_path), vp.PREFLIGHT_MAX_DIFF_BYTES)
+            if r.get('error') == 'too_large':
+                return bad(f'the diff is over {vp.PREFLIGHT_MAX_DIFF_BYTES} bytes (UTF-8): check it in smaller parts')
+            if r.get('error'):
+                why = _PREFLIGHT_DIFF_READ_ERRORS.get(r['error'], _PREFLIGHT_DIFF_READ_ERRORS['unreadable'])
+                return bad(f'--diff {triage_display_text(src, 200)}: {why}')
+            data = r['bytes']
+        diff = data.decode('utf-8', 'replace')
+    else:
+        git = _find_git(env)
+        if git is None:
+            return bad('git was not found on PATH: pass --diff FILE, or - for standard input')
+        base = None
+        if '--base' in o:
+            base = o['--base']
+            if not _PREFLIGHT_BASE_RE.fullmatch(base) or '..' in base:
+                return bad('--base must name one git revision, such as origin/main or HEAD~1 (not an option, and not a range)')
+            if not _run_preflight_git(git, ['rev-parse', '--verify', '--quiet', base + '^{commit}'], work_dir, env, 4096)['ok']:
+                return bad(f'--base {base} is not a commit in this checkout (fetch it first, or name another base)')
+        rng = 'HEAD' if base is None else f'{base}...HEAD'
+        r = _run_preflight_git(git, ['--no-pager', 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--src-prefix=a/',
+                                     '--dst-prefix=b/', rng], work_dir, env, vp.PREFLIGHT_MAX_DIFF_BYTES)
+        if r.get('over'):
+            return bad(f'git diff {rng} is over {vp.PREFLIGHT_MAX_DIFF_BYTES} bytes: check it in smaller parts with --diff')
+        if not r['ok']:
+            return bad('git diff HEAD failed: run this in a git checkout with at least one commit, or pass --diff FILE'
+                       if base is None else
+                       f"git diff {rng} failed: run this in the checkout of the pull request's branch, or pass --diff FILE")
+        diff = r['bytes'].decode('utf-8', 'replace')
+        roots = _preflight_base_ai_roots(git, base or 'HEAD', work_dir, env)
+        if base is None:
+            note = _preflight_untracked_note(git, work_dir, env, label)
+    try:
+        report = vp.evaluate_pr_preflight(diff=diff, title=o.get('--title', ''), body=o.get('--body', ''), repo=repo,
+                                          pr_number=pr_number, known_ai_config_roots=roots, allow_empty=True)
+    except vp.PreflightError as e:
+        return bad(e.message)
+    if '--json' in o:
+        print(json.dumps(report, ensure_ascii=True, separators=(',', ':')))
+    elif '--markdown' in o:
+        print(report['markdown_receipt'])
+    else:
+        print(vp.format_preflight_terminal(report))
+    if note is not None:
+        print(note, file=sys.stderr)
+    return 0 if report['ok'] else 1
+
+
 def cmd_loop(args):
     """Inspect the live Valun closed-loop economy (GET /pilot/v1/loop)."""
     import urllib.error
@@ -9640,6 +9914,11 @@ def main(argv=None):
     if raw_args[:1] == ['quickstart']:
         from .quickstart import quickstart_cli
         return quickstart_cli(raw_args[1:])
+    # Wave 77: `preflight` (and `gate preflight`) parses its own flags, as the JavaScript CLI does; no profile is read.
+    if raw_args[:1] == ['preflight']:
+        return preflight_cli(raw_args[1:], label='preflight')
+    if raw_args[:2] == ['gate', 'preflight']:
+        return preflight_cli(raw_args[2:], label='gate preflight')
     p = argparse.ArgumentParser(prog='valun', description='Join the Valun agent credit network from any agent, on any OS.')
     p.add_argument('--version', action='version', version=f'valun {__version__}')
     p.add_argument('--profile', default=None, help='identity to use (default: default)')
@@ -10032,6 +10311,12 @@ def main(argv=None):
     gts_scan.add_argument('--fail-on-slop', action='store_true', dest='fail_on_slop')
     gts_scan.add_argument('--json', action='store_true')
     _add_triage_arguments(gts.add_parser('triage', help='same as valun triage OWNER/REPO'))
+    # Wave 77: listed for --help; `valun preflight ...` and `valun gate preflight ...` never reach argparse (main), and
+    # with global options first the words after `preflight` go to preflight_cli as they are.
+    gts.add_parser('preflight', add_help=False, help='same as valun preflight')
+    sub.add_parser('preflight', add_help=False,
+                   help='check your own change before you open a pull request, offline: AI scratch files, comment-only '
+                        'fixes, weakened tests, secrets, Trojan Source bidi, prompt injection (valun preflight --help)')
     _add_triage_arguments(sub.add_parser(
         'triage', help="triage a GitHub repository's open pull requests offline: 14-rule security scan, anti-slop gate, "
                        'VOUCHED.td, maintainers from merges and CODEOWNERS, micro-PR bursts and vendor listings; reads '
@@ -10155,6 +10440,9 @@ def main(argv=None):
     _add_wave32(sub)
     _add_wave33(sub)
     args, extra = p.parse_known_args(argv)        # as parse_args, but for `valun call` with a JSON a shell split
+    if args.cmd == 'preflight' or (args.cmd == 'gate' and getattr(args, 'action', None) == 'preflight'):
+        at = raw_args.index('preflight')
+        return preflight_cli(raw_args[at + 1:], label='gate preflight' if args.cmd == 'gate' else 'preflight')
     # cockpit picks a profile itself when none is named; every other command takes VALUN_PROFILE, else default.
     args.profile_given = args.profile is not None or bool(os.environ.get('VALUN_PROFILE'))
     if args.profile is None:

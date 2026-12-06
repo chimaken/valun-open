@@ -4742,3 +4742,48 @@ export function runQuickstart(options?: import('./quickstart.js').QuickstartOpti
 export function quickstartJson(report: import('./quickstart.js').QuickstartReport): string;
 export function formatQuickstartText(report: unknown): string;
 export function runQuickstartCli(argv?: string[], io?: Record<string, unknown>): Promise<number>;
+
+// Wave 77: the contributor and coding-agent pre-flight (valun-preflight/1, `valun preflight`, MCP valun_pr_preflight).
+export type {
+  PreflightVerdict, PreflightSeverity, PreflightErrorCode, PreflightOptions, PreflightSignal, PreflightReport,
+} from './preflight.js';
+export namespace preflight {
+  const PREFLIGHT_PROTOCOL: 'valun-preflight/1';
+  const PREFLIGHT_DEFAULT_ORIGIN: 'https://gitbills.com';
+  const PREFLIGHT_NPM_PACKAGE: '@fitzdoud/valun';
+  const PREFLIGHT_MAX_DIFF_BYTES: 262144;
+  const PREFLIGHT_MAX_TITLE_CHARS: 1000;
+  const PREFLIGHT_MAX_BODY_CHARS: 65536;
+  const PREFLIGHT_MAX_PR_NUMBER: 9999999;
+  const PREFLIGHT_MAX_SIGNALS: 64;
+  const PREFLIGHT_MAX_KNOWN_ROOTS: 256;
+  const PREFLIGHT_MAX_KNOWN_ROOT_CHARS: 256;
+  const PREFLIGHT_VERDICTS: readonly import('./preflight.js').PreflightVerdict[];
+  const PREFLIGHT_SEVERITIES: readonly import('./preflight.js').PreflightSeverity[];
+  class PreflightError extends Error {
+    code: import('./preflight.js').PreflightErrorCode;
+    constructor(code: import('./preflight.js').PreflightErrorCode, message: string);
+  }
+  function evaluatePrPreflight(options?: import('./preflight.js').PreflightOptions): import('./preflight.js').PreflightReport;
+  function formatPreflightTerminal(report: import('./preflight.js').PreflightReport | unknown): string;
+  function renderClaudePreflightRule(options?: {version?: string | null; repo?: string | null}): string;
+  function cleanPreflightRepo(repo: string | null | undefined): string | null;
+  function cleanPreflightOrigin(origin: unknown): string;
+}
+export const PREFLIGHT_PROTOCOL: 'valun-preflight/1';
+export const PREFLIGHT_DEFAULT_ORIGIN: 'https://gitbills.com';
+export const PREFLIGHT_VERDICTS: readonly import('./preflight.js').PreflightVerdict[];
+export class PreflightError extends Error {
+  code: import('./preflight.js').PreflightErrorCode;
+  constructor(code: import('./preflight.js').PreflightErrorCode, message: string);
+}
+/** The pre-flight report (valun-preflight/1) of one unified diff: the local Diff X-Ray and Layer 1 anti-slop, offline. */
+export function evaluatePrPreflight(options?: import('./preflight.js').PreflightOptions): import('./preflight.js').PreflightReport;
+/** The report as sanitized terminal lines, ending with the "replace hub with bills" URL when the repository is known. */
+export function formatPreflightTerminal(report: import('./preflight.js').PreflightReport | unknown): string;
+/** The four-line CLAUDE.md / AGENTS.md rule: run `npx --yes @fitzdoud/valun@<version> preflight` before every pull request. */
+export function renderClaudePreflightRule(options?: {version?: string | null; repo?: string | null}): string;
+export function cleanPreflightRepo(repo: string | null | undefined): string | null;
+export function cleanPreflightOrigin(origin: unknown): string;
+/** MCP valun_pr_preflight ({diff, title?, body?, repo?, pr_number?, known_ai_config_roots?}; pure, offline), in the gate toolset. */
+export function prPreflightMcpTool(): Record<string, any>;

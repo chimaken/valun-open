@@ -451,9 +451,10 @@ class Wave75TriageTest(unittest.TestCase):
 
     def test_mcp_triage_repo_tool_dispatch_and_stdio_server(self):
         self.assertEqual(flagship_mcp.GATE_TOOL_NAMES, ('valun_pr_gate_evaluate', 'valun_endorse_verify', 'valun_bond_check',
-                                                        'gitbills_audit_pr', 'valun_houses_scorecard', 'valun_triage_repo'))
+                                                        'gitbills_audit_pr', 'valun_houses_scorecard', 'valun_triage_repo',
+                                                        'valun_pr_preflight'))    # Wave 77: valun_pr_preflight follows it
         tool = flagship_mcp.triage_repo_mcp_tool()
-        self.assertEqual(flagship_mcp.gate_mcp_tools()[-1], tool)
+        self.assertEqual(next(t for t in flagship_mcp.gate_mcp_tools() if t['name'] == 'valun_triage_repo'), tool)
         self.assertEqual(list(tool['inputSchema']['properties']), ['repo', 'limit'])
         self.assertEqual(tool['inputSchema']['properties']['limit']['maximum'], 20)
         self.assertIn('valun_triage_repo', mcp_server.FLAGSHIP_DISPATCHED)
