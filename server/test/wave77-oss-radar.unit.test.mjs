@@ -169,7 +169,7 @@ test('constants: protocol, path, /study\'s CSP, frozen headers, and the first cl
   // links it. PRODUCT_NAV is as Wave 75 left it.
   assert.ok(!PRODUCT_NAV.some(([href]) => href === '/radar'));
   assert.ok(!GITBILLS_NAV.some(([href]) => href === '/radar'));
-  assert.ok(renderGitBillsFooter().includes('<a href="/radar">Radar</a>') && renderGitBillsFooter({isGitBillsHost: false}).includes('<a href="/radar">Radar</a>'));
+  assert.ok(!renderGitBillsFooter().includes('<a href="/radar">Radar</a>') && renderGitBillsFooter({isGitBillsHost: false}).includes('<a href="/radar">Radar</a>'));
   assert.deepEqual([GITBILLS_NAV.length, PRODUCT_NAV.length], [5, 14]);
 });
 

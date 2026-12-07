@@ -395,7 +395,7 @@ test('GET /github.user.js: the metadata block, frozen headers, plain ASCII; the 
   assert.deepEqual(meta, [
     ['name', 'GitBills Inline PR Standing & Security X-Ray'],
     ['namespace', 'https://gitbills.com'],
-    ['version', '0.3.0'],
+    ['version', '0.3.1'],
     ['description', 'Shows cross-repo author merge ratio, 14-rule security grade, diff tripwire, and AGENTS.md compliance inline on public GitHub PRs - zero login or OAuth.'],
     ['match', 'https://github.com/*/*/pull/*'],
     ['match', 'https://github.com/*/*/pulls*'],
@@ -413,14 +413,14 @@ test('GET /github.user.js: the metadata block, frozen headers, plain ASCII; the 
   for (const l of lines.slice(1, end)) assert.match(l, /^\/\/ @[A-Za-z-]+(?: +[^ ].*)?$/);
   assert.match(USERSCRIPT, ASCII_RE);
   assert.equal(renderGitBillsUserscript(), USERSCRIPT);
-  assert.equal(renderGitBillsUserscript({version: 'v0.3.0', origin: 'https://gitbills.com/'}), USERSCRIPT);
+  assert.equal(renderGitBillsUserscript({version: 'v0.3.1', origin: 'https://gitbills.com/'}), USERSCRIPT);
   // it compiles, and it is one call of one function
   new vm.Script(USERSCRIPT, {filename: 'github.user.js'});
   const body = lines.slice(end + 1).filter(l => !l.startsWith('//')).join('\n');
   assert.match(body, /^\(function gitBillsOverlay\(cfg\) \{/);
   assert.match(body, /\}\)\(\{"origin":"https:\/\/gitbills\.com","reserved":\[[^\]]*\],"protocol":"gitbills-pr-receipt\/1","freshMs":120000,"styles":\{/);
   assert.equal(PR_RECEIPT_CACHE_MS, 120_000);
-  assert.deepEqual([USERSCRIPT_DEFAULT_VERSION, USERSCRIPT_DEFAULT_ORIGIN, USERSCRIPT_TIMEOUT_MS, USERSCRIPT_RETRY_MS], ['0.3.0', 'https://gitbills.com', 8000, 60_000]);
+  assert.deepEqual([USERSCRIPT_DEFAULT_VERSION, USERSCRIPT_DEFAULT_ORIGIN, USERSCRIPT_TIMEOUT_MS, USERSCRIPT_RETRY_MS], ['0.3.1', 'https://gitbills.com', 8000, 60_000]);
   assert.deepEqual([USERSCRIPT_BAR_ID, USERSCRIPT_BUTTON_ID], ['gitbills-inline-bar', 'gitbills-queue-btn']);
   // the constants the overlay carries are the module's own, and its pull request numbers the server's
   for (const s of ["var TIMEOUT_MS = 8000;", "var RETRY_MS = 60000;", "var BAR_ID = 'gitbills-inline-bar';", "var BUTTON_ID = 'gitbills-queue-btn';",
@@ -429,7 +429,7 @@ test('GET /github.user.js: the metadata block, frozen headers, plain ASCII; the 
 
 test('the version and the origin: a release number (a leading v dropped), and only the hosts that serve the URL swap at their root', () => {
   assert.equal(userscriptVersionOf('1.2.3'), '1.2.3');
-  assert.equal(userscriptVersionOf(' v0.3.0 '), '0.3.0');
+  assert.equal(userscriptVersionOf(' v0.3.1 '), '0.3.1');
   for (const bad of ['', '1.2', '1.2.3.4', '01.2.3', '1.2.3-beta', 'v', 'latest', '1.2.3\n// @grant unsafeWindow', 42, null, undefined, {}]) {
     assert.throws(() => userscriptVersionOf(bad), TypeError, String(bad));
     assert.throws(() => renderGitBillsUserscript({version: bad === undefined ? 'x' : bad}), TypeError);
@@ -459,7 +459,7 @@ test('createGitBillsUserscriptResponse: 200 with the script; link-tracking ignor
     assert.equal(r.status, 200, String(q));
     assert.equal(r.body, USERSCRIPT);
   }
-  assert.equal(createGitBillsUserscriptResponse('', {version: '0.3.0'}).body, renderGitBillsUserscript({version: '0.3.0'}));
+  assert.equal(createGitBillsUserscriptResponse('', {version: '0.3.1'}).body, renderGitBillsUserscript({version: '0.3.1'}));
   const refused = ['x=1', 'format=json', 'origin=https://evil.example', 'version=9.9.9', `q=${encodeURIComponent('<script>alert(1)</script>')}`, 'utm_source=x&v=2',
     `ref=${'a'.repeat(1100)}`, `utm_source=a${String.fromCharCode(0)}b`, new URLSearchParams('callback=x'), {format: 'json'}, ['format', 'json'], 42,
     Object.defineProperty({}, 'utm_source', {get: () => 'x', enumerable: true})];
@@ -970,7 +970,7 @@ test('the pills: white text at 4.5:1 or more on each verdict colour', () => {
 // ======================================================================================================================
 // /docs: the Browser overlay subsection under the URL swap
 // ======================================================================================================================
-test('/docs: Browser overlay (github.com) under the URL swap, linking the userscript and the Chrome extension, on both hosts; the home page is untouched', () => {
+test('/docs: Browser overlay (github.com) under the URL swap, linking the userscript and the Chrome extension, on both hosts; the home page also links the inline userscript', () => {
   assert.equal(GITBILLS_USERSCRIPT_URL, `${USERSCRIPT_DEFAULT_ORIGIN}${USERSCRIPT_PATH}`);
   assert.equal(GITBILLS_EXTENSION_URL, 'https://github.com/fitzss/gitbills/tree/main/extension');
   for (const h of [{origin: 'https://gitbills.com', isGitBillsHost: true}, {origin: 'https://valun.tech', isGitBillsHost: false}]) {
@@ -990,7 +990,7 @@ test('/docs: Browser overlay (github.com) under the URL swap, linking the usersc
   }
   assert.doesNotMatch(createGitBillsDocsResponse('', {origin: 'https://gitbills.com', isGitBillsHost: true}).body, /valun/i);
   const home = createGitBillsHomeResponse('', {origin: 'https://gitbills.com', isGitBillsHost: true}).body;
-  assert.doesNotMatch(home, /user\.js|browser-overlay/, 'the home page keeps its words');
+  assert.ok(home.includes('href="https://gitbills.com/github.user.js" rel="noopener noreferrer">Add inline receipts on github.com</a>'));
 });
 
 // ======================================================================================================================

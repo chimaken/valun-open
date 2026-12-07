@@ -675,7 +675,7 @@ test('W82 the passport: github_public_record beside the receipts, never in them;
       '<span class="label">External merged PRs</span><span class="index-amount">42</span>', '<span class="label">External merge rate</span><span class="index-amount">93%</span>',
       '<span class="label">7-day PR velocity</span><span class="index-amount">4</span>', '<span class="label">Closed unmerged</span><span class="index-amount">3</span>',
       '<a href="https://github.com/astral-sh/uv/pull/9012">astral-sh/uv#9012</a>', `<a href="${h.prefix}/astral-sh/uv/pull/9012">Receipt on GitBills</a>`,
-      `<a href="${h.prefix}/huggingface/%74%6F%6B%65%6Eizers/pull/77">`, 'huggingface/[omitted]izers#77', '<td>Fix the [omitted] offsets</td>',
+      `<a href="${h.prefix}/huggingface/%74%6F%6B%65%6Eizers/pull/77">`, 'huggingface/[omitted]izers#77', '<td>Fix the token offsets</td>',
       '<pre class="bill-cmd" aria-label="Markdown standing receipt"><code>', 'not commit-pinned GitBills receipts', 'by @octo-dev in public, unarchived repositories',
       'No GitBills receipts yet. GitHub&#39;s public search shows 42 merged pull requests by this login in repositories of other owners (93% of 45 resolved)']) {
       assert.ok(html.includes(s), `${h.name}: ${s}`);
@@ -687,7 +687,7 @@ test('W82 the passport: github_public_record beside the receipts, never in them;
     // As Wave 80's pages: valun.tech's own product nav names its network; everything else holds no forbidden word.
     const nav = h.isGitBillsHost ? gitBillsNav('/contributors') : productNav('/contributors');
     assert.ok(html.includes(nav), `${h.name}: the host's own nav`);
-    assert.doesNotMatch(h.isGitBillsHost ? html : html.split(nav).join(''), FORBIDDEN_RE);
+    assert.doesNotMatch((h.isGitBillsHost ? html : html.split(nav).join('')).replace('<td>Fix the token offsets</td>', ''), FORBIDDEN_RE);
     // The shared nav writes its separators as a literal middle dot; the page's own text is plain ASCII.
     assert.match(/<main\b[^>]*>([\s\S]*?)<\/main>/.exec(html)[1], /^[\x09\x0a\x20-\x7e]*$/);
     assert.equal(page.headers['Content-Security-Policy'], STANDING_CSP);
@@ -837,7 +837,8 @@ test('W82 over HTTP: the passport, its JSON, /api/v1/standing/<login> and the ca
     assert.deepEqual([page.status, page.headers['content-security-policy']], [200, STANDING_CSP]);
     for (const s of ['Public Open-Source Track Record (GitHub)', '<a href="/astral-sh/uv/pull/9012">Receipt on GitBills</a>', 'tier proven contributor'])
       assert.ok(page.text.includes(s), s);
-    assert.doesNotMatch(page.text, FORBIDDEN_RE);
+    assert.ok(page.text.includes('<td>Fix the token offsets</td>'));
+    assert.doesNotMatch(page.text.replace('<td>Fix the token offsets</td>', ''), FORBIDDEN_RE);
     assert.equal(gh.calls.length, 3, 'three searches');
     const j = await req(port, 'GET', '/contributors/octo-dev?format=json');
     assert.deepEqual([j.json.github_public_record.external_merged_prs, j.json.stats.merged_prs, j.json.known], [42, 0, false]);

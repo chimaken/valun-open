@@ -39,16 +39,20 @@ export function renderGitBillsTopHeader(current = '', {isGitBillsHost = true} = 
   return `<header class="top gb-top">${brand}<nav aria-label="Main">${nav}</nav></header>`;
 }
 
-// The footer of the same pages: the product's own links and one line. On gitbills.com it names GitBills alone; on
-// valun.tech it adds where the signed receipts come from. GitBills-only pages are /gitbills/<name> on valun.tech. It
-// keeps the pages the slimmer nav dropped (Wave 83: /pricing, /radar and /study) one click away.
-const FOOTER_LINKS = Object.freeze([
+// The footer of the same pages: the product's own links and one line. On gitbills.com it names GitBills alone and links
+// pure GitBills pages; on valun.tech it adds where the signed receipts come from. GitBills-only pages are /gitbills/<name>
+// on valun.tech.
+const GITBILLS_FOOTER_LINKS = Object.freeze([
+  ['docs', 'Docs'], ['report', 'Report'], ['pricing', 'Pricing'], ['/triage', 'Triage'], ['/policy', 'AGENTS.md'], ['contributors', 'Standing'], ['/app', 'Install'],
+].map(Object.freeze));
+const VALUN_FOOTER_LINKS = Object.freeze([
   ['docs', 'Docs'], ['report', 'Report'], ['pricing', 'Pricing'], ['/radar', 'Radar'], ['/study', 'Evidence'], ['contributors', 'Standing'], ['/app', 'Install'],
 ].map(Object.freeze));
 export function renderGitBillsFooter({isGitBillsHost = true} = {}) {
   const gitBills = isGitBillsHost !== false;
   const href = path => (path.startsWith('/') ? path : gitBills ? `/${path}` : `/gitbills/${path}`);
-  const links = FOOTER_LINKS.map(([path, label]) => `<li><a href="${href(path)}">${label}</a></li>`).join('');
+  const items = gitBills ? GITBILLS_FOOTER_LINKS : VALUN_FOOTER_LINKS;
+  const links = items.map(([path, label]) => `<li><a href="${href(path)}">${label}</a></li>`).join('');
   const repo = '<li><a href="https://github.com/fitzss/gitbills" rel="noopener noreferrer">GitHub</a></li>';
   const line = gitBills
     ? `<p>GitBills ${MIDDOT} Standing for pull requests. Free for open source.</p>`

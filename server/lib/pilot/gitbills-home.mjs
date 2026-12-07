@@ -85,8 +85,8 @@ export const GITBILLS_PAGE_PATHS = deepFreeze({
 export const GITBILLS_APP_SLUG = 'gitbills-pr-gate';
 export const GITBILLS_APP_INSTALL_URL = `https://github.com/apps/${GITBILLS_APP_SLUG}/installations/new`;
 export const GITBILLS_REPO_URL = 'https://github.com/fitzss/gitbills';
-export const GITBILLS_RELEASE = 'v0.3.0';
-export const GITBILLS_RELEASE_COMMIT = 'd6ba4ee2f0e7425737229e0a11059b36dcd82768';
+export const GITBILLS_RELEASE = 'v0.3.1';
+export const GITBILLS_RELEASE_COMMIT = '627472c4c573a6f1f093bc640abc2db43a84f1d4';
 export const GITBILLS_CLI = `npx --yes github:fitzss/gitbills#${GITBILLS_RELEASE}`;
 export const GITBILLS_PREFLIGHT_COMMAND = `${GITBILLS_CLI} preflight`;
 export const GITBILLS_ACTION_USES = `fitzss/gitbills@${GITBILLS_RELEASE_COMMIT}`;
@@ -337,9 +337,9 @@ const EVIDENCE = deepFreeze({
 });
 const EYEBROW = `GitBills ${MIDDOT} Standing for Pull Requests`;
 const HEADLINE = `Code is free now. Maintainer review isn${RSQUO}t.`;
-const LEDE_EVIDENCE = `A diff-only check missed ${EVIDENCE.rejected_passed_diff_only_check} of ${EVIDENCE.rejected_prs} rejected PRs in our ${EVIDENCE.blind_holdout_prs}-PR blind holdout.`;
-const LEDE_PITCH = `GitBills sorts pull requests by verifiable standing ${MDASH} fast-tracking trusted contributors, enforcing AGENTS.md, and giving newcomers and coding agents a fair path to review.`;
-const DESCRIPTION = 'Code is free now. Maintainer review isn\'t. GitBills sorts pull requests by verifiable standing: it fast-tracks trusted contributors, enforces AGENTS.md, and gives newcomers and coding agents a fair path to review.';
+const LEDE_PITCH = 'Swap hub for bills on any GitHub PR to see diff security, AGENTS.md compliance, and the author\'s real cross-repo merge record';
+const LEDE_EVIDENCE = `built after a diff-only check missed ${EVIDENCE.rejected_passed_diff_only_check} of ${EVIDENCE.rejected_prs} rejected PRs in our ${EVIDENCE.blind_holdout_prs}-PR blind holdout.`;
+const DESCRIPTION = 'Code is free now. Maintainer review isn\'t. Swap hub for bills on any GitHub PR to see diff security, AGENTS.md compliance, and the author\'s real cross-repo merge record.';
 const OG_ALT = 'GitBills: Code is free now. Maintainer review isn\'t. Replace hub with bills in any GitHub pull request address.';
 const SWAP_RULE = 'Replace hub with bills on any public GitHub repo or pull request.';
 
@@ -360,14 +360,14 @@ const AUDIENCES = deepFreeze([
   {id: 'agents_md', title: 'Executable AGENTS.md', snippet: GITBILLS_AGENTS_SNIPPET, link: {label: 'Policy reference', path: 'docs#agents-md'},
     summary: 'Add a four-line block to `AGENTS.md`. The GitHub App checks each public pull request against it: a missing linked issue fails until a maintainer vouches.'},
   {id: 'scouts', title: 'Newcomers & Scouts', command: '/gitbills vouch <sha> --scout', link: {label: 'See standing', path: 'contributors'},
-    summary: 'No org badge required. Experienced contributors and reviewer agents co-sign clean newcomer PRs. A co-signer earns a 10% Reviewer Share on funded merges, and co-signing stops automatically past 22% rejected co-signs.'},
+    summary: 'No org badge required. Experienced contributors co-sign clean newcomer commits, and an automatic circuit breaker permanently stops co-signing past 22% rejected co-signs.'},
   {id: 'agents', title: 'Coding Agents & MCP', command: GITBILLS_MCP_COMMAND, link: {label: 'Agent setup', path: 'docs#agents'},
     summary: 'Give Claude Code, Cursor, OpenAI Codex or Windsurf the GitBills MCP server, so your agent catches leaked secrets and broken repo policy before the pull request leaves the machine.'},
 ]);
 const SAMPLES = deepFreeze([
   {label: 'ghostty-org/ghostty', repo: 'ghostty-org/ghostty'},
-  {label: 'astral-sh/uv', repo: 'astral-sh/uv'},
-  {label: 'PR radar', path: '/radar'},
+  {label: 'astral-sh/uv#23505', pr: 'astral-sh/uv/pull/23505'},
+  {label: 'Field report', page: 'report'},
 ]);
 
 const DIRECTIVES = deepFreeze([
@@ -507,8 +507,14 @@ function base(page, {origin, gitBills}) {
 }
 function links({origin, gitBills}) {
   const at = path => `${origin}${pagePath(path, gitBills)}`;
-  return {docs: at('docs'), pricing: at('pricing'), triage: at(TRIAGE_PAGE_PATH), radar: at('/radar'), standing: at('contributors'),
+  return {docs: at('docs'), report: at('report'), pricing: at('pricing'), triage: at(TRIAGE_PAGE_PATH), radar: at('/radar'), standing: at('contributors'),
     evidence: at('/study'), install_hub: at('/app'), repository: GITBILLS_REPO_URL};
+}
+function samplePathOf(s, {prefix, gitBills}) {
+  if (s.repo) return `${prefix}/${s.repo}`;
+  if (s.pr) return `${prefix}/${s.pr}`;
+  if (s.page) return pagePath(s.page, gitBills);
+  return s.path;
 }
 function homePayload(ctx) {
   const {origin, gitBills} = ctx;
@@ -517,13 +523,17 @@ function homePayload(ctx) {
     ...base('home', ctx),
     eyebrow: EYEBROW,
     headline: HEADLINE,
-    lede: `${LEDE_EVIDENCE} ${LEDE_PITCH}`,
-    evidence: {...EVIDENCE, source_url: `${origin}/study`},
+    lede: `${LEDE_PITCH} ${MDASH} ${LEDE_EVIDENCE}`,
+    evidence: {...EVIDENCE, source_url: `${origin}/study`, report_url: `${origin}${pagePath('report', gitBills)}`},
     inspect: {method: 'GET', action: GITBILLS_PAGE_PATHS.home[gitBills ? 'gitbills' : 'valun'], field: 'q',
       placeholder: 'owner/repo or https://github.com/owner/repo/pull/123', accepts: ['owner/repo', 'owner/repo#123', 'https://github.com/owner/repo', 'https://github.com/owner/repo/pull/123'],
-      samples: SAMPLES.map(s => ({label: s.label, path: s.repo ? `${prefix}/${s.repo}` : s.path, url: `${origin}${s.repo ? `${prefix}/${s.repo}` : s.path}`}))},
+      samples: SAMPLES.map(s => {
+        const p = samplePathOf(s, {prefix, gitBills});
+        return {label: s.label, path: p, url: `${origin}${p}`};
+      })},
     url_swap: {rule: SWAP_RULE, from: 'github.com/owner/repo/pull/42', to: 'gitbills.com/owner/repo/pull/42'},
     install: {label: 'Install GitHub App (Free, Zero YAML)', url: installUrlOf(ctx.app)},
+    overlay: {label: 'Add inline receipts on github.com', url: GITBILLS_USERSCRIPT_URL},
     preflight: {command: GITBILLS_PREFLIGHT_COMMAND, uvx_command: GITBILLS_UVX_PREFLIGHT_COMMAND, for: 'contributors and coding agents'},
     audiences: AUDIENCES.map(a => ({id: a.id, title: a.title, summary: bare(a.summary), ...(a.command ? {command: a.command} : {}),
       ...(a.snippet ? {snippet: a.snippet} : {}), link: {label: a.link.label, url: `${origin}${pagePath(a.link.path, gitBills)}`}})),
@@ -650,10 +660,11 @@ ${artifact}
 </article>`;
   }).join('\n');
   const samples = p.inspect.samples.map(s => `<a class="gb-pill" href="${esc(s.path)}">${esc(s.label)}</a>`).join(' ');
+  const reportHref = pagePath('report', gitBills);
   const main = `<section class="gb-hero" aria-labelledby="gb-title">
 <p class="gb-eyebrow">GitBills &middot; Standing for Pull Requests</p>
 <h1 id="gb-title">Code is free now. Maintainer review isn&rsquo;t.</h1>
-<p class="gb-lede">A diff-only check missed ${EVIDENCE.rejected_passed_diff_only_check} of ${EVIDENCE.rejected_prs} rejected PRs in our <a href="/study">${EVIDENCE.blind_holdout_prs}-PR blind holdout</a>. GitBills sorts pull requests by verifiable standing &mdash; fast-tracking trusted contributors, enforcing <code>AGENTS.md</code>, and giving newcomers and coding agents a fair path to review.</p>
+<p class="gb-lede">Swap <code>hub</code> for <code>bills</code> on any GitHub PR to see diff security, <code>AGENTS.md</code> compliance, and the author&rsquo;s real cross-repo merge record &mdash; built after a diff-only check missed ${EVIDENCE.rejected_passed_diff_only_check} of ${EVIDENCE.rejected_prs} rejected PRs in our <a href="${esc(reportHref)}">${EVIDENCE.blind_holdout_prs}-PR blind holdout</a>.</p>
 ${inspectForm({gitBills, origin: p.origin})}
 <p class="gb-samples"><span>Try</span> ${samples}</p>
 </section>
@@ -669,11 +680,11 @@ ${inspectForm({gitBills, origin: p.origin})}
 <div class="gb-ctas">
 <a class="gb-btn gb-btn-primary gb-btn-lg" href="${esc(p.install.url)}" rel="noopener noreferrer">Install GitHub App (Free, Zero YAML)</a>
 <div class="gb-cmds">
-${copyLine(p.preflight.command)}
 ${copyLine(p.preflight.uvx_command)}
+${copyLine(p.preflight.command)}
 </div>
 </div>
-<p class="gb-cta-note">For contributors and coding agents: one offline check before <code>gh pr create</code>, with Node or with uv.</p>
+<p class="gb-cta-note">Zero repo permissions needed? <a href="${esc(p.overlay.url)}" rel="noopener noreferrer">${esc(p.overlay.label)}</a> &middot; Or run one offline check before <code>gh pr create</code> with uv or Node.</p>
 </section>
 <section class="gb-roles" aria-labelledby="gb-roles-title">
 <h2 id="gb-roles-title">What changes in your queue</h2>

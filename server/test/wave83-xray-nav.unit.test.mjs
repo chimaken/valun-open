@@ -226,7 +226,7 @@ test('the front door footer keeps /pricing, /radar and /study one click away, on
   const hrefs = html => [...html.matchAll(/<a href="([^"]+)"/g)].map(m => m[1]);
   const gb = renderGitBillsFooter();
   const vt = renderGitBillsFooter({isGitBillsHost: false});
-  assert.deepEqual(hrefs(gb), ['/docs', '/report', '/pricing', '/radar', '/study', '/contributors', '/app', 'https://github.com/fitzss/gitbills']);
+  assert.deepEqual(hrefs(gb), ['/docs', '/report', '/pricing', '/triage', '/policy', '/contributors', '/app', 'https://github.com/fitzss/gitbills']);
   assert.deepEqual(hrefs(vt), ['/gitbills/docs', '/gitbills/report', '/gitbills/pricing', '/radar', '/study', '/gitbills/contributors', '/app', 'https://github.com/fitzss/gitbills']);
   assert.ok(gb.includes(`<p>GitBills${DOT}Standing for pull requests. Free for open source.</p>`));
   assert.doesNotMatch(gb, /valun/i);
@@ -383,7 +383,7 @@ test('author_github_record: a record of the same login (any case) shows in the s
     external_merge_rate: null, recent_7d_external_prs: 0, standing_tier: 'newcomer'})})).body;
   assert.ok(none.includes(`Cross-repo GitHub: <strong>0 external merges</strong>${DOT}0 opened in 7d${DOT}<a href="/contributors/newbie">standing</a>`));
   // The honest note says whose counts they are.
-  assert.ok(burst.includes('from GitHub&#39;s search: GitHub&#39;s counts, not GitBills receipts.'));
+  assert.ok(burst.includes('Cross-repo counts come from public GitHub search, not App receipts.'));
 });
 
 test('the additions are asked for a page or its JSON only, never kept: not for a card, a refusal or an invalid address; what throws is left out', async () => {
@@ -569,7 +569,9 @@ test('agents_policy: a fourth card, Passed, Needs vouch or Violated with the rul
     assert.deepEqual(r.payload.agents_policy, {detected: true, path: 'AGENTS.md', source: 'explicit_section', policy_sha256: violated.policy.policy_sha256,
       status: 'blocked_policy', passes: false, violation_codes: ['missing_linked_issue', 'missing_tests_for_code'], exempt: null,
       not_evaluated: ['max_open_prs_per_author'], policy_url: `${h.origin}${h.prefix}/policy/acme/widgets`});
-    assert.ok(html.includes('The AGENTS.md check reads <code>AGENTS.md</code> on the default branch'));
+    assert.ok(html.includes(h.isGitBillsHost
+      ? 'Policy read from <code>AGENTS.md</code> on the default branch.'
+      : 'The AGENTS.md check reads <code>AGENTS.md</code> on the default branch'));
   }
   // As a function of (receipt, ref): evaluateReceiptAgentsPolicy over a file read for that repository.
   const seen = [];

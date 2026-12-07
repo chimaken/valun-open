@@ -333,7 +333,7 @@ export function renderTabPage(stats, {query, origin = 'https://valun.tech', isGi
   const table = (key, title) => `<section><h3>${title}</h3><p>${count(stats[key].tab_count)} recorded tabs</p><div class="table-wrap"><table class="plain"><thead><tr><th scope="col">Payer → payee</th><th scope="col">Calls</th><th scope="col">Cumulative claim</th></tr></thead><tbody>${stats[key].tabs.map(t => `<tr><td>${esc(publicText(t.payer_handle))} → ${esc(publicText(t.payee_handle))}</td><td>${count(t.call_seq)}</td><td>${esc(publicText(t.amount_display))}</td></tr>`).join('') || '<tr><td colspan="3">No recorded vouchers in this group.</td></tr>'}</tbody></table></div></section>`;
   // W73-02: Derive CLI version strictly from the server's validated client pin (never advertise a version newer than CLIENT).
   const verMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client ?? ''));
-  const ver = verMatch ? verMatch[1] : '0.9.27';
+  const ver = verMatch ? verMatch[1] : '0.9.28';
   const verParts = ver.split('.').map(Number);
   const supportsPrFlag = verParts[0] > 0 || verParts[1] > 9 || (verParts[1] === 9 && verParts[2] >= 16);
   // No user-controlled client spec is interpolated into executable commands.

@@ -708,11 +708,16 @@ test('W86B the reviews card: each reviewer linked to their standing page and to 
       + ' (<a href="https://github.com/acme/widgets/pull/7#issuecomment-502" rel="noopener noreferrer">comment on GitHub</a>)'
       + `${DOT}<a href="${h.prefix}/contributors/reviewer-one">@reviewer-one</a>: Fail-before / pass-after execution review of <code>${HEAD7}</code>`
       + ' (<a href="https://github.com/acme/widgets/pull/7#issuecomment-501" rel="noopener noreferrer">comment on GitHub</a>)</span></li>'), h.name);
-    assert.ok(html.includes('<p class="receipt-verdict ready" id="receipt-verdict"><strong>READY FOR REVIEW</strong> <span>No VOUCHED.td here: a public execution review by @scout-sam'
-      + ' names this exact head commit, and the diff is clean (security grade A, no signal). Review as usual.</span></p>'), h.name);
-    assert.ok(html.includes('An execution review is a public comment on this pull request by someone other than its author that names this head commit'), h.name);
-    assert.ok(html.includes('GitBills checks the comment, who wrote it and the commit it names, not the run it reports.'));
-    assert.ok(html.includes('With no VOUCHED.td on the default branch, the author&#39;s public GitHub record or a public execution review of this head commit stands in for one'));
+    assert.ok(html.includes('<p class="receipt-verdict ready" id="receipt-verdict"><strong>READY FOR REVIEW</strong> <span>Clean diff (security grade A, no signal) -- a public execution review by @scout-sam'
+      + ' names this exact head commit. Review as usual.</span></p>'), h.name);
+    if (h.isGitBillsHost) {
+      assert.ok(html.includes('Reviews check comment author and head commit, not test runs.'), h.name);
+      assert.ok(!html.includes('VOUCHED.td'), h.name);
+    } else {
+      assert.ok(html.includes('An execution review is a public comment on this pull request by someone other than its author that names this head commit'), h.name);
+      assert.ok(html.includes('GitBills checks the comment, who wrote it and the commit it names, not the run it reports.'));
+      assert.ok(html.includes('With no VOUCHED.td on the default branch, the author&#39;s public GitHub record or a public execution review of this head commit stands in for one'));
+    }
     assert.ok(html.includes('<h2 id="vouch-head">Maintainers: vouch this exact commit</h2>'), 'the vouch box stays');
     // The meta tags name the standing by its fixed label, never a login.
     const metas = [...r.body.matchAll(/<meta (?:name|property)="(?:description|og:description|twitter:description)" content="([^"]*)">/g)].map(m => m[1]);
@@ -726,10 +731,10 @@ test('W86B the reviews card: each reviewer linked to their standing page and to 
   // With the AGENTS.md check too: five cards; a record and a review in the sentence.
   const five = await answer(receiptOf(), {query: '', publicReviews: reviewFor(), authorGithubRecord: recordOf(), agentsPolicy: policyFor(POLICY_TEXT.welcome)});
   assert.ok(five.body.includes('<h2 id="checks-head">Five checks</h2>'));
-  assert.ok(five.body.includes('No VOUCHED.td here: the author&#39;s public GitHub record shows 4 external merges (80%) in other owners&#39; repositories and a public execution review by @reviewer-one names this exact head commit'));
+  assert.ok(five.body.includes('Clean diff (security grade A, no signal) -- the author&#39;s public GitHub record shows 4 external merges (80%) in other owners&#39; repositories and a public execution review by @reviewer-one names this exact head commit'));
   // A record alone: its own sentence; no reviews card.
   const rec = await answer(receiptOf(), {query: '', authorGithubRecord: recordOf()});
-  assert.ok(rec.body.includes('No VOUCHED.td here: the author&#39;s public GitHub record shows 4 external merges (80%) in other owners&#39; repositories, and the diff is clean'));
+  assert.ok(rec.body.includes('Clean diff (security grade A, no signal) -- the author&#39;s public GitHub record shows 4 external merges (80%) in other owners&#39; repositories. Review as usual.'));
   assert.ok(!rec.body.includes('Execution Reviews') && rec.body.includes('<h2 id="checks-head">Three checks</h2>'));
   // The comments read, none a review: no card, and the JSON says so.
   const zero = await answer(receiptOf(), {query: '', publicReviews: parseFor([commentOf('fan', 'Nice!')])});
@@ -899,7 +904,8 @@ test('W86B /contributors: the reviews in their own table, first while no merge r
   const p = createStandingResponse({store, query: 'format=json', now: NOW}).payload;
   assert.deepEqual([p.total, p.contributors.map(c => [c.login, c.merged_prs]), p.public_execution_reviews_total], [1, [['ana', 1]], 2]);
   const main = mainOf(createStandingResponse({store, now: NOW}).body);
-  assert.ok(main.indexOf('id="directory-head"') < main.indexOf('id="public-reviews-head"') && main.indexOf('id="public-reviews-head"') < main.indexOf('id="bills-head"'));
+  assert.ok(main.indexOf('id="directory-head"') < main.indexOf('id="public-reviews-head"')
+    && main.indexOf('id="public-reviews-head"') < main.indexOf('id="care-head"') && !main.includes('id="bills-head"'));
   // No review on record: the page is as it was, with no such section.
   assert.ok(!createStandingResponse({store: createStandingStore(), now: NOW}).body.includes('public-reviews-head'));
   // The newest 50 are listed, with the count of all (W86-RT: over two owners and two authors, each within its quota of 25).

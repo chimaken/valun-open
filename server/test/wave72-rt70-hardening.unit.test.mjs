@@ -445,20 +445,21 @@ test('RT70-08 (LOW-MED): gitbills.com /gate, /og/gate.svg, /gate.js, and /start 
   assert.ok(!gbLanding.includes('href="/start"'));
   assert.ok(gbLanding.includes('href="/install">Start guide</a>'));
 
-  // HTTP GET /start on gitbills.com redirects 302 -> /install (never serves public/start.html with Ergo/tERG)
+  // HTTP GET /start on gitbills.com is sealed with a clean 404 (never serves public/start.html with Ergo/tERG)
   const srv = http.createServer(createHandler({service: {}, mcp: {}, cfg: {deployment: 'testnet'}, publicDir: path.resolve('public')}));
   await new Promise(r => srv.listen(0, '127.0.0.1', r));
   try {
     const res = await new Promise((resolve, reject) => {
       const req = http.request({hostname: '127.0.0.1', port: srv.address().port, path: '/start', method: 'GET', headers: {Host: 'gitbills.com'}}, r => {
-        r.resume();
-        resolve({status: r.statusCode, location: r.headers.location});
+        const chunks = [];
+        r.on('data', c => chunks.push(c));
+        r.on('end', () => resolve({status: r.statusCode, text: Buffer.concat(chunks).toString('utf8')}));
       });
       req.on('error', reject);
       req.end();
     });
-    assert.equal(res.status, 302);
-    assert.equal(res.location, '/install');
+    assert.equal(res.status, 404);
+    assert.doesNotMatch(res.text, /\bErgo\b|\btERG\b|\bnanoERG\b|\bvalun\b/i);
   } finally {
     await new Promise(r => srv.close(r));
   }

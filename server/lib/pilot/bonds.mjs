@@ -424,7 +424,7 @@ function pageOptions(query, client) {
   const q = parseQuery(query, ['repo', 'maintainer', 'bond_credits', 'handle', 'format']);
   if (q.format !== undefined && !['html', 'json'].includes(q.format)) invalidQuery();
   if (q.handle !== undefined && (typeof q.handle !== 'string' || !HANDLE_RE.test(q.handle) || safeText(q.handle) !== q.handle)) invalidQuery();
-  const version = /^valun==([0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4})$/.exec(client ?? 'valun==0.9.27');
+  const version = /^valun==([0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4})$/.exec(client ?? 'valun==0.9.28');
   if (!version) invalidQuery();
   return {...workflowOptions({repo: q.repo, maintainer: q.maintainer, bondCredits: q.bond_credits, clientVersion: version[1]}), handle: q.handle, format: q.format};
 }
@@ -442,7 +442,7 @@ function pagePayload(pilot, query, {origin, client}) {
     passport: options.handle ? buildContributorPassport(pilot, options.handle, {origin: baseOrigin}) : null};
 }
 
-export function renderBondPage(payload, {query, origin = 'https://valun.tech', isGitBillsHost = false, client = 'valun==0.9.27'} = {}) {
+export function renderBondPage(payload, {query, origin = 'https://valun.tech', isGitBillsHost = false, client = 'valun==0.9.28'} = {}) {
   const options = pageOptions(query ?? {repo: payload.repo, maintainer: payload.maintainer, bond_credits: payload.bond_credits}, client);
   const baseOrigin = publicOrigin(origin), s = payload.summary ?? {}, prefix = isGitBillsHost ? '' : '/gitbills';
   const credits = formatCredits(options.amount, {scale: MICRO_CREDITS}).split(' ')[0];
@@ -456,14 +456,14 @@ export function renderBondPage(payload, {query, origin = 'https://valun.tech', i
 <dl class="facts"><div><dt>Active bonds</dt><dd>${count(s.active_bonds)}</dd></div><div><dt>Released bonds</dt><dd>${count(s.released_bonds)}</dd></div><div><dt>Forfeit rate</dt><dd>${count(s.global_forfeit_rate_bps)} bps · ${count(s.released_bonds) + count(s.forfeited_bonds)} resolved records</dd></div><div><dt>Operator / team</dt><dd>${count(s.operator_and_team_bonds)}</dd></div><div><dt>Independent</dt><dd>${count(s.independent_bonds)}</dd></div><div><dt>Unregistered</dt><dd>${count(s.unregistered_bonds)}</dd></div></dl>
 <section><h2>Install your review gate</h2><form class="topup-form" method="GET" action="/bond"><label for="repo">Repository</label><input id="repo" name="repo" maxlength="140" value="${esc(options.repo)}" required><label for="maintainer">Maintainer handle</label><input id="maintainer" name="maintainer" maxlength="24" value="${esc(options.maintainer)}" required><label for="bond-credits">Bond Credits</label><input id="bond-credits" name="bond_credits" type="number" min="0.1" max="1000" step="0.000001" value="${credits}" required><button type="submit">Customize Workflow</button></form>
 <p>Set <code>VALUN_BOND_IDENTITIES</code> in repository variables to link verified GitHub logins to Valun handles. The gate reads PR metadata and diff bytes only.</p>
-<p>New repo? The unified <a href="/gate">PR Gate</a> (<code>fitzss/valun-open@v0.9.27</code>, <code>mode: 'unified-gate'</code>) checks bonds, passports, peer vouches and AI slop in one fork-safe Action; this bond-only workflow remains for repos that want bonds alone.</p>
+<p>New repo? The unified <a href="/gate">PR Gate</a> (<code>fitzss/valun-open@v0.9.28</code>, <code>mode: 'unified-gate'</code>) checks bonds, passports, peer vouches and AI slop in one fork-safe Action; this bond-only workflow remains for repos that want bonds alone.</p>
 <h3>Install workflow</h3><pre class="bill-cmd"><code>${escapeHtml(payload.init_command ?? '')}</code></pre><h3>Inspect signed records</h3><pre class="bill-cmd"><code>${escapeHtml(payload.inspect_command ?? '')}</code></pre><h3>.github/workflows/valun-bond-gate.yml</h3><pre class="bill-cmd"><code>${escapeHtml(workflow)}</code></pre></section>
 ${table('Actuarial Agent Reliability · by harness', payload.by_harness ?? [], 'agent_harness')}${table('Actuarial Agent Reliability · by backer', payload.by_backer ?? [], 'backer_handle')}
 <section><h2>Recent bond records</h2><ul class="index-list">${(payload.recent_bonds ?? []).map(b => `<li class="index-item"><div><p class="index-meta"><span class="stage">${({active: 'Bond Active', released: 'Bond Released', forfeited: 'Bond Forfeited'})[b.state] ?? 'State Unknown'}</span><span class="tag">${esc(b.who_runs)}</span></p><p>${esc(b.repo)} #${count(b.pr_number)} · @${esc(b.contributor_handle)}</p></div><p>${esc(b.amount_display)}</p></li>`).join('')}</ul>${payload.recent_bonds?.length ? '' : '<p>No bonds recorded yet.</p>'}</section>
 <p class="honesty">${esc(EVIDENCE_NOTICE)}</p><nav aria-label="Next steps"><a href="${prefix}/claim">Claim your profile</a> · <a href="${prefix}/cover">Portable Cover</a></nav><p class="provenance">${BOND_PROTOCOL} · ${PASSPORT_PROTOCOL}</p></article></main></body></html>`;
 }
 
-export function createBondResponse(pilot, query, {origin = 'https://valun.tech', isGitBillsHost = false, format = 'html', client = 'valun==0.9.27'} = {}) {
+export function createBondResponse(pilot, query, {origin = 'https://valun.tech', isGitBillsHost = false, format = 'html', client = 'valun==0.9.28'} = {}) {
   const options = pageOptions(query, client);
   const resolvedFormat = options.format ?? format;
   if (!['html', 'json'].includes(resolvedFormat)) invalidQuery();

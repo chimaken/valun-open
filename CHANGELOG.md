@@ -3,6 +3,14 @@
 Release notes for the two packages in this repository: `valun` (Python, PyPI) and `@fitzdoud/valun` (JavaScript, npm).
 The Hermes plugin keeps its own changelog in [hermes-plugin-valun](https://github.com/fitzss/hermes-plugin-valun).
 
+## 0.9.28 (2026-12-07)
+
+### Added & Hardened
+- **Wave 87 — Cold-Eyes 5-Second Comprehension Overhaul, `<15s` PR Receipt Conversion Strip, `gitbills.com` Crypto-Route `404` Seal, & `fitzss/gitbills` `v0.3.1` Pin (`server/` sync `d438cea`, `skill_pin` `deca27d1e915`):**
+  - **5-Second `gitbills.com` Comprehension, Show HN Report & PR Receipt Strip (`server/lib/pilot/gitbills-home.mjs`, `gitbills-report.mjs`, `gitbills-url-swap.mjs`, `gitbills-standing.mjs`):** Leads `/` with the URL-swap receipt flow (`github.com` -> `gitbills.com`), puts `uvx gitbills preflight` first, adds the 3-objection Show HN FAQ on `/report` under 950 words, renames PR receipt card headers to plain GitHub English (`Diff Slop Check` and `Author Track Record`) with a `<15s` Maintainer Quick-Install Strip (`/github.user.js`, `gh extension install fitzss/gh-bills`, GitHub App), prevents developer words like `"token"`/`"tokens"` from being `[omitted]`-mangled in PR titles on `/contributors/<login>`, and moves `#triage-result` above `#triage-form` on URL-swapped repository pages.
+  - **`Host: gitbills.com` Pure OSS Isolation & `fitzss/gitbills` `v0.3.1` Pin (`server/lib/http.mjs`, `product-nav.mjs`, `gitbills-study.mjs`, `gitbills-triage.mjs`):** Seals every Valun/crypto route (`/circulate`, `/endorse`, `/houses`, `/zcash`, `/tab`, `/coop`, `/bond`, `/tasks`, `/network`, `/start`, `/home`, `/trust`, `/bills`, `/counters`, `/bill/*`, `/counter/*`, `/agent/*`, `/backer/*`, `/loop/*`) behind HTTP `404` (`no-store`, `noindex`) on `Host: gitbills.com` while preserving `200` on `valun.tech`, removes `/valun vouch` and `@fitzdoud/valun` references from `gitbills.com/triage`, and pins `fitzss/gitbills` `v0.3.1` (`627472c4c573a6f1f093bc640abc2db43a84f1d4`).
+  - **Action Release Pin (`0.9.27` -> `9ecb95cb4b42876bb1175097fe7d410faf3af119`):** Records `v0.9.27`'s commit SHA in `GATE_ACTION_RELEASE_COMMITS` across `js/src/gate.js` and `python/src/valun/gate.py`.
+
 ## 0.9.27 (2026-12-07)
 
 ### Added & Hardened

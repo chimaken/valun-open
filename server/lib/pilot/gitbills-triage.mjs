@@ -202,7 +202,7 @@ const MAX_SIGNALS_SHOWN = 12;
 const MAX_PATHS_SHOWN = 12;
 const MAX_LOGINS_SHOWN = 100;
 const DIFF_CONCURRENCY = 6;
-const DEFAULT_VERSION = '0.9.27';
+const DEFAULT_VERSION = '0.9.28';
 const CLIENT_RE = /^valun==((?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,3}))$/;
 const OWNER_SEG_RE = /^[A-Za-z0-9_.-]{1,39}$/;
 const REPO_SEG_RE = /^[A-Za-z0-9_.-]{1,100}$/;
@@ -242,6 +242,29 @@ const safeJson = v => JSON.stringify(v).replace(/[<>&]|[^\x00-\x7e]/g, c => `\\u
 const clientVersion = client => (typeof client === 'string' && CLIENT_RE.exec(client)?.[1]) || DEFAULT_VERSION;
 const initCommand = version => `npx --yes @fitzdoud/valun@${version} gate init --write`;
 const WORKFLOW_PATH = '.github/workflows/valun-gate.yml';
+const GITBILLS_WORKFLOW_PATH = '.github/workflows/gitbills.yml';
+const STANDALONE_RELEASE = 'v0.3.1';
+const STANDALONE_RELEASE_COMMIT = '627472c4c573a6f1f093bc640abc2db43a84f1d4';
+const STANDALONE_APP_INSTALL_URL = 'https://github.com/apps/gitbills-pr-gate/installations/new';
+const STANDALONE_GH_EXTENSION_INSTALL_COMMAND = 'gh extension install fitzss/gh-bills';
+const isGitBillsOrigin = origin => {
+  try {
+    const h = new URL(origin).hostname.toLowerCase();
+    return h === 'gitbills.com' || h.endsWith('.gitbills.com');
+  } catch {
+    return false;
+  }
+};
+const gitBillsSetup = () => {
+  const ver = STANDALONE_RELEASE.replace(/^v/, '');
+  return {
+    init_command: STANDALONE_GH_EXTENSION_INSTALL_COMMAND,
+    cli_command: `uvx --from gitbills==${ver} gitbills triage`,
+    app_install_url: STANDALONE_APP_INSTALL_URL,
+    workflow_path: GITBILLS_WORKFLOW_PATH,
+    action_ref: `fitzss/gitbills@${STANDALONE_RELEASE_COMMIT}`,
+  };
+};
 // W76: the GitBills GitHub App's install link (gitbills-app-install.mjs githubAppStatus), taken only in its exact shape
 // and only when its slug holds none of the gate's words, so the page and its JSON keep to them whatever the caller gave.
 const APP_INSTALL_URL_RE = /^https:\/\/github\.com\/apps\/([a-z0-9][a-z0-9-]{0,99})\/installations\/new$/;
@@ -881,6 +904,7 @@ export function buildTriageMarkdownReport(result) {
   const origin = siteOrigin(result?.origin, true);
   const host = new URL(origin).hostname;
   const brand = host === 'gitbills.com' || host.endsWith('.gitbills.com') ? 'GitBills' : 'Valun';
+  const vouchCmd = brand === 'GitBills' ? '/gitbills vouch' : '/valun vouch';
   const lines = [`## PR queue triage: ${code(repo)}`, ''];
   const listed = int(summary.open_prs_listed ?? prs.length);
   if (!listed) {
@@ -943,7 +967,7 @@ export function buildTriageMarkdownReport(result) {
     }
     const flags = arr(p.queue_flags).map(f => (f === 'micro_pr_burst' ? `micro-PR burst (${int(p.burst_count)} open PRs from this author)`
       : label(REASON_LABELS, f) ?? code(f)));
-    return `${flags.length ? `${flags.join(', ')}; ` : ''}${change(p)}${routine(p)}; comment ${code('/valun vouch')} to fast-track`;
+    return `${flags.length ? `${flags.join(', ')}; ` : ''}${change(p)}${routine(p)}; comment ${code(vouchCmd)} to fast-track`;
   };
   let vouchable = 0;
   for (const b of TRIAGE_BUCKETS) {
@@ -957,8 +981,8 @@ export function buildTriageMarkdownReport(result) {
     lines.push('');
   }
   if (vouchable) {
-    lines.push('### How to vouch', '', 'With the PR Gate workflow installed, a maintainer\'s comment on a clean pull request fast-tracks its author:', '',
-      '```text', '/valun vouch', '```', '');
+    lines.push('### How to vouch', '', `With the ${brand === 'GitBills' ? 'GitBills App or PR Gate workflow' : 'PR Gate workflow'} installed, a maintainer's comment on a clean pull request fast-tracks its author:`, '',
+      '```text', vouchCmd, '```', '');
     if (v.detected === true) {
       const authors = [...new Set(prs.filter(p => p.bucket === 'batch_triage_bursts_and_vendors' || p.bucket === 'newcomers_awaiting_vouch')
         .map(p => p.author).filter(a => typeof a === 'string' && LOGIN_RE.test(a)))];
@@ -987,7 +1011,7 @@ export async function triagePublicGithubRepo(pilot, body, {
   now,
   fetchImpl = defaultPublicGitHubFetch,
   githubToken,
-  client = 'valun==0.9.27',
+  client = 'valun==0.9.28',
   actionSha,
   cache = null,
   cacheTtlMs = 60_000,
@@ -1184,11 +1208,13 @@ export async function triagePublicGithubRepo(pilot, body, {
     prs: rows,
     skipped_too_large: skipped,
     markdown_report: '',
-    setup: {
-      init_command: initCommand(version),
-      workflow_path: WORKFLOW_PATH,
-      action_ref: valunActionPin(version, actionSha).ref,
-    },
+    setup: isGitBillsOrigin(cleanOrigin)
+      ? gitBillsSetup()
+      : {
+        init_command: initCommand(version),
+        workflow_path: WORKFLOW_PATH,
+        action_ref: valunActionPin(version, actionSha).ref,
+      },
     links: {
       triage: `${cleanOrigin}/triage?repo=${repoParam}`,
       gate_scan: `${cleanOrigin}/gate?scan=${encodeURIComponent(req.repo)}`,
@@ -1223,6 +1249,10 @@ function triageClient(config) {
   var seq = 0;
   // W77: a URL-swap page (/owner/repo, gitbills-url-swap.mjs) names its repository on the form; it runs on load.
   var pageRepo = form && typeof form.getAttribute === 'function' ? cleanRepo(form.getAttribute('data-triage-repo')) : null;
+  var hostName = '';
+  try { hostName = String((window.location && window.location.hostname) || '').toLowerCase(); } catch (e) {}
+  var isGitBills = hostName === 'gitbills.com' || hostName.slice(-13) === '.gitbills.com';
+  var vouchLine = isGitBills ? '/gitbills vouch' : '/valun vouch';
 
   function has(obj, key) { return obj !== null && typeof obj === 'object' && Object.prototype.hasOwnProperty.call(obj, key); }
   function el(tag, text, cls) {
@@ -1369,7 +1399,7 @@ function triageClient(config) {
       actions.appendChild(link('Inspect on PR Gate', '/gate?pr=' + encodeURIComponent(repo + '#' + n), false));
     }
     if (bucketId === 'batch_triage_bursts_and_vendors' || bucketId === 'newcomers_awaiting_vouch') {
-      actions.appendChild(copyButton('/valun vouch', 'Copy /valun vouch'));
+      actions.appendChild(copyButton(vouchLine, 'Copy ' + vouchLine));
     }
     box.appendChild(actions);
     item.appendChild(box);
@@ -1451,10 +1481,21 @@ function triageClient(config) {
     if (setup.init_command) {
       var install = el('section');
       install.appendChild(el('h3', 'Gate every new pull request'));
-      install.appendChild(el('p', 'Run this in your repository checkout: it writes ' + String(setup.workflow_path || 'the workflow') + ', pinned to the Action release commit '
-        + String(setup.action_ref || '') + '. It never checks out or runs pull request code, needs no secrets and starts in advisory mode.', 'small'));
+      if (isGitBills) {
+        install.appendChild(el('p', 'Install the zero-YAML GitBills GitHub App, or triage from your terminal with gh-bills and uvx:', 'small'));
+        if (typeof setup.app_install_url === 'string' && /^https:\/\/github\.com\/apps\//.test(setup.app_install_url)) {
+          var appActions = el('p', null, 'cta');
+          appActions.appendChild(link('Install GitHub App', setup.app_install_url, true));
+          install.appendChild(appActions);
+        }
+      } else {
+        install.appendChild(el('p', 'Run this in your repository checkout: it writes ' + String(setup.workflow_path || 'the workflow') + ', pinned to the Action release commit '
+          + String(setup.action_ref || '') + '. It never checks out or runs pull request code, needs no secrets and starts in advisory mode.', 'small'));
+      }
       var cmd = el('pre', null, 'bill-cmd');
-      cmd.appendChild(el('code', setup.init_command));
+      cmd.appendChild(el('code', typeof setup.cli_command === 'string' && setup.cli_command
+        ? setup.init_command + '\n' + setup.cli_command + (repo ? ' ' + repo : '')
+        : setup.init_command));
       install.appendChild(cmd);
       install.appendChild(copyButton(setup.init_command, 'Copy setup command'));
       out.appendChild(install);
@@ -1751,12 +1792,13 @@ function renderTriagePage(p, {isGitBillsHost, swap = null}) {
 <header>
 <p class="eyebrow">${TRIAGE_PROTOCOL} · PR Queue Triage · zero checkout · no LLM</p>
 <h1 id="triage-title">${esc(swap?.headline ?? HEADLINE)}</h1>
-<p class="lede">Name a public GitHub repository. One request reads up to ${TRIAGE_MAX_LIMIT} of its newest open pull requests and sorts every one into four action buckets: what needs your attention first, what is ready for review, which newcomer pull requests to triage as a batch, and which newcomers are waiting for a vouch. A ready-to-paste Markdown report comes with it.</p>
-<p class="note" id="triage-privacy"><span class="label">Read-only</span><strong>Zero checkout · No code run · No LLM.</strong> Each diff is read through GitHub's API and checked in memory by deterministic rules. Your team is recognized from the repository itself: who merged its recent pull requests, its CODEOWNERS and its VOUCHED.td, always read from the default branch, never from a pull request. Nothing is written anywhere: a result is kept in memory for a minute at most, so a shared link opens fast.</p>
-${swap ? `${swap.banner}\n` : ''}</header>
+<p class="lede">${swap
+  ? `Live read of up to ${TRIAGE_MAX_LIMIT} newest open pull requests in ${esc(swap.repo)}, sorted into Ready, Needs Vouch, Batch and Attention with a copy-paste Markdown report.`
+  : `Name a public GitHub repository. One request reads up to ${TRIAGE_MAX_LIMIT} of its newest open pull requests and sorts every one into four action buckets: what needs your attention first, what is ready for review, which newcomer pull requests to triage as a batch, and which newcomers are waiting for a vouch. A ready-to-paste Markdown report comes with it.`}</p>
+${swap ? `${swap.banner}\n` : `<p class="note" id="triage-privacy"><span class="label">Read-only</span><strong>Zero checkout · No code run · No LLM.</strong> Each diff is read through GitHub's API and checked in memory by deterministic rules. Your team is recognized from the repository itself: who merged its recent pull requests, its CODEOWNERS and its VOUCHED.td, always read from the default branch, never from a pull request. Nothing is written anywhere: a result is kept in memory for a minute at most, so a shared link opens fast.</p>\n`}</header>
 
 <section class="launch-cta" aria-labelledby="run-head">
-<h2 id="run-head">Triage a repository</h2>
+${swap ? '<div id="triage-result" aria-live="polite"></div>\n' : ''}<h2 id="run-head">${swap ? 'Switch repository or queue depth' : 'Triage a repository'}</h2>
 <form id="triage-form" class="pr-form" method="get" action="${TRIAGE_PAGE_PATH}"${swap ? ` data-triage-repo="${esc(swap.repo)}"` : ''}>
 <label for="triage-repo">Public GitHub repository (owner/repo or its github.com address)</label>
 <input id="triage-repo" class="pr-input" name="repo" type="text" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="owner/repo" value="${esc(p.selected_repo ?? '')}">
@@ -1770,8 +1812,7 @@ ${presetButtons}
 </form>
 <p class="small">Queues change by the hour: every run reads GitHub at that moment.</p>
 <noscript><p class="note">The live triage needs this page's own script (${TRIAGE_SCRIPT_PATH}). Without it, send {"repo": "owner/repo"} as JSON to <code>POST ${TRIAGE_REPO_PATH}</code> (see the API section below).</p></noscript>
-<div id="triage-result" aria-live="polite"></div>
-</section>
+${swap ? '' : '<div id="triage-result" aria-live="polite"></div>\n'}</section>
 
 <section class="section" aria-labelledby="buckets-head">
 <p class="eyebrow">Four action buckets</p>
@@ -1796,7 +1837,7 @@ ${bucketItems}
 <p class="eyebrow">What runs on every diff</p>
 <h2 id="engines-head">Three deterministic engines</h2>
 <ol class="list">
-<li><strong>The PR Gate.</strong> <code>${SLOP_GATE_PROTOCOL}</code> Layer 1 anti-slop (a 0 to 100 score; 50 or more is slop) and Layer 2 standing: who passes without a vouch.</li>
+<li><strong>The PR Gate.</strong> <code>${isGitBillsHost ? 'diff tripwire' : SLOP_GATE_PROTOCOL}</code> Layer 1 anti-slop (a 0 to 100 score; 50 or more is slop) and Layer 2 standing: who passes without a vouch.</li>
 <li><strong>${DEEP_STATIC_RULE_IDS.length} security and supply-chain rules,</strong> graded A to F: a risk score of 25 or more, or any high or critical signal, means attention required.</li>
 <li><strong>The diff audit.</strong> <code>${AUDIT_PROTOCOL}</code>: secrets named by rule, never shown; Trojan Source characters, unsafe paths and sensitive files.</li>
 </ol>
@@ -1806,10 +1847,16 @@ ${bucketItems}
 <section class="section" aria-labelledby="install-head">
 <p class="eyebrow">Every new pull request, automatically</p>
 <h2 id="install-head">Gate your queue in one command</h2>
-<p class="measure">Run this in your repository's checkout. It writes <code>${WORKFLOW_PATH}</code>, pinned to the Action's release commit (<code>${esc(p.install.action_ref)}</code>): it runs on <code>pull_request_target</code>, reads each diff through GitHub's API, never checks out or runs pull request code, needs no secrets, and starts in advisory mode. A maintainer's <code>/valun vouch</code> comment then fast-tracks a clean newcomer.</p>
+${isGitBillsHost
+  ? `<p class="measure">Install the zero-YAML GitBills GitHub App on the repositories you choose, or triage any queue from your terminal with the <code>gh</code> extension and PyPI CLI (<code>${esc(p.install.action_ref)}</code>). A maintainer's <code>/gitbills vouch</code> comment fast-tracks a clean newcomer.</p>
+<p class="cta"><a class="btn primary" href="/app">Install GitHub App</a> <button class="btn" type="button" data-copy="${esc(p.install.init_command)}">Copy setup command</button> <a class="btn" href="/gate">Open the PR Gate</a> <a class="btn" href="/check">Open Diff X-Ray</a></p>
+<pre class="bill-cmd"><code>${esc(p.install.init_command)}</code></pre>
+<pre class="bill-cmd"><code>${esc(p.install.cli_command)}${p.selected_repo ? ` ${esc(p.selected_repo)}` : ''}</code></pre>
+${p.github_app ? `<p class="note" id="triage-app"><span class="label">Zero YAML</span><strong>Or skip the workflow file:</strong> install the GitBills GitHub App on the repositories you choose, and every new pull request gets the same gate as one sticky comment and a check. <a href="${esc(p.github_app.install_url)}">Install GitHub App</a> &middot; <a href="${esc(p.github_app.hub_path)}">All three install paths</a></p>\n` : ''}`
+  : `<p class="measure">Run this in your repository's checkout. It writes <code>${WORKFLOW_PATH}</code>, pinned to the Action's release commit (<code>${esc(p.install.action_ref)}</code>): it runs on <code>pull_request_target</code>, reads each diff through GitHub's API, never checks out or runs pull request code, needs no secrets, and starts in advisory mode. A maintainer's <code>/valun vouch</code> comment then fast-tracks a clean newcomer.</p>
 <pre class="bill-cmd"><code>${esc(p.install.init_command)}</code></pre>
 <p class="cta"><button class="btn" type="button" data-copy="${esc(p.install.init_command)}">Copy setup command</button> <a class="btn" href="/gate">Open the PR Gate</a> <a class="btn" href="/check">Open Diff X-Ray</a></p>
-${p.github_app ? `<p class="note" id="triage-app"><span class="label">Zero YAML</span><strong>Or skip the workflow file:</strong> install the GitBills GitHub App on the repositories you choose, and every new pull request gets the same gate as one sticky comment and a check. <a href="${esc(p.github_app.install_url)}">Install GitHub App</a> &middot; <a href="${esc(p.github_app.hub_path)}">All three install paths</a></p>\n` : ''}</section>
+${p.github_app ? `<p class="note" id="triage-app"><span class="label">Zero YAML</span><strong>Or skip the workflow file:</strong> install the GitBills GitHub App on the repositories you choose, and every new pull request gets the same gate as one sticky comment and a check. <a href="${esc(p.github_app.install_url)}">Install GitHub App</a> &middot; <a href="${esc(p.github_app.hub_path)}">All three install paths</a></p>\n` : ''}`}</section>
 
 <section class="section" aria-labelledby="api-head">
 <p class="eyebrow">API</p>
@@ -1820,7 +1867,7 @@ ${p.github_app ? `<p class="note" id="triage-app"><span class="label">Zero YAML<
 </section>
 </article>
 </main>
-<footer class="foot"><p>${TRIAGE_PROTOCOL} · Layer 1: ${SLOP_GATE_PROTOCOL} · audit: ${AUDIT_PROTOCOL} · ${DEEP_STATIC_RULE_IDS.length} security rules · <a href="${esc(jsonPath)}">Data as JSON</a> · <a href="/gate">PR Gate</a> · <a href="/check">Diff X-Ray</a> · <a href="/study">349-PR study</a></p></footer>
+<footer class="foot"><p>${TRIAGE_PROTOCOL} · Layer 1: ${isGitBillsHost ? 'diff tripwire' : SLOP_GATE_PROTOCOL} · audit: ${AUDIT_PROTOCOL} · ${DEEP_STATIC_RULE_IDS.length} security rules · <a href="${esc(jsonPath)}">Data as JSON</a> · <a href="/gate">PR Gate</a> · <a href="/check">Diff X-Ray</a> · <a href="/study">452-PR study</a></p></footer>
 </body>
 </html>`;
 }
@@ -1837,7 +1884,7 @@ ${p.github_app ? `<p class="note" id="triage-app"><span class="label">Zero YAML<
 // /gitbills/owner/repo, CANONICAL_PATH_RE; anything else is ignored) becomes canonical_url and json_url; with
 // urlSwapBanner true and a repo, the page takes urlSwapView's titles, headline, banner and form attribute, and the
 // descriptor a url_swap object. Left out, the page and its JSON are byte for byte as before.
-export function createTriageResponse(query, {origin, isGitBillsHost = true, format = 'html', client = 'valun==0.9.27', actionSha, githubApp = null,
+export function createTriageResponse(query, {origin, isGitBillsHost = true, format = 'html', client = 'valun==0.9.28', actionSha, githubApp = null,
   canonicalPath = null, urlSwapBanner = false} = {}) {
   const gitBills = isGitBillsHost === true;
   const fallbackFormat = FORMATS.has(format) ? format : 'html';
@@ -1857,6 +1904,7 @@ export function createTriageResponse(query, {origin, isGitBillsHost = true, form
   const version = clientVersion(client);
   const swapPath = typeof canonicalPath === 'string' && CANONICAL_PATH_RE.test(canonicalPath) ? canonicalPath : null;
   const pagePath = swapPath ?? TRIAGE_PAGE_PATH;
+  const installUrl = appInstallUrl(githubApp);
   const payload = {
     protocol: TRIAGE_PROTOCOL,
     origin: cleanOrigin,
@@ -1885,17 +1933,18 @@ export function createTriageResponse(query, {origin, isGitBillsHost = true, form
     selected_repo: q.repo?.display ?? null,
     selected_limit: q.limit ?? TRIAGE_DEFAULT_LIMIT,
     client_version: version,
-    install: {
-      init_command: initCommand(version),
-      workflow_path: WORKFLOW_PATH,
-      action_ref: valunActionPin(version, actionSha).ref,
-    },
+    install: gitBills
+      ? gitBillsSetup()
+      : {
+        init_command: initCommand(version),
+        workflow_path: WORKFLOW_PATH,
+        action_ref: valunActionPin(version, actionSha).ref,
+      },
     links: {gate: `${cleanOrigin}/gate`, check: `${cleanOrigin}/check`, study: `${cleanOrigin}/study`},
     github_app: null,
     persisted: false,
     tracker_mutated: false,
   };
-  const installUrl = appInstallUrl(githubApp);
   if (installUrl) payload.github_app = {install_url: installUrl, hub_path: '/app', hub_url: `${cleanOrigin}/app`};
   const swap = urlSwapBanner === true && swapPath && q.repo ? urlSwapView(q.repo.display, swapPath, cleanOrigin, gitBills) : null;
   if (swap) payload.url_swap = swap.json;

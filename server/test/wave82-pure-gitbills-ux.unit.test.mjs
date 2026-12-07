@@ -298,7 +298,8 @@ test('plain English on /, /docs and /pricing, on both hosts: co-sign, Reviewer S
     }
   }
   const home = words(mainOf(createGitBillsHomeResponse('').body));
-  assert.ok(home.includes('A co-signer earns a 10% Reviewer Share on funded merges, and co-signing stops automatically past 22% rejected co-signs.'));
+  assert.ok(home.includes('Experienced contributors co-sign clean newcomer commits, and an automatic circuit breaker permanently stops co-signing past 22% rejected co-signs.'));
+  assert.ok(!home.includes('Reviewer Share'), 'Reviewer Share stays on /docs and /pricing, off the front door');
   assert.ok(home.split(' ').filter(w => /[A-Za-z0-9]/.test(w)).length < 320, 'the home page stays under 320 words');
   const docs = createGitBillsDocsResponse('format=json').payload;
   assert.deepEqual(docs.github_app.commands.at(-1), {command: '/gitbills work-bill gbw_<16-hex>',

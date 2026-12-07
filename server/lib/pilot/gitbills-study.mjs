@@ -296,7 +296,7 @@ export const EMPIRICAL_STUDY_DATA = deepFreeze({
 const HEADLINE = '452 Real Pull-Request Evaluations, 88 Open-Source Repos: 91% of Rejected PRs Passed a Diff-Only Check, and 50 of 50 in a Blind Holdout.';
 const SHORT_TITLE = '452 PR Evaluations, 88 OSS Repos: Rejected PRs Passed a Diff-Only Check, 50 of 50 in a Blind Holdout';
 const WORKFLOW_PATH = '.github/workflows/valun-gate.yml';
-const DEFAULT_VERSION = '0.9.27';
+const DEFAULT_VERSION = '0.9.28';
 const SCAN_EXAMPLE_REPO = 'fitzss/valun-open';
 // The gate's live-PR circuit breaker (lib/pilot/endorse.mjs CIRCUIT_BREAKER_POLICY: more than 2,200 bps of faults at
 // 25 or more judged outcomes); the page names the judged-outcome floor next to the model's 22% threshold. Kept here so
@@ -806,7 +806,9 @@ ${regimeRows}
 <p><strong>Cash bonds fail the other way.</strong> Requiring an upfront bond stopped all slop (${over(cash.slop_leaked, cash.slop_total)}) and locked out <strong>${over(cash.zero_capital_legit_total - cash.zero_capital_legit_merged, cash.zero_capital_legit_total)}</strong> zero-capital newcomers: every legitimate PR from an author who could not post money.</p>
 <p><strong>Vouching keeps both.</strong> A collaborator's <code>/valun vouch</code> fast-tracks a clean newcomer without a bond. Acceptance houses do the same at scale and are scored on every outcome: in the model they cut slop reaching maintainers by <strong>${fig.houses_slop_reduction_vs_unfiltered_pct}%</strong> against an unfiltered queue (${over(houses.slop_leaked, houses.slop_total)}) while still merging <strong>${fig.houses_zero_capital_merged_pct}%</strong> (${over(houses.zero_capital_legit_merged, houses.zero_capital_legit_total)}) of zero-capital legitimate PRs. The <strong>${houses.breaker_threshold_pct}%</strong> fault circuit breaker is live in the gate: after ${BREAKER_MIN_JUDGED} or more judged outcomes, a house whose vouched PRs fault more than ${houses.breaker_threshold_pct}% of the time is suspended. In the model, the rubber-stamp house tripped it and was halted in epoch ${houses.rubber_stamp_halted_epoch}.</p>
 </div>
-<p class="cta"><a class="btn primary" href="/houses">Acceptance House Observatory</a> <a class="btn" href="/circulate">Vouch and circulate</a></p>
+${isGitBillsHost
+  ? '<p class="cta"><a class="btn primary" href="/contributors">Portable Contributor Standing</a> <a class="btn" href="/report">Field Report</a></p>'
+  : '<p class="cta"><a class="btn primary" href="/houses">Acceptance House Observatory</a> <a class="btn" href="/circulate">Vouch and circulate</a></p>'}
 </section>
 
 <section class="section" aria-labelledby="install-head">
@@ -829,7 +831,9 @@ ${tailoredNote}
 <input class="pr-input" id="study-payee" name="payee" type="text" maxlength="24" pattern="vp_[0-9a-f]{12}|[a-z][a-z0-9_\\-]{2,23}" placeholder="your-handle" value="${install.customized ? esc(install.payee) : ''}" autocomplete="off" autocapitalize="off" spellcheck="false">
 <button type="submit">Tailor the workflow</button>
 </form>
-<p class="cta"><a class="btn primary" href="/gate">Open the PR Gate</a> <a class="btn" href="/houses">Acceptance House Observatory</a> <a class="btn" href="/tab">Agent Tabs</a> <a class="btn" href="/study?format=json">This study as JSON</a></p>
+${isGitBillsHost
+  ? '<p class="cta"><a class="btn primary" href="/app">Install GitHub App</a> <a class="btn" href="/triage">PR Queue Triage</a> <a class="btn" href="/gate">Open the PR Gate</a> <a class="btn" href="/study?format=json">This study as JSON</a></p>'
+  : '<p class="cta"><a class="btn primary" href="/gate">Open the PR Gate</a> <a class="btn" href="/houses">Acceptance House Observatory</a> <a class="btn" href="/tab">Agent Tabs</a> <a class="btn" href="/study?format=json">This study as JSON</a></p>'}
 </section>
 
 <section class="section" aria-labelledby="honesty-head">
@@ -857,7 +861,7 @@ ${tr('Model vs. study', [`The ${commas(sim.total_synthetic_prs)}-PR comparison (
 </section>
 </article>
 </main>
-<footer class="foot"><p>${STUDY_PROTOCOL} · Layer 1: ${esc(l1.protocol)} · Layer 2: ${esc(c1l2.protocol)} · digest: ${esc(det.digest_field)} · <a href="/study?format=json">Data as JSON</a> · <a href="/gate">PR Gate</a> · <a href="/houses">Acceptance House Observatory</a></p></footer>
+<footer class="foot"><p>${STUDY_PROTOCOL} · Layer 1: ${esc(l1.protocol)} · Layer 2: ${esc(c1l2.protocol)} · digest: ${esc(det.digest_field)} · <a href="/study?format=json">Data as JSON</a> · <a href="/gate">PR Gate</a> · ${isGitBillsHost ? '<a href="/report">Field Report</a>' : '<a href="/houses">Acceptance House Observatory</a>'}</p></footer>
 </body>
 </html>`;
 }
@@ -865,7 +869,7 @@ ${tr('Model vs. study', [`The ${commas(sim.total_synthetic_prs)}-PR comparison (
 // GET /study and GET /gitbills/study. The query's format=html|json, when given, decides; else the format option. An
 // invalid query, format or origin throws PilotError invalid_query (400), as lib/http.mjs answers any PilotError.
 // actionSha overrides the SHA the install workflow pins (tests); left out, it is the release's (buildGatePayload).
-export function createStudyResponse(query, {origin = 'https://gitbills.com', isGitBillsHost = true, format = 'html', client = 'valun==0.9.27', actionSha} = {}) {
+export function createStudyResponse(query, {origin = 'https://gitbills.com', isGitBillsHost = true, format = 'html', client = 'valun==0.9.28', actionSha} = {}) {
   const q = parseStudyQuery(query);
   const fmt = q.format ?? format;
   if (!FORMATS.has(fmt)) invalidQuery();

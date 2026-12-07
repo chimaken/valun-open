@@ -254,7 +254,10 @@ test('W83 the directory\'s lookup form: under the lede in the header, a GET of u
   for (const h of HOSTS) {
     const r = createStandingResponse({store, origin: h.origin, isGitBillsHost: h.isGitBillsHost, now: T0});
     assertCleanPage(r.body, h);
-    assert.ok(r.body.includes(`on record.</p>\n${form(`${h.prefix}${CONTRIBUTORS_PATH}`)}\n</header>`), `${h.name}: the form under the lede`);
+    const action = `${h.prefix}${CONTRIBUTORS_PATH}`;
+    const examples = `<p class="small">Live examples: <a href="${action}/thomass-dev">@thomass-dev</a> &middot; <a href="${action}/jabrailkhalil">@jabrailkhalil</a> &middot; <a href="${action}/fitzss">@fitzss</a></p>`;
+    assert.ok(r.body.includes(`that merges.</p>\n${form(action)}\n${examples}\n</header>`), `${h.name}: the form and live examples under the lede`);
+    assert.ok(!r.body.includes('0 contributors on record'), `${h.name}: no 0 contributors greeting`);
     assert.equal(r.body.split('<form').length, 2, `${h.name}: one form`);
     assert.equal(r.headers['Content-Security-Policy'], STANDING_CSP);
   }

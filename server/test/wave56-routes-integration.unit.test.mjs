@@ -94,10 +94,15 @@ test('Wave56 live HTTP routes serve /xray, /network, /pioneer/<handle>, and dyna
       assert.equal(crossOriginForm.status, 403);
 
       const networkHtml = await req('GET', `${prefix}/network?credits=10&merged_prs=3&specialty=mcp&ref=thanhthiencoder`, {host});
-      assert.equal(networkHtml.status, 200);
-      assert.doesNotMatch(networkHtml.text, FORBIDDEN_RE);
-      assert.match(networkHtml.text, /Live Network &amp; Clearing Atlas/);
-      assert.match(networkHtml.text, /9\.9/);
+      if (host === 'gitbills.com') {
+        assert.equal(networkHtml.status, 404);
+        assert.doesNotMatch(networkHtml.text, FORBIDDEN_RE);
+      } else {
+        assert.equal(networkHtml.status, 200);
+        assert.doesNotMatch(networkHtml.text, FORBIDDEN_RE);
+        assert.match(networkHtml.text, /Live Network &amp; Clearing Atlas/);
+        assert.match(networkHtml.text, /9\.9/);
+      }
 
       const pioneerHtml = await req('GET', `${prefix}/pioneer/thanhthiencoder?ref=veriton-dev`, {host});
       assert.equal(pioneerHtml.status, 200);

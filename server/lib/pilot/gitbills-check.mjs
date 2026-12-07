@@ -532,7 +532,7 @@ function buildClientScript() {
     var next = el('p', null, 'cta');
     var gate = el('a', 'Scan a live GitHub repo on /gate', 'btn primary');
     gate.setAttribute('href', '/gate');
-    var study = el('a', 'Read the 60-PR study on /study', 'btn');
+    var study = el('a', 'Read the 452-PR study on /study', 'btn');
     study.setAttribute('href', '/study');
     next.appendChild(gate);
     next.appendChild(document.createTextNode(' '));
@@ -648,7 +648,7 @@ const TRACKING_PARAM_RE = /^(?:utm_[a-z_]{1,32}|fbclid|gclid|msclkid|mc_[ce]id|r
 const FORMATS = new Set(['html', 'json']);
 const QUERY_MAX = 512;
 const QUERY_HELP = 'Use only format=html or format=json and preset=<one of the four preset names>, each at most once.';
-const DEFAULT_VERSION = '0.9.27';
+const DEFAULT_VERSION = '0.9.28';
 const CLIENT_RE = /^valun==((?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,3}))$/;
 const WORKFLOW_PATH = '.github/workflows/valun-gate.yml';
 const invalidQuery = (message = QUERY_HELP) => { throw new PilotError('invalid_query', message, 400); };
@@ -877,7 +877,7 @@ ${preset ? fieldText(preset.body) : ''}</textarea>
 <pre class="bill-cmd" aria-label="${esc(install.workflow_path)}"><code>${esc(install.workflow_yaml)}</code></pre>
 <p class="measure">Or let the CLI write it for you:</p>
 <pre class="bill-cmd"><code>${esc(install.init_command)}</code></pre>
-<p class="cta"><a class="btn primary" href="/gate">Scan a live GitHub repo on /gate</a> <a class="btn" href="/study">Read the 60-PR study</a></p>
+<p class="cta"><a class="btn primary" href="/gate">Scan a live GitHub repo on /gate</a> <a class="btn" href="/study">Read the 452-PR study</a></p>
 </section>
 
 <section class="section" aria-labelledby="api-head">
@@ -889,7 +889,7 @@ ${preset ? fieldText(preset.body) : ''}</textarea>
 </section>
 </article>
 </main>
-<footer class="foot"><p>${CHECK_PROTOCOL} · Layer 1: ${SLOP_GATE_PROTOCOL} · audit: ${AUDIT_PROTOCOL} · ${rules} security rules · <a href="/check?format=json">Data as JSON</a> · <a href="/gate">PR Gate</a> · <a href="/study">60-PR study</a></p></footer>
+<footer class="foot"><p>${CHECK_PROTOCOL} · Layer 1: ${SLOP_GATE_PROTOCOL} · audit: ${AUDIT_PROTOCOL} · ${rules} security rules · <a href="/check?format=json">Data as JSON</a> · <a href="/gate">PR Gate</a> · <a href="/study">452-PR study</a></p></footer>
 </body>
 </html>`;
 }
@@ -900,7 +900,7 @@ ${preset ? fieldText(preset.body) : ''}</textarea>
 // page (W74-RT-11); when it asked for JSON (format=json in the query or the format option), it throws PilotError
 // invalid_query (400), as lib/http.mjs answers any PilotError. An invalid format or origin option throws the same.
 // actionSha overrides the SHA the install workflow pins (tests); left out, it is the release's (buildGatePayload).
-export function createCheckResponse(query, {origin = 'https://gitbills.com', isGitBillsHost = true, format = 'html', client = 'valun==0.9.27', actionSha} = {}) {
+export function createCheckResponse(query, {origin = 'https://gitbills.com', isGitBillsHost = true, format = 'html', client = 'valun==0.9.28', actionSha} = {}) {
   const gitBills = isGitBillsHost === true;
   let q;
   try {

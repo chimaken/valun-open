@@ -1158,7 +1158,7 @@ function publicStandingWords(v) {
 function verdictSentence(v) {
   if (v.verdict === 'attention_required') return `Read this first: ${v.attention_reasons.map(r => REASON_LABELS[r] ?? r).join('; ')}.`;
   if (v.verdict === 'ready_for_review' && (v.standing.decision === 'pass_public_execution_review' || v.standing.decision === 'pass_github_public_record')) {
-    return `No VOUCHED.td here: ${publicStandingWords(v)}, and the diff is clean (security grade A, no signal). Review as usual.`;
+    return `Clean diff (security grade A, no signal) -- ${publicStandingWords(v)}. Review as usual.`;
   }
   if (v.verdict === 'ready_for_review') return `Standing passes (${v.standing.label}) and no high-risk signal: review as usual.`;
   return `A clean diff (security grade ${v.security.risk_grade}) from an author without standing here yet: a maintainer's commit-pinned vouch fast-tracks it.`;
@@ -1193,7 +1193,7 @@ ${sec.signals.map(s => `<li><span class="tag">${esc(s.severity)}</span> <code>${
 ` : '';
   const vouch = v.vouch_command ? `<section aria-labelledby="vouch-head">
 <h2 id="vouch-head">Maintainers: vouch this exact commit</h2>
-<p>A repository owner, member or collaborator comments this line on the pull request. It passes ${v.head_sha ? `commit <code>${esc(v.head_sha.slice(0, 12))}</code>` : 'the current commit'} only: a new commit needs a new vouch. It takes effect where the GitBills GitHub App or the PR Gate workflow runs.</p>
+<p>Running the <a href="/app?repo=${esc(repoParam(v.repo_display))}">GitBills App</a> or PR Gate Action? A maintainer comments this line on the pull request to pass ${v.head_sha ? `commit <code>${esc(v.head_sha.slice(0, 12))}</code>` : 'the current commit'} only (a new push needs a new vouch; no effect until the App or Action is installed).</p>
 <pre class="bill-cmd"><code>${esc(v.vouch_command)}</code></pre>
 </section>
 ` : '';
@@ -1238,6 +1238,27 @@ ${esc(v.preflight_command)}</code></pre>`;
     pr ? 'An execution review is a public comment on this pull request by someone other than its author that names this head commit and reports the tests failing before the change and passing after it, or co-signs it: GitBills checks the comment, who wrote it and the commit it names, not the run it reports.' : null,
     publicStanding ? 'With no VOUCHED.td on the default branch, the author&#39;s public GitHub record or a public execution review of this head commit stands in for one; a maintainer&#39;s vouch is still the repository&#39;s own.' : null,
   ].filter(Boolean).map(s => ` ${s}`).join('');
+  const honesty = gitBills
+    ? `Read live from GitHub&#39;s REST API (cached ${PR_RECEIPT_CACHE_MS / 60_000}m): zero checkout, no code run, no LLM.${rec ? ' Cross-repo counts come from public GitHub search, not App receipts.' : ''}${ap ? ` Policy read from <code>${esc(ap.path)}</code> on the default branch.` : ''}${pr ? ' Reviews check comment author and head commit, not test runs.' : ''}`
+    : `Read live from GitHub's REST API with no checkout, no code run and no LLM, and kept ${PR_RECEIPT_CACHE_MS / 60_000} minutes. Standing here is GitHub's author association and the repository's VOUCHED.td on its default branch; the queue triage also recognizes maintainers from recent merges and CODEOWNERS, and the AI config the repository already keeps.${added}`;
+  const vtSubline = vt.detected ? `VOUCHED.td: ${esc(VOUCH_STATUS_LABELS[vt.status] ?? 'not listed')} (<code>${esc(vt.path)}</code>)${DOT}` : '';
+  const l1Heading = gitBills ? 'Diff Slop Check' : 'Layer 1 Diff Tripwire';
+  const standingHeading = gitBills ? 'Author Track Record' : 'Layer 2 Contributor Standing';
+  const nextSection = gitBills
+    ? `<section aria-labelledby="next-head">
+<h2 id="next-head">Add to your workflow in 15 seconds</h2>
+<p class="cta"><a class="btn primary" href="${esc(triagePath)}">Triage whole queue</a> <a class="btn" href="/github.user.js">Inline on github.com</a> <a class="btn" href="/app?repo=${esc(repoParam(v.repo_display))}">Install on every PR</a></p>
+<p>Or triage from your terminal with the <code>gh</code> CLI extension:</p>
+<pre class="bill-cmd"><code>gh extension install fitzss/gh-bills</code></pre>
+<h3>Contributor local pre-flight</h3>
+${preflight}
+</section>`
+    : `<section aria-labelledby="next-head">
+<h2 id="next-head">Next</h2>
+<p class="cta"><a class="btn primary" href="${esc(triagePath)}">Triage the whole queue</a> <a class="btn" href="/app?repo=${esc(repoParam(v.repo_display))}">Install on every PR</a> <a class="btn" href="/gate?pr=${esc(encodeURIComponent(`${v.repo_display}#${v.pr_number}`))}">Inspect on the PR Gate</a></p>
+<h3>Contributor local pre-flight</h3>
+${preflight}
+</section>`;
   const main = `<article class="bill-card" aria-labelledby="receipt-title">
 <header class="bill-head">
 <p class="eyebrow">GitBills PR Receipt ${MIDDOT} Replace &quot;hub&quot; with &quot;bills&quot; in any GitHub URL</p>
@@ -1249,9 +1270,9 @@ ${gist}
 <section aria-labelledby="checks-head">
 <h2 id="checks-head">${['Three', 'Four', 'Five'][cardCount - 3]} checks</h2>
 <ul class="badges receipt-cards">
-<li class="badge"><span class="label">Layer 1 Diff Tripwire</span><span class="value ${l1.flagged ? 'verdict-flagged' : 'verdict-clean'}">${l1.score}/100${DOT}${l1.flagged ? 'flagged' : 'clean'}</span><span class="small">${l1.reasons.length ? `Rules: ${codes(l1.reasons)}` : 'Below the flag line (50 of 100).'}</span></li>
+<li class="badge"><span class="label">${l1Heading}</span><span class="value ${l1.flagged ? 'verdict-flagged' : 'verdict-clean'}">${l1.score}/100${DOT}${l1.flagged ? 'flagged' : 'clean'}</span><span class="small">${l1.reasons.length ? `Rules: ${codes(l1.reasons)}` : 'Below the flag line (50 of 100).'}</span></li>
 <li class="badge"><span class="label">${DEEP_STATIC_RULE_IDS.length}-Rule Security X-Ray</span><span class="value ${sec.risk_grade === 'A' ? 'verdict-clean' : 'verdict-flagged'}">Grade ${esc(sec.risk_grade)}</span><span class="small">${plural(sec.signal_count, 'signal')}${DOT}risk score ${sec.risk_score}${DOT}${sec.secret_findings.length ? `secret patterns (values never shown): ${codes(sec.secret_findings)}` : 'no confirmed secret'}${sec.audit_findings.length ? `${DOT}audit: ${codes(sec.audit_findings)}` : ''}</span></li>
-<li class="badge"><span class="label">Layer 2 Contributor Standing</span><span class="value${v.standing.passes ? ' verdict-clean' : ''}">${esc(v.standing.label)}</span><span class="small">VOUCHED.td: ${vt.detected ? `${esc(VOUCH_STATUS_LABELS[vt.status] ?? 'not listed')} (<code>${esc(vt.path)}</code>)` : 'none on the default branch'}${DOT}GitHub association <code>${esc(v.author_association)}</code></span>${crossRepo}</li>
+<li class="badge"><span class="label">${standingHeading}</span><span class="value${v.standing.passes ? ' verdict-clean' : ''}">${esc(v.standing.label)}</span><span class="small">${vtSubline}GitHub role <code>${esc(v.author_association)}</code></span>${crossRepo}</li>
 ${policyCard}${reviewsCard}</ul>
 ${signals}</section>
 ${vouch}${share}<section aria-labelledby="facts-head">
@@ -1259,7 +1280,7 @@ ${vouch}${share}<section aria-labelledby="facts-head">
 <summary id="facts-head">Receipt audit hashes &amp; metadata</summary>
 <dl class="facts">
 <div><dt>Pull request</dt><dd><a href="${esc(v.pr_url)}" rel="noopener noreferrer">github.com/${esc(v.repo_display)}/pull/${v.pr_number}</a>${DOT}${esc(stateText(v))}</dd></div>
-<div><dt>Author</dt><dd>${v.author ? `<code>${esc(v.author)}</code>` : 'unknown'}${DOT}GitHub association <code>${esc(v.author_association)}</code></dd></div>
+<div><dt>Author</dt><dd>${v.author ? `<code>${esc(v.author)}</code>` : 'unknown'}${DOT}GitHub role <code>${esc(v.author_association)}</code></dd></div>
 <div><dt>Head commit</dt><dd>${v.head_sha ? `<code>${esc(v.head_sha)}</code>` : 'unknown'}</dd></div>
 <div><dt>Diff</dt><dd>+${v.lines_added}/-${v.lines_removed} in ${plural(v.files_changed, 'file')}${v.partially_scanned ? `${DOT}partially scanned (over 256 KiB)` : ''}</dd></div>
 <div><dt>Diff sha256</dt><dd>${v.diff_sha256 ? `<code>${esc(v.diff_sha256)}</code>` : 'none (empty diff)'}</dd></div>
@@ -1268,13 +1289,8 @@ ${vouch}${share}<section aria-labelledby="facts-head">
 </dl>
 </details>
 </section>
-<section aria-labelledby="next-head">
-<h2 id="next-head">Next</h2>
-<p class="cta"><a class="btn primary" href="${esc(triagePath)}">Triage the whole queue</a> <a class="btn" href="/app?repo=${esc(repoParam(v.repo_display))}">Install on every PR</a> <a class="btn" href="/gate?pr=${esc(encodeURIComponent(`${v.repo_display}#${v.pr_number}`))}">Inspect on the PR Gate</a></p>
-<h3>Contributor local pre-flight</h3>
-${preflight}
-</section>
-<p class="honesty">Read live from GitHub's REST API with no checkout, no code run and no LLM, and kept ${PR_RECEIPT_CACHE_MS / 60_000} minutes. Standing here is GitHub's author association and the repository's VOUCHED.td on its default branch; the queue triage also recognizes maintainers from recent merges and CODEOWNERS, and the AI config the repository already keeps.${added}</p>
+${nextSection}
+<p class="honesty">${honesty}</p>
 </article>`;
   return keepCodeWhole(`<!doctype html>
 <html lang="en">

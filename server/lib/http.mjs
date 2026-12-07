@@ -28,6 +28,7 @@ import {matchUrlSwapPath, matchPrReceiptOgPath, matchPrReceiptPngPath, matchRepo
 import {createStudyResponse} from './pilot/gitbills-study.mjs';
 import {RADAR_PAGE_PATH, createRadarResponse} from './pilot/gitbills-radar.mjs';
 import {createGitBillsHomeResponse, createGitBillsDocsResponse, createGitBillsPricingResponse, renderGitBillsHomeClientScript, HOME_SCRIPT_HEADERS, GITBILLS_HOME_SCRIPT_PATH, GITBILLS_OG_IMAGE_PATH} from './pilot/gitbills-home.mjs';
+import {gitBillsNav} from './pilot/product-nav.mjs';
 import {createGitBillsReportResponse} from './pilot/gitbills-report.mjs';
 import {createGitBillsUserscriptResponse, USERSCRIPT_PATH} from './pilot/gitbills-userscript.mjs';
 import {renderBrandOgPng, pngOgHeaders, pngOgNotModified} from './pilot/gitbills-png-og.mjs';
@@ -162,6 +163,40 @@ export function byteRange(header, size) {
 // the landing too, on any host.
 const HOME_HOSTS = new Set(['valun.tech', 'www.valun.tech']);
 export const GITBILLS_HOSTS = new Set(['gitbills.com', 'www.gitbills.com']);
+const GITBILLS_SEALED_ROUTE_RE = /^\/(?:gitbills\/)?(?:circulate|endorse|houses|houses\.js|zcash|tab|coop|bond|tasks|network|start|home|trust|bills|counters)(?:\/|$)|^\/(?:bill|counter|agent|backer|loop)(?:\/|$)/;
+const GITBILLS_NOT_FOUND_HEADERS = Object.freeze({
+  'Content-Security-Policy': "default-src 'none'; script-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+  'X-Content-Type-Options': 'nosniff',
+  'X-Robots-Tag': 'noindex',
+  'Referrer-Policy': 'no-referrer',
+  'Cache-Control': 'no-store',
+});
+function renderGitBillsNotFoundPage() {
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="robots" content="noindex">
+<title>Page not found &middot; GitBills</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/site.css">
+<link rel="stylesheet" href="/bill.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><a class="brand" href="/">GitBills</a><nav aria-label="Main">${gitBillsNav('')}</nav></header>
+<main id="main" class="bill">
+<article class="bill-card" aria-labelledby="not-found-title">
+<h1 id="not-found-title">Page not found</h1>
+<p class="lede">This address does not exist on GitBills. Replace <code>hub</code> with <code>bills</code> in any public GitHub repository or pull request URL to inspect its queue or PR receipt.</p>
+<p class="cta"><a class="btn primary" href="/">GitBills Home</a> <a class="btn" href="/triage">PR Queue Triage</a> <a class="btn" href="/contributors">Contributor Standing</a></p>
+</article>
+</main>
+</body>
+</html>`;
+}
 const GITBILLS_WEBHOOK_PATHS = new Set(['/pilot/v1/gitbills/webhooks/stripe', '/pilot/v1/gitbills/webhooks/btcpay', GITHUB_WEBHOOK_PATH]);
 const WEBHOOK_ERRORS = Object.freeze({
   invalid_field: [400, 'Invalid webhook.'],
@@ -409,6 +444,13 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
     const GH = req.method === 'GET' || req.method === 'HEAD';
     const hostName = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '');
     const isGitBillsHost = GITBILLS_HOSTS.has(hostName);
+    if (isGitBillsHost && GITBILLS_SEALED_ROUTE_RE.test(p)) {
+      if (url.searchParams.get('format') === 'json') {
+        return send(res, 404, {error: 'not_found', message: 'Not found on GitBills.'}, undefined,
+          {'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex'});
+      }
+      return send(res, 404, renderGitBillsNotFoundPage(), HTML, GITBILLS_NOT_FOUND_HEADERS);
+    }
     if (GH && (p === '/gitbills/cases' || (p === '/cases' && isGitBillsHost))) {
       if (pilotRoutes?.gitBillsCasesPage) return pilotRoutes.gitBillsCasesPage(req, res, url, send, clientIp);
       const r = createCasesAndRoiResponse({format: 'html', query: url.searchParams,

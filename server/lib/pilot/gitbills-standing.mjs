@@ -296,6 +296,12 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '
 const scrub = v => String(v ?? '').replace(FORBIDDEN_ALL, '[omitted]');
 // Text from GitHub (a login, a repository name) in a page: its forbidden words as [omitted], then escaped.
 const txt = v => esc(scrub(v));
+// External GitHub PR titles: scrub the gate's banned words while keeping ordinary developer identifiers intact.
+const PR_TITLE_FORBIDDEN_ALL = new RegExp(
+  `${FORBIDDEN_RE.source.replace(`|${['to', 'kens?'].join('')}`, '')}|${[['va', 'lun'], ['z', 'cash'], ['zato', 'shi'], ['shiel', 'ded']].map(p => p.join('')).join('|')}`,
+  'gi',
+);
+const prTitleTxt = v => esc(String(v ?? '').replace(PR_TITLE_FORBIDDEN_ALL, '[omitted]'));
 // A path holding a login or repository name: the letters of a forbidden word percent-encoded, so the link still opens
 // the same page while the page's text holds no such word.
 const pathSafe = p => String(p).replace(FORBIDDEN_ALL, word =>
@@ -2351,9 +2357,12 @@ function howItWorks() {
   return `<section class="section" aria-labelledby="how-head">
 <p class="eyebrow">How it works</p>
 <h2 id="how-head">How Co-signing &amp; Reviewer Share Work</h2>
+<details class="receipt-details">
+<summary>Read the 8 rules for commit-pinned receipts, co-signs &amp; the 22% circuit breaker</summary>
 <ol class="list">
 ${items.join('\n')}
 </ol>
+</details>
 </section>`;
 }
 
@@ -2442,19 +2451,37 @@ ${p.sponsor_lines.map(l => `<tr><th scope="row">${contributorLink(l.sponsor_logi
 </tbody>
 </table></div>` : '<p class="small">No sponsor line is active right now.</p>';
   // W83: the lookup form (no script): a GET of ?user=<login> here, answered with a 302 to that login's passport.
-  const lookup = `<form class="lookup-form" method="get" action="${isGitBillsHost ? CONTRIBUTORS_PATH : `/gitbills${CONTRIBUTORS_PATH}`}">
+  const lookupAction = isGitBillsHost ? CONTRIBUTORS_PATH : `/gitbills${CONTRIBUTORS_PATH}`;
+  const lookupExamples = ['thomass-dev', 'jabrailkhalil', 'fitzss']
+    .map(u => `<a href="${lookupAction}/${u}">@${u}</a>`).join(' &middot; ');
+  const lookup = `<form class="lookup-form" method="get" action="${lookupAction}">
 <label for="standing-user-input">Look up any GitHub contributor</label>
 <input id="standing-user-input" name="user" type="text" maxlength="40" placeholder="github-username" autocomplete="off" spellcheck="false" required>
 <button class="btn primary" type="submit">View Track Record &rarr;</button>
-</form>`;
+</form>
+<p class="small">Live examples: ${lookupExamples}</p>`;
   // W86B: the observed public execution reviews, first when no merge receipt is on record yet (the room is not empty),
   // else right after the contributors.
   const reviews = publicReviewsSection(p, {isGitBillsHost});
+  const countNote = p.total > 0 ? ` ${plural(p.total, 'contributor')} on record.` : '';
+  const billsSection = p.work_bills.length ? `<section class="section" aria-labelledby="bills-head">
+<p class="eyebrow">Work for review</p>
+<h2 id="bills-head">Open Review Credits</h2>
+<p class="measure">Work offered in exchange for a review, with no cash. Each Review Credit was confirmed by its proposer on the pull request it names. Propose one with a JSON POST to ${code(WORK_BILLS_PATH)}, then comment its ${code('/gitbills work-bill')} line on that pull request within 24 hours.</p>
+${workBillsTable(p.work_bills, {caption: 'Open Review Credits &middot; newest first', emptyText: 'No Review Credit is open right now.'})}
+</section>
+` : '';
+  const linesSection = p.sponsor_lines.length ? `<section class="section" aria-labelledby="lines-head">
+<p class="eyebrow">Sponsors</p>
+<h2 id="lines-head">Sponsor-backed newcomer lines</h2>
+${lines}
+</section>
+` : '';
   const main = `<article aria-labelledby="standing-title">
 <header>
 <p class="eyebrow">Contributor Standing &middot; Verified merges &amp; co-signs &middot; no score, no rank</p>
 <h1 id="standing-title">Standing you can carry, one merged pull request at a time.</h1>
-<p class="lede">Every contributor here starts at zero and earns standing the same way: a merged pull request, pinned to its commit, or a co-signature on someone else&#39;s that merges. ${plural(p.total, 'contributor')} on record.</p>
+<p class="lede">Every contributor here starts at zero and earns standing the same way: a merged pull request, pinned to its commit, or a co-signature on someone else&#39;s that merges.${countNote}</p>
 ${lookup}
 </header>
 ${p.total === 0 ? reviews : ''}${howItWorks()}
@@ -2465,18 +2492,7 @@ ${p.total === 0 ? reviews : ''}${howItWorks()}
 ${table}
 ${pager}
 </section>
-${p.total === 0 ? '' : reviews}<section class="section" aria-labelledby="bills-head">
-<p class="eyebrow">Work for review</p>
-<h2 id="bills-head">Open Review Credits</h2>
-<p class="measure">Work offered in exchange for a review, with no cash. Each Review Credit was confirmed by its proposer on the pull request it names. Propose one with a JSON POST to ${code(WORK_BILLS_PATH)}, then comment its ${code('/gitbills work-bill')} line on that pull request within 24 hours.</p>
-${workBillsTable(p.work_bills, {caption: 'Open Review Credits &middot; newest first', emptyText: 'No Review Credit is open right now.'})}
-</section>
-<section class="section" aria-labelledby="lines-head">
-<p class="eyebrow">Sponsors</p>
-<h2 id="lines-head">Sponsor-backed newcomer lines</h2>
-${lines}
-</section>
-<section class="section" aria-labelledby="care-head">
+${p.total === 0 ? '' : reviews}${billsSection}${linesSection}<section class="section" aria-labelledby="care-head">
 <p class="eyebrow">Read with care</p>
 <h2 id="care-head">What standing is, and what it is not</h2>
 <ol class="list">
@@ -2487,7 +2503,7 @@ ${lines}
 </section>
 </article>`;
   return shell({
-    title: 'Portable contributor standing', description: `Portable contributor standing on GitBills: counts of commit-pinned merge receipts and co-signs, no score and no rank. ${plural(p.total, 'contributor')} on record.`,
+    title: 'Portable contributor standing', description: `Portable contributor standing on GitBills: counts of commit-pinned merge receipts and co-signs, no score and no rank.${countNote}`,
     canonicalUrl: p.page > 1 ? `${p.canonical_url}?page=${p.page}` : p.canonical_url, ogTitle: 'Portable contributor standing on GitBills',
     ogImage: `${p.origin}/${isGitBillsHost ? 'gitbills-gate-og.png' : 'og.png'}`, ogAlt: OG_ALT, noindex: false, isGitBillsHost, main,
     footer: `${STANDING_PROTOCOL} &middot; <a href="${CONTRIBUTORS_PATH}?format=json${p.page > 1 ? `&amp;page=${p.page}` : ''}">This page as JSON</a> &middot; <a href="/gate">PR Gate</a> &middot; <a href="/app">Install hub</a>`,
@@ -2515,7 +2531,7 @@ function githubRecordSection(g, {isGitBillsHost, starter = false, hint = false})
   ].join('\n');
   const local = s => pathSafe(`${isGitBillsHost ? '' : '/gitbills'}${swapPath(s.repo, s.pr_number)}`);
   const rows = g.recent_external_merges.map(s => `<tr><th scope="row"><a href="${esc(s.github_url)}">${txt(s.repo)}#${s.pr_number}</a></th>`
-    + `<td>${s.title ? txt(s.title) : '&mdash;'}</td><td>${day(s.merged_at)}</td><td><a href="${esc(local(s))}">Receipt on GitBills</a></td></tr>`);
+    + `<td>${s.title ? prTitleTxt(s.title) : '&mdash;'}</td><td>${day(s.merged_at)}</td><td><a href="${esc(local(s))}">Receipt on GitBills</a></td></tr>`);
   const merges = rows.length ? `<div class="table-wrap"><table class="plain">
 <caption>Recent merged pull requests in repositories of other owners &middot; newest first</caption>
 <thead><tr><th scope="col">Pull request</th><th scope="col">Title</th><th scope="col">Merged</th><th scope="col">On GitBills</th></tr></thead>

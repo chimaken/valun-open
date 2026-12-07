@@ -728,16 +728,27 @@ test('receipt page: no script, /study\'s CSP, each host\'s nav, the verdict bann
     assert.ok(html.includes('<p class="ref">fix: off-by-one in pager</p>'));
     assert.ok(unwrapped(html).includes('<code>newbie</code>') && unwrapped(html).includes(`<code>${HEAD_SHA}</code>`));
     assert.ok(html.includes('<a href="https://github.com/acme/widgets/pull/2" rel="noopener noreferrer">github.com/acme/widgets/pull/2</a>'));
-    for (const label of ['Layer 1 Diff Tripwire', '14-Rule Security X-Ray', 'Layer 2 Contributor Standing']) assert.ok(html.includes(`<span class="label">${label}</span>`), label);
+    const labels = h.isGitBillsHost
+      ? ['Diff Slop Check', '14-Rule Security X-Ray', 'Author Track Record']
+      : ['Layer 1 Diff Tripwire', '14-Rule Security X-Ray', 'Layer 2 Contributor Standing'];
+    for (const label of labels) assert.ok(html.includes(`<span class="label">${label}</span>`), label);
     assert.ok(html.includes('<span class="value verdict-clean">Grade A</span>'));
     // The vouch, pinned to the head commit.
     assert.ok(html.includes(`<pre class="bill-cmd"><code>/gitbills vouch ${HEAD_SHA}</code></pre>`));
-    // Next: the queue, the install hub, the PR Gate, and the contributor's own pre-flight: GitBills' CLI from PyPI on
-    // gitbills.com (Wave 82), the pinned client on valun.tech.
+    // Next: on gitbills.com the 15s conversion strip (queue, inline userscript, App, gh-bills); on valun.tech the queue,
+    // the install hub and the PR Gate; plus the contributor's pre-flight.
     const triage = h.isGitBillsHost ? '/acme/widgets' : '/triage?repo=acme/widgets';
-    assert.ok(html.includes(`<a class="btn primary" href="${triage}">Triage the whole queue</a>`), h.name);
-    assert.ok(html.includes('<a class="btn" href="/app?repo=acme/widgets">Install on every PR</a>'));
-    assert.ok(html.includes('<a class="btn" href="/gate?pr=acme%2Fwidgets%232">Inspect on the PR Gate</a>'));
+    if (h.isGitBillsHost) {
+      assert.ok(html.includes(`<a class="btn primary" href="${triage}">Triage whole queue</a>`), h.name);
+      assert.ok(html.includes('<a class="btn" href="/github.user.js">Inline on github.com</a>'), h.name);
+      assert.ok(html.includes('<a class="btn" href="/app?repo=acme/widgets">Install on every PR</a>'), h.name);
+      assert.ok(html.includes('<pre class="bill-cmd"><code>gh extension install fitzss/gh-bills</code></pre>'), h.name);
+      assert.ok(!html.includes('Inspect on the PR Gate'), h.name);
+    } else {
+      assert.ok(html.includes(`<a class="btn primary" href="${triage}">Triage the whole queue</a>`), h.name);
+      assert.ok(html.includes('<a class="btn" href="/app?repo=acme/widgets">Install on every PR</a>'));
+      assert.ok(html.includes('<a class="btn" href="/gate?pr=acme%2Fwidgets%232">Inspect on the PR Gate</a>'));
+    }
     assert.ok(html.includes(h.isGitBillsHost ? '<pre class="bill-cmd"><code>uvx gitbills preflight</code></pre>'
       : `<pre class="bill-cmd"><code>git diff origin/main...HEAD &gt; pr.diff\nnpx --yes @fitzdoud/valun@${VERSION} gate check --diff-file pr.diff --repo acme/widgets --security</code></pre>`), h.name);
     if (h.isGitBillsHost) assert.ok(!html.includes('@fitzdoud/valun'), 'no Valun client command on gitbills.com');

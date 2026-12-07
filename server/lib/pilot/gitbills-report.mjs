@@ -26,8 +26,8 @@
 import {PilotError} from './core.mjs';
 import {renderGitBillsTopHeader, renderGitBillsFooter} from './product-nav.mjs';
 import {EMPIRICAL_STUDY_DATA, STUDY_PROTOCOL} from './gitbills-study.mjs';
-import {GITBILLS_APP_INSTALL_URL, GITBILLS_AGENTS_SNIPPET, GITBILLS_HOME_STYLE_PATH, GITBILLS_MCP_COMMAND, GITBILLS_OG_IMAGE_PATH,
-  GITBILLS_PAGE_PATHS, GITBILLS_UVX_PREFLIGHT_COMMAND} from './gitbills-home.mjs';
+import {GITBILLS_APP_INSTALL_URL, GITBILLS_AGENTS_SNIPPET, GITBILLS_EXTENSION_URL, GITBILLS_GH_EXTENSION_INSTALL_COMMAND, GITBILLS_HOME_STYLE_PATH,
+  GITBILLS_MCP_COMMAND, GITBILLS_OG_IMAGE_PATH, GITBILLS_PAGE_PATHS, GITBILLS_UVX_PREFLIGHT_COMMAND} from './gitbills-home.mjs';
 import {buildGitHubPublicRecord, CIRCUIT_BREAKER_MIN_RESOLVED, MAX_ADVERSE_RATE, STANDING_TIER_RULES} from './gitbills-standing.mjs';
 import {APP_PERMISSIONS, APP_SLUG_RE} from './gitbills-app-install.mjs';
 import {cleanGateOrigin} from './slop-gate.mjs';
@@ -339,6 +339,8 @@ function reportPayload({origin, gitBills, app}) {
     },
     adopt: {
       userscript_url: GITBILLS_USERSCRIPT_URL,
+      extension_url: GITBILLS_EXTENSION_URL,
+      gh_extension_command: GITBILLS_GH_EXTENSION_INSTALL_COMMAND,
       preflight_command: GITBILLS_UVX_PREFLIGHT_COMMAND,
       mcp_command: GITBILLS_MCP_COMMAND,
       app_install_url: installUrlOf(app),
@@ -417,7 +419,7 @@ ${sectionHead(s)}
 ${p.blind_spot.authors.map(a => cell(esc(a.label), [github, shows(a)])).join('\n')}
 </tbody>
 </table></div>
-<p>The counts are GitHub&rsquo;s own public search over pull requests the author opened in other owners&rsquo; public repositories, each search linked so anyone can re-run it. The burst warning is a fixed rule (${BURST.burst_min_prs_7d} or more in 7 days, under ${Math.round(BURST.low_merge_rate * 100)}% merged), not a score or a model. It informs a reviewer and closes nothing.</p>
+<p>Counts come from GitHub&rsquo;s public search across other owners&rsquo; repositories, each query and merge linked so alt-org farming is obvious, never hidden behind a score. The burst warning is a fixed rule (${BURST.burst_min_prs_7d} or more in 7 days, under ${Math.round(BURST.low_merge_rate * 100)}% merged). It informs a reviewer and closes nothing.</p>
 <figure class="gb-swap">
 <div class="gb-swap-diff">
 <div class="gb-swap-line gb-swap-del"><span class="gb-swap-sign" aria-hidden="true">-</span><code>git<del>hub</del>.com/owner/repo/pull/42</code></div>
@@ -448,8 +450,8 @@ ${sectionHead(s)}
 ${rows.join('\n')}
 </tbody>
 </table></div>
-<p><strong>The check flagged ${of(h.merged_flagged, h.merged_prs)} merged pull requests and caught ${of(h.rejected_caught, h.rejected_prs)} rejected ones</strong> (95% upper bound on its false-flag rate: ${pctWords(h.merged_flagged_ci95_upper_pct)}%). The rejected ones were larger and more often tested: whatever got them closed did not show in the diff&rsquo;s shape. In our ${e.balanced_benchmark.prs}-PR balanced benchmark, ${of(e.balanced_benchmark.rejected_passed_diff_only_check_v0916, e.balanced_benchmark.rejected_prs)} rejected pull requests passed it too (v0.9.16).</p>
-<p>Standing held what the diff let through, at a cost we publish: with no vouches on file, it paused all ${sd.rejected_paused} rejected pull requests and all ${sd.merged_paused} merged ones from outside each team. In advisory mode a pause is a note asking for one commit-pinned vouch; nothing fails or closes.</p>
+<p><strong>The check flagged ${of(h.merged_flagged, h.merged_prs)} merged pull requests and caught ${of(h.rejected_caught, h.rejected_prs)} rejected ones</strong> (95% upper bound on its false-flag rate: ${pctWords(h.merged_flagged_ci95_upper_pct)}%). Real rejections fail on intent, architecture fit or broken behavior: none of that shows in a static patch. In our ${e.balanced_benchmark.prs}-PR balanced benchmark, ${of(e.balanced_benchmark.rejected_passed_diff_only_check_v0916, e.balanced_benchmark.rejected_prs)} rejected pull requests passed it too (v0.9.16).</p>
+<p>Single-repo standing held what the diff missed, at a published cold-start cost: with no vouches on file, it paused all ${sd.rejected_paused} rejected pull requests and all ${sd.merged_paused} merged ones from outside each team. Pairing cross-repo merge history with advisory commit-pinned vouches lets veterans stand out on PR #1 while giving newcomers a fair path; nothing fails or closes.</p>
 <p>Layer 1 reads a diff in a ${l1.js_p50_ms} ms median on Node.js (${l1.js_p95_ms} ms p95 over the benchmark&rsquo;s ${l1.latency_sample_prs} PRs), with no checkout, no code execution and ${l1.llm_calls} LLM calls. ${runtimes} gave identical digests on ${of(h.same_digest.matching, h.same_digest.total)} holdout PRs. The method, the cohorts and the exhibits: <a href="/study">/study</a> (<a href="/study?format=json">JSON</a>).</p>
 </section>`;
 }
@@ -515,9 +517,10 @@ ${sectionHead(s)}
 </ul>
 <p><strong>Keep it in your workflow:</strong></p>
 <ul class="gb-integrations">
-<li><h3>Receipts inside GitHub</h3>
-<p>Adds a pull request&rsquo;s GitBills receipt to its github.com page. Needs a userscript manager such as Tampermonkey or Violentmonkey.</p>
-<p><a class="gb-btn" href="${esc(a.userscript_url)}" rel="noopener noreferrer">Install the userscript</a></p></li>
+<li><h3>Receipts inside GitHub or your terminal</h3>
+<p>Add inline receipts on github.com (Chrome extension, or a userscript for Tampermonkey or Violentmonkey) or triage from ${code('gh')}.</p>
+<p><a class="gb-btn" href="${esc(a.userscript_url)}" rel="noopener noreferrer">Install the userscript</a> <a class="gb-btn" href="${esc(a.extension_url)}" rel="noopener noreferrer">Chrome extension</a></p>
+<div class="gb-cmds"><div class="gb-cmd">${code(a.gh_extension_command)}</div></div></li>
 <li><h3>Before you open a pull request</h3>
 <p>Offline checks on your branch, or an MCP server for your coding agent.</p>
 <div class="gb-cmds"><div class="gb-cmd">${code(a.preflight_command)}</div><div class="gb-cmd">${code(a.mcp_command)}</div></div></li>

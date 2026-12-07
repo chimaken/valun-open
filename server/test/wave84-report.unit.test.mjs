@@ -326,9 +326,10 @@ test('W84B the page states the figures as the data has them, and the cost of sta
       'Passed the diff-only check 50 of 50 50 of 50', 'Median lines added +21 +35', 'Median files changed 2 2',
       'Added real test assertions 17 of 50 24 of 50', 'Paused by standing (outside the team) 40 of 40 50 of 50',
       'The check flagged 0 of 50 merged pull requests and caught 0 of 50 rejected ones (95% upper bound on its false-flag rate: 7.1%).',
+      'Real rejections fail on intent, architecture fit or broken behavior: none of that shows in a static patch.',
       'In our 200-PR balanced benchmark, 91 of 100 rejected pull requests passed it too (v0.9.16).',
-      'with no vouches on file, it paused all 50 rejected pull requests and all 40 merged ones from outside each team.',
-      'In advisory mode a pause is a note asking for one commit-pinned vouch; nothing fails or closes.',
+      'with no vouches on file, it paused all 50 rejected pull requests and all 40 merged ones from outside each team',
+      'Pairing cross-repo merge history with advisory commit-pinned vouches lets veterans stand out on PR #1 while giving newcomers a fair path; nothing fails or closes.',
       'Layer 1 reads a diff in a 0.35 ms median on Node.js (1.23 ms p95 over the benchmark\'s 200 PRs), with no checkout, no code execution and 0 LLM calls.',
       'The server and both open-source clients gave identical digests on 100 of 100 holdout PRs.',
       'Measured read-only on public data by the team that builds GitBills.',
@@ -417,9 +418,10 @@ test('W84B section 4: the adoption links name what exists and what each one asks
   for (const h of HOSTS) {
     const r = page(h);
     const text = seen(r.body);
-    for (const s of ['uvx gitbills preflight', 'uvx gitbills mcp', 'Needs a userscript manager such as Tampermonkey or Violentmonkey.',
+    for (const s of ['uvx gitbills preflight', 'uvx gitbills mcp', 'gh extension install fitzss/gh-bills', 'Tampermonkey or Violentmonkey',
       'It reads code, metadata and issues, and writes pull request comments and checks.']) assert.ok(text.includes(s), `${h.name}: ${s}`);
     assert.ok(r.body.includes('<a class="gb-btn" href="https://gitbills.com/github.user.js" rel="noopener noreferrer">Install the userscript</a>'), h.name);
+    assert.ok(r.body.includes('<a class="gb-btn" href="https://github.com/fitzss/gitbills/tree/main/extension" rel="noopener noreferrer">Chrome extension</a>'), h.name);
     assert.ok(r.body.includes(`<a class="gb-btn gb-btn-primary" href="${GITBILLS_APP_INSTALL_URL}" rel="noopener noreferrer">Install GitHub App</a>`), h.name);
     assert.deepEqual(r.payload.adopt.app_permissions, {...APP_PERMISSIONS});
   }
