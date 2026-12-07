@@ -28,6 +28,8 @@ import {matchUrlSwapPath, matchPrReceiptOgPath, matchPrReceiptPngPath, matchRepo
 import {createStudyResponse} from './pilot/gitbills-study.mjs';
 import {RADAR_PAGE_PATH, createRadarResponse} from './pilot/gitbills-radar.mjs';
 import {createGitBillsHomeResponse, createGitBillsDocsResponse, createGitBillsPricingResponse, renderGitBillsHomeClientScript, HOME_SCRIPT_HEADERS, GITBILLS_HOME_SCRIPT_PATH, GITBILLS_OG_IMAGE_PATH} from './pilot/gitbills-home.mjs';
+import {createGitBillsReportResponse} from './pilot/gitbills-report.mjs';
+import {createGitBillsUserscriptResponse, USERSCRIPT_PATH} from './pilot/gitbills-userscript.mjs';
 import {renderBrandOgPng, pngOgHeaders, pngOgNotModified} from './pilot/gitbills-png-og.mjs';
 import {createAgentsPolicyCache, createAgentsPolicyResponse, createAgentsPolicyBadgeResponse, fetchDefaultBranchAgentsMd, matchAgentsPolicyPath} from './pilot/gitbills-agents-policy.mjs';
 import {createStandingStore, createStandingResponse, createStandingBadgeResponse, createStandingCardResponse, createStandingApiResponse, standingPassportLogin, standingWantsGithubRecord,
@@ -226,14 +228,15 @@ const ownPage = (html, name) => (STAGING ? stagingPage(html, PUBLIC_ORIGIN) : LO
 // GitBills' own pages (Wave 78, lib/pilot/gitbills-home.mjs) by path: /, /docs and /pricing on gitbills.com (/ not on a
 // local server, whose / is its own landing on any host), and /gitbills/overview, /gitbills/docs and /gitbills/pricing
 // on both hosts. null for any other path.
-const GITBILLS_HOME_PAGES = Object.freeze({home: createGitBillsHomeResponse, docs: createGitBillsDocsResponse, pricing: createGitBillsPricingResponse});
+const GITBILLS_HOME_PAGES = Object.freeze({home: createGitBillsHomeResponse, docs: createGitBillsDocsResponse, pricing: createGitBillsPricingResponse, report: createGitBillsReportResponse});
 function gitBillsHomePageOf(p, isGitBillsHost) {
   if (p === '/gitbills/overview') return 'home';
   if (p === '/gitbills/docs') return 'docs';
   if (p === '/gitbills/pricing') return 'pricing';
+  if (p === '/gitbills/report') return 'report';
   if (!isGitBillsHost) return null;
   if (p === '/') return LOCAL ? null : 'home';
-  return p === '/docs' ? 'docs' : p === '/pricing' ? 'pricing' : null;
+  return p === '/docs' ? 'docs' : p === '/pricing' ? 'pricing' : p === '/report' ? 'report' : null;
 }
 // The flagship social card (GET /og/gitbills.png): the same bytes every time, rendered once.
 let brandOgPng = null;
@@ -537,6 +540,11 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
     // home page is a 302 to the swapped address. The bounty index that was / on gitbills.com is /bounties there.
     if (GH && p === GITBILLS_HOME_SCRIPT_PATH) {
       return send(res, 200, renderGitBillsHomeClientScript(), HOME_SCRIPT_HEADERS['Content-Type'], HOME_SCRIPT_HEADERS);
+    }
+    if (GH && (p === USERSCRIPT_PATH || p === '/gitbills/github.user.js')) {
+      if (pilotRoutes?.gitBillsUserscript) return pilotRoutes.gitBillsUserscript(req, res, url, send, clientIp);
+      const r = createGitBillsUserscriptResponse(url.searchParams);
+      return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
     }
     const homePage = GH ? gitBillsHomePageOf(p, isGitBillsHost) : null;
     if (homePage) {

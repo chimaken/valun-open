@@ -98,6 +98,7 @@ GATE_ACTION_RELEASE_COMMITS = {
     '0.9.21': '5fd775e1b95e53bf236e8766fa16838ceca8a61c',
     '0.9.22': 'f01a21ab826d1d47649562c462f1af309f0f4625',
     '0.9.23': 'b678e3cdb928d518a541e8d71f4a6907ba344c44',
+    '0.9.24': '13d3b687f44fed649bf17822bca8b32073813e6b',
 }
 _ACTION_SHA_RE = re.compile(r'[0-9a-f]{40}')
 _RELEASE_VERSION_RE = re.compile(r'([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})(?:-[A-Za-z0-9.-]+)?', re.A)

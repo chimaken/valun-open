@@ -275,7 +275,7 @@ test('constants: protocol, paths, reserved names, cache times and bounds, budget
     'owner', 'admin', 'public', 'assets', 'media', '.well-known', 'favicon.ico', 'robots.txt', 'sitemap.xml', 'llms.txt', 'skill.md', 'agents.md',
     'feed.xml', 'fonts', 'memory', 'verify', 'xray', 'cover', 'endorse', 'a2a',
     // Waves 78 to 80: GitBills' own pages at the root of gitbills.com, and the bounty index's new home.
-    'docs', 'pricing', 'contributors', 'policy', 'overview', 'bounties']) {
+    'docs', 'pricing', 'contributors', 'policy', 'overview', 'bounties', 'report', 'github.user.js']) {
     assert.ok(RESERVED_FIRST_SEGMENTS.includes(name), name);
   }
   assert.ok(RESERVED_FIRST_SEGMENTS.every(s => s === s.toLowerCase()), 'kept lowercase');
@@ -283,7 +283,7 @@ test('constants: protocol, paths, reserved names, cache times and bounds, budget
   for (const ok of ['1', '42', '9999999']) assert.match(ok, PR_NUMBER_RE);
   for (const bad of ['0', '01', '10000000', '-1', '1.0', '1e3', ' 1', '']) assert.doesNotMatch(bad, PR_NUMBER_RE, bad);
   assert.deepEqual([PR_RECEIPT_CACHE_MS, PR_RECEIPT_NOT_FOUND_MS, PR_RECEIPT_RETRY_MS], [120_000, 300_000, 60_000]);
-  assert.deepEqual([PR_RECEIPT_CACHE_MAX, PR_RECEIPT_NEGATIVE_MAX, PR_RECEIPT_PER_MINUTE, PR_RECEIPT_MAX_GITHUB_REQUESTS], [512, 512, 10, 4]);
+  assert.deepEqual([PR_RECEIPT_CACHE_MAX, PR_RECEIPT_NEGATIVE_MAX, PR_RECEIPT_PER_MINUTE, PR_RECEIPT_MAX_GITHUB_REQUESTS], [512, 512, 30, 4]);
   assert.equal(PR_RECEIPT_CSP, STUDY_CSP);
   assert.equal(PR_RECEIPT_CSP, APP_CSP);
   assert.ok(PR_RECEIPT_CSP.includes("script-src 'none'") && PR_RECEIPT_CSP.includes("default-src 'none'"));

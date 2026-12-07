@@ -43,7 +43,7 @@ export function renderGitBillsTopHeader(current = '', {isGitBillsHost = true} = 
 // valun.tech it adds where the signed receipts come from. GitBills-only pages are /gitbills/<name> on valun.tech. It
 // keeps the pages the slimmer nav dropped (Wave 83: /pricing, /radar and /study) one click away.
 const FOOTER_LINKS = Object.freeze([
-  ['docs', 'Docs'], ['pricing', 'Pricing'], ['/radar', 'Radar'], ['/study', 'Evidence'], ['contributors', 'Standing'], ['/app', 'Install'],
+  ['docs', 'Docs'], ['report', 'Report'], ['pricing', 'Pricing'], ['/radar', 'Radar'], ['/study', 'Evidence'], ['contributors', 'Standing'], ['/app', 'Install'],
 ].map(Object.freeze));
 export function renderGitBillsFooter({isGitBillsHost = true} = {}) {
   const gitBills = isGitBillsHost !== false;

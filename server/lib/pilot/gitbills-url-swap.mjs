@@ -98,7 +98,7 @@ export const RESERVED_FIRST_SEGMENTS = Object.freeze([
   'topup', 'audit', 'badge', 'og', 'gitbills', 'owner', 'admin', 'public', 'assets', 'media', '.well-known', 'favicon.ico',
   'robots.txt', 'sitemap.xml', 'llms.txt', 'skill.md', 'agents.md', 'feed.xml',
   'xray', 'cover', 'endorse', 'memory', 'verify', 'fonts', 'a2a', 'favicon.svg', 'skill-testnet.md', 'llms-testnet.txt',
-  'docs', 'pricing', 'contributors', 'policy', 'overview', 'bounties',
+  'docs', 'pricing', 'contributors', 'policy', 'overview', 'bounties', 'report', 'github.user.js',
 ]);
 const RESERVED = new Set(RESERVED_FIRST_SEGMENTS);
 export const PR_NUMBER_RE = /^[1-9][0-9]{0,6}$/;
@@ -108,9 +108,12 @@ export const PR_RECEIPT_RETRY_MS = 60_000;
 export const PR_RECEIPT_CACHE_MAX = 512;
 export const PR_RECEIPT_NEGATIVE_MAX = 512;
 // The default of the network's global budget of receipt reads (cfg.pilotPrReceiptLimitPerMinute; lib/pilot/http.mjs) and its
-// per-address share (cfg.pilotPrReceiptIpLimitPerMinute), sized below a GitHub credential's 5,000/h ceiling (W77-RT F-3).
-export const PR_RECEIPT_PER_MINUTE = 10;
-export const PR_RECEIPT_IP_PER_MINUTE = 4;
+// per-address share (cfg.pilotPrReceiptIpLimitPerMinute): bursts (Wave 84: 30 and 10, from 10 and 4). 30 a minute alone
+// would allow 7,200 GitHub reads an hour; what keeps a GitHub credential below its 5,000/h ceiling (W77-RT F-3) is the
+// hourly cap checked after them, cfg.pilotAnonGithubReadsPerHour (2,400 reads: 600 receipts of
+// PR_RECEIPT_MAX_GITHUB_REQUESTS each; W84-RT F-2).
+export const PR_RECEIPT_PER_MINUTE = 30;
+export const PR_RECEIPT_IP_PER_MINUTE = 10;
 // The metadata, the diff and VOUCHED.td (.github/VOUCHED.td, then VOUCHED.td).
 export const PR_RECEIPT_MAX_GITHUB_REQUESTS = 4;
 // /study's and /app's policy: no script, own styles, images from this origin only, forms back to it.

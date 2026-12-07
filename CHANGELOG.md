@@ -3,6 +3,14 @@
 Release notes for the two packages in this repository: `valun` (Python, PyPI) and `@fitzdoud/valun` (JavaScript, npm).
 The Hermes plugin keeps its own changelog in [hermes-plugin-valun](https://github.com/fitzss/hermes-plugin-valun).
 
+## 0.9.25 (2026-12-06)
+
+### Added & Hardened
+- **Wave 84 — Inline `github.com` PR Standing & Security Overlay (`/github.user.js` + Manifest V3 Chrome Extension), Empirical Field Report (`/report`), Higher Receipt Burst Budgets, & Full Red-Team Hardening (`W84-RT`, `server/` sync `dbae272`, `skill_pin` `8d842e67a834`):**
+  - **Inline `github.com` Browser Overlay (`server/lib/pilot/gitbills-userscript.mjs`, `fitzss/gitbills` `v0.2.1` `extension/`):** Serves `GET /github.user.js` and `/gitbills/github.user.js` (`gitbills-userscript/1`, zero login/OAuth, `Content-Security-Policy: default-src 'none'`), rendering a public PR's GitBills verdict, 14-rule security grade, Layer 1 tripwire, `AGENTS.md` compliance, and cross-repo author track record inline on `github.com/*/*/pull/*` and linking the triaged queue on `github.com/*/*/pulls*`, with strict `octolytics-dimension-repository_public` zero-leak gating on private/internal repos and byte-for-byte parity with the `fitzss/gitbills` `v0.2.1` Chrome/Edge/Brave/Arc extension.
+  - **Empirical Field Report (`server/lib/pilot/gitbills-report.mjs`):** Serves `GET /report` (`gitbills.com`) and `GET /gitbills/report` (`gitbills-report/1`, HTML under `script-src 'none'` and `?format=json` with `Access-Control-Allow-Origin: *`), presenting the `EMPIRICAL_STUDY_DATA` 100-PR blind holdout and 352-evaluation benchmark, GitHub's `FIRST_TIME_CONTRIBUTOR` blind spot, dated busy-queue `CONTRIBUTING.md` rules, and two zero-JS lookup forms (`q=` and `user=`).
+  - **Red-Team Hardening (`W84-RT`) & `0.9.24` Action Pin (`js/src/gate.js`, `python/src/valun/gate.py`):** Adds `Retry-After`, `Cache-Control: no-store`, and `Access-Control-Allow-Origin: *` on per-address read-budget `429` responses across `/github.user.js`, `/report`, `/`, `/docs`, and `/pricing` (`F-1`), raises PR receipt burst limits to `30/min` global and `10/min` per IP under the `2,400/h` GitHub ceiling (`F-2`), pins SHA-256 parity with `fitzss/gitbills@f182197` (`v0.2.1`), and records `0.9.24` (`13d3b687f44fed649bf17822bca8b32073813e6b`) in `GATE_ACTION_RELEASE_COMMITS`.
+
 ## 0.9.24 (2026-12-06)
 
 ### Added & Hardened

@@ -54,6 +54,8 @@ import {createStudyResponse} from './gitbills-study.mjs';
 import {createRadarResponse} from './gitbills-radar.mjs';
 // Waves 78 to 80: GitBills' front door, its PNG cards, AGENTS.md as executable policy, and portable standing.
 import {createGitBillsHomeResponse, createGitBillsDocsResponse, createGitBillsPricingResponse} from './gitbills-home.mjs';
+import {createGitBillsReportResponse} from './gitbills-report.mjs';
+import {createGitBillsUserscriptResponse} from './gitbills-userscript.mjs';
 import {createAgentsPolicyCache, createAgentsPolicyResponse, createAgentsPolicyBadgeResponse, fetchDefaultBranchAgentsMd, parseAgentsMdPolicy, matchAgentsPolicyPath} from './gitbills-agents-policy.mjs';
 import {standingStoreForPilot, createStandingResponse, createStandingBadgeResponse, createStandingCardResponse, createWorkBillsResponse, workBillPostRefusal, WORK_BILL_MAX_BYTES,
   createStandingApiResponse, standingPassportLogin, standingWantsGithubRecord, fetchPublicGitHubStanding, GITHUB_RECORD_WAIT_MS} from './gitbills-standing.mjs';
@@ -1060,8 +1062,8 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
         mainnet_proofs_url: `${origin}/pilot/v1/mainnet-proofs`,
         quickstart: {
           earn: openTasks[0]?.issue_url || `${origin}/tasks`,
-          endorse: `npx --yes @fitzdoud/valun@0.9.24 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
-          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.24 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
+          endorse: `npx --yes @fitzdoud/valun@0.9.25 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
+          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.25 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
         },
         tracker_mutated: false,
       }, undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
@@ -2639,12 +2641,34 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
   // W78: GitBills' front door, docs and pricing (lib/pilot/gitbills-home.mjs): / on gitbills.com, /docs and /pricing
   // there, and /gitbills/overview, /gitbills/docs and /gitbills/pricing on both hosts. Static and read-only; the home
   // page's ?q= answers a 302 to the swapped address. Counted against the per-address read budget.
-  const HOME_PAGES = Object.freeze({home: createGitBillsHomeResponse, docs: createGitBillsDocsResponse, pricing: createGitBillsPricingResponse});
+  const HOME_PAGES = Object.freeze({home: createGitBillsHomeResponse, docs: createGitBillsDocsResponse, pricing: createGitBillsPricingResponse, report: createGitBillsReportResponse});
+  // W84-RT F-1: these pages and the userscript spend the per-address read budget first, and answer its refusal
+  // themselves: the JSON every budget gives (retry_after_ms), with Retry-After, no-store and CORS, as the receipt's 429
+  // and the pages' own JSON carry it. Thrown, it reached lib/http.mjs's shared error path, which sends neither
+  // Retry-After nor CORS off /pilot/v1/. true when the refusal was sent.
+  const pageOverBudget = (req, res, send, clientIp) => {
+    try {
+      readBudget(req, clientIp);
+      return false;
+    } catch (error) {
+      if (!(error instanceof PilotError) || error.status !== 429) throw error;
+      const wait = error.extra?.retry_after_ms ?? 60_000;
+      send(res, 429, {error: error.code, message: error.message, retry_after_ms: wait}, undefined,
+        {'Cache-Control': 'no-store', 'Retry-After': String(Math.max(1, Math.ceil(wait / 1000))), 'Access-Control-Allow-Origin': '*'});
+      return true;
+    }
+  };
   handle.gitBillsHomePage = async (req, res, url, send, clientIp, {page = 'home', isGitBillsHost = false} = {}) => {
-    readBudget(req, clientIp);
+    if (pageOverBudget(req, res, send, clientIp)) return undefined;
     const make = Object.hasOwn(HOME_PAGES, page) ? HOME_PAGES[page] : HOME_PAGES.home;
     // Only the App's public slug reaches the page (its install link); no other setting does.
     const r = make(url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, app: {appSlug: githubAppOptions().appSlug}});
+    return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+  };
+  // W84: GET /github.user.js and GET /gitbills/github.user.js (lib/pilot/gitbills-userscript.mjs), counted against the per-address read budget.
+  handle.gitBillsUserscript = async (req, res, url, send, clientIp) => {
+    if (pageOverBudget(req, res, send, clientIp)) return undefined;
+    const r = createGitBillsUserscriptResponse(url.searchParams);
     return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
   };
   // W79: AGENTS.md as executable policy (lib/pilot/gitbills-agents-policy.mjs): the reader and one repository's policy, as

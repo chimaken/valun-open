@@ -25,6 +25,10 @@
 // GitBills address), and /docs#agents-md the README line of a repository's AGENTS.md shield (gitbills-agents-policy.mjs
 // policyBadgeMarkdown; GET /badge/policy/<owner>/<repo>.svg, which lib/http.mjs routes to createAgentsPolicyBadgeResponse).
 //
+// Wave 84: /docs#browser-overlay, under the URL swap, links the browser overlay (gitbills-userscript.mjs): the userscript
+// gitbills.com serves at /github.user.js and the same overlay as a Chrome extension (the standalone repository's
+// extension/ folder). That module imports this one, so this one names the userscript's address itself.
+//
 // The query: format=html|json, at most once, on every page; the home page also takes q=, which the inspect form sends
 // when its script did not run. q names a public GitHub repository or pull request (owner/repo, owner/repo#123,
 // owner/repo/pull/123, or a github.com or gitbills.com address of either): the answer is a 302 to that repository's or
@@ -75,8 +79,8 @@ export const GITBILLS_PAGE_PATHS = deepFreeze({
 export const GITBILLS_APP_SLUG = 'gitbills-pr-gate';
 export const GITBILLS_APP_INSTALL_URL = `https://github.com/apps/${GITBILLS_APP_SLUG}/installations/new`;
 export const GITBILLS_REPO_URL = 'https://github.com/fitzss/gitbills';
-export const GITBILLS_RELEASE = 'v0.2.0';
-export const GITBILLS_RELEASE_COMMIT = '9a014243a09163bc094a0a367d3464bd030c27e5';
+export const GITBILLS_RELEASE = 'v0.2.1';
+export const GITBILLS_RELEASE_COMMIT = 'f182197bf659e2e138fa530fc3d37590f8b49092';
 export const GITBILLS_CLI = `npx --yes github:fitzss/gitbills#${GITBILLS_RELEASE}`;
 export const GITBILLS_PREFLIGHT_COMMAND = `${GITBILLS_CLI} preflight`;
 export const GITBILLS_ACTION_USES = `fitzss/gitbills@${GITBILLS_RELEASE_COMMIT}`;
@@ -96,6 +100,10 @@ export const GITBILLS_HERMES_INSTALL_COMMAND = `hermes plugins install https://g
 // quotes then reads the same in bash, zsh, PowerShell and cmd (checked with gh 2.102.1 in Git Bash, Windows PowerShell
 // 5.1 and cmd: https://gitbills.com/cli/cli and a newline).
 export const GITBILLS_GH_ALIAS_COMMAND = 'gh alias set bills "repo view --json nameWithOwner --template https://gitbills.com/{{.nameWithOwner}}{{println}}"';
+// Wave 84: the browser overlay, a pull request's receipt inline on github.com: the userscript (gitbills-userscript.mjs
+// USERSCRIPT_PATH on gitbills.com) and the Chrome extension, from the standalone repository's main branch.
+export const GITBILLS_USERSCRIPT_URL = 'https://gitbills.com/github.user.js';
+export const GITBILLS_EXTENSION_URL = `${GITBILLS_REPO_URL}/tree/main/extension`;
 // The first path segments inspectPathOf never sends to: the URL swap's reserved names and this wave's pages, less any
 // name the gate's word list holds (valun.tech's /zcash): the client script carries this list, and nothing served on
 // gitbills.com names one. Such an owner is sent to its swapped path, where the URL swap's own reserved check answers 404.
@@ -439,6 +447,8 @@ const SWAP_EXAMPLES = deepFreeze([
   {kind: 'repo_queue', from: 'github.com/fastapi/fastapi', path: '/fastapi/fastapi', opens: 'Its open pull requests, triaged.'},
   {kind: 'pr_receipt', from: 'github.com/vitejs/vite/pull/24292', path: '/vitejs/vite/pull/24292', opens: 'That pull request\'s receipt.'},
 ]);
+// What the browser overlay shows on a pull request (gitbills-userscript.mjs draws it from the receipt's JSON).
+const BROWSER_OVERLAY_SHOWS = deepFreeze(['verdict', 'security grade', 'diff tripwire', 'AGENTS.md check', 'author cross-repo record']);
 
 const TIERS = deepFreeze([
   {id: 'open_source', name: 'Open Source & Public Repos', price: '$0', period: 'forever', status: 'Live', amount_usd: 0,
@@ -497,7 +507,9 @@ function docsPayload(ctx) {
     sections: DOC_SECTIONS.map(s => ({id: s.id, title: s.title})),
     url_swap: {rule: SWAP_RULE, examples: SWAP_EXAMPLES.map(e => ({kind: e.kind, github_url: `https://${e.from}`, gitbills_url: `${GITBILLS_SITE}${e.path}`, opens: e.opens})),
       json: 'Add ?format=json to either address for its data.',
-      gh_alias: {command: GITBILLS_GH_ALIAS_COMMAND, run: 'gh bills', prints: `${GITBILLS_SITE}/owner/repo`, pull_request: 'Add /pull/123 for that pull request\'s receipt.'}},
+      gh_alias: {command: GITBILLS_GH_ALIAS_COMMAND, run: 'gh bills', prints: `${GITBILLS_SITE}/owner/repo`, pull_request: 'Add /pull/123 for that pull request\'s receipt.'},
+      browser_overlay: {userscript_url: GITBILLS_USERSCRIPT_URL, userscript_managers: ['Tampermonkey', 'Violentmonkey'], extension_url: GITBILLS_EXTENSION_URL,
+        extension_browsers: ['Chrome', 'Edge', 'Brave', 'Arc'], shows: [...BROWSER_OVERLAY_SHOWS], private_repositories: 'never read'}},
     github_app: {install_url: installUrlOf(ctx.app), commands: VOUCH_COMMANDS.map(v => ({...v})), co_signs: bare(CO_SIGNS), review_credits: bare(REVIEW_CREDITS)},
     agents_md: {file: 'AGENTS.md', heading: '## Pull requests from agents', directives: DIRECTIVES.map(d => ({...d, values: [...d.values]})),
       snippet: GITBILLS_AGENTS_SNIPPET, exempt: 'Repository owners, members and collaborators.',
@@ -664,6 +676,10 @@ ${swapRows}
 <p>Add <code>?format=json</code> to either address for its data.</p>
 <p id="gh-alias">From a terminal: with the GitHub CLI, this one-time alias makes <code>gh bills</code> print the current repository&#39;s GitBills address (<code>gh bills owner/repo</code> for another). Add <code>/pull/123</code> for a pull request&#39;s receipt. It needs nothing but <code>gh</code>, and reads the same in bash, zsh, PowerShell and cmd.</p>
 ${copyLine(p.url_swap.gh_alias.command)}
+<h3 id="browser-overlay">Browser overlay (github.com)</h3>
+<p>The same receipt on the pull request itself: its verdict, security grade, diff tripwire, AGENTS.md check and the author&#39;s cross-repo record, under the title, with links to the receipt and the queue. No login, no OAuth, no GitHub permission, and nothing is read for a private repository.</p>
+<p><a class="gb-btn gb-btn-primary" href="${esc(p.url_swap.browser_overlay.userscript_url)}" rel="noopener noreferrer">Install the userscript</a> <a class="gb-btn" href="${esc(p.url_swap.browser_overlay.extension_url)}" rel="noopener noreferrer">Chrome extension</a></p>
+<p>The userscript runs in Tampermonkey or Violentmonkey; the extension loads in Chrome, Edge, Brave and Arc.</p>
 </section>
 <section class="gb-doc" id="app" aria-labelledby="app-title">
 <h2 id="app-title">GitHub App and vouches</h2>

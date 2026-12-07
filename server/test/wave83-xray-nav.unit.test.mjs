@@ -226,8 +226,8 @@ test('the front door footer keeps /pricing, /radar and /study one click away, on
   const hrefs = html => [...html.matchAll(/<a href="([^"]+)"/g)].map(m => m[1]);
   const gb = renderGitBillsFooter();
   const vt = renderGitBillsFooter({isGitBillsHost: false});
-  assert.deepEqual(hrefs(gb), ['/docs', '/pricing', '/radar', '/study', '/contributors', '/app', 'https://github.com/fitzss/gitbills']);
-  assert.deepEqual(hrefs(vt), ['/gitbills/docs', '/gitbills/pricing', '/radar', '/study', '/gitbills/contributors', '/app', 'https://github.com/fitzss/gitbills']);
+  assert.deepEqual(hrefs(gb), ['/docs', '/report', '/pricing', '/radar', '/study', '/contributors', '/app', 'https://github.com/fitzss/gitbills']);
+  assert.deepEqual(hrefs(vt), ['/gitbills/docs', '/gitbills/report', '/gitbills/pricing', '/radar', '/study', '/gitbills/contributors', '/app', 'https://github.com/fitzss/gitbills']);
   assert.ok(gb.includes(`<p>GitBills${DOT}Standing for pull requests. Free for open source.</p>`));
   assert.doesNotMatch(gb, /valun/i);
   assert.match(fs.readFileSync(path.join(ROOT, 'lib/pilot/product-nav.mjs'), 'utf8'), /^[\x09\x0a\x20-\x7e]*$/, 'the separator is built from its code point');

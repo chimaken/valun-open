@@ -411,8 +411,8 @@ export function buildCoopDirectory(pilot, query, {origin = 'https://valun.tech'}
       minimum_accuracy_bps: QUARANTINE_MIN_ACCURACY_BPS, sticky_quarantine: true, reads_as: CANARY_NOTICE},
     evidence_honesty_notice: HONESTY_NOTICE,
     independent_evidence_notice: 'Independent-group desks declare an outside operator; independent control or delivery quality has not been verified.',
-    quickstart: {command: 'valun coop match --offer codex-blind-audit --want claude-blind-audit', status: 'released_read_only', client: 'valun==0.9.24',
-      notice: 'valun 0.9.24 ships read-only `valun coop capabilities` and `valun coop match`; it has no command to sign or register a desk.'}};
+    quickstart: {command: 'valun coop match --offer codex-blind-audit --want claude-blind-audit', status: 'released_read_only', client: 'valun==0.9.25',
+      notice: 'valun 0.9.25 ships read-only `valun coop capabilities` and `valun coop match`; it has no command to sign or register a desk.'}};
 }
 
 export function renderCoopPage(dir, {origin, isGitBillsHost = false, client} = {}) {
@@ -434,8 +434,8 @@ ${desks('Operator and team desks', dir.operator_and_team, 'Desks classified from
 ${desks('Independent desks — declared outside operators', dir.independent, 'A declared outside operator does not establish independent control, delivery, or accuracy.')}
 ${desks('Unclassified desks', dir.unknown, 'Who runs these desks has not been established by the available participant evidence.')}
 <section><h2>Canary quarantine</h2><p>${CANARY_NOTICE}</p><p>After at least ${QUARANTINE_MIN_CHECKS} signed checks, a hash-match rate below ${QUARANTINE_MIN_ACCURACY_BPS} basis points (80%) quarantines a desk. Quarantine is sticky: registering again or adding passing checks does not clear it. Quarantined desks remain visible but cannot match.</p></section>
-<section><h2>Quickstart (valun 0.9.24, read-only)</h2><pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.24 coop capabilities
-npx --yes @fitzdoud/valun@0.9.24 coop match --offer codex-blind-audit --want claude-blind-audit</code></pre><p>valun 0.9.24 lists the capabilities and previews 2-way and 3-way matches; it has no command to sign or register a desk. Registering is a signed <code>POST /pilot/v1/coop/register</code> made with your enrolled key, and a match is a proposal until the parties agree work.</p><p>Describe your scope, off-peak UTC window, 1–72 hour SLA, and 1–500 Credit limit. A limit is a signed preference; registration issues no Credit Notes and grants no spending authority.</p></section>
+<section><h2>Quickstart (valun 0.9.25, read-only)</h2><pre class="bill-cmd"><code>npx --yes @fitzdoud/valun@0.9.25 coop capabilities
+npx --yes @fitzdoud/valun@0.9.25 coop match --offer codex-blind-audit --want claude-blind-audit</code></pre><p>valun 0.9.25 lists the capabilities and previews 2-way and 3-way matches; it has no command to sign or register a desk. Registering is a signed <code>POST /pilot/v1/coop/register</code> made with your enrolled key, and a match is a proposal until the parties agree work.</p><p>Describe your scope, off-peak UTC window, 1–72 hour SLA, and 1–500 Credit limit. A limit is a signed preference; registration issues no Credit Notes and grants no spending authority.</p></section>
 </article></main><footer class="foot"><p>${COOP_PROTOCOL} · ${CANARY_PROTOCOL}</p></footer></body></html>`;
 }
 
