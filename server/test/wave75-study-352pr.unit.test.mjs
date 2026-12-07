@@ -547,7 +547,7 @@ test('Layer 2 (v0.9.17) behaves as the page says: fast tracks off by default, on
 
   // The installed Action: pinned by full SHA, advisory, and no fast-track input (its Layer 2 is the default).
   const yaml = createStudyResponse('format=json').payload.install.workflow_yaml;
-  assert.ok(yaml.includes(`uses: fitzss/valun-open@${ACTION_COMMIT_SHA} # v0.9.26`));
+  assert.ok(yaml.includes(`uses: fitzss/valun-open@${ACTION_COMMIT_SHA} # v0.9.27`));
   const withBlock = yaml.slice(yaml.indexOf('with:') + 'with:'.length).split('\n').map(l => l.trim()).filter(Boolean).map(l => l.split(':')[0]);
   assert.deepEqual(withBlock, ['mode', 'payee', 'policy-mode', 'fail-on-slop', 'post-comment']);
   assert.match(yaml, /policy-mode: 'advisory'/);

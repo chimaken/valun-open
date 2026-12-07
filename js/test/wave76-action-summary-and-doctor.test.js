@@ -33,6 +33,7 @@ const SHA_0922 = 'f01a21ab826d1d47649562c462f1af309f0f4625';
 const SHA_0923 = 'b678e3cdb928d518a541e8d71f4a6907ba344c44';
 const SHA_0924 = '13d3b687f44fed649bf17822bca8b32073813e6b';
 const SHA_0925 = '2b2fd255ad370ab13847bb01b910c239e911c3c9';
+const SHA_0926 = '8453335ea726b73ecc3d45bd6932dadd1c61e193';
 const ch = String.fromCharCode;
 const ESC = ch(0x1b), BEL = ch(0x07), RLO = ch(0x202e), CSI8 = ch(0x9b);
 const HOSTILE_TITLE = `feat: <img src=x onerror=alert(1)> [pwn](https://evil.example/p) @octocat \`tick\` | pipe ${ESC}[31mred `
@@ -319,7 +320,7 @@ test('Wave 76 gate init --read-only: pull_request, no write permission, commit-p
   assert.equal(old.code, 2);
   assert.match(old.err, /knows no release commit at or below it: pass --action-sha/);
   assert.deepEqual(GATE_ACTION_RELEASE_COMMITS, {'0.9.17': '2ab4b3cf9a5a002b8f1db7f65a9e5a8df2bdd6fb', '0.9.18': SHA_0918, '0.9.19': SHA_0919,
-    '0.9.20': SHA_0920, '0.9.21': SHA_0921, '0.9.22': SHA_0922, '0.9.23': SHA_0923, '0.9.24': SHA_0924, '0.9.25': SHA_0925});
+    '0.9.20': SHA_0920, '0.9.21': SHA_0921, '0.9.22': SHA_0922, '0.9.23': SHA_0923, '0.9.24': SHA_0924, '0.9.25': SHA_0925, '0.9.26': SHA_0926});
   assert.equal(gateActionReleaseOf(SHA_0918), '0.9.18');
   assert.equal(gateActionReleaseOf(SHA_0919), '0.9.19');
   assert.equal(gateActionReleaseOf(SHA_0920), '0.9.20');
@@ -328,12 +329,14 @@ test('Wave 76 gate init --read-only: pull_request, no write permission, commit-p
   assert.equal(gateActionReleaseOf(SHA_0923), '0.9.23');
   assert.equal(gateActionReleaseOf(SHA_0924), '0.9.24');
   assert.equal(gateActionReleaseOf(SHA_0925), '0.9.25');
+  assert.equal(gateActionReleaseOf(SHA_0926), '0.9.26');
   assert.deepEqual(gateActionReleasePin('0.9.22'), {version: '0.9.22', sha: SHA_0922});
   assert.deepEqual(gateActionReleasePin('0.9.23'), {version: '0.9.23', sha: SHA_0923});
   assert.deepEqual(gateActionReleasePin('0.9.24'), {version: '0.9.24', sha: SHA_0924});
   assert.deepEqual(gateActionReleasePin('0.9.25'), {version: '0.9.25', sha: SHA_0925});
-  // The 0.9.26 release (which cannot name its own commit) pins 0.9.25 by commit.
-  assert.deepEqual(gateActionReleasePin('0.9.26'), {version: '0.9.25', sha: SHA_0925});
+  assert.deepEqual(gateActionReleasePin('0.9.26'), {version: '0.9.26', sha: SHA_0926});
+  // The 0.9.27 release (which cannot name its own commit) pins 0.9.26 by commit.
+  assert.deepEqual(gateActionReleasePin('0.9.27'), {version: '0.9.26', sha: SHA_0926});
 });
 
 test('Wave 76 parity: the Python CLI prints the same read-only workflow', async t => {
@@ -395,8 +398,8 @@ test('Wave 76 gate doctor: uninitialized, clean SHA-pinned, tag-pinned and VOUCH
   const pin = report.checks.find(c => c.id === 'workflow.pin');
   assert.equal(pin.status, 'warn');
   assert.ok(pin.detail.includes(`fitzss/valun-open@v${PKG_VERSION} is a tag pin`));
-  assert.ok(pin.detail.includes(`uses: fitzss/valun-open@${SHA_0925} # v0.9.25`));
-  assert.deepEqual(report.next_commands, [`valun gate init --action-sha ${SHA_0925} --write`]);
+  assert.ok(pin.detail.includes(`uses: fitzss/valun-open@${SHA_0926} # v0.9.26`));
+  assert.deepEqual(report.next_commands, [`valun gate init --action-sha ${SHA_0926} --write`]);
 
   // A VOUCHED.td the Action would refuse fails the doctor (exit 1).
   fs.writeFileSync(path.join(clean, '.github', 'VOUCHED.td'), Buffer.alloc(262_145, 0x23));

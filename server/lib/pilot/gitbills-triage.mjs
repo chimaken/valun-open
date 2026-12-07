@@ -202,7 +202,7 @@ const MAX_SIGNALS_SHOWN = 12;
 const MAX_PATHS_SHOWN = 12;
 const MAX_LOGINS_SHOWN = 100;
 const DIFF_CONCURRENCY = 6;
-const DEFAULT_VERSION = '0.9.26';
+const DEFAULT_VERSION = '0.9.27';
 const CLIENT_RE = /^valun==((?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,3}))$/;
 const OWNER_SEG_RE = /^[A-Za-z0-9_.-]{1,39}$/;
 const REPO_SEG_RE = /^[A-Za-z0-9_.-]{1,100}$/;
@@ -987,7 +987,7 @@ export async function triagePublicGithubRepo(pilot, body, {
   now,
   fetchImpl = defaultPublicGitHubFetch,
   githubToken,
-  client = 'valun==0.9.26',
+  client = 'valun==0.9.27',
   actionSha,
   cache = null,
   cacheTtlMs = 60_000,
@@ -1837,7 +1837,7 @@ ${p.github_app ? `<p class="note" id="triage-app"><span class="label">Zero YAML<
 // /gitbills/owner/repo, CANONICAL_PATH_RE; anything else is ignored) becomes canonical_url and json_url; with
 // urlSwapBanner true and a repo, the page takes urlSwapView's titles, headline, banner and form attribute, and the
 // descriptor a url_swap object. Left out, the page and its JSON are byte for byte as before.
-export function createTriageResponse(query, {origin, isGitBillsHost = true, format = 'html', client = 'valun==0.9.26', actionSha, githubApp = null,
+export function createTriageResponse(query, {origin, isGitBillsHost = true, format = 'html', client = 'valun==0.9.27', actionSha, githubApp = null,
   canonicalPath = null, urlSwapBanner = false} = {}) {
   const gitBills = isGitBillsHost === true;
   const fallbackFormat = FORMATS.has(format) ? format : 'html';

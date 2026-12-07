@@ -20,7 +20,7 @@ import {recordMandate, revokeMandate, mandateView, callCover, honorTemplate, hon
 import {ENVIRONMENT, LOCAL, LOCAL_NOTE} from '../environment.mjs';
 import {trackerPin, trackerProbe} from '../basis.mjs';
 import {TRACKER_SHA256_TR20} from './pins.mjs';
-import {slidingWindow} from '../rate-window.mjs';
+import {slidingWindow, admittedWindow} from '../rate-window.mjs';
 import {A2A_PER_MINUTE, BODY_MAX_BYTES, SETOFF_CONSENT_BODY_MAX_BYTES, IP_READS_PER_MINUTE, LIMIT_SETTINGS, WRITES_PER_MINUTE, limitSetting} from './limits.mjs';
 // Wave 32: the open market, first light and the canary, the agent's card attestation; the client release their commands
 // pin (lib/a2a.mjs CLIENT, imported after core.mjs: a2a.mjs reads core.mjs at its top level).
@@ -58,7 +58,9 @@ import {createGitBillsReportResponse} from './gitbills-report.mjs';
 import {createGitBillsUserscriptResponse} from './gitbills-userscript.mjs';
 import {createAgentsPolicyCache, createAgentsPolicyResponse, createAgentsPolicyBadgeResponse, fetchDefaultBranchAgentsMd, parseAgentsMdPolicy, matchAgentsPolicyPath} from './gitbills-agents-policy.mjs';
 import {standingStoreForPilot, createStandingResponse, createStandingBadgeResponse, createStandingCardResponse, createWorkBillsResponse, workBillPostRefusal, WORK_BILL_MAX_BYTES,
-  createStandingApiResponse, standingPassportLogin, standingWantsGithubRecord, fetchPublicGitHubStanding, GITHUB_RECORD_WAIT_MS} from './gitbills-standing.mjs';
+  createStandingApiResponse, standingPassportLogin, standingWantsGithubRecord, fetchPublicGitHubStanding, GITHUB_RECORD_WAIT_MS,
+  recordPublicExecutionReviews, forgetPublicExecutionReviews, flushStandingStore, screenPublicExecutionReviews, publicReviewPinOf} from './gitbills-standing.mjs';
+import {createPublicReviewsCache} from './gitbills-public-reviews.mjs';
 import {defaultPublicGitHubFetch} from './github-public-fetch.mjs';
 import {createPortableCoverResponse} from './gitbills-cover.mjs';
 import {createProbePreviewResponse} from './gitbills-probe-preview.mjs';
@@ -541,7 +543,12 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
   const prReceiptPerMinute = cfg.pilotPrReceiptLimitPerMinute ?? PR_RECEIPT_PER_MINUTE;
   const prReceiptIpPerMinute = cfg.pilotPrReceiptIpLimitPerMinute ?? PR_RECEIPT_IP_PER_MINUTE;
   const receiptsPerHour = Math.max(1, Math.floor((cfg.pilotAnonGithubReadsPerHour ?? 2400) / PR_RECEIPT_MAX_GITHUB_REQUESTS));
-  const githubHour = slidingWindow({windowMs: 3_600_000});
+  // W86-RT: the network's shared GitHub budgets (the receipts' minute and hour, the comment reads' hour) count only what
+  // they take. A shared window that also recorded the requests it refused stayed shut for everyone, with no slot ever
+  // coming free, for as long as refused requests kept coming (two addresses at their own 10 a minute were enough for the
+  // receipts' hour), and for a while after; now a slot that comes free goes to the next request, whoever sends it.
+  const githubMinute = admittedWindow();
+  const githubHour = admittedWindow({windowMs: 3_600_000});
   // W79: the AGENTS.md policies' one outcome cache (GET /policy/{owner}/{repo} and its JSON), shared by every address and
   // both hosts: 5 minutes for a policy, a minute for GitHub's limit and failures; a read GitHub has to answer spends its
   // own budgets (10 a minute for one address, 30 for everyone) besides the per-address read budget.
@@ -567,6 +574,24 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
     return fetchPublicGitHubStanding(login, {fetchImpl: cfg.githubStandingFetch ?? githubPublicReads, clientKey: clientIp(req),
       waitMs: cfg.githubStandingWaitMs ?? GITHUB_RECORD_WAIT_MS});
   };
+  // W86B: a public pull request's commit-pinned public execution reviews (lib/pilot/gitbills-public-reviews.mjs), read
+  // from its GitHub comments through the same public reads (cfg.publicReviewsFetch replaces them: tests), one or two reads
+  // per pull request and head commit, kept 5 minutes. A page waits at most GITHUB_RECORD_WAIT_MS for them
+  // (cfg.publicReviewsWaitMs). Past the hourly caps a page shows no reviews, never a refusal.
+  // W86-RT: the caps count GitHub reads, each page read on its own (W86B counted a pull request once, though its last page
+  // is a second read), and only the reads they take: the network's (cfg.pilotPrCommentReadsPerHour, 1,200 an hour, beside
+  // the receipts' 2,400 and under a credential's 5,000) and each address's share of it (cfg.pilotPrCommentReadsPerIpPerHour,
+  // 120), so one address can neither spend everyone's hour nor, with requests refused, hold it shut. A cached receipt
+  // spends no receipt budget, so these caps are the only bound on comment reads behind one.
+  const publicReviewsCache = createPublicReviewsCache({fetchImpl: cfg.publicReviewsFetch ?? githubPublicReads,
+    githubToken: cfg.githubToken ?? (process.env.GITHUB_TOKEN || null), clock: () => (typeof pilot?.now === 'function' ? pilot.now() : Date.now())});
+  const commentReadsPerHour = Math.max(1, Math.floor(cfg.pilotPrCommentReadsPerHour ?? 1200));
+  const commentReadsPerIpPerHour = Math.max(1, Math.floor(cfg.pilotPrCommentReadsPerIpPerHour ?? 120));
+  // Each address's share in a window of its own: past its bound on keys the least recently used address goes, count and
+  // all, so no flood of addresses ever pushes a network-wide count (githubHour's) out of memory.
+  const commentReadsByAddress = admittedWindow({windowMs: 3_600_000});
+  // One GitHub read of a pull request's comments for this address, or false: its own hour first, then everyone's.
+  const commentReadAdmitted = ip => !commentReadsByAddress(ip, commentReadsPerIpPerHour) && !githubHour('gh:pr-comments', commentReadsPerHour);
   // Every budget's requests in the last minute, by key: ip:<address> (writes), ipr:<address> (reads), ipg:<address> (gate-url),
   // ips:<address> (repo scan), ipc:<address> (diff check), ipe:<address> (gate evaluate), tok:<id>:<role>:w|r.
   // A request over its budget: limited(key, max) gives how long until the key takes one again (0 within it).
@@ -1062,8 +1087,8 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
         mainnet_proofs_url: `${origin}/pilot/v1/mainnet-proofs`,
         quickstart: {
           earn: openTasks[0]?.issue_url || `${origin}/tasks`,
-          endorse: `npx --yes @fitzdoud/valun@0.9.26 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
-          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.26 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
+          endorse: `npx --yes @fitzdoud/valun@0.9.27 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
+          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.27 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
         },
         tracker_mutated: false,
       }, undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
@@ -2552,7 +2577,7 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       if (gateWait) throw rateLimited(gateWait);
       const ipReceiptWait = limited(`ipp:${ip}`, prReceiptIpPerMinute);
       if (ipReceiptWait) throw rateLimited(ipReceiptWait);
-      const globalWait = limited('pr_receipt:global', prReceiptPerMinute);
+      const globalWait = githubMinute('pr_receipt:global', prReceiptPerMinute);
       if (globalWait) throw rateLimited(globalWait);
       const hourWait = githubHour('gh:receipts', receiptsPerHour);
       if (hourWait) throw rateLimited(hourWait);
@@ -2581,11 +2606,59 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
         const outcome = await entry.promise.catch(() => null);
         return outcome?.kind === 'policy' ? evaluateReceiptAgentsPolicy(receipt, outcome.policy) : null;
       },
+      // W86B: the public execution reviews, on the same terms (cfg.prReceiptPublicReviews: false turns them off; with a
+      // fetchImpl of the caller's own, true turns them on). W86-RT: read with the receipt's account ids (the author's own
+      // account under any login and the repository's owner never count) and the standing store's pins (a comment counts
+      // for the first head it was recorded naming), each GitHub read asked of this address's and everyone's hourly caps,
+      // then screened against the store before the page sees them: no tripped circuit breaker (by login or account id)
+      // and no co-sign a maintainer rejected as slop on this pull request ever promotes a receipt or reaches the index. A
+      // store that cannot be read screens out everything.
+      ...(cfg.prReceiptPublicReviews === false || (cfg.prReceiptPublicReviews !== true && cfg.fetchImpl) ? {} : {
+        publicReviews: async (receipt, ref) => {
+          let store = null;
+          try { store = standingStoreForPilot(pilot); } catch { return null; }
+          const value = await publicReviewsCache.read(ref, {headSha: receipt.head_sha, prAuthor: receipt.author, prAuthorId: receipt.author_id ?? null,
+            repoOwnerId: receipt.repo_owner_id ?? null, pinnedHeadOf: id => publicReviewPinOf(store, id),
+            waitMs: cfg.publicReviewsWaitMs ?? GITHUB_RECORD_WAIT_MS, admit: () => commentReadAdmitted(clientIp(req))});
+          return screenPublicExecutionReviews(store, value, {repo: ref.display, prNumber: ref.number, headSha: receipt.head_sha});
+        },
+      }),
     }),
   });
+  // W86B: what a receipt page or its JSON observed goes into the standing store's index of public execution reviews
+  // (gitbills-standing.mjs recordPublicExecutionReviews), apart from every GitBills record: reviews of the head commit on
+  // a diff that scanned clean (grade A, Layer 1 clean) are recorded with the pull request's state; a complete read that
+  // finds none for the head, or a diff that no longer scans clean, forgets the pull request's entry, as does a pull request
+  // GitHub no longer serves (404: missing or private). Reviews that were not read change nothing. Never fails a page.
+  // W86-RT: a GET only: a HEAD (no reviews read, nothing to show them in) never forgets, records or saves anything.
+  const notePublicReviews = (req, r, swap) => {
+    if (cfg.publicReviewsLedger === false || req.method !== 'GET') return;
+    try {
+      const store = standingStoreForPilot(pilot);
+      let changed = false;
+      if (r.status === 404 && swap && typeof swap.owner === 'string' && typeof swap.repo === 'string' && /^[1-9][0-9]{0,6}$/.test(String(swap.number))) {
+        try { changed = forgetPublicExecutionReviews(store, {repo: `${swap.owner}/${swap.repo}`, prNumber: Number(swap.number)}); } catch { changed = false; }
+      }
+      const v = r.status === 200 ? r.payload : null, pr = v?.public_reviews ?? null;
+      if (pr) {
+        const clean = v.security?.risk_grade === 'A' && v.layer1?.flagged === false && pr.head_sha === v.head_sha;
+        if (clean && pr.verified_count > 0) {
+          const before = store.revision;
+          recordPublicExecutionReviews(store, {repo: v.repo, repo_display: v.repo_display, pr_number: v.pr_number, pr_author: v.author, pr_state: v.state,
+            pr_merged: v.merged === true, head_sha: v.head_sha, diff_sha256: v.diff_sha256, security_grade: 'A', reviews: pr.reviews,
+            observed_at: typeof pilot?.now === 'function' ? pilot.now() : Date.now()});
+          changed = store.revision !== before;
+        } else if (pr.complete === true || !clean) {
+          changed = forgetPublicExecutionReviews(store, {repo: v.repo, prNumber: v.pr_number});
+        }
+      }
+      if (changed) flushStandingStore(store);
+    } catch { /* the index never breaks a receipt */ }
+  };
   handle.prReceiptPage = async (req, res, swap, url, send, clientIp, {isGitBillsHost = gitBillsHost(req)} = {}) => {
     const r = await prReceiptResponse(swap, url.searchParams, {kind: 'page',
       ...prReceiptOptions(req, clientIp, isGitBillsHost, {additions: req.method !== 'HEAD'})});
+    notePublicReviews(req, r, swap);
     return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
   };
   handle.prReceiptOg = async (req, res, ref, send, clientIp, {isGitBillsHost = gitBillsHost(req)} = {}) => {

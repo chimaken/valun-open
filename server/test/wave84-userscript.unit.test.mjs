@@ -355,7 +355,9 @@ const receiptOf = (over = {}) => ({
 const recordOf = (over = {}) => ({protocol: 'gitbills-github-record/1', source: 'github_public_search', login: 'newbie', external_merged_prs: 4,
   external_closed_unmerged_prs: 1, external_resolved_prs: 5, external_merge_rate: 0.8, recent_7d_external_prs: 2, burst_warning: false,
   standing_tier: 'emerging_contributor', ...over});
-const EXPLICIT = ['# Contributing', '', '## Pull requests from agents', '- agents: allowed_with_preflight', '- require_linked_issue: true',
+// W86B: a blocking AGENTS.md rule (require_linked_issue) now reads ATTENTION on a repository with no VOUCHED.td, so the
+// NEEDS VOUCH body keeps a rule that only asks for a vouch (missing tests beside code): still AGENTS.md Violated.
+const EXPLICIT = ['# Contributing', '', '## Pull requests from agents', '- agents: allowed_with_preflight',
   '- require_tests_for_code: true', ''].join('\n');
 const docOf = text => ({state: 'found', path: 'AGENTS.md', url: 'https://raw.githubusercontent.com/acme/widgets/HEAD/AGENTS.md', text, bytes: text.length,
   truncated: false, requests: 1});
@@ -393,7 +395,7 @@ test('GET /github.user.js: the metadata block, frozen headers, plain ASCII; the 
   assert.deepEqual(meta, [
     ['name', 'GitBills Inline PR Standing & Security X-Ray'],
     ['namespace', 'https://gitbills.com'],
-    ['version', '0.2.2'],
+    ['version', '0.3.0'],
     ['description', 'Shows cross-repo author merge ratio, 14-rule security grade, diff tripwire, and AGENTS.md compliance inline on public GitHub PRs - zero login or OAuth.'],
     ['match', 'https://github.com/*/*/pull/*'],
     ['match', 'https://github.com/*/*/pulls*'],
@@ -411,14 +413,14 @@ test('GET /github.user.js: the metadata block, frozen headers, plain ASCII; the 
   for (const l of lines.slice(1, end)) assert.match(l, /^\/\/ @[A-Za-z-]+(?: +[^ ].*)?$/);
   assert.match(USERSCRIPT, ASCII_RE);
   assert.equal(renderGitBillsUserscript(), USERSCRIPT);
-  assert.equal(renderGitBillsUserscript({version: 'v0.2.2', origin: 'https://gitbills.com/'}), USERSCRIPT);
+  assert.equal(renderGitBillsUserscript({version: 'v0.3.0', origin: 'https://gitbills.com/'}), USERSCRIPT);
   // it compiles, and it is one call of one function
   new vm.Script(USERSCRIPT, {filename: 'github.user.js'});
   const body = lines.slice(end + 1).filter(l => !l.startsWith('//')).join('\n');
   assert.match(body, /^\(function gitBillsOverlay\(cfg\) \{/);
   assert.match(body, /\}\)\(\{"origin":"https:\/\/gitbills\.com","reserved":\[[^\]]*\],"protocol":"gitbills-pr-receipt\/1","freshMs":120000,"styles":\{/);
   assert.equal(PR_RECEIPT_CACHE_MS, 120_000);
-  assert.deepEqual([USERSCRIPT_DEFAULT_VERSION, USERSCRIPT_DEFAULT_ORIGIN, USERSCRIPT_TIMEOUT_MS, USERSCRIPT_RETRY_MS], ['0.2.2', 'https://gitbills.com', 8000, 60_000]);
+  assert.deepEqual([USERSCRIPT_DEFAULT_VERSION, USERSCRIPT_DEFAULT_ORIGIN, USERSCRIPT_TIMEOUT_MS, USERSCRIPT_RETRY_MS], ['0.3.0', 'https://gitbills.com', 8000, 60_000]);
   assert.deepEqual([USERSCRIPT_BAR_ID, USERSCRIPT_BUTTON_ID], ['gitbills-inline-bar', 'gitbills-queue-btn']);
   // the constants the overlay carries are the module's own, and its pull request numbers the server's
   for (const s of ["var TIMEOUT_MS = 8000;", "var RETRY_MS = 60000;", "var BAR_ID = 'gitbills-inline-bar';", "var BUTTON_ID = 'gitbills-queue-btn';",

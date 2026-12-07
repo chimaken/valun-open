@@ -62,7 +62,9 @@ const privateHit = text => PRIVATE_WORDS.find(w => text.toLowerCase().includes(w
 const BANNED = /Scout Vouch Line|Carry on record|judged aval|Reciprocal Work Bill|Underwriter|Scout Aval|\bavals?\b|\bwork bills?\b|Portable Standing Passport/i;
 const PASSPORT_KEYS = Object.freeze(['protocol', 'login', 'known', 'vouch_line_capacity', 'open_avals_count', 'available_avals', 'circuit_breaker',
   'underwriter_carry_bps', 'carry_split_bps', 'stats', 'merge_receipts', 'scout_avals', 'work_bills', 'sponsor_lines', 'counts_are_receipts', 'moves_money',
-  'passport_url', 'json_url', 'directory_url', 'og_image', 'badge', 'github_public_record', 'no_score']);
+  'passport_url', 'json_url', 'directory_url', 'og_image', 'badge', 'github_public_record', 'no_score',
+  // W86B: the public execution reviews observed on GitHub, kept apart from every count (two keys at the end).
+  'public_execution_reviews_given', 'public_execution_reviews_received']);
 const RULE_WORDS = '3 or more merged pull requests in repositories of other owners, the newest of them from 2 or more owners, a merge rate of 70% or more and no burst warning';
 const STARTER = '2 active co-signs unlocked from the public GitHub record';
 const iso = ms => new Date(ms).toISOString();

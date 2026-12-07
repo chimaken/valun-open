@@ -1,2 +1,2 @@
-valun[ai,ergo]==0.9.26
+valun[ai,ergo]==0.9.27
 anthropic==2.8.0

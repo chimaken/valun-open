@@ -36,7 +36,7 @@ import {DEEP_STATIC_RULE_IDS} from './tab-clearing.mjs';
 
 export const USERSCRIPT_PROTOCOL = 'gitbills-userscript/1';
 export const USERSCRIPT_PATH = '/github.user.js';
-export const USERSCRIPT_DEFAULT_VERSION = '0.2.2';
+export const USERSCRIPT_DEFAULT_VERSION = '0.3.0';
 export const USERSCRIPT_DEFAULT_ORIGIN = 'https://gitbills.com';
 export const USERSCRIPT_NAME = 'GitBills Inline PR Standing & Security X-Ray';
 export const USERSCRIPT_DESCRIPTION = `Shows cross-repo author merge ratio, ${DEEP_STATIC_RULE_IDS.length}-rule security grade, diff tripwire, and AGENTS.md `

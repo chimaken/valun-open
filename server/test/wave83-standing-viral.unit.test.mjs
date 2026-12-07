@@ -232,7 +232,9 @@ test('W83 plain GitHub English: no protocol code and no bill-of-exchange word in
   const pj = createStandingResponse({loginParam: 'scout-sam', query: 'format=json', store, now: T0, githubPublicRecord: ghRecord('scout-sam', 6, 1)}).payload;
   assert.deepEqual(Object.keys(pj), ['protocol', 'login', 'known', 'vouch_line_capacity', 'open_avals_count', 'available_avals', 'circuit_breaker',
     'underwriter_carry_bps', 'carry_split_bps', 'stats', 'merge_receipts', 'scout_avals', 'work_bills', 'sponsor_lines', 'counts_are_receipts', 'moves_money',
-    'passport_url', 'json_url', 'directory_url', 'og_image', 'badge', 'github_public_record', 'no_score']);
+    'passport_url', 'json_url', 'directory_url', 'og_image', 'badge', 'github_public_record', 'no_score',
+    // W86B: the public execution reviews observed on GitHub, kept apart from every count (two keys at the end).
+    'public_execution_reviews_given', 'public_execution_reviews_received']);
   assert.deepEqual([pj.protocol, pj.underwriter_carry_bps, pj.carry_split_bps, pj.stats.carry_earned_cents, pj.vouch_line_capacity],
     [STANDING_PROTOCOL, 1000, {builder: 8500, scout_carry: 1000, platform: 500}, 500, 3]);
   assert.deepEqual([pj.scout_avals[0].protocol, pj.scout_avals[0].kind, pj.scout_avals[0].aval_id], [SCOUT_AVAL_PROTOCOL, 'scout_aval', a.aval_id]);

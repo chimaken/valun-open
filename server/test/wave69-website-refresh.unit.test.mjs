@@ -27,14 +27,14 @@ const words = h => (/<body>([\s\S]*)<\/body>/.exec(h)?.[1] ?? h).replace(/<!--[\
   .replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/\s+/g, ' ');
 
 test('Wave 69 /gate: Valun chrome on valun.tech, GitBills elsewhere, <1.2ms, 160/160, vouch, zero chain words', () => {
-  const v = createGateResponse('', {format: 'html', client: 'valun==0.9.26', valunShell: true});
+  const v = createGateResponse('', {format: 'html', client: 'valun==0.9.27', valunShell: true});
   assert.equal(v.status, 200); assert.equal(v.headers['Content-Security-Policy'], GATE_CSP);
   assert.match(v.body, /<a class="brand" href="\/">Valun<\/a>/);
   assert.deepEqual(links(v.body), PRODUCT_NAV.map(([h, l]) => [h, l])); assert.deepEqual(current(v.body), ['/gate']);
   assert.doesNotMatch(v.body, /href="\/gitbills\//);
   assert.match(v.body, /<form id="pr-url-form" method="GET" action="\/gate">/); assert.match(v.body, /<script src="\/gate\.js" defer>/);
   for (const [shell, opts] of [['Valun', {valunShell: true}], ['GitBills', {}], ['GitBills', {isGitBillsHost: true, valunShell: true}]]) {
-    const r = createGateResponse('repo=acme/sdk&payee=alice-dev', {format: 'html', client: 'valun==0.9.26', ...opts});
+    const r = createGateResponse('repo=acme/sdk&payee=alice-dev', {format: 'html', client: 'valun==0.9.27', ...opts});
     assert.doesNotMatch(r.body, FORBIDDEN_RE, shell);
     assert.match(r.body, new RegExp(`<title>Block AI PR Slop in &lt;1\\.2ms · ${shell} PR Gate</title>`));
     assert.match(r.body, /<h1>Block AI PR Slop in &lt;1\.2ms\./); assert.doesNotMatch(r.body, /50ms/);
@@ -48,7 +48,7 @@ test('Wave 69 /gate: Valun chrome on valun.tech, GitBills elsewhere, <1.2ms, 160
 test('Wave 69 one product nav on /circulate, /tasks, /bond, /tab, /coop, /zcash', () => {
   const pages = {'/circulate': createCirculateResponse(null, '', {tasks: [...CURATED_VALUN_MICROTASKS]}).body,
     '/tasks': createMicrotasksResponse('').body,
-    '/bond': createBondResponse(null, 'repo=fitzss/valun-open&maintainer=bob-maint&bond_credits=2', {client: 'valun==0.9.26'}).body,
+    '/bond': createBondResponse(null, 'repo=fitzss/valun-open&maintainer=bob-maint&bond_credits=2', {client: 'valun==0.9.27'}).body,
     '/tab': createTabResponse(null, null).body, '/coop': createCoopResponse(null, null).body, '/zcash': createZcashResponse('').body};
   for (const [route, html] of Object.entries(pages)) {
     assert.deepEqual(links(html), PRODUCT_NAV.map(([h, l]) => [h, l]), route); assert.deepEqual(current(html), [route], route);
@@ -81,7 +81,7 @@ test('Wave 69 home: /gate in nav and hero; Dec 4 rows say exactly what the proof
 
 test('Wave 69 product copy: released coop commands, shipped tab API, Z3 on /zcash, honest exits, Dec 1 proof, unified gate pointer', () => {
   const coop = createCoopResponse(null, null);
-  assert.match(coop.body, /@fitzdoud\/valun@0\.9\.26 coop match --offer codex-blind-audit --want claude-blind-audit/);
+  assert.match(coop.body, /@fitzdoud\/valun@0\.9\.27 coop match --offer codex-blind-audit --want claude-blind-audit/);
   assert.doesNotMatch(coop.body, /Proposed client contract|not been verified in a released client/);
   assert.equal(createCoopResponse(null, null, {format: 'json'}).payload.quickstart.status, 'released_read_only');
   const tab = createTabResponse(null, null).body;
@@ -94,5 +94,5 @@ test('Wave 69 product copy: released coop commands, shipped tab API, Z3 on /zcas
   assert.doesNotMatch(c, /Redeem at Par|settle net residuals via Lightning/); assert.match(c, /operator test wallets only, no third-party deposits/);
   const t = createMicrotasksResponse('').body;
   assert.match(t, /Proof #1 \(Dec 1, 2026\)/); assert.match(t, /15c6a7cd/); assert.match(t, /Independent third-party verification is still pending/);
-  assert.match(createBondResponse(null, 'repo=fitzss/valun-open&maintainer=bob-maint&bond_credits=2', {client: 'valun==0.9.26'}).body, /unified <a href="\/gate">PR Gate<\/a>/);
+  assert.match(createBondResponse(null, 'repo=fitzss/valun-open&maintainer=bob-maint&bond_credits=2', {client: 'valun==0.9.27'}).body, /unified <a href="\/gate">PR Gate<\/a>/);
 });

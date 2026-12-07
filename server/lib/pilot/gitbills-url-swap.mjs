@@ -51,7 +51,23 @@
 // page or its JSON, never to a card, and never kept in the cache: the author's cross-repo record (a public GitHub record
 // of the same login, shown in the standing card) and an AGENTS.md check (a fourth card), made by
 // evaluateReceiptAgentsPolicy from the receipt's pr_facts_for_policy: what the title, body and changed paths say, kept as
-// booleans and counts, so the cache never keeps the text. Neither changes the verdict, the paste line or the cards.
+// booleans and counts, so the cache never keeps the text. Neither changes the cards.
+//
+// Wave 86B: a third addition, the pull request's commit-pinned public execution reviews (gitbills-public-reviews.mjs:
+// public GitHub comments by a person other than the author that name its head commit; metadata only, never a comment's
+// words), shown as their own card with a link to each comment. And in a repository with no VOUCHED.td on its default
+// branch (most of GitHub), the additions may change what a page or its JSON says of a receipt waiting for a maintainer's
+// vouch (effectiveVerdict): attention_required for a burst warning on the author's public GitHub record or a blocking
+// AGENTS.md rule; ready_for_review for a clean grade-A diff with a public execution review of this very head commit, or
+// with a complete public GitHub record of the author's merges elsewhere (emerging or proven, no burst). The cached
+// receipt, both cards and the vouch line keep evaluatePublicPrReceipt's verdict; a repository's VOUCHED.td (its vouch,
+// its policy block, or its silence about an author) is never overridden.
+//
+// W86-RT: the receipt keeps the author's and the repository owner's GitHub account ids (author_id, repo_owner_id; never
+// shown), so no review by the owner or by the author's own account under another login is ever shown; a burst warning
+// reads ATTENTION only on a complete record (one GitHub marked incomplete_results flags and promotes nothing); and the
+// network screens the reviews against the standing store before they are shown (a tripped circuit breaker, a co-sign a
+// maintainer rejected as slop on this pull request, a comment first seen naming another head commit).
 //
 // One shared cache (createPrReceiptCache) answers every address and both hosts: a receipt for 2 minutes, a missing or
 // private pull request and a diff GitHub will not serve for 5 minutes, GitHub's rate limit and failures for a minute,
@@ -70,7 +86,8 @@
 //
 // Wiring: lib/http.mjs routes the paths to lib/pilot/http.mjs (urlSwapRepoPage, prReceiptPage, prReceiptOg,
 // prReceiptPng), or without the network to createUrlSwapRepoResponse and prReceiptOfflineResponse. Nothing is written
-// anywhere.
+// anywhere by this module (W86B: the route records a page's verified public reviews in the standing store's own index,
+// gitbills-standing.mjs recordPublicExecutionReviews).
 import {PilotError} from './core.mjs';
 import {productNav, gitBillsNav} from './product-nav.mjs';
 import {GATE_EVAL_PROTOCOL, fetchDefaultBranchVouchedTd} from './gate-eval.mjs';
@@ -82,6 +99,7 @@ import {parseVouchedTd} from './vouch-td.mjs';
 import {SLOP_GATE_PROTOCOL, cleanGateOrigin} from './slop-gate.mjs';
 import {createTriageResponse, parseTriageRepo, evaluateTriageRow, readTriagePrDiff, assignTriageBucket, TRIAGE_MAX_LIMIT} from './gitbills-triage.mjs';
 import {renderPrReceiptPng, renderRepoQueuePng, oncePngCard, createPngCardCache} from './gitbills-png-og.mjs';
+import {PUBLIC_REVIEWS_PROTOCOL, PUBLIC_REVIEWS_MAX, PUBLIC_REVIEW_KIND_LABELS, PUBLIC_REVIEWS_GHOST_LOGIN, publicReviewCommentUrl} from './gitbills-public-reviews.mjs';
 import {createHash} from 'node:crypto';
 import {keepCodeWhole} from '../code-words.mjs';
 import {CLIENT} from '../a2a.mjs';
@@ -155,6 +173,9 @@ const REASON_LABELS = deepFreeze({
   unsafe_path: 'an unsafe file path',
   symlink_mode: 'a symlink added',
   revision_required: 'a micro-task that needs revision',
+  // W86B, where the repository keeps no VOUCHED.td (effectiveVerdict).
+  cross_repo_burst_warning: 'a burst warning on the author\'s public GitHub record (many pull requests opened elsewhere in 7 days, few merged)',
+  agents_md_policy: 'a blocking rule of the repository\'s AGENTS.md',
 });
 const STANDING_LABELS = deepFreeze({
   pass_maintainer: 'Maintainer (GitHub role)',
@@ -170,6 +191,10 @@ const STANDING_LABELS = deepFreeze({
   reject_slop: 'Not reached: Layer 1 decides first',
   blocked_by_vouched_td_policy: 'Blocked by repository VOUCHED.td policy',
   revision_required_microtask: 'Micro-task needs revision',
+  // W86B: standing a page shows in a repository with no VOUCHED.td (effectiveVerdict); the paste line and the meta tags
+  // use these fixed labels, the page and the JSON the label with its counts and reviewer.
+  pass_public_execution_review: 'Public execution review',
+  pass_github_public_record: 'Public GitHub track record',
 });
 const VOUCH_STATUS_LABELS = deepFreeze({vouched: 'vouched', unlisted: 'not listed', blocked_by_policy: 'blocked by repository policy'});
 const neutralReason = r => (r === 'denounced_author' ? 'vouched_td_policy' : r);
@@ -523,6 +548,8 @@ async function readJsonCapped(res, maxBytes) {
 async function discard(res) {
   try { await res?.body?.cancel?.(); } catch { /* nothing to release */ }
 }
+// W86-RT: a GitHub account's numeric id (it stays when the login is renamed), or null.
+const accountIdOf = v => (Number.isSafeInteger(v) && v > 0 ? v : null);
 
 /**
  * One public pull request's receipt data (host-free, so one cache entry serves both hosts). ref: {owner, name, repo,
@@ -618,6 +645,9 @@ export async function evaluatePublicPrReceipt(pilot, ref, {fetchImpl = globalThi
     author: policyBlocked ? null : row.author,
     author_association: row.author_association,
     is_bot: row.is_bot,
+    // W86-RT: kept for the public reviews (a renamed login is the same account; the owner never reviews here), not shown.
+    author_id: policyBlocked ? null : accountIdOf(meta.user?.id),
+    repo_owner_id: accountIdOf(meta.base?.repo?.owner?.id),
     head_sha: headSha,
     base_ref: safeRef(meta.base?.ref) ? meta.base.ref : null,
     // Wave 82: kept for the contributor's pre-flight (receiptView), not shown.
@@ -904,6 +934,44 @@ function agentsPolicyView(value, ref, {origin, gitBills}) {
   };
 }
 
+const REVIEW_PREFIX_RE = /^[0-9a-f]{7,40}$/;
+const REVIEW_TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+/**
+ * W86B: the pull request's public execution reviews as the receipt shows them, or null: parsePublicExecutionReviews's
+ * result (gitbills-public-reviews/1; the network's reader adds comments_scanned and complete) about this receipt's own
+ * head commit, every review a person other than the receipt's author (a login with no [bot] form and an account id, one
+ * review each), its kind one of the three, its hex a prefix of that commit, at most 10. Each comment's address is built
+ * here from the receipt's validated repository and number and the comment's id, never taken from the value. A result
+ * with no review (the comments were read, none counts) is kept: it says so. Nothing else of it is ever shown. W86-RT:
+ * nor is a review by the repository's owner (the address's owner login, or the account the receipt names as owner), by
+ * the author's own account under another login (author_id), or by GitHub's deleted-account ghost: any of them, and the
+ * value is no reviews at all.
+ */
+function publicReviewsView(value, receipt, ref) {
+  if (!plain(value) || typeof receipt.author !== 'string' || typeof receipt.head_sha !== 'string' || !HEX40_RE.test(receipt.head_sha)) return null;
+  const head = ownOf(value, 'head_sha'), list = ownOf(value, 'reviews'), count = ownOf(value, 'verified_count');
+  if (ownOf(value, 'protocol') !== PUBLIC_REVIEWS_PROTOCOL || head !== receipt.head_sha) return null;
+  if (!Array.isArray(list) || list.length > PUBLIC_REVIEWS_MAX || count !== list.length) return null;
+  const author = receipt.author.toLowerCase(), owner = String(ref.owner).toLowerCase(), seen = new Set(), reviews = [];
+  const notTheirs = new Set([accountIdOf(ownOf(receipt, 'author_id')), accountIdOf(ownOf(receipt, 'repo_owner_id'))].filter(v => v !== null));
+  for (const r of list) {
+    if (!plain(r)) return null;
+    const id = ownOf(r, 'comment_id'), login = ownOf(r, 'reviewer'), reviewerId = ownOf(r, 'reviewer_id'), kind = ownOf(r, 'kind');
+    const prefix = ownOf(r, 'matched_sha_prefix'), at = ownOf(r, 'created_at');
+    if (!Number.isSafeInteger(id) || id < 1 || typeof login !== 'string' || !PASSPORT_LOGIN_RE.test(login) || login.toLowerCase() === author) return null;
+    if ([owner, PUBLIC_REVIEWS_GHOST_LOGIN].includes(login.toLowerCase()) || notTheirs.has(reviewerId)) return null;
+    if (!Number.isSafeInteger(reviewerId) || reviewerId < 1 || seen.has(reviewerId) || typeof kind !== 'string' || !Object.hasOwn(PUBLIC_REVIEW_KIND_LABELS, kind)) return null;
+    if (typeof prefix !== 'string' || !REVIEW_PREFIX_RE.test(prefix) || !head.startsWith(prefix)) return null;
+    if (at !== null && !(typeof at === 'string' && at.length <= 40 && REVIEW_TIME_RE.test(at) && Number.isFinite(Date.parse(at)))) return null;
+    seen.add(reviewerId);
+    reviews.push({comment_id: id, comment_url: publicReviewCommentUrl(ref.display, ref.number, id), reviewer: login, reviewer_id: reviewerId, kind,
+      kind_label: PUBLIC_REVIEW_KIND_LABELS[kind], matched_sha_prefix: prefix, created_at: at === null ? null : new Date(Date.parse(at)).toISOString()});
+  }
+  const scanned = ownOf(value, 'comments_scanned'), complete = ownOf(value, 'complete');
+  return {protocol: PUBLIC_REVIEWS_PROTOCOL, head_sha: head, verified_count: reviews.length, reviews,
+    comments_scanned: wholeCount(scanned) ? scanned : null, complete: typeof complete === 'boolean' ? complete : null};
+}
+
 // How long a page waits for the caller's additions before it is drawn without them (the passport's own wait is
 // gitbills-standing.mjs's GITHUB_RECORD_WAIT_MS, 2.5 seconds); what comes later is left out of that answer.
 export const PR_RECEIPT_ADDITIONS_WAIT_MS = 3000;
@@ -923,25 +991,87 @@ async function optionValue(option, receipt, ref, waitMs) {
 }
 // The caller's additions for one page answer, each checked (a check that throws keeps nothing). The author's record is
 // asked for only when the receipt names an author with a standing page (passportAuthor): never beside a VOUCHED.td
-// policy block (no author then), never for a bot.
-async function receiptAdditions(receipt, ref, {authorGithubRecord, agentsPolicy, origin, gitBills, waitMs}) {
+// policy block (no author then), never for a bot. W86B: the public reviews only when the receipt names its author (a
+// bot's [bot] login too: a person may review a bot's pull request) and its head commit, so a self-review is always told
+// apart, and never beside a policy block. authorRecordComplete is kept for the verdict alone, never shown: whether the
+// record's searches all came back whole (GitHub's incomplete_results not set).
+async function receiptAdditions(receipt, ref, {authorGithubRecord, agentsPolicy, publicReviews, origin, gitBills, waitMs}) {
   const named = passportAuthor(receipt) !== null;
-  const [record, policy] = await Promise.all([named ? optionValue(authorGithubRecord, receipt, ref, waitMs) : null,
-    optionValue(agentsPolicy, receipt, ref, waitMs)]);
+  const reviewable = typeof receipt.author === 'string' && typeof receipt.head_sha === 'string';
+  const [record, policy, reviews] = await Promise.all([named ? optionValue(authorGithubRecord, receipt, ref, waitMs) : null,
+    optionValue(agentsPolicy, receipt, ref, waitMs), reviewable ? optionValue(publicReviews, receipt, ref, waitMs) : null]);
   const checked = (fn, value) => {
     try { return value === null ? null : fn(value); } catch { return null; }
   };
+  const recordView = checked(v => authorRecordView(v, receipt, {origin, gitBills}), record);
   return {
-    authorGithubRecord: checked(v => authorRecordView(v, receipt, {origin, gitBills}), record),
+    authorGithubRecord: recordView,
     agentsPolicy: checked(v => agentsPolicyView(v, ref, {origin, gitBills}), policy),
+    publicReviews: checked(v => publicReviewsView(v, receipt, ref), reviews),
+    authorRecordComplete: recordView !== null && checked(v => ownOf(v, 'incomplete_results') !== true, record) === true,
   };
 }
 
-// The receipt as JSON for this host: the cached data with its addresses, labels and commands, and what the caller added.
+// W86B: the verdict, attention reasons and standing a page or its JSON shows (the cache and the cards keep
+// evaluatePublicPrReceipt's). Only a receipt waiting for a maintainer's vouch in a repository with no VOUCHED.td on its
+// default branch changes, from what the caller added:
+//   attention_required  the author's complete public GitHub record carries a burst warning (cross_repo_burst_warning;
+//                       W86-RT: one GitHub marked incomplete flags nothing and promotes nothing), or the pull request
+//                       misses a blocking rule of the repository's AGENTS.md (agents_md_policy);
+//   ready_for_review    else, on a clean diff (grade A, no signal, no secret and no audit finding, Layer 1 clean) that
+//                       meets the AGENTS.md check when there is one: a public execution review of this very head commit
+//                       (pass_public_execution_review), or the author's complete public GitHub record with a merge in
+//                       other owners' repositories, emerging or proven, no burst (pass_github_public_record). The
+//                       standing keeps vouched_td and names the repository's own decision (repo_decision).
+// Anything else is the receipt's own: a VOUCHED.td vouch, policy block or silence is never overridden.
+const PROMOTING_TIERS = Object.freeze(['proven_contributor', 'emerging_contributor']);
+const percentOf = rate => `${Math.round(rate * 100)}%`;
+const mergesWords = rec => `${plural(rec.external_merged_prs, 'external merge')}${rec.external_merge_rate === null ? '' : ` (${percentOf(rec.external_merge_rate)})`}`;
+function effectiveVerdict(receipt, additions) {
+  const base = {verdict: receipt.verdict, attention_reasons: receipt.attention_reasons, standing: receipt.standing};
+  try {
+    return publicStanding(receipt, additions, base);
+  } catch {
+    return base;   // a receipt it cannot read keeps its own verdict
+  }
+}
+function publicStanding(receipt, additions, base) {
+  if (receipt.verdict !== 'awaiting_maintainer_vouch' || receipt.standing?.vouched_td?.detected !== false) return base;
+  const rec = additions.authorGithubRecord ?? null, ap = additions.agentsPolicy ?? null, pr = additions.publicReviews ?? null;
+  // W86-RT: a burst warning reads ATTENTION only on a complete record. GitHub marks a search that ran out of time
+  // incomplete_results and its count may be low: a merged count cut short drops the merge rate under the line and raises
+  // a burst nobody made (as W85-RT F-2 keeps such a record from opening a Day-0 line). Its 7-day count is still a floor
+  // (15 or more opened elsewhere this week), so such a record neither flags the receipt nor lets anything promote it.
+  const complete = additions.authorRecordComplete === true;
+  const burst = rec !== null && rec.burst_warning === true && complete, blocked = ap !== null && ap.status === 'blocked_policy';
+  if (burst || blocked) {
+    return {...base, verdict: 'attention_required',
+      attention_reasons: [...(burst ? ['cross_repo_burst_warning'] : []), ...(blocked ? ['agents_md_policy'] : [])]};
+  }
+  if (rec !== null && rec.burst_warning === true) return base;
+  const sec = receipt.security;
+  const clean = sec.risk_grade === 'A' && sec.signal_count === 0 && Array.isArray(sec.secret_findings) && sec.secret_findings.length === 0
+    && Array.isArray(sec.audit_findings) && sec.audit_findings.length === 0 && receipt.layer1.flagged === false && (ap === null || ap.passes === true);
+  if (!clean) return base;
+  const hasVerifiedReview = pr !== null && pr.verified_count > 0 && pr.head_sha === receipt.head_sha;
+  const hasTrackRecord = rec !== null && additions.authorRecordComplete === true && rec.burst_warning === false
+    && PROMOTING_TIERS.includes(rec.standing_tier) && rec.external_merged_prs >= 1;
+  if (!hasVerifiedReview && !hasTrackRecord) return base;
+  const reviewer = hasVerifiedReview ? `@${pr.reviews[0].reviewer}` : '';
+  const label = hasVerifiedReview && hasTrackRecord ? `${mergesWords(rec)} + verified review (${reviewer})`
+    : hasVerifiedReview ? `Verified execution review (${reviewer})` : mergesWords(rec);
+  return {verdict: 'ready_for_review', attention_reasons: [], standing: {
+    decision: hasVerifiedReview ? 'pass_public_execution_review' : 'pass_github_public_record', passes: true, label,
+    vouched_td: receipt.standing.vouched_td, repo_decision: receipt.standing.decision}};
+}
+
+// The receipt as JSON for this host: the cached data with its addresses, labels and commands, and what the caller added
+// (W86B: with the verdict, attention reasons and standing effectiveVerdict gives; a card passes no additions).
 function receiptView(receipt, ref, {origin, isGitBillsHost, version, additions = {}}) {
   const gitBills = isGitBillsHost === true;
   const path = prPath(ref.display, ref.number, gitBills);
-  const v = PR_RECEIPT_VERDICTS[receipt.verdict];
+  const shown = effectiveVerdict(receipt, additions);
+  const v = PR_RECEIPT_VERDICTS[shown.verdict];
   const open = receipt.state === 'open' && !receipt.merged;
   return {
     protocol: PR_RECEIPT_PROTOCOL,
@@ -953,9 +1083,9 @@ function receiptView(receipt, ref, {origin, isGitBillsHost, version, additions =
     json_url: `${origin}${path}?format=json`,
     og_image_url: `${origin}${PR_RECEIPT_OG_PREFIX}${ref.display}/${ref.number}.png`,
     card_svg_url: `${origin}${PR_RECEIPT_OG_PREFIX}${ref.display}/${ref.number}.svg`,
-    verdict: receipt.verdict,
+    verdict: shown.verdict,
     verdict_label: v.label,
-    attention_reasons: receipt.attention_reasons,
+    attention_reasons: shown.attention_reasons,
     state: receipt.state,
     merged: receipt.merged,
     draft: receipt.draft,
@@ -967,10 +1097,12 @@ function receiptView(receipt, ref, {origin, isGitBillsHost, version, additions =
     base_ref: receipt.base_ref,
     layer1: receipt.layer1,
     security: receipt.security,
-    standing: receipt.standing,
+    standing: shown.standing,
     // Wave 83: the author's cross-repo record and the AGENTS.md check, when the caller adds them (null otherwise).
     author_github_record: additions.authorGithubRecord ?? null,
     agents_policy: additions.agentsPolicy ?? null,
+    // W86B: the commit-pinned public execution reviews, when the caller adds them (null otherwise).
+    public_reviews: additions.publicReviews ?? null,
     scope_reasons: receipt.scope_reasons,
     files_changed: receipt.files_changed,
     lines_added: receipt.lines_added,
@@ -984,11 +1116,12 @@ function receiptView(receipt, ref, {origin, isGitBillsHost, version, additions =
     // `/gitbills vouch` (Wave 82): the GitBills App, fitzss/gitbills from v0.1.0 and valun-open's runner from v0.9.21 read
     // it, and since Wave 81 the workflow the site recommends (gitbills-gate.mjs, gate-eval.mjs) starts on it as well as on
     // `/valun vouch`. A workflow file written from the site before then starts only on `/valun vouch`, which every gate
-    // still reads too.
+    // still reads too. W86B: read from the receipt's own verdict, so a page whose standing comes from the public record
+    // or a public review still offers the repository its own vouch (standing here has not passed).
     vouch_command: receipt.verdict === 'awaiting_maintainer_vouch' && open && receipt.head_sha ? `/gitbills vouch ${receipt.head_sha}` : null,
     preflight_command: gitBills ? gitBillsPreflight(receipt)
       : `npx --yes @fitzdoud/valun@${version} gate check --diff-file pr.diff --repo ${ref.display} --security`,
-    contributor_markdown: contributorMarkdown(receipt, ref),
+    contributor_markdown: contributorMarkdown({...receipt, verdict: shown.verdict, standing: shown.standing}, ref),
     links: {
       repo_triage: gitBills ? `${origin}${repoPath(ref.display, true)}` : `${origin}/triage?repo=${repoParam(ref.display)}`,
       install: `${origin}/app?repo=${repoParam(ref.display)}`,
@@ -1013,13 +1146,27 @@ function policyNote(ap) {
       : ap.source === 'explicit_section' ? `Meets every rule in ${file}` : `${file} sets no rules for agents: the defaults apply`;
   return `${said}${ap.not_evaluated.length ? `${DOT}not checked here: ${codes(ap.not_evaluated)}` : ''}`;
 }
+// W86B: where a page's passing standing comes from when the repository keeps no VOUCHED.td, in words: the author's
+// public GitHub record and a public execution review of this head commit, as effectiveVerdict found them.
+function publicStandingWords(v) {
+  const rec = v.author_github_record, pr = v.public_reviews;
+  const record = rec ? `the author's public GitHub record shows ${mergesWords(rec)} in other owners' repositories` : null;
+  const review = v.standing.decision === 'pass_public_execution_review' && pr && pr.reviews.length
+    ? `a public execution review by @${pr.reviews[0].reviewer} names this exact head commit` : null;
+  return [record, review].filter(Boolean).join(' and ');
+}
 function verdictSentence(v) {
   if (v.verdict === 'attention_required') return `Read this first: ${v.attention_reasons.map(r => REASON_LABELS[r] ?? r).join('; ')}.`;
+  if (v.verdict === 'ready_for_review' && (v.standing.decision === 'pass_public_execution_review' || v.standing.decision === 'pass_github_public_record')) {
+    return `No VOUCHED.td here: ${publicStandingWords(v)}, and the diff is clean (security grade A, no signal). Review as usual.`;
+  }
   if (v.verdict === 'ready_for_review') return `Standing passes (${v.standing.label}) and no high-risk signal: review as usual.`;
   return `A clean diff (security grade ${v.security.risk_grade}) from an author without standing here yet: a maintainer's commit-pinned vouch fast-tracks it.`;
 }
+// The meta tags name the standing by its fixed label (W86B: never a login, which a label may hold on the page).
 function metaDescription(v) {
-  const facts = `Security grade ${v.security.risk_grade} (${plural(v.security.signal_count, 'signal')})${DOT}Layer 1 ${v.layer1.score}/100${DOT}Standing: ${v.standing.label}.`;
+  const standing = STANDING_LABELS[v.standing.decision] ?? v.standing.label;
+  const facts = `Security grade ${v.security.risk_grade} (${plural(v.security.signal_count, 'signal')})${DOT}Layer 1 ${v.layer1.score}/100${DOT}Standing: ${standing}.`;
   return `${v.verdict_label}. ${facts} Read live from GitHub's API: no checkout, no code run, no LLM.`;
 }
 
@@ -1077,9 +1224,19 @@ ${esc(v.preflight_command)}</code></pre>`;
   const ap = v.agents_policy;
   const policyCard = ap ? `<li class="badge"><span class="label">AGENTS.md Policy</span><span class="value${ap.passes ? ' verdict-clean' : ap.status === 'blocked_policy' ? ' verdict-flagged' : ''}">${POLICY_STATUS_WORDS[ap.status]}</span>`
     + `<span class="small">${policyNote(ap)}${DOT}<a href="${esc(policyPath(v.repo_display, gitBills))}">policy</a></span></li>\n` : '';
+  // W86B: the commit-pinned public execution reviews, each reviewer linked to their standing page and to the comment
+  // itself on GitHub; nothing a comment says is shown, only its kind and the commit it names.
+  const pr = v.public_reviews && v.public_reviews.verified_count > 0 ? v.public_reviews : null;
+  const reviewsCard = pr ? `<li class="badge"><span class="label">Execution Reviews &amp; Public Co-Signs</span><span class="value verdict-clean">${plural(pr.verified_count, 'verified review')}</span>`
+    + `<span class="small">${pr.reviews.map(r => `<a href="${esc(passportPath(r.reviewer, gitBills))}">@${esc(r.reviewer)}</a>: ${esc(r.kind_label)} of <code>${esc(r.matched_sha_prefix)}</code>`
+      + ` (<a href="${esc(r.comment_url)}" rel="noopener noreferrer">comment on GitHub</a>)`).join(DOT)}</span></li>\n` : '';
+  const cardCount = 3 + (ap ? 1 : 0) + (pr ? 1 : 0);
+  const publicStanding = v.standing.decision === 'pass_public_execution_review' || v.standing.decision === 'pass_github_public_record';
   const added = [
     rec ? 'The cross-repo record counts the author&#39;s pull requests in public repositories of other owners, from GitHub&#39;s search: GitHub&#39;s counts, not GitBills receipts.' : null,
     ap ? `The AGENTS.md check reads <code>${esc(ap.path)}</code> on the default branch against this pull request&#39;s title, body and changed paths, before any vouch.` : null,
+    pr ? 'An execution review is a public comment on this pull request by someone other than its author that names this head commit and reports the tests failing before the change and passing after it, or co-signs it: GitBills checks the comment, who wrote it and the commit it names, not the run it reports.' : null,
+    publicStanding ? 'With no VOUCHED.td on the default branch, the author&#39;s public GitHub record or a public execution review of this head commit stands in for one; a maintainer&#39;s vouch is still the repository&#39;s own.' : null,
   ].filter(Boolean).map(s => ` ${s}`).join('');
   const main = `<article class="bill-card" aria-labelledby="receipt-title">
 <header class="bill-head">
@@ -1090,12 +1247,12 @@ ${esc(v.preflight_command)}</code></pre>`;
 ${gist}
 </header>
 <section aria-labelledby="checks-head">
-<h2 id="checks-head">${ap ? 'Four checks' : 'Three checks'}</h2>
+<h2 id="checks-head">${['Three', 'Four', 'Five'][cardCount - 3]} checks</h2>
 <ul class="badges receipt-cards">
 <li class="badge"><span class="label">Layer 1 Diff Tripwire</span><span class="value ${l1.flagged ? 'verdict-flagged' : 'verdict-clean'}">${l1.score}/100${DOT}${l1.flagged ? 'flagged' : 'clean'}</span><span class="small">${l1.reasons.length ? `Rules: ${codes(l1.reasons)}` : 'Below the flag line (50 of 100).'}</span></li>
 <li class="badge"><span class="label">${DEEP_STATIC_RULE_IDS.length}-Rule Security X-Ray</span><span class="value ${sec.risk_grade === 'A' ? 'verdict-clean' : 'verdict-flagged'}">Grade ${esc(sec.risk_grade)}</span><span class="small">${plural(sec.signal_count, 'signal')}${DOT}risk score ${sec.risk_score}${DOT}${sec.secret_findings.length ? `secret patterns (values never shown): ${codes(sec.secret_findings)}` : 'no confirmed secret'}${sec.audit_findings.length ? `${DOT}audit: ${codes(sec.audit_findings)}` : ''}</span></li>
 <li class="badge"><span class="label">Layer 2 Contributor Standing</span><span class="value${v.standing.passes ? ' verdict-clean' : ''}">${esc(v.standing.label)}</span><span class="small">VOUCHED.td: ${vt.detected ? `${esc(VOUCH_STATUS_LABELS[vt.status] ?? 'not listed')} (<code>${esc(vt.path)}</code>)` : 'none on the default branch'}${DOT}GitHub association <code>${esc(v.author_association)}</code></span>${crossRepo}</li>
-${policyCard}</ul>
+${policyCard}${reviewsCard}</ul>
 ${signals}</section>
 ${vouch}${share}<section aria-labelledby="facts-head">
 <details class="receipt-details">
@@ -1219,11 +1376,16 @@ function receiptCard(receipt, ref, {isGitBillsHost}) {
  *             standing page); agentsPolicy: evaluateReceiptAgentsPolicy's {policy, check}. Each is checked before it is
  *             shown (see authorRecordView and agentsPolicyView); what throws, rejects, does not check out or takes longer
  *             than additionsWaitMs (PR_RECEIPT_ADDITIONS_WAIT_MS, 1 to 60,000) is left out of that answer (null).
+ *   publicReviews (W86B, optional, as the two above): the pull request's public execution reviews
+ *             (gitbills-public-reviews.mjs: parsePublicExecutionReviews's result, or the network's reader's), asked for
+ *             only when the receipt names its author and head commit; checked by publicReviewsView. With the other two it
+ *             may change what the page and its JSON say of a receipt waiting for a vouch in a repository with no
+ *             VOUCHED.td (effectiveVerdict); the cached receipt and the cards never change.
  * A fresh entry is answered with no budget spent and no read: the page, the JSON and both cards share one entry, and
  * the PNG card is drawn once per entry and host and kept on it (the caller charges its read budget before it asks).
  */
 export async function prReceiptResponse(input, query, {kind = 'page', cache, admit = () => {}, evaluate, origin, isGitBillsHost = true, client = CLIENT,
-  authorGithubRecord = null, agentsPolicy = null, additionsWaitMs = PR_RECEIPT_ADDITIONS_WAIT_MS} = {}) {
+  authorGithubRecord = null, agentsPolicy = null, publicReviews = null, additionsWaitMs = PR_RECEIPT_ADDITIONS_WAIT_MS} = {}) {
   const gitBills = isGitBillsHost === true;
   const svg = kind === 'svg';
   const png = kind === 'png';
@@ -1264,7 +1426,7 @@ export async function prReceiptResponse(input, query, {kind = 'page', cache, adm
     return sendableCard(200, pngCard);
   }
   const waitMs = Number.isSafeInteger(additionsWaitMs) && additionsWaitMs >= 1 && additionsWaitMs <= 60_000 ? additionsWaitMs : PR_RECEIPT_ADDITIONS_WAIT_MS;
-  const additions = await receiptAdditions(outcome.receipt, ref, {authorGithubRecord, agentsPolicy, origin: site, gitBills, waitMs});
+  const additions = await receiptAdditions(outcome.receipt, ref, {authorGithubRecord, agentsPolicy, publicReviews, origin: site, gitBills, waitMs});
   const view = receiptView(outcome.receipt, ref, {origin: site, isGitBillsHost: gitBills, version, additions});
   if (json) return {status: 200, headers: PR_RECEIPT_JSON_HEADERS, body: safeJson(view), payload: view};
   return {status: 200, headers: PR_RECEIPT_HEADERS, body: renderReceiptPage(view, {isGitBillsHost: gitBills}), payload: view};

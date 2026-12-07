@@ -70,6 +70,23 @@
 // and co-signs stay GitBills' own. A passport given such a record shows that line as its vouch_line_capacity when the
 // login holds none here (github_public_record.day0_vouch_line: qualifies, in_effect, unmet, rules).
 //
+// W86B, observed public execution reviews: what the PR receipt pages saw on public GitHub pull requests in repositories
+// that need not run the GitBills App (gitbills-public-reviews.mjs: a public comment by a person other than the author
+// that names the head commit and reports a fail-before / pass-after run, or co-signs it), on a diff that scanned clean.
+// Their own index on the store (recordPublicExecutionReviews, 500 pull requests, saved with the rest), listed on the
+// directory (public_execution_reviews) and on a passport (public_execution_reviews_given and _received), each row
+// counts_are_receipts: false and source 'github_public_review'. They never touch stats, known, a line, the directory's
+// contributors, a badge or a card: merge receipts and co-signs stay webhook-verified GitBills records only.
+//
+// W86-RT, the index under attack: no reviewer whose circuit breaker is tripped (by login or by GitHub account id), and
+// none whose co-sign a maintainer rejected as slop on that very pull request, counts or is listed
+// (screenPublicExecutionReviews, recordPublicExecutionReviews, listPublicExecutionReviews); nor the repository's owner. A
+// comment counts for the first head commit it was recorded naming (its pin, saved with the store: a ground 7-hex prefix
+// never carries a review over to another commit). And one owner, or one pull request author, holds at most 25 entries
+// (PUBLIC_REVIEWS_PER_OWNER_MAX, PUBLIC_REVIEWS_PER_AUTHOR_MAX: a 26th makes room with their own oldest); past the 500,
+// the owner holding the most entries gives up their least recently observed first, so a farm of pull requests on a few
+// owners' repositories never pushes out anyone else's.
+//
 // HTTP, where lib/http.mjs routes it (the Release Integrator wires the routes):
 //   GET /contributors[?format=json&page=N]   the directory, How Co-signing & Reviewer Share Work, open Review Credits,
 //                                            and a lookup form: ?user=<login> (one leading @ dropped) is a 302 to the
@@ -93,6 +110,7 @@ import {cleanGateOrigin} from './slop-gate.mjs';
 import {renderBadge, BADGE_TYPE, BADGE_HEADERS} from './badges.mjs';
 import {renderStandingPng, createPngCardCache, oncePngCard} from './gitbills-png-og.mjs';
 import {defaultPublicGitHubFetch} from './github-public-fetch.mjs';
+import {PUBLIC_REVIEWS_PROTOCOL, PUBLIC_REVIEWS_MAX, PUBLIC_REVIEW_KINDS, PUBLIC_REVIEW_KIND_LABELS, publicReviewCommentUrl} from './gitbills-public-reviews.mjs';
 import {keepCodeWhole} from '../code-words.mjs';
 
 export const STANDING_PROTOCOL = 'gitbills-standing/1';
@@ -325,13 +343,18 @@ const assertStore = store => { if (!isStandingStore(store)) bad('store must be a
 /**
  * A bounded store of standing records. Options: maxContributors (4,096), maxWorkBills (1,024, pending and open bills
  * together), maxReceipts (8,192), maxAvals (8,192), maxSponsorLines (256), maxCounters (16,384 scouts' lifetime
- * judgements), minDistinctRepoOwners (2: the repository owners whose merges open a scout's own line; 1 to 20), and
- * pilot: a pilot store (state in pilot.s, pilot.save()) whose pilot.s.gitbills_standing is read now and written by
- * flushStandingStore.
+ * judgements), maxPublicReviews (W86B: 500 pull requests' observed public execution reviews), maxPublicReviewsPerOwner
+ * and maxPublicReviewsPerAuthor (W86-RT: 25 of them for one repository owner, 25 for one pull request author),
+ * maxPublicReviewPins (W86-RT: 8,192 comments' first head commit), minDistinctRepoOwners (2: the repository owners whose
+ * merges open a scout's own line; 1 to 20), and pilot: a pilot store (state in pilot.s, pilot.save()) whose
+ * pilot.s.gitbills_standing is read now and written by flushStandingStore.
  */
 export function createStandingStore({maxContributors = 4096, maxWorkBills = 1024, maxReceipts = 8192, maxAvals = 8192,
-  maxSponsorLines = 256, maxCounters = 16_384, minDistinctRepoOwners = MIN_DISTINCT_REPO_OWNERS, pilot = null} = {}) {
-  const limits = {maxContributors, maxWorkBills, maxReceipts, maxAvals, maxSponsorLines, maxCounters};
+  maxSponsorLines = 256, maxCounters = 16_384, maxPublicReviews = PUBLIC_REVIEWS_LEDGER_MAX, maxPublicReviewsPerOwner = PUBLIC_REVIEWS_PER_OWNER_MAX,
+  maxPublicReviewsPerAuthor = PUBLIC_REVIEWS_PER_AUTHOR_MAX, maxPublicReviewPins = PUBLIC_REVIEW_PINS_MAX, minDistinctRepoOwners = MIN_DISTINCT_REPO_OWNERS,
+  pilot = null} = {}) {
+  const limits = {maxContributors, maxWorkBills, maxReceipts, maxAvals, maxSponsorLines, maxCounters, maxPublicReviews, maxPublicReviewsPerOwner,
+    maxPublicReviewsPerAuthor, maxPublicReviewPins};
   for (const [name, value] of Object.entries(limits))
     if (!Number.isSafeInteger(value) || value < 1 || value > 1_000_000) bad(`${name} must be an integer from 1 to 1,000,000.`);
   if (!Number.isSafeInteger(minDistinctRepoOwners) || minDistinctRepoOwners < 1 || minDistinctRepoOwners > 20)
@@ -346,6 +369,8 @@ export function createStandingStore({maxContributors = 4096, maxWorkBills = 1024
     sponsorLines: new Map(),   // line_id -> line
     logins: new Map(),         // lowercase login -> {login, last_ms}, least recently active first
     counters: new Map(),       // lowercase login -> {login, judged, adverse, tripped_at}, least recently judged first
+    publicReviews: new Map(),  // W86B: repo#number -> observed public execution reviews, least recently observed first
+    reviewPins: new Map(),     // W86-RT: comment id -> {head_sha, repo, pr_number} it was first recorded naming, oldest first
     pilot: pilotOf(pilot),
     revision: 0,
     savedRevision: 0,
@@ -381,6 +406,8 @@ function snapshot(store) {
     work_bills: [...store.workBills.values()].filter(b => b.status === 'open').map(persistedBill),
     sponsor_lines: [...store.sponsorLines.values()].map(l => ({...l, repos: [...l.repos], scouts: [...l.scouts]})),
     scout_counters: [...store.counters.values()].map(c => ({...c})),
+    public_reviews: [...store.publicReviews.values()].map(e => ({...e, reviews: e.reviews.map(r => ({...r}))})),
+    public_review_pins: [...store.reviewPins].map(([id, p]) => ({comment_id: id, ...p})),
   };
 }
 
@@ -478,6 +505,25 @@ function loadSnapshot(store, saved) {
   }
   trimCounters(store);
   trimRecords(store);
+  // W86B: the observed public reviews, least recently observed first, as saved; a duplicate keeps the later one.
+  for (const raw of list('public_reviews')) {
+    const e = publicReviewEntryRecord(raw);
+    if (!e) continue;
+    const key = `${e.repo}#${e.pr_number}`;
+    store.publicReviews.delete(key);
+    store.publicReviews.set(key, e);
+  }
+  // W86-RT: the pins as saved, then one for every review on record that has none (a snapshot from before the pins);
+  // the bounds and quotas as they are now, so a snapshot saved under looser ones comes back under these.
+  for (const raw of list('public_review_pins')) {
+    const p = reviewPinRecord(raw);
+    if (!p) continue;
+    store.reviewPins.delete(p.comment_id);
+    store.reviewPins.set(p.comment_id, {head_sha: p.head_sha, repo: p.repo, pr_number: p.pr_number});
+  }
+  while (store.reviewPins.size > store.limits.maxPublicReviewPins) store.reviewPins.delete(store.reviewPins.keys().next().value);
+  for (const e of store.publicReviews.values()) pinReviews(store, e);
+  trimPublicReviews(store);
   while (store.workBills.size > store.limits.maxWorkBills) store.workBills.delete(store.workBills.keys().next().value);
   while (store.sponsorLines.size > store.limits.maxSponsorLines) store.sponsorLines.delete(store.sponsorLines.keys().next().value);
   // The contributors, least recently active first, from the times on their own records.
@@ -1070,11 +1116,16 @@ export function rejectScoutAvalAsSlop(store, {repo, prNumber, byLogin, now = Dat
  * (open ones too), its work bills (pending ones too) and its place on every sponsor line (a line left with no
  * repository ends), then the contributors left with no record. Standing never names a private repository, also when it
  * goes private later. The scouts' lifetime judgements stay: they name no repository. Returns the counts removed:
- * {merge_receipts, scout_avals, work_bills, sponsor_lines}.
+ * {merge_receipts, scout_avals, work_bills, sponsor_lines}. W86B: the repository's observed public execution reviews go
+ * too; they are not GitBills records, so no count here names them. W86-RT: so do their comments' pins.
  */
 export function purgeRepositoryRecords(store, {repo} = {}) {
   assertStore(store);
   const repoKey = repoOf(repo, 'repo');
+  let reviewsGone = 0;
+  for (const [key, e] of [...store.publicReviews]) if (e.repo === repoKey) { store.publicReviews.delete(key); reviewsGone++; }
+  for (const [id, p] of [...store.reviewPins]) if (p.repo === repoKey) { store.reviewPins.delete(id); reviewsGone++; }
+  if (reviewsGone) store.revision++;
   const out = {merge_receipts: 0, scout_avals: 0, work_bills: 0, sponsor_lines: 0};
   for (const [id, r] of [...store.receipts]) if (r.repo === repoKey) { store.receipts.delete(id); out.merge_receipts++; }
   for (const [id, a] of [...store.avals]) if (a.repo === repoKey) { store.avals.delete(id); out.scout_avals++; }
@@ -1300,6 +1351,286 @@ export function listWorkBills(store, {repo = null, proposer = null, now = Date.n
     .filter(b => b.status === 'open' && !billLapsed(b, nowMs) && (repoKey === null || b.target_repo === repoKey)
       && (who === null || lower(b.proposer_login) === who))
     .reverse().slice(0, limit).map(b => frozenBill(b, nowMs)));
+}
+
+// ------------------------------------------------------------------------------------------------ public execution reviews (W86B)
+// What the PR receipt pages observed on public GitHub pull requests (gitbills-public-reviews.mjs): commit-pinned public
+// execution reviews and co-signs, each a public comment by a person other than the pull request's author that names its
+// head commit, on a diff that scanned clean (security grade A, Layer 1 clean). No GitHub App is needed for them. One
+// entry per pull request (repo#number), at most maxPublicReviews (500), least recently observed out first, saved with the
+// store (public_reviews) and read back field by field. Kept apart from everything above, for evidence's sake: never a
+// merge receipt or a co-sign here, never in stats, known, a co-sign line, the directory's contributors, a badge or a card
+// (each row says counts_are_receipts: false, source: 'github_public_review'). The receipt route records a page's reviews
+// and forgets the entry once a complete read of the same pull request finds none for its head (a new push, a deleted
+// comment) or GitHub no longer serves it (missing or private); purgeRepositoryRecords forgets a repository's too.
+export const PUBLIC_REVIEWS_LEDGER_MAX = 500;
+// W86-RT: what one repository owner, and one pull request author, may hold of the index (25 of 500: 5% each).
+export const PUBLIC_REVIEWS_PER_OWNER_MAX = 25;
+export const PUBLIC_REVIEWS_PER_AUTHOR_MAX = 25;
+// W86-RT: the comments whose first recorded head commit is kept (an index at its bound holds 5,000 reviews at most).
+export const PUBLIC_REVIEW_PINS_MAX = 8192;
+export const PUBLIC_REVIEW_SOURCE = 'github_public_review';
+const PUBLIC_REVIEW_STATES = Object.freeze(['open', 'closed', 'unknown']);
+// A repository's owner, from its lowercase owner/repo key.
+const repoOwnerKey = repoKey => repoKey.slice(0, repoKey.indexOf('/'));
+// A pull request's author as a receipt names it: a person's login, or a bot's [bot] login.
+const PR_AUTHOR_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,38}(?:\[bot\])?$/;
+const SHA_PREFIX_RE = /^[0-9a-f]{7,40}$/;
+// An observation that changes nothing moves its observed_at (and is saved) at most once an hour, so a busy receipt page
+// never writes the store on every view.
+const PUBLIC_REVIEW_TOUCH_SAVE_MS = HOUR_MS;
+
+// One review as the ledger keeps it, or null: a person other than the author (a login with no [bot] form, an account
+// id), one of the three kinds, the hex it matched a prefix of the head commit, and its time (or null).
+function publicReviewOf(r, headSha, authorKey) {
+  if (!plain(r)) return null;
+  const id = r.comment_id, login = r.reviewer, reviewerId = r.reviewer_id, kind = r.kind, prefix = r.matched_sha_prefix, at = r.created_at;
+  const ok = Number.isSafeInteger(id) && id >= 1 && isLogin(login) && lower(login) !== authorKey && isUserId(reviewerId)
+    && PUBLIC_REVIEW_KINDS.includes(kind) && typeof prefix === 'string' && SHA_PREFIX_RE.test(prefix) && headSha.startsWith(prefix)
+    && (at === null || at === undefined || isIso(at));
+  return ok ? {comment_id: id, reviewer: login, reviewer_id: reviewerId, kind, matched_sha_prefix: prefix, created_at: isIso(at) ? iso(Date.parse(at)) : null} : null;
+}
+// The reviews of one entry, each checked, one per reviewer; null when any is not one.
+function publicReviewList(reviews, headSha, author) {
+  if (!Array.isArray(reviews) || reviews.length < 1 || reviews.length > PUBLIC_REVIEWS_MAX) return null;
+  const authorKey = lower(author), seen = new Set(), list = [];
+  for (const raw of reviews) {
+    let r = null;
+    try { r = publicReviewOf(raw, headSha, authorKey); } catch { r = null; }
+    if (!r || seen.has(r.reviewer_id)) return null;
+    seen.add(r.reviewer_id);
+    list.push(r);
+  }
+  return list;
+}
+// W86-RT: a review by the repository's owner is not an outside review of a pull request in it (the owner of
+// mallory/junk co-signing a sock puppet's pull request there is farming, not reviewing).
+const notByOwner = (list, repoKey) => list.filter(r => lower(r.reviewer) !== repoOwnerKey(repoKey));
+// A saved entry read back, or null for anything malformed (W86-RT: or with no review left once the owner's are out).
+function publicReviewEntryRecord(e) {
+  try {
+    if (!plain(e)) return null;
+    const ok = isRepoKey(e.repo) && typeof e.repo_display === 'string' && repoParts(e.repo_display) !== null && lower(e.repo_display) === e.repo
+      && isPr(e.pr_number) && typeof e.pr_author === 'string' && PR_AUTHOR_RE.test(e.pr_author) && PUBLIC_REVIEW_STATES.includes(e.pr_state)
+      && typeof e.pr_merged === 'boolean' && typeof e.head_sha === 'string' && STORED_SHA40_RE.test(e.head_sha)
+      && (e.diff_sha256 === null || (typeof e.diff_sha256 === 'string' && STORED_SHA64_RE.test(e.diff_sha256))) && e.security_grade === 'A'
+      && isIso(e.first_observed_at) && isIso(e.observed_at);
+    const checked = ok ? publicReviewList(e.reviews, e.head_sha, e.pr_author) : null;
+    const reviews = checked ? notByOwner(checked, e.repo) : [];
+    return reviews.length ? {repo: e.repo, repo_display: e.repo_display, pr_number: e.pr_number, pr_author: e.pr_author, pr_state: e.pr_state, pr_merged: e.pr_merged,
+      head_sha: e.head_sha, diff_sha256: e.diff_sha256, security_grade: 'A', reviews, first_observed_at: e.first_observed_at, observed_at: e.observed_at} : null;
+  } catch {
+    return null;
+  }
+}
+// W86-RT: a saved pin read back, or null for anything malformed.
+function reviewPinRecord(p) {
+  if (!plain(p)) return null;
+  const ok = Number.isSafeInteger(p.comment_id) && p.comment_id >= 1 && typeof p.head_sha === 'string' && STORED_SHA40_RE.test(p.head_sha)
+    && isRepoKey(p.repo) && isPr(p.pr_number);
+  return ok ? {comment_id: p.comment_id, head_sha: p.head_sha, repo: p.repo, pr_number: p.pr_number} : null;
+}
+// W86-RT: pins the head commit an entry's reviews name, for each comment with no pin yet (the first one stays, and is now
+// the most recently seen). Returns how many pins are new.
+function pinReviews(store, e) {
+  let added = 0;
+  for (const r of e.reviews) {
+    const had = store.reviewPins.get(r.comment_id);
+    store.reviewPins.delete(r.comment_id);
+    store.reviewPins.set(r.comment_id, had ?? {head_sha: e.head_sha, repo: e.repo, pr_number: e.pr_number});
+    if (!had) added++;
+  }
+  while (store.reviewPins.size > store.limits.maxPublicReviewPins) store.reviewPins.delete(store.reviewPins.keys().next().value);
+  return added;
+}
+// W86-RT: whether a comment was first recorded naming another head commit. A 7-hex prefix takes seconds to grind into a
+// new commit, so a review of the old head would otherwise read as one of the new: it counts for its first head only.
+const pinnedElsewhere = (store, commentId, head) => {
+  const p = store.reviewPins.get(commentId);
+  return p !== undefined && p.head_sha !== head;
+};
+// W86-RT: who never counts in the index, read from the store once: a reviewer whose circuit breaker is tripped (by login
+// or by GitHub account id, so a renamed login stays out), and a co-sign a maintainer rejected as slop on that very pull
+// request (by its scout's login or account id). Returns (repoKey, prNumber, review) => true for such a review.
+function reviewExclusions(store) {
+  const logins = new Set(), ids = new Set(), slop = new Set();
+  for (const [key, c] of store.counters) {
+    if (c.tripped_at === null) continue;
+    logins.add(key);
+    if (isUserId(c.user_id)) ids.add(c.user_id);
+  }
+  for (const a of store.avals.values()) {
+    if (a.status !== 'rejected_slop') continue;
+    slop.add(`${a.repo}#${a.pr_number}@${lower(a.by)}`);
+    if (isUserId(a.by_id)) slop.add(`${a.repo}#${a.pr_number}#${a.by_id}`);
+  }
+  return (repoKey, prNumber, r) => logins.has(lower(r.reviewer)) || ids.has(r.reviewer_id)
+    || slop.has(`${repoKey}#${prNumber}@${lower(r.reviewer)}`) || slop.has(`${repoKey}#${prNumber}#${r.reviewer_id}`);
+}
+// W86-RT: the reviews of one pull request's head commit that count here (see reviewExclusions and the pins).
+function countingReviews(store, list, {repoKey, number, head}) {
+  const excluded = reviewExclusions(store);
+  return notByOwner(list, repoKey).filter(r => !excluded(repoKey, number, r) && !pinnedElsewhere(store, r.comment_id, head));
+}
+// W86-RT: the index's bounds. One repository owner and one pull request author each hold at most their quota (past it,
+// their own least recently observed entries go); past maxPublicReviews, the owner holding the most entries gives up their
+// least recently observed first (ties: the owner whose oldest is the older), so a farm of pull requests on a few owners'
+// repositories pushes out its own entries, never another owner's.
+function trimPublicReviews(store) {
+  let removed = 0;
+  const quotas = [[store.limits.maxPublicReviewsPerOwner, e => repoOwnerKey(e.repo)], [store.limits.maxPublicReviewsPerAuthor, e => lower(e.pr_author)]];
+  for (const [cap, keyOf] of quotas) {
+    const counts = new Map();
+    for (const e of store.publicReviews.values()) counts.set(keyOf(e), (counts.get(keyOf(e)) ?? 0) + 1);
+    for (const [key, e] of [...store.publicReviews]) {
+      const holder = keyOf(e), n = counts.get(holder);
+      if (n <= cap) continue;
+      store.publicReviews.delete(key);
+      counts.set(holder, n - 1);
+      removed++;
+    }
+  }
+  removed += evictHeaviest(store.publicReviews, store.publicReviews.size - store.limits.maxPublicReviews, e => repoOwnerKey(e.repo), () => true);
+  if (removed) store.revision++;
+  return removed;
+}
+// What an entry says, apart from its times: two observations that agree on it change nothing.
+const publicReviewFacts = e => JSON.stringify([e.repo_display, e.pr_author, e.pr_state, e.pr_merged, e.head_sha, e.diff_sha256, e.reviews]);
+const frozenPublicReviewEntry = e => deepFreeze({...e, reviews: e.reviews.map(r => ({...r, kind_label: PUBLIC_REVIEW_KIND_LABELS[r.kind]}))});
+
+/**
+ * W86B: records what a PR receipt page observed: one pull request's commit-pinned public execution reviews (its
+ * public_reviews.reviews, gitbills-public-reviews/1), with the pull request's state. Input: repo (owner/repo), repo_display
+ * (the same in GitHub's case), pr_number, pr_author, pr_state ('open', 'closed' or 'unknown'), pr_merged, head_sha (40
+ * hex), diff_sha256 (64 hex, or null for an empty diff), security_grade (only 'A' is recorded), reviews (1 to 10, each
+ * {comment_id, reviewer, reviewer_id, kind, matched_sha_prefix, created_at}: a person other than the author, one each, the
+ * prefix the head commit's) and observed_at (ISO time or ms). The pull request's entry is replaced (a re-read updates its
+ * state, merge and reviews) and becomes the most recently observed; past maxPublicReviews the least recently observed
+ * goes. Returns the entry (frozen). Refusals: invalid_field. Never a merge receipt, a co-sign or a count of standing.
+ * W86-RT: only the reviews that count are kept (never the repository owner's, a tripped reviewer's, a co-sign rejected as
+ * slop on this pull request, or a comment first recorded naming another head commit); with none left the pull request
+ * has no entry and the answer is null. Each kept comment is pinned to this head. The quotas and the fair-share bound of
+ * trimPublicReviews apply.
+ */
+export function recordPublicExecutionReviews(store, {repo, repo_display: repoDisplay, pr_number: prNumber, pr_author: prAuthor, pr_state: prState = 'unknown',
+  pr_merged: prMerged = false, head_sha: headSha, diff_sha256: diffSha256 = null, security_grade: grade, reviews, observed_at: observedAt = Date.now()} = {}) {
+  assertStore(store);
+  const repoKey = repoOf(repo, 'repo');
+  if (typeof repoDisplay !== 'string' || repoParts(repoDisplay) === null || lower(repoDisplay) !== repoKey) bad('repo_display must be owner/repo, the repository repo names.');
+  const number = prOf(prNumber, 'pr_number');
+  if (typeof prAuthor !== 'string' || !PR_AUTHOR_RE.test(prAuthor)) bad('pr_author must be the pull request author\'s GitHub login.');
+  if (!PUBLIC_REVIEW_STATES.includes(prState)) bad('pr_state must be open, closed or unknown.');
+  if (typeof prMerged !== 'boolean') bad('pr_merged must be true or false.');
+  const head = sha40Of(headSha, 'head_sha');
+  const diff = diffSha256 === null ? null : sha64Of(diffSha256, 'diff_sha256');
+  if (grade !== 'A') bad('security_grade must be A: only a diff that scans clean is recorded.');
+  const list = publicReviewList(reviews, head, prAuthor);
+  if (!list) bad('reviews must list 1 to 10 public reviews of this head commit, each by a different person other than the author.');
+  const nowMs = timeOf(observedAt, 'observed_at');
+  const key = `${repoKey}#${number}`, had = store.publicReviews.get(key) ?? null;
+  // W86-RT: the reviews that count here; none, and the pull request has no entry.
+  const counting = countingReviews(store, list, {repoKey, number, head});
+  if (!counting.length) {
+    if (store.publicReviews.delete(key)) store.revision++;
+    return null;
+  }
+  // The repository's name as first observed: an address in another case names the same one and changes nothing.
+  const entry = {repo: repoKey, repo_display: had?.repo_display ?? repoDisplay, pr_number: number, pr_author: prAuthor, pr_state: prState, pr_merged: prMerged, head_sha: head,
+    diff_sha256: diff, security_grade: 'A', reviews: counting, first_observed_at: had?.first_observed_at ?? iso(nowMs), observed_at: iso(nowMs)};
+  if (had && publicReviewFacts(had) === publicReviewFacts(entry)) {
+    if (nowMs - Date.parse(had.observed_at) < PUBLIC_REVIEW_TOUCH_SAVE_MS) entry.observed_at = had.observed_at;
+    else store.revision++;
+  } else store.revision++;
+  store.publicReviews.delete(key);
+  store.publicReviews.set(key, entry);
+  if (pinReviews(store, entry)) store.revision++;
+  trimPublicReviews(store);
+  return store.publicReviews.get(key) === entry ? frozenPublicReviewEntry(entry) : null;
+}
+
+/**
+ * W86-RT: a pull request's public reviews (gitbills-public-reviews/1, as the reader answers them) less those that do not
+ * count here, before a receipt shows them or the index records them: a reviewer whose circuit breaker is tripped (by
+ * login or by GitHub account id), a co-sign a maintainer rejected as slop on this pull request, the repository's owner,
+ * and a comment first recorded naming another head commit. repo (owner/repo), prNumber and headSha: the receipt's.
+ * Returns a new value, its verified_count lowered by what was taken out; anything that is not such a value as it is (the
+ * receipt checks it); null when the screen cannot run (a review that cannot be screened never counts). Never throws.
+ */
+export function screenPublicExecutionReviews(store, value, {repo, prNumber, headSha} = {}) {
+  try {
+    if (!plain(value) || !Array.isArray(value.reviews)) return value ?? null;
+    assertStore(store);
+    const repoKey = repoOf(repo, 'repo'), number = prOf(prNumber, 'prNumber'), head = sha40Of(headSha, 'headSha');
+    const excluded = reviewExclusions(store), owner = repoOwnerKey(repoKey);
+    const out = r => plain(r) && typeof r.reviewer === 'string'
+      && (lower(r.reviewer) === owner || excluded(repoKey, number, r) || pinnedElsewhere(store, r.comment_id, head));
+    const kept = value.reviews.filter(r => !out(r));
+    const removed = value.reviews.length - kept.length;
+    return {...value, reviews: kept, verified_count: typeof value.verified_count === 'number' ? value.verified_count - removed : value.verified_count};
+  } catch {
+    return null;
+  }
+}
+
+/** W86-RT: the head commit (40 hex) a comment was first recorded naming in the index, or null. Never throws. */
+export function publicReviewPinOf(store, commentId) {
+  return isStandingStore(store) ? store.reviewPins.get(commentId)?.head_sha ?? null : null;
+}
+
+/** W86B: forgets one pull request's public review entry (its head moved, its comments are gone, or GitHub no longer
+ * serves it). Returns true when there was one. Refusals: invalid_field. */
+export function forgetPublicExecutionReviews(store, {repo, prNumber} = {}) {
+  assertStore(store);
+  const key = `${repoOf(repo, 'repo')}#${prOf(prNumber, 'prNumber')}`;
+  if (!store.publicReviews.delete(key)) return false;
+  store.revision++;
+  return true;
+}
+
+// One review as a page and its JSON list it: the entry's pull request with the review, its addresses (GitHub's comment,
+// the pull request, its receipt on this site), every forbidden word in them percent-encoded.
+const publicReviewRow = (e, r, site, gitBills) => ({
+  source: PUBLIC_REVIEW_SOURCE, counts_are_receipts: false, protocol: PUBLIC_REVIEWS_PROTOCOL,
+  repo: e.repo, repo_display: e.repo_display, pr_number: e.pr_number, pr_author: e.pr_author, pr_state: e.pr_state, pr_merged: e.pr_merged,
+  head_sha: e.head_sha, diff_sha256: e.diff_sha256, security_grade: e.security_grade,
+  reviewer: r.reviewer, reviewer_id: r.reviewer_id, kind: r.kind, kind_label: PUBLIC_REVIEW_KIND_LABELS[r.kind], matched_sha_prefix: r.matched_sha_prefix,
+  comment_id: r.comment_id, created_at: r.created_at,
+  comment_url: pathSafe(publicReviewCommentUrl(e.repo_display, e.pr_number, r.comment_id)), pr_url: pathSafe(prUrl(e.repo_display, e.pr_number)),
+  receipt_url: `${site}${pathSafe(`${gitBills ? '' : '/gitbills'}${swapPath(e.repo_display, e.pr_number)}`)}`,
+  first_observed_at: e.first_observed_at, observed_at: e.observed_at,
+});
+// The reviews on record that count (W86-RT: never a tripped reviewer's, a co-sign rejected as slop on its pull request, or
+// the owner's), as [entry, review] pairs, newest review first; a page builds rows for the ones it shows only.
+function publicReviewPairs(store, {who = null, whose = null} = {}) {
+  const excluded = reviewExclusions(store), pairs = [];
+  for (const e of store.publicReviews.values()) {
+    if (whose !== null && lower(e.pr_author) !== whose) continue;
+    const owner = repoOwnerKey(e.repo);
+    for (const r of e.reviews) {
+      if ((who === null || lower(r.reviewer) === who) && lower(r.reviewer) !== owner && !excluded(e.repo, e.pr_number, r)) pairs.push([e, r]);
+    }
+  }
+  return pairs.sort(([ea, a], [eb, b]) => byText(b.created_at ?? '', a.created_at ?? '') || byText(eb.observed_at, ea.observed_at) || b.comment_id - a.comment_id);
+}
+// The rows a page lists (the newest `limit`, or all) and how many there are in all.
+function publicReviewListing(store, {reviewer = null, author = null, origin = GITBILLS_SITE, isGitBillsHost = true, limit = null} = {}) {
+  const gitBills = isGitBillsHost === true, site = siteOrigin(origin, gitBills);
+  const who = reviewer === null || reviewer === undefined ? null : lower(loginOf(reviewer, 'reviewer'));
+  const whose = author === null || author === undefined ? null : lower(loginOf(author, 'author'));
+  const pairs = publicReviewPairs(store, {who, whose});
+  const shown = Number.isSafeInteger(limit) && limit >= 0 ? pairs.slice(0, limit) : pairs;
+  return {rows: deepFreeze(shown.map(([e, r]) => publicReviewRow(e, r, site, gitBills))), total: pairs.length};
+}
+/**
+ * W86B: the public execution reviews on record as rows (one per review), newest review first: all of them, or those a
+ * login gave (reviewer) or received on their own pull requests (author), compared in any case. Options: origin and
+ * isGitBillsHost, for each row's receipt_url; limit (W86-RT): the newest that many only. W86-RT: a review whose reviewer's
+ * circuit breaker has tripped since (by login or account id), or whose co-sign a maintainer has since rejected as slop
+ * on its pull request, is no longer listed. Frozen.
+ */
+export function listPublicExecutionReviews(store, {reviewer = null, author = null, origin = GITBILLS_SITE, isGitBillsHost = true, limit = null} = {}) {
+  assertStore(store);
+  return publicReviewListing(store, {reviewer, author, origin, isGitBillsHost, limit}).rows;
 }
 
 // ------------------------------------------------------------------------------------------------ the public GitHub record (W82)
@@ -1904,7 +2235,9 @@ const activeLines = (store, nowMs) => [...store.sponsorLines.values()].map(l => 
 const lineWords = r => (r.vouch_line_capacity > 0 ? `${r.active_scout_avals} of ${r.vouch_line_capacity}`
   : r.active_scout_avals > 0 ? `${r.active_scout_avals} open, on a starter line` : 'none yet');
 
-function directoryPayload(store, {origin, page, nowMs}) {
+// W86B: the observed public execution reviews the directory lists (the newest STANDING_LIST_MAX) and how many there are.
+function directoryPayload(store, {origin, page, nowMs, gitBills = true}) {
+  const reviews = publicReviewListing(store, {origin, isGitBillsHost: gitBills, limit: STANDING_LIST_MAX});
   const rows = [...tallyAll(store, nowMs).values()].filter(t => t.records > 0).sort((a, b) => byText(lower(a.login), lower(b.login)) || byText(a.login, b.login));
   const pages = Math.max(1, Math.ceil(rows.length / STANDING_PAGE_SIZE));
   const shown = rows.slice((page - 1) * STANDING_PAGE_SIZE, page * STANDING_PAGE_SIZE).map(t => {
@@ -1926,6 +2259,9 @@ function directoryPayload(store, {origin, page, nowMs}) {
     sponsor_lines: activeLines(store, nowMs),
     moves_money: false,
     persisted: Boolean(store.pilot),
+    // W86B: observed on public GitHub pull requests, never App webhook receipts (each row: counts_are_receipts false).
+    public_execution_reviews: reviews.rows,
+    public_execution_reviews_total: reviews.total,
   };
 }
 
@@ -1933,7 +2269,9 @@ function directoryPayload(store, {origin, page, nowMs}) {
 // W85D: when that record opens the Day-0 starter line, the login holds no line of its own here and its breaker is clear,
 // the starter line is the passport's line: vouch_line_capacity is STARTER_VOUCH_LINE, available_avals what is left of it,
 // and github_public_record.day0_vouch_line.in_effect says so. stats, the receipts and the co-signs stay GitBills' own.
-function passportPayload(standing, origin, github = null) {
+// W86B: reviews, the public execution reviews the login gave and received ({given, received}, listPublicExecutionReviews's
+// rows, the newest STANDING_LIST_MAX of each), observed on public pull requests and kept apart from every count.
+function passportPayload(standing, origin, github = null, reviews = {given: [], received: []}) {
   const login = standing.login;
   const day0 = github !== null && github.day0_vouch_line.qualifies && standing.vouch_line_capacity === 0 && !standing.circuit_breaker.tripped;
   const capacity = day0 ? STARTER_VOUCH_LINE : standing.vouch_line_capacity;
@@ -1948,6 +2286,8 @@ function passportPayload(standing, origin, github = null) {
     badge: {svg_url: `${origin}${pathSafe(standingBadgePath(login))}`, markdown: standingBadgeMarkdown(login, origin)},
     github_public_record: github === null ? null : {...github, day0_vouch_line: {...github.day0_vouch_line, in_effect: day0}},
     no_score: STANDING_NO_SCORE_NOTICE,
+    public_execution_reviews_given: reviews.given.slice(0, STANDING_LIST_MAX),
+    public_execution_reviews_received: reviews.received.slice(0, STANDING_LIST_MAX),
   };
 }
 
@@ -2030,6 +2370,58 @@ ${rows.join('\n')}
 </table></div>`;
 }
 
+// W86B: observed public execution reviews as a table: the pull request (its receipt on this site) and its author, the
+// reviewer (left out where the page is the reviewer's own), the kind, the commit it names, the pull request's state and
+// the comment on GitHub. Text from GitHub shows [omitted] for a forbidden word; links carry its letters percent-encoded.
+const reviewStateWords = r => (r.pr_merged ? 'merged' : r.pr_state === 'open' ? 'open' : r.pr_state === 'closed' ? 'closed' : 'state unknown');
+const authorWords = login => (isLogin(login) ? contributorLink(login) : txt(`@${login}`));
+function publicReviewsTable(rows, {caption, isGitBillsHost, reviewer = true}) {
+  const local = r => pathSafe(`${isGitBillsHost ? '' : '/gitbills'}${swapPath(r.repo_display, r.pr_number)}`);
+  const body = rows.map(r => `<tr><th scope="row"><a href="${esc(local(r))}">${txt(r.repo_display)}#${r.pr_number}</a> by ${authorWords(r.pr_author)}</th>`
+    + `${reviewer ? `<td>${contributorLink(r.reviewer)}</td>` : ''}<td>${esc(r.kind_label)}</td><td>${code(r.matched_sha_prefix)}</td><td>${esc(reviewStateWords(r))}</td>`
+    + `<td><a href="${esc(r.comment_url)}" rel="noopener noreferrer">GitHub comment</a></td></tr>`);
+  return `<div class="table-wrap"><table class="plain">
+<caption>${caption}</caption>
+<thead><tr><th scope="col">Pull request</th>${reviewer ? '<th scope="col">Reviewer</th>' : ''}<th scope="col">Review</th><th scope="col">Commit</th><th scope="col">State</th><th scope="col">Evidence</th></tr></thead>
+<tbody>
+${body.join('\n')}
+</tbody>
+</table></div>`;
+}
+const PUBLIC_REVIEWS_WORDS = 'Each one is a public comment on a pull request in a public repository, by someone other than its author, that names the head commit GitBills read, on a diff that scanned clean (security grade A, Layer 1 clean): the tests failing before the change and passing after it, a co-sign, or a gitbills-proof/1 proof. GitBills checks the comment, who wrote it and the commit it names; the run itself is the reviewer&#39;s report. These are not merge receipts and add nothing to any contributor&#39;s counts.';
+const PUBLIC_REVIEWS_LEAVE_WORDS = 'A review leaves this list when its pull request moves to another commit, when the comment is gone, or when GitHub no longer serves the pull request.';
+// The directory's section: none without a review on record.
+function publicReviewsSection(p, {isGitBillsHost}) {
+  const rows = p.public_execution_reviews, total = p.public_execution_reviews_total;
+  if (!rows.length) return '';
+  const caption = `Verified public execution reviews &middot; newest first${rows.length < total ? ` &middot; the newest ${rows.length} of ${commas(total)}` : ''}`;
+  return `<section class="section" aria-labelledby="public-reviews-head">
+<p class="eyebrow">Observed on public GitHub pull requests &middot; no App install needed &middot; not merge receipts</p>
+<h2 id="public-reviews-head">Verified Public Execution Reviews (Live across GitHub)</h2>
+<p class="measure">${PUBLIC_REVIEWS_WORDS}</p>
+${publicReviewsTable(rows, {caption, isGitBillsHost})}
+<p class="small">${PUBLIC_REVIEWS_LEAVE_WORDS}</p>
+</section>
+`;
+}
+// The passport's section: the reviews the login gave and received; none when both lists are empty.
+function passportReviewsSection(p, {isGitBillsHost}) {
+  const given = p.public_execution_reviews_given, received = p.public_execution_reviews_received, who = txt(`@${p.login}`);
+  if (!given.length && !received.length) return '';
+  const part = (rows, caption, reviewer) => (rows.length ? publicReviewsTable(rows, {caption, isGitBillsHost, reviewer}) : '<p class="small">None observed yet.</p>');
+  return `<section class="section" aria-labelledby="public-reviews-head">
+<p class="eyebrow">Public execution reviews &middot; not merge receipts</p>
+<h2 id="public-reviews-head">Observed on public GitHub pull requests (not App webhook merge receipts)</h2>
+<p class="measure">${PUBLIC_REVIEWS_WORDS}</p>
+<h3>Reviews given by ${who}</h3>
+${part(given, `Reviews given by ${who} &middot; newest first`, false)}
+<h3>Reviews received on ${who}&#39;s pull requests</h3>
+${part(received, `Reviews received on ${who}&#39;s pull requests &middot; newest first`, true)}
+<p class="small">${PUBLIC_REVIEWS_LEAVE_WORDS}</p>
+</section>
+`;
+}
+
 function renderDirectory(p, {isGitBillsHost}) {
   const rows = p.contributors.map(r => `<tr><th scope="row">${contributorLink(r.login)}</th><td class="num">${r.merged_prs}</td>`
     + `<td class="num">${r.scouted_merged_prs} &middot; ${r.scouted_rejected_prs} &middot; ${r.active_scout_avals}</td>`
@@ -2055,6 +2447,9 @@ ${p.sponsor_lines.map(l => `<tr><th scope="row">${contributorLink(l.sponsor_logi
 <input id="standing-user-input" name="user" type="text" maxlength="40" placeholder="github-username" autocomplete="off" spellcheck="false" required>
 <button class="btn primary" type="submit">View Track Record &rarr;</button>
 </form>`;
+  // W86B: the observed public execution reviews, first when no merge receipt is on record yet (the room is not empty),
+  // else right after the contributors.
+  const reviews = publicReviewsSection(p, {isGitBillsHost});
   const main = `<article aria-labelledby="standing-title">
 <header>
 <p class="eyebrow">Contributor Standing &middot; Verified merges &amp; co-signs &middot; no score, no rank</p>
@@ -2062,7 +2457,7 @@ ${p.sponsor_lines.map(l => `<tr><th scope="row">${contributorLink(l.sponsor_logi
 <p class="lede">Every contributor here starts at zero and earns standing the same way: a merged pull request, pinned to its commit, or a co-signature on someone else&#39;s that merges. ${plural(p.total, 'contributor')} on record.</p>
 ${lookup}
 </header>
-${howItWorks()}
+${p.total === 0 ? reviews : ''}${howItWorks()}
 <section class="section" aria-labelledby="directory-head">
 <p class="eyebrow">Directory</p>
 <h2 id="directory-head">Contributors on record</h2>
@@ -2070,7 +2465,7 @@ ${howItWorks()}
 ${table}
 ${pager}
 </section>
-<section class="section" aria-labelledby="bills-head">
+${p.total === 0 ? '' : reviews}<section class="section" aria-labelledby="bills-head">
 <p class="eyebrow">Work for review</p>
 <h2 id="bills-head">Open Review Credits</h2>
 <p class="measure">Work offered in exchange for a review, with no cash. Each Review Credit was confirmed by its proposer on the pull request it names. Propose one with a JSON POST to ${code(WORK_BILLS_PATH)}, then comment its ${code('/gitbills work-bill')} line on that pull request within 24 hours.</p>
@@ -2216,13 +2611,15 @@ ${cards}
 </section>
 `;
   const github = g ? githubRecordSection(g, {isGitBillsHost, starter, hint}) : '';
+  // W86B: public execution reviews given and received, observed on public pull requests (none: no section).
+  const reviews = passportReviewsSection(p, {isGitBillsHost});
   const main = `<article aria-labelledby="passport-title">
 <header>
 <p class="eyebrow">Contributor Standing &middot; Open-source track record &amp; verified merges</p>
 <h1 id="passport-title">${txt(who)}</h1>
 <p class="lede">${esc(lede)}</p>
 </header>
-${dayZero ? `${github}${badge}${counts}` : `${counts}${github}${badge}`}<section class="section" aria-labelledby="receipts-head">
+${dayZero ? `${github}${badge}${counts}` : `${counts}${github}${badge}`}${reviews}<section class="section" aria-labelledby="receipts-head">
 <p class="eyebrow">Receipts</p>
 <h2 id="receipts-head">Portable Merge Receipts</h2>
 ${receipts}
@@ -2316,7 +2713,9 @@ export function createStandingResponse({loginParam = null, query, store, origin 
     const login = loginFromParam(loginParam);
     if (!login) return refuse('invalid_login', 'This contributor link is not valid', LOGIN_HELP);
     const standing = buildContributorStanding(store, login, {now: nowMs});
-    const payload = passportPayload(standing, site, githubRecordView(githubPublicRecord, standing.login, site, gitBills, nowMs));
+    const reviews = {given: listPublicExecutionReviews(store, {reviewer: login, origin: site, isGitBillsHost: gitBills, limit: STANDING_LIST_MAX}),
+      received: listPublicExecutionReviews(store, {author: login, origin: site, isGitBillsHost: gitBills, limit: STANDING_LIST_MAX})};
+    const payload = passportPayload(standing, site, githubRecordView(githubPublicRecord, standing.login, site, gitBills, nowMs), reviews);
     if (json) return {status: 200, headers: payload.known ? STANDING_JSON_HEADERS : NOINDEX_JSON_HEADERS, body: toWireJson(payload), payload};
     return {status: 200, headers: payload.known ? STANDING_HEADERS : NOINDEX_HEADERS,
       body: keepCodeWhole(renderPassport(payload, {isGitBillsHost: gitBills})), payload};
@@ -2330,7 +2729,7 @@ export function createStandingResponse({loginParam = null, query, store, origin 
   }
   if (q.page !== undefined && q.page !== '' && !PAGE_RE.test(q.page)) return refuse('invalid_query', 'This standing link is not valid', QUERY_HELP);
   const page = q.page ? Number(q.page) : 1;
-  const payload = directoryPayload(store, {origin: site, page, nowMs});
+  const payload = directoryPayload(store, {origin: site, page, nowMs, gitBills});
   if (page > payload.pages) return refuse('invalid_query', 'This standing link is not valid', QUERY_HELP);
   if (json) return {status: 200, headers: STANDING_JSON_HEADERS, body: toWireJson(payload), payload};
   return {status: 200, headers: STANDING_HEADERS, body: keepCodeWhole(renderDirectory(payload, {isGitBillsHost: gitBills})), payload};

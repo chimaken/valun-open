@@ -510,7 +510,7 @@ test('Wave 55 MCP catalog exposes all nine read-only tools and five supported ag
   const result = buildMcpInstallSnippets();
   assert.equal(MCP_SNIPPETS_PROTOCOL, 'gitbills-mcp-snippets/1');
   assert.equal(result.protocol, MCP_SNIPPETS_PROTOCOL);
-  assert.equal(result.version, '0.9.26');
+  assert.equal(result.version, '0.9.27');
   assert.equal(result.read_only, true);
   assert.equal(result.zero_profile, true);
   assert.deepEqual(result.tools, TOOLS);
@@ -520,8 +520,8 @@ test('Wave 55 MCP catalog exposes all nine read-only tools and five supported ag
 
 test('Wave 55 MCP commands use exact package pins and GitBills-only flags', () => {
   const result = buildMcpInstallSnippets();
-  assert.equal(result.commands.npx, 'npx -y @fitzdoud/valun@0.9.26 --gitbills-mcp');
-  assert.equal(result.commands.uvx, 'uvx --from valun==0.9.26 valun-mcp --gitbills-only');
+  assert.equal(result.commands.npx, 'npx -y @fitzdoud/valun@0.9.27 --gitbills-mcp');
+  assert.equal(result.commands.uvx, 'uvx --from valun==0.9.27 valun-mcp --gitbills-only');
   for (const agent of Object.values(result.agents)) {
     assert.ok(agent.label.length > 0);
     assert.ok(agent.format.length > 0);
@@ -535,19 +535,19 @@ for (const name of ['cursor', 'windsurf']) test(`Wave 55 ${name} setup is valid 
   const agent = buildMcpInstallSnippets().agents[name];
   assert.equal(agent.format, 'json');
   const config = JSON.parse(agent.snippet);
-  assert.deepEqual(config.mcpServers.gitbills, {command: 'npx', args: ['-y', '@fitzdoud/valun@0.9.26', '--gitbills-mcp']});
+  assert.deepEqual(config.mcpServers.gitbills, {command: 'npx', args: ['-y', '@fitzdoud/valun@0.9.27', '--gitbills-mcp']});
 });
 
 test('Wave 55 Claude, Hermes, and Codex setup use their native configuration formats', () => {
   const {agents} = buildMcpInstallSnippets();
-  assert.match(agents.claude_code.snippet, /claude mcp add --transport stdio gitbills -- npx -y @fitzdoud\/valun@0\.9\.26 --gitbills-mcp/);
+  assert.match(agents.claude_code.snippet, /claude mcp add --transport stdio gitbills -- npx -y @fitzdoud\/valun@0\.9\.27 --gitbills-mcp/);
   assert.match(agents.hermes.snippet, /mcp_servers:/);
-  assert.match(agents.hermes.snippet, /valun==0\.9\.26/);
+  assert.match(agents.hermes.snippet, /valun==0\.9\.27/);
   assert.match(agents.hermes.snippet, /valun-mcp/);
   assert.match(agents.hermes.snippet, /--gitbills-only/);
   assert.match(agents.codex.snippet, /\[mcp_servers\.gitbills\]/);
   assert.match(agents.codex.snippet, /command\s*=\s*"npx"/);
-  assert.match(agents.codex.snippet, /@fitzdoud\/valun@0\.9\.26/);
+  assert.match(agents.codex.snippet, /@fitzdoud\/valun@0\.9\.27/);
 });
 
 test('Wave 55 MCP referral affects discovery only, preserving safe command arguments', () => {
@@ -563,12 +563,12 @@ test('Wave 55 MCP allows an explicit numeric semantic version in all pinned comm
   assert.equal(result.version, '1.20.300');
   assert.match(result.commands.npx, /@1\.20\.300 /);
   assert.match(result.commands.uvx, /==1\.20\.300 /);
-  assert.doesNotMatch(JSON.stringify(result.agents), /0\.9\.26/);
+  assert.doesNotMatch(JSON.stringify(result.agents), /0\.9\.27/);
 });
 
 test('Wave 55 MCP refuses version and referral injection before emitting setup text', () => {
-  for (const version of ['', 'latest', '0.8', 'v0.9.26', '0.9.26-beta', '0.9.26; echo fail',
-    '0.9.26\ncommand', '0.9.26"', ' 0.9.26', 8, {}, null])
+  for (const version of ['', 'latest', '0.8', 'v0.9.27', '0.9.27-beta', '0.9.27; echo fail',
+    '0.9.27\ncommand', '0.9.27"', ' 0.9.27', 8, {}, null])
     assert.throws(() => buildMcpInstallSnippets({version}), invalid);
   for (const ref of ['', 'ab', 'Aaa', '1aa', 'a'.repeat(25), 'abc\n', 'abc;echo fail',
     'wallet', 'tokens', 'abc&extra=1', 8, {}]) assert.throws(() => buildMcpInstallSnippets({ref}), invalid);

@@ -16,3 +16,26 @@ export function slidingWindow({windowMs = 60_000, pruneEvery = 1000} = {}) {
     return w.length > max ? Math.max(1000, w[w.length - max] + windowMs - now) : 0;
   };
 }
+
+// W86-RT: the same window for a budget everyone shares (the network's GitHub reads a minute or an hour), recording only
+// the requests it takes. Recording refused ones too, as slidingWindow does for one client's budget, would let a steady
+// trickle of refused requests keep a shared budget shut for everyone, for as long as the trickle lasts. Returns a
+// function (key, max) => ms: 0 when this request is within max for its key (it is recorded), else how long until the
+// key takes one again (at least 1000 ms), with nothing recorded. Idle keys are pruned every `pruneEvery` calls, and at
+// most maxKeys are kept (the least recently used goes first, its count with it): keep a network-wide key in a window of
+// its own, never beside one key per client, which a flood of clients could push it out with.
+export function admittedWindow({windowMs = 60_000, pruneEvery = 1000, maxKeys = 10_000} = {}) {
+  const hits = new Map();
+  let calls = 0;
+  return (key, max) => {
+    const now = Date.now(), w = (hits.get(key) || []).filter(t => now - t < windowMs);
+    if (++calls % pruneEvery === 0) for (const [k, v] of hits) if (!v.length || now - v[v.length - 1] >= windowMs) hits.delete(k);
+    hits.delete(key);
+    hits.set(key, w);
+    while (hits.size > maxKeys) hits.delete(hits.keys().next().value);
+    // Full: a request is taken once the (length - max + 1)th oldest has left the window.
+    if (w.length >= max) return Math.max(1000, w[w.length - max] + windowMs - now);
+    w.push(now);
+    return 0;
+  };
+}

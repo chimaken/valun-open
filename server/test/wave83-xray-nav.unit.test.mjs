@@ -405,10 +405,17 @@ test('the additions are asked for a page or its JSON only, never kept: not for a
   const plainAnswer = await prReceiptResponse(INPUT, 'format=json', opts);
   assert.ok(added.payload.author_github_record && added.payload.agents_policy);
   assert.deepEqual([plainAnswer.payload.author_github_record, plainAnswer.payload.agents_policy], [null, null]);
-  // Neither changes the verdict, the paste line, the vouch or anything else the receipt says.
-  const {author_github_record: _r, agents_policy: _p, ...rest} = added.payload;
-  const {author_github_record: _r2, agents_policy: _p2, ...restPlain} = plainAnswer.payload;
+  // Neither changes the vouch or anything else the receipt says. W86B: with no VOUCHED.td in the repository, the
+  // additions may change the verdict the answer shows (here a blocking AGENTS.md rule reads ATTENTION) and with it the
+  // paste line; the entry's own verdict stays, as the plain answer after it shows.
+  const W86_FIELDS = ['verdict', 'verdict_label', 'attention_reasons', 'standing', 'contributor_markdown'];
+  const without = payload => Object.fromEntries(Object.entries(payload).filter(([k]) => !['author_github_record', 'agents_policy', ...W86_FIELDS].includes(k)));
+  const rest = without(added.payload), restPlain = without(plainAnswer.payload);
   assert.deepEqual(rest, restPlain);
+  assert.deepEqual([added.payload.verdict, added.payload.attention_reasons, plainAnswer.payload.verdict, plainAnswer.payload.attention_reasons],
+    ['attention_required', ['agents_md_policy'], 'awaiting_maintainer_vouch', []]);
+  assert.deepEqual(added.payload.standing, plainAnswer.payload.standing, 'the standing is the repository\'s own');
+  assert.equal(added.payload.vouch_command, `/gitbills vouch ${SHA}`, 'the vouch line stays');
   assert.ok(!('pr_facts_for_policy' in rest), 'the facts are kept for the check, never shown');
   const pngA = await prReceiptResponse(INPUT, null, {...opts, kind: 'png', authorGithubRecord: lookup});
   const pngB = await prReceiptResponse(INPUT, null, {...opts, kind: 'png'});

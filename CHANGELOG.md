@@ -3,6 +3,14 @@
 Release notes for the two packages in this repository: `valun` (Python, PyPI) and `@fitzdoud/valun` (JavaScript, npm).
 The Hermes plugin keeps its own changelog in [hermes-plugin-valun](https://github.com/fitzss/hermes-plugin-valun).
 
+## 0.9.27 (2026-12-07)
+
+### Added & Hardened
+- **Wave 86 — Non-`VOUCHED.td` Public PR Receipt Verdict Promotion, App-Free Commit-Pinned Public Execution Reviews Ledger (`gitbills-public-reviews/1`), `fitzss/gitbills` `v0.3.0` (`gitbills prove`) Pin, & Full Red-Team Hardening (`W86-RT`, `server/` sync `911dddf`, `skill_pin` `7482e93dae8c`):**
+  - **Public PR Receipt Verdict & App-Free Execution Reviews (`server/lib/pilot/gitbills-public-reviews.mjs`, `gitbills-url-swap.mjs`, `gitbills-standing.mjs`, `http.mjs`):** Promotes clean Grade-A public PR receipts on repositories without `.github/VOUCHED.td` from `awaiting_maintainer_vouch` to `ready_for_review` when backed by a complete emerging/proven external track record or a commit-pinned public execution review (`gitbills-proof/1`, `--scout` co-sign, or `Fail-before / Pass-after` reproduction review), raises `attention_required` on complete cross-repo burst warnings or blocking `AGENTS.md` policy violations, and indexes observed commit-pinned public execution reviews (`counts_are_receipts: false`) on `/contributors` and `/contributors/<login>` strictly separate from App-webhook merge receipts.
+  - **Red-Team Hardening (`W86-RT`, 12 findings) & `fitzss/gitbills` `v0.3.0` Pin:** Excludes repository owners (`author_association: OWNER` / `repo_owner_id`), renamed PR authors (`author_id`), tripped-breaker scouts (`user_id`), `ghost`, HTML-comment-hidden text, and rejected-as-slop co-signs; enforces 25-entry per-owner and per-author eviction quotas on the 500-entry public review ledger (`F-3`); pins each comment ID to the first head SHA observed (`F-9`); adds `admittedWindow` so refused requests never lock shared hourly GitHub budgets (`F-6`, `F-7`); and bumps the standalone `fitzss/gitbills` pin to `v0.3.0` (`d6ba4ee2f0e7425737229e0a11059b36dcd82768`).
+  - **Action Release Pin (`0.9.26` -> `8453335ea726b73ecc3d45bd6932dadd1c61e193`):** Records `v0.9.26`'s commit SHA in `GATE_ACTION_RELEASE_COMMITS` across `js/src/gate.js` and `python/src/valun/gate.py`.
+
 ## 0.9.26 (2026-12-07)
 
 ### Added & Hardened
