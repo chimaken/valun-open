@@ -12,7 +12,7 @@ const pkg = JSON.parse(read('package.json'));
 
 test('package.json: name, version, ESM, MIT, node >= 18, no dependencies of any kind', () => {
   assert.equal(pkg.name, '@fitzdoud/valun');
-  assert.equal(pkg.version, '0.9.23');
+  assert.equal(pkg.version, '0.9.24');
   assert.equal(pkg.bin.valun, './src/cli.js');
   assert.equal(pkg.bin.gitbills, './src/gitbills.js');   // W78-RT INFO 1: the gitbills brand even through npm's Windows shim
   assert.equal(pkg.type, 'module');

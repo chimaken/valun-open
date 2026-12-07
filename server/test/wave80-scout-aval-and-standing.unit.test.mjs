@@ -846,10 +846,11 @@ test('Wave 80 /contributors and /contributors/<login>: no script, no inline styl
     assert.equal(dir.status, 200);
     assert.deepEqual([dir.headers['Content-Type'], dir.headers['Content-Security-Policy']], ['text/html; charset=utf-8', STANDING_CSP]);
     assertCleanPage(dir.body, h);
-    for (const s of ['<h2 id="how-head">How Scout Aval &amp; Underwriter Carry Works</h2>', '<h2 id="bills-head">Open Reciprocal Work Bills</h2>',
+    // W83: the page's headings and copy in plain GitHub English (co-sign, Reviewer Share, Review Credit).
+    for (const s of ['<h2 id="how-head">How Co-signing &amp; Reviewer Share Work</h2>', '<h2 id="bills-head">Open Review Credits</h2>',
       '<h2 id="lines-head">Sponsor-backed newcomer lines</h2>', 'No score and no rank: every number is a count of commit-pinned receipts, sorted by login.',
       '<a href="/contributors/scout-sam">@scout-sam</a>', '<a href="/contributors/%74%6F%6B%65%6Emaster">@[omitted]master</a>',
-      'Typed exports and a docs pass for the parser.', 'a Scout Aval', '85% to the builder, 10% carry to you, 5% to the platform'])
+      'Typed exports and a docs pass for the parser.', '<td>a co-sign</td>', '85% to the builder, 10% Reviewer Share to you, 5% to the platform'])
       assert.ok(dir.body.includes(s), `${h.origin}: ${s}`);
     assert.ok(dir.body.indexOf('@scout-sam') < dir.body.indexOf('@[omitted]master'), 'sorted by login, not by any score');
     const dirJson = createStandingResponse({store, query: 'format=json', origin: h.origin, isGitBillsHost: h.isGitBillsHost, now: T0});

@@ -40,6 +40,9 @@
 // COLLABORATOR, not a bot account) are exempt; anyone else gets the violations the rules name, each with its severity
 // and status, and the strongest of those statuses (blocked_policy, then needs_bond, then needs_vouch; pass with none).
 // It reads only the facts it is given, and echoes none of the title or body it searches for an issue or a disclosure.
+// Wave 83: a caller that keeps no text (a PR receipt's cache) gives what the text says as two booleans instead
+// (hasLinkedIssue, hasAgentDisclosure: agentsPolicyTextFacts), and what the changed paths touch by the GitHub App's own
+// rules (touchesCode, touchesTests: agentsPolicyPathFacts).
 //
 // renderAgentsMdSnippet writes the section to paste: AGENTS_POLICY_SNIPPET_HEADING and one line per directive, the five
 // of AGENTS_POLICY_SNIPPET_DEFAULTS and any other a caller sets.
@@ -62,6 +65,14 @@
 //
 // Wiring: matchAgentsPolicyPath names the paths (/policy and /gitbills/policy as pages, /api/v1/policy and
 // /pilot/v1/gitbills/policy as JSON, each with /<owner>/<repo>); lib/http.mjs and lib/pilot/http.mjs route them here.
+//
+// The shield (Wave 83, createAgentsPolicyBadgeResponse): GET /badge/policy/<owner>/<repo>.svg (matchAgentsPolicyBadgePath),
+// a README badge of what the repository's AGENTS.md gives GitBills to read: `AGENTS.md enforced` (a section GitBills reads
+// as rules, the only kind the GitHub App applies), `AGENTS.md active` (a file whose rules for agents are prose, or none:
+// advice, never enforced) or `live PR queue` (no AGENTS.md, or GitHub not answering). Fixed words only: nothing of the
+// repository's name or file is ever in it. It shares createAgentsPolicyCache's outcomes with the policy routes, so a
+// README's views, the page and the JSON cost one read; only a read GitHub has to answer spends the caller's budgets
+// (admit). policyBadgeMarkdown writes the README line: the shield, linked to the repository's live queue.
 import {createHash} from 'node:crypto';
 import {PilotError} from './core.mjs';
 import {productNav, gitBillsNav} from './product-nav.mjs';
@@ -740,6 +751,46 @@ const DISCLOSURE_RE = /\b(?:ai[- ]assisted|agent[- ]authored|preflight)\b|\bco-a
 const TITLE_MAX = 1024;
 const BODY_MAX = 65_536;
 
+/**
+ * What a pull request's title and body say, read as evaluatePrAgainstAgentsPolicy reads them (each to the same bound),
+ * as two booleans a caller can keep without the text: {hasLinkedIssue, hasAgentDisclosure}, frozen. pr: {title, body},
+ * own data only; anything that is not a string is ''.
+ */
+export function agentsPolicyTextFacts(pr) {
+  const p = plain(pr) ? pr : {};
+  const part = (k, max) => {
+    const v = own(p, k, '');
+    return typeof v === 'string' ? v.slice(0, max) : '';
+  };
+  const text = `${part('title', TITLE_MAX)}\n${part('body', BODY_MAX)}`;
+  return Object.freeze({hasLinkedIssue: namesIssue(text), hasAgentDisclosure: DISCLOSURE_RE.test(text)});
+}
+
+// Whether a changed path is a test or a code file, by the GitHub App's own rules (gitbills-app-webhook.mjs, from the slop
+// gate's): test, tests, __tests__, spec or specs as a directory, or a test or spec file name; a code extension that is
+// neither a test nor a type declaration.
+const TEST_DIRS = new Set(['test', 'tests', '__tests__', 'spec', 'specs']);
+const CODE_FILE_RE = /\.(?:js|mjs|cjs|ts|tsx|jsx|py|rs|go|zig|java|kt|scala|swift|c|cc|cpp|h|hpp|rb|php|cs|lua|ex|exs)$/;
+const isTestPath = path => {
+  const parts = path.toLowerCase().split('/');
+  return parts.some(part => TEST_DIRS.has(part)) || /(?:_test\.|\.test\.|_spec\.|\.spec\.|^test_)/.test(parts.at(-1));
+};
+const isCodePath = path => {
+  const low = path.toLowerCase();
+  return CODE_FILE_RE.test(low) && !low.endsWith('.d.ts') && !isTestPath(low);
+};
+export const AGENTS_POLICY_MAX_PATHS = 10_000;
+
+/**
+ * What a pull request's changed paths touch, by the GitHub App's rules: {touchesCode, touchesTests}, frozen. paths: the
+ * diff's paths (gitbills-audit.mjs auditPrDiff's, as the App's gate reads them); at most AGENTS_POLICY_MAX_PATHS are read,
+ * and anything that is not a string is skipped.
+ */
+export function agentsPolicyPathFacts(paths) {
+  const list = Array.isArray(paths) ? paths.slice(0, AGENTS_POLICY_MAX_PATHS).filter(p => typeof p === 'string' && p.length <= 4096) : [];
+  return Object.freeze({touchesCode: list.some(isCodePath), touchesTests: list.some(isTestPath)});
+}
+
 // A policy as the evaluator reads it: each rule checked again (a value out of range is its default), the hints it
 // knows, and the hash of the rules it applies.
 function policyForEvaluation(policy) {
@@ -762,6 +813,11 @@ function prFacts(pr) {
   if (pr === null || pr === undefined) pr = {};
   if (typeof pr !== 'object' || Array.isArray(pr)) throw new TypeError('pr must be an object of pull request facts');
   const flag = k => own(pr, k, false) === true;
+  // A fact that stands for the text: true or false when given as a boolean, else null (the text decides).
+  const known = k => {
+    const v = own(pr, k, null);
+    return typeof v === 'boolean' ? v : null;
+  };
   const count = k => {
     const v = own(pr, k, null);
     return Number.isSafeInteger(v) && v >= 0 ? v : null;
@@ -783,6 +839,8 @@ function prFacts(pr) {
     touchesCode: flag('touchesCode'),
     touchesTests: flag('touchesTests'),
     isVendorPr: flag('isVendorPr'),
+    hasLinkedIssue: known('hasLinkedIssue'),
+    hasAgentDisclosure: known('hasAgentDisclosure'),
     title: text('title', TITLE_MAX),
     body: text('body', BODY_MAX),
   };
@@ -793,7 +851,8 @@ function prFacts(pr) {
  * {protocol, compliant, status, exempt, violations, inferred_hints, policy_sha256}, frozen. pr: {authorAssociation,
  * authorIsBot, hasMaintainerVouch, hasScoutAval, hasReviewBond, hasPreflightReceipt, openPrsByAuthor (this one
  * included), diffLines, touchesCode, touchesTests, isVendorPr, title, body}. A GitBills preflight receipt
- * (hasPreflightReceipt) counts as a disclosure.
+ * (hasPreflightReceipt) counts as a disclosure. hasLinkedIssue and hasAgentDisclosure, when given as booleans, stand
+ * for what the title and body say (agentsPolicyTextFacts), and the text is then not searched for them.
  */
 export function evaluatePrAgainstAgentsPolicy(policy, pr = {}) {
   const p = policyForEvaluation(policy);
@@ -811,8 +870,8 @@ export function evaluatePrAgainstAgentsPolicy(policy, pr = {}) {
   if (r.max_open_prs_per_author !== null && f.openPrsByAuthor !== null && f.openPrsByAuthor > r.max_open_prs_per_author && !vouched) add('max_open_prs_exceeded');
   if (r.max_diff_lines !== null && f.diffLines !== null && f.diffLines > r.max_diff_lines && !vouched) add('max_diff_lines_exceeded');
   const text = `${f.title}\n${f.body}`;
-  if (r.require_linked_issue === true && !vouched && !namesIssue(text)) add('missing_linked_issue');
-  if (r.require_disclosure === true && f.authorIsBot && !f.hasPreflightReceipt && !DISCLOSURE_RE.test(text)) add('missing_agent_disclosure');
+  if (r.require_linked_issue === true && !vouched && !(f.hasLinkedIssue ?? namesIssue(text))) add('missing_linked_issue');
+  if (r.require_disclosure === true && f.authorIsBot && !f.hasPreflightReceipt && !(f.hasAgentDisclosure ?? DISCLOSURE_RE.test(text))) add('missing_agent_disclosure');
   if (r.require_tests_for_code === true && f.touchesCode && !f.touchesTests && !vouched) add('missing_tests_for_code');
   if (f.isVendorPr) {
     if (r.commercial_vendor_prs === 'require_bond' && !f.hasReviewBond && !vouched) add('vendor_pr_requires_bond');
@@ -1559,9 +1618,10 @@ function limitedAnswer(store, wait, {json, gitBills}) {
 }
 
 // One repository's outcome, as the cache keeps it: the parsed policy (never the file's text), or a refusal's code.
-async function readRepoPolicy(repo, fetchImpl) {
+// readDoc: (owner, repo) => fetchDefaultBranchAgentsMd's answer for the default branch.
+async function readRepoPolicy(repo, readDoc) {
   const [owner, name] = repo.split('/');
-  const read = await fetchDefaultBranchAgentsMd(owner, name, 'HEAD', {fetchImpl});
+  const read = await readDoc(owner, name);
   if (read.state === 'found') return {kind: 'policy', policy: parseAgentsMdPolicy(read.text, {path: read.path, truncated: read.truncated}), path: read.path, requests: read.requests};
   if (read.state === 'absent') return {kind: 'policy', policy: parseAgentsMdPolicy(null), path: null, requests: read.requests};
   return {kind: 'refused', code: read.state === 'limited' ? 'github_rate_limited' : 'github_fetch_failed', requests: read.requests};
@@ -1600,7 +1660,7 @@ export async function createAgentsPolicyResponse({repoParam = null, query, origi
   if (!entry) {
     const admitted = store.admit(typeof clientIpKey === 'string' && clientIpKey.length >= 1 && clientIpKey.length <= 100 ? clientIpKey : 'unknown');
     if (!admitted.admitted) return limitedAnswer(store, admitted.retry_after_ms, view);
-    entry = store.begin(key, () => readRepoPolicy(repo, fetchImpl));
+    entry = store.begin(key, () => readRepoPolicy(repo, (owner, name) => fetchDefaultBranchAgentsMd(owner, name, 'HEAD', {fetchImpl})));
   }
   const outcome = await entry.promise;
   if (outcome.kind !== 'policy') {
@@ -1610,4 +1670,131 @@ export async function createAgentsPolicyResponse({repoParam = null, query, origi
   const payload = repoPayload(repo, outcome, entry, site, store);
   const headers = {...(json ? AGENTS_POLICY_JSON_HEADERS : AGENTS_POLICY_HEADERS), 'X-Robots-Tag': 'noindex'};
   return {status: 200, headers, body: json ? safeJson(payload) : renderRepoPage(payload, {gitBills, store}), payload};
+}
+
+// ------------------------------------------------------------------------------------------------ the shield
+export const POLICY_BADGE_PREFIX = '/badge/policy/';
+// The triage and standing shields' policy: an image that runs nothing and loads nothing.
+export const AGENTS_POLICY_BADGE_HEADERS = Object.freeze({
+  'Content-Type': 'image/svg+xml; charset=utf-8',
+  'Content-Security-Policy': "default-src 'none'; style-src 'none'; sandbox",
+  'X-Content-Type-Options': 'nosniff',
+  'Cache-Control': 'public, max-age=300',
+});
+// A shield GitHub did not answer for, kept a minute rather than five.
+const BADGE_RETRY_CACHE = 'public, max-age=60';
+// What the shield says, by status: fixed words on Tailwind's 700 shades (white text 5.0:1 or more), the label on slate 800.
+export const AGENTS_POLICY_BADGE_STATES = deepFreeze({
+  enforced: {text: 'AGENTS.md enforced', color: '#047857'},
+  active: {text: 'AGENTS.md active', color: '#047857'},
+  live_queue: {text: 'live PR queue', color: '#1d4ed8'},
+  invalid: {text: 'invalid repo', color: '#4b5563'},
+});
+const BADGE_LABEL = 'GitBills';
+const BADGE_LABEL_COLOR = '#1e293b';
+// The width of a line of 11px Verdana, near enough for a badge (wide letters count more), as the triage shield's.
+const badgeTextWidth = s => Math.ceil([...s].reduce((w, ch) => w + (/[mwMW@%]/.test(ch) ? 10 : /[A-Z0-9#]/.test(ch) ? 7.5 : /[il.,:;'|! ]/.test(ch) ? 3.6 : 6.4), 0));
+function badgeSvg(state) {
+  const lw = badgeTextWidth(BADGE_LABEL) + 12, rw = badgeTextWidth(state.text) + 12, w = lw + rw;
+  const words = esc(`${BADGE_LABEL}: ${state.text}`);
+  const text = (x, s) => `<text x="${x}" y="14" fill="#ffffff" font-family="Verdana,DejaVu Sans,sans-serif" font-size="11" text-anchor="middle">${esc(s)}</text>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="20" viewBox="0 0 ${w} 20" role="img" aria-label="${words}">`
+    + `<title>${words}</title>`
+    + `<rect width="${lw}" height="20" fill="${BADGE_LABEL_COLOR}" shape-rendering="crispEdges"/>`
+    + `<rect x="${lw}" width="${rw}" height="20" fill="${state.color}" shape-rendering="crispEdges"/>`
+    + `${text(lw / 2, BADGE_LABEL)}${text(lw + rw / 2, state.text)}</svg>\n`;
+}
+// Each status's shield, drawn once: nothing a request gives ever reaches one.
+const BADGE_SVGS = Object.freeze(Object.fromEntries(Object.entries(AGENTS_POLICY_BADGE_STATES).map(([status, state]) => [status, badgeSvg(state)])));
+
+/**
+ * The shield's SVG for a status (a key of AGENTS_POLICY_BADGE_STATES: enforced, active, live_queue or invalid; anything
+ * else is live_queue): <svg>, <title>, <rect> and <text> only, fixed words, every attribute a constant or a number.
+ */
+export function renderAgentsPolicyBadgeSvg(options = {}) {
+  const status = plain(options) ? own(options, 'status', 'live_queue') : 'live_queue';
+  return typeof status === 'string' && Object.hasOwn(BADGE_SVGS, status) ? BADGE_SVGS[status] : BADGE_SVGS.live_queue;
+}
+
+/**
+ * GET /badge/policy/<owner>/<repo>.svg: {owner, repo} as the path names them (no decoding: a GitHub name needs none), or
+ * null for any other path (a third segment, an empty one, an encoded character, . or .., a name GitHub would refuse).
+ */
+export function matchAgentsPolicyBadgePath(pathname) {
+  if (typeof pathname !== 'string' || pathname.length > 200 || !pathname.startsWith(POLICY_BADGE_PREFIX) || !pathname.endsWith('.svg')) return null;
+  const parts = pathname.slice(POLICY_BADGE_PREFIX.length, -'.svg'.length).split('/');
+  if (parts.length !== 2) return null;
+  const [owner, repo] = parts;
+  return repoOk(`${owner}/${repo}`) ? {owner, repo} : null;
+}
+
+// What the shield says of a repository's policy: the source GitBills reads it from, never the rules themselves.
+const badgeStatusOf = policy => (policy?.present !== true ? 'live_queue' : policy.source === 'explicit_section' ? 'enforced' : 'active');
+const badgeAnswer = (status, badge, headers) => ({status, headers, body: BADGE_SVGS[badge]});
+// A file reader's answer as the cache may keep it, whatever the reader gave back: a file only at one of the two paths.
+function sanedDoc(doc) {
+  const requests = plain(doc) && Number.isSafeInteger(doc.requests) && doc.requests >= 0 ? doc.requests : 0;
+  const state = plain(doc) ? doc.state : null;
+  if (state === 'found' && typeof doc.text === 'string' && AGENTS_POLICY_FILE_PATHS.includes(doc.path)) {
+    return {state, path: doc.path, text: doc.text, truncated: doc.truncated === true, requests};
+  }
+  if (state === 'absent') return {state, requests};
+  return {state: state === 'limited' ? 'limited' : 'unavailable', requests};
+}
+
+/**
+ * GET /badge/policy/<owner>/<repo>.svg on the network: {status, headers, body}.
+ *   repoInput  'owner/repo', or matchAgentsPolicyBadgePath's {owner, repo}; anything the policy routes would refuse is the
+ *              400 `invalid repo` shield, no-store, with no read.
+ *   cache      createAgentsPolicyCache's (a shared one by default): the policy routes' own outcomes.
+ *   fetchDoc   (owner, repo, 'HEAD') => fetchDefaultBranchAgentsMd's answer (the default); what it throws or gives back
+ *              that is not such an answer is GitHub not answering.
+ *   admit      called once before a read starts ({invalid: false}) and before a 400 ({invalid: true}): the caller's
+ *              budgets. A PilotError with status 429 it throws is a 429 `live PR queue` shield (no-store, Retry-After);
+ *              anything else it throws is thrown.
+ * Answers 200 (AGENTS_POLICY_BADGE_HEADERS, kept 5 minutes): `AGENTS.md enforced`, `AGENTS.md active` or `live PR queue`
+ * (no file); GitHub's limit or a failure is `live PR queue` kept a minute. A fresh outcome answers with no read and no
+ * budget spent.
+ */
+export async function createAgentsPolicyBadgeResponse(repoInput, {cache, fetchDoc = fetchDefaultBranchAgentsMd, admit = () => {}} = {}) {
+  const limited = error => {
+    if (!(error instanceof PilotError) || error.status !== 429) throw error;
+    const wait = Math.max(1000, Number.isSafeInteger(error.extra?.retry_after_ms) ? error.extra.retry_after_ms : AGENTS_POLICY_RETRY_MS);
+    return badgeAnswer(429, 'live_queue', {...AGENTS_POLICY_BADGE_HEADERS, 'Cache-Control': 'no-store', 'Retry-After': String(Math.ceil(wait / 1000))});
+  };
+  const owner = plain(repoInput) ? own(repoInput, 'owner', null) : null;
+  const name = plain(repoInput) ? own(repoInput, 'repo', null) : null;
+  const repo = typeof repoInput === 'string' ? repoInput : typeof owner === 'string' && typeof name === 'string' ? `${owner}/${name}` : null;
+  if (!repoOk(repo)) {
+    try { admit({invalid: true}); } catch (error) { return limited(error); }
+    return badgeAnswer(400, 'invalid', {...AGENTS_POLICY_BADGE_HEADERS, 'Cache-Control': 'no-store'});
+  }
+  const store = cache === undefined || cache === null ? defaultCache() : cache;
+  if (!isPolicyCache(store)) throw new TypeError('cache must come from createAgentsPolicyCache');
+  if (typeof fetchDoc !== 'function') throw new TypeError('fetchDoc must be a function');
+  const key = repo.toLowerCase();
+  let entry = store.peek(key);
+  if (!entry) {
+    try { admit({invalid: false}); } catch (error) { return limited(error); }
+    const readDoc = async (o, n) => {
+      try { return sanedDoc(await fetchDoc(o, n, 'HEAD')); } catch { return sanedDoc(null); }
+    };
+    entry = store.begin(key, () => readRepoPolicy(repo, readDoc));
+  }
+  let outcome = null;
+  try { outcome = await entry.promise; } catch { outcome = null; }
+  if (outcome?.kind !== 'policy') return badgeAnswer(200, 'live_queue', {...AGENTS_POLICY_BADGE_HEADERS, 'Cache-Control': BADGE_RETRY_CACHE});
+  return badgeAnswer(200, badgeStatusOf(outcome.policy), AGENTS_POLICY_BADGE_HEADERS);
+}
+
+/**
+ * A repository's policy shield as one line of README Markdown: the shield, linked to the repository's live queue on the
+ * site (https://gitbills.com/owner/repo, or https://valun.tech/gitbills/owner/repo). repo: owner/repo (anything else is a
+ * TypeError); origin: the site's (an origin it cannot take is gitbills.com).
+ */
+export function policyBadgeMarkdown(repo, origin = GITBILLS_SITE) {
+  if (!repoOk(repo)) throw new TypeError('repo must be owner/repo');
+  const site = siteOrigin(origin, true);
+  const queue = site === VALUN_SITE ? `${site}/gitbills/${repo}` : `${site}/${repo}`;
+  return `[![PR Policy: GitBills](${site}${POLICY_BADGE_PREFIX}${repo}.svg)](${queue})`;
 }

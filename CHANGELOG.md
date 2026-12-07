@@ -3,6 +3,14 @@
 Release notes for the two packages in this repository: `valun` (Python, PyPI) and `@fitzdoud/valun` (JavaScript, npm).
 The Hermes plugin keeps its own changelog in [hermes-plugin-valun](https://github.com/fitzss/hermes-plugin-valun).
 
+## 0.9.24 (2026-12-06)
+
+### Added & Hardened
+- **Wave 83 — 5-Link GitBills Nav, 3-Second PR Receipt X-Ray (`author_github_record` & `agents_policy`), Day-0 OSS Standing Passport & Live Emerald SVG Shield (`/badge/standing/<login>.svg`), Contributor Lookup (`/contributors?user=`), Repo `AGENTS.md` Policy Shield (`/badge/policy/<owner>/<repo>.svg`), & Full Red-Team Hardening (`W83-RT`, `server/` sync `70c5709`, `skill_pin` `fd101b9927dd`):**
+  - **3-Second PR Receipt X-Ray (`server/lib/pilot/gitbills-url-swap.mjs`, `http.mjs`):** Moves security, slop, standing, and `AGENTS.md` checks above the fold with a compact header summary (`github.com/<owner>/<repo>/pull/<n>`, `@author` linked to `/contributors/<author>`, diff size), folds technical hashes into `<details>`, enriches receipts with live cross-repo author track records (`author_github_record`) and live `AGENTS.md` compliance (`agents_policy`), and slims `GITBILLS_NAV` to 5 primary links (`Home`, `Triage`, `Standing`, `Docs`, `Install`).
+  - **Day-0 Contributor Standing Passport, Lookup & Live SVG Shields (`server/lib/pilot/gitbills-standing.mjs`, `gitbills-agents-policy.mjs`):** Leads `/contributors/<login>` with a contributor's real Day-0 GitHub open-source track record and README badge in plain GitHub English when they have 0 App receipts, adds `/contributors?user=<login>` redirect lookup, upgrades `/badge/standing/<login>.svg` to render Day-0 external merge ratios (`N external merges · P% merged` in emerald, amber on `burst_warning` or `high_volume_low_merge`), and adds `/badge/policy/<owner>/<repo>.svg` + `gh alias set bills` on `/docs`.
+  - **Red-Team Hardening (`W83-RT`) & `0.9.23` Action Pin (`js/src/gate.js`, `python/src/valun/gate.py`):** Eliminates redundant GitHub search reads on `/badge/standing/<login>.svg`, `/og/standing/<login>.png`, `HEAD` receipt requests, and non-`[bot]` GitHub bot authors (`F-1`, `F-2`, `F-4`), enforces shared budgets on offline `/badge/policy` (`F-3`), and pins `0.9.23` (`b678e3cdb928d518a541e8d71f4a6907ba344c44`) in `GATE_ACTION_RELEASE_COMMITS`.
+
 ## 0.9.23 (2026-12-06)
 
 ### Added & Hardened

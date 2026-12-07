@@ -48,12 +48,24 @@
 // shows it apart (github_public_record, and its own page section and card): stats, merge_receipts, scout_avals and
 // work_bills keep meaning webhook-verified GitBills records only, and the record is never a receipt.
 //
+// W83: the pages speak plain GitHub English: a Scout Aval is a co-sign, the Scout Vouch Line co-sign capacity, the
+// Underwriter Carry the Reviewer Share and a Reciprocal Work Bill a Review Credit. The JSON keeps every key and protocol
+// string, and the footers name the protocol. A passport with no record here and no closed line, but a public GitHub
+// record, leads with that record and its badge; the GitBills counts, all zero, follow under their own heading.
+//
+// W83-RT: the badge and the card read a public GitHub record only when they would draw it (standingWantsGithubRecord):
+// never past a tripped breaker, nor where GitBills' own counts are drawn instead (any record here for the badge, a
+// verified merge for the card), so such a view spends no GitHub search.
+//
 // HTTP, where lib/http.mjs routes it (the Release Integrator wires the routes):
-//   GET /contributors[?format=json&page=N]   the directory, How Scout Aval & Underwriter Carry Works, open work bills
+//   GET /contributors[?format=json&page=N]   the directory, How Co-signing & Reviewer Share Work, open Review Credits,
+//                                            and a lookup form: ?user=<login> (one leading @ dropped) is a 302 to the
+//                                            passport, its Location built from the login alone
 //   GET /contributors/<login>[?format=json]  one Portable Standing Passport (og:image /og/standing/<login>.png), with the
 //                                            login's public GitHub record when the route read one (githubPublicRecord)
 //   GET /api/v1/standing/<login>             the same passport as JSON (createStandingApiResponse)
-//   GET /badge/standing/<login>.svg          its README badge (createStandingBadgeResponse)
+//   GET /badge/standing/<login>.svg          its README badge (createStandingBadgeResponse; with no record here, the
+//                                            login's public GitHub record when the route passes one)
 //   GET /og/standing/<login>.png             its 1200x630 PNG card, the passport's og:image (createStandingCardResponse;
 //                                            rendered once per distinct set of counts, kept in a 256-card LRU)
 //   GET|POST /pilot/v1/gitbills/work-bills   the open bills (?repo=, ?proposer=), or a proposal (JSON, at most 8 KiB;
@@ -175,7 +187,7 @@ const CLIENT_KEY_RE = /^[\x21-\x7e]{1,128}$/;
 const TRACKING_PARAM_RE = /^(?:utm_[a-z_]{1,32}|fbclid|gclid|msclkid|mc_[ce]id|ref|ref_src|s)$/;
 const QUERY_MAX = 512;
 const FORMATS = new Set(['html', 'json']);
-const DIRECTORY_FIELDS = new Set(['format', 'page']);
+const DIRECTORY_FIELDS = new Set(['format', 'page', 'user']);
 const PASSPORT_FIELDS = new Set(['format']);
 const WORK_BILL_QUERY_FIELDS = new Set(['repo', 'proposer']);
 const WORK_BILL_FIELDS = new Set(['proposer_login', 'target_repo', 'target_pr_number', 'offer_kind', 'offer_summary', 'requested_action', 'expires_at']);
@@ -1613,6 +1625,26 @@ export function standingPassportLogin({loginParam, query, api = false} = {}) {
   return loginFromParam(loginParam);
 }
 
+// W83-RT: where a public GitHub record stands in for GitBills' own counts. The badge: no record here at all. The card: no
+// verified merge. Neither past a tripped breaker, so a closed line is never buried under GitHub's counts (as on the
+// passport, which leads with its counts then).
+const githubStandsIn = (t, breaker) => ({badge: !breaker.tripped && t.records === 0, card: !breaker.tripped && t.merged_prs === 0});
+
+/**
+ * W83-RT: whether a route should read @login's public GitHub record at all for this answer, asked before any GitHub
+ * search is spent on it. kind 'badge' (GET /badge/standing/<login>.svg, createStandingBadgeResponse's rule) or 'card'
+ * (GET /og/standing/<login>.png, createStandingCardResponse's). False for a login the route cannot take (a 400 that
+ * reads nothing), and for one whose answer would not draw the record: GitBills' own counts, or a tripped breaker.
+ */
+export function standingWantsGithubRecord({loginParam, store, kind = 'badge', now = Date.now()} = {}) {
+  assertStore(store);
+  const login = loginFromParam(loginParam);
+  if (!login) return false;
+  const key = lower(login);
+  const shown = githubStandsIn(tallyLogin(store, key, nowOf(now)), breakerOf(store, key));
+  return kind === 'card' ? shown.card : shown.badge;
+}
+
 // ------------------------------------------------------------------------------------------------ query and origin
 function queryEntries(query) {
   if (query === undefined || query === null || query === '') return [];
@@ -1676,26 +1708,27 @@ export const standingBadgeMarkdown = (login, origin = GITBILLS_SITE) =>
 
 // ------------------------------------------------------------------------------------------------ the payloads
 export const STANDING_NO_SCORE_NOTICE = 'No score and no rank: every number is a count of commit-pinned receipts, sorted by login.';
-// How Scout Aval & Underwriter Carry Works, as the page and its JSON say it.
+// How Co-signing & Reviewer Share Work, as the page and its JSON say it (W83: in plain words; the ids and the commands
+// are as they were).
 export const STANDING_HOW_IT_WORKS = deepFreeze([
   {id: 'receipts', title: 'Every number is a receipt',
-    text: 'A Portable Merge Receipt is one merged pull request, pinned to its 40-character head commit and the sha256 of its diff. Your standing is the count of those receipts and of your Scout Avals. There is no score, no rank and no pedigree.'},
+    text: 'A merge receipt is one merged pull request, pinned to its 40-character head commit and the sha256 of its diff. Your standing is the count of those receipts and of the pull requests you co-signed. There is no score, no rank and no pedigree.'},
   {id: 'zero', title: 'Everyone starts at zero',
-    text: 'A developer anywhere, or an agent with no history, starts with nothing on record. Get a pull request merged in a public repository that runs the GitBills App, as an outside contributor and by a maintainer who is not you (never by a bot), and you hold your first receipt.'},
-  {id: 'line', title: 'A starter Scout Vouch Line',
-    text: 'Receipts from repositories of 2 or more owners open a line of 2 Scout Avals at once; one owner\'s repositories alone never do. Each pull request you co-sign that merges adds one more, up to 10.'},
+    text: 'A developer anywhere, or an agent with no history, starts with nothing on record here. Get a pull request merged in a public repository that runs the GitBills App, as an outside contributor and by a maintainer who is not you (never by a bot), and you hold your first receipt. Until then, your page can show your public open-source track record from GitHub\'s search.'},
+  {id: 'line', title: 'Co-sign capacity',
+    text: 'Receipts from repositories of 2 or more owners let you co-sign 2 pull requests at once; one owner\'s repositories alone never do. Each pull request you co-sign that merges adds one more, up to 10.'},
   {id: 'aval', title: 'Co-sign one exact commit',
-    text: 'Comment the line below on a clean pull request by someone else, in a repository you do not maintain, naming its full head commit. The aval is pinned to that commit and its diff; a new commit, or 30 days open, ends it without penalty. Maintainers stay in charge: an aval is a co-signature, not a merge, and a maintainer\'s own vouch is a vouch, not an aval.',
+    text: 'Comment the line below on a clean pull request by someone else, in a repository you do not maintain, naming its full head commit. Your co-sign is pinned to that commit and its diff; a new commit, or 30 days open, ends it without penalty. Maintainers stay in charge: a co-sign is a second opinion, not a merge, and a maintainer\'s own vouch is a vouch, not a co-sign.',
     command: '/gitbills vouch <40-hex head SHA> --scout'},
-  {id: 'carry', title: 'Underwriter Carry',
-    text: 'When the pull request of a funded issue merges with your aval on its commit: 85% to the builder, 10% carry to you, 5% to the platform, which also takes the rounding (under 2 cents). With no aval, the builder takes 95%. These are bookkeeping figures: nothing here moves money.'},
+  {id: 'carry', title: 'Reviewer Share',
+    text: 'When the pull request of a funded issue merges with your co-sign on its commit: 85% to the builder, 10% Reviewer Share to you, 5% to the platform, which also takes the rounding (under 2 cents). With no co-sign, the builder takes 95%. These are bookkeeping figures: nothing here moves money.'},
   {id: 'breaker', title: 'The 22% circuit breaker',
-    text: 'A maintainer who rejects a co-signed pull request as slop comments the line below, within 7 days of closing it. Once 3 or more of your avals are judged (merged, or rejected as slop), a line where more than 22% were rejected as slop closes to new avals for good. A good-faith close and an expiry are neutral and never judged.',
+    text: 'A maintainer who rejects a co-signed pull request as slop comments the line below, within 7 days of closing it. Once 3 or more of your co-signs are reviewed (merged, or rejected as slop), more than 22% rejected as slop ends your co-signing for good. A good-faith close and an expiry are neutral and never count.',
     command: '/gitbills reject-slop'},
   {id: 'sponsors', title: 'Sponsor-backed newcomer lines',
-    text: 'An org, a maintainer or a DevRel team can sponsor a pool of newcomer avals on its own repositories, so a scout with no record yet can co-sign there, with no money up front.'},
-  {id: 'work-bills', title: 'Reciprocal Work Bills',
-    text: 'No cash? Offer work for a review: repro tests, issue triage, docs or types, or a security review, in exchange for a maintainer review within 48 hours or a Scout Aval. A bill is listed once its proposer confirms it with a comment on the pull request it names.',
+    text: 'An org, a maintainer or a DevRel team can sponsor a pool of newcomer co-signs on its own repositories, so someone with no record yet can co-sign there, with no money up front.'},
+  {id: 'work-bills', title: 'Review Credits',
+    text: 'No cash? Offer work for a review: repro tests, issue triage, docs or types, or a security review, in exchange for a maintainer review within 48 hours or a co-sign. A Review Credit is listed once its proposer confirms it with a comment on the pull request it names.',
     command: '/gitbills work-bill <gbw_ id>'},
 ]);
 const policyView = store => ({
@@ -1763,10 +1796,10 @@ const prLink = (repo, number) => `<a href="${esc(pathSafe(prUrl(repo, number)))}
 const day = isoTime => esc(String(isoTime).slice(0, 10));
 const OFFER_WORDS = Object.freeze({write_repro_tests: 'write repro tests', triage_issues: 'triage issues', fix_docs_or_types: 'fix docs or types',
   security_review: 'a security review'});
-const ASK_WORDS = Object.freeze({maintainer_review_48h: 'a maintainer review within 48 hours', scout_aval: 'a Scout Aval'});
+const ASK_WORDS = Object.freeze({maintainer_review_48h: 'a maintainer review within 48 hours', scout_aval: 'a co-sign'});
 const AVAL_WORDS = Object.freeze({open: 'open', merged: 'merged', closed_good_faith: 'closed in good faith (neutral)',
   rejected_slop: 'rejected as slop (adverse)', expired: 'expired (neutral)'});
-const OG_ALT = 'GitBills portable standing: counts of commit-pinned merge receipts and Scout Avals, no score and no rank.';
+const OG_ALT = 'GitBills portable standing: counts of commit-pinned merge receipts and co-signs, no score and no rank.';
 
 function shell({title, description, canonicalUrl, ogTitle, ogImage, ogAlt, noindex, isGitBillsHost, main, footer}) {
   const brand = isGitBillsHost ? 'GitBills' : 'Valun';
@@ -1813,8 +1846,8 @@ ${main}
 function howItWorks() {
   const items = STANDING_HOW_IT_WORKS.map(h => `<li id="how-${esc(h.id)}"><strong>${esc(h.title)}.</strong> ${esc(h.text)}${h.command ? `<br>${code(h.command)}` : ''}</li>`);
   return `<section class="section" aria-labelledby="how-head">
-<p class="eyebrow">${SCOUT_AVAL_PROTOCOL} &middot; aval and carry</p>
-<h2 id="how-head">How Scout Aval &amp; Underwriter Carry Works</h2>
+<p class="eyebrow">How it works</p>
+<h2 id="how-head">How Co-signing &amp; Reviewer Share Work</h2>
 <ol class="list">
 ${items.join('\n')}
 </ol>
@@ -1840,7 +1873,7 @@ function renderDirectory(p, {isGitBillsHost}) {
     + `<td>${esc(lineWords(r))}</td><td>${r.circuit_breaker_tripped ? 'tripped' : 'clear'}</td></tr>`);
   const table = rows.length ? `<div class="table-wrap"><table class="plain">
 <caption>Contributors on record &middot; page ${p.page} of ${p.pages} &middot; sorted by login</caption>
-<thead><tr><th scope="col">Contributor</th><th scope="col" class="num">Verified merges</th><th scope="col" class="num">Scouted (merged &middot; slop &middot; open)</th><th scope="col">Scout line</th><th scope="col">Breaker</th></tr></thead>
+<thead><tr><th scope="col">Contributor</th><th scope="col" class="num">Verified merges</th><th scope="col" class="num">Scouted (merged &middot; slop &middot; open)</th><th scope="col">Co-sign capacity</th><th scope="col">Circuit breaker</th></tr></thead>
 <tbody>
 ${rows.join('\n')}
 </tbody>
@@ -1848,30 +1881,37 @@ ${rows.join('\n')}
   const pager = p.pages > 1 ? `<p class="small">${p.page > 1 ? `<a href="${CONTRIBUTORS_PATH}?page=${p.page - 1}">Previous page</a>` : ''}${p.page > 1 && p.page < p.pages ? ' &middot; ' : ''}${p.page < p.pages ? `<a href="${CONTRIBUTORS_PATH}?page=${p.page + 1}">Next page</a>` : ''}</p>` : '';
   const lines = p.sponsor_lines.length ? `<div class="table-wrap"><table class="plain">
 <caption>Sponsor-backed newcomer lines &middot; active</caption>
-<thead><tr><th scope="col">Sponsor</th><th scope="col">Repositories</th><th scope="col" class="num">Avals left</th><th scope="col">Until</th></tr></thead>
+<thead><tr><th scope="col">Sponsor</th><th scope="col">Repositories</th><th scope="col" class="num">Co-signs left</th><th scope="col">Until</th></tr></thead>
 <tbody>
 ${p.sponsor_lines.map(l => `<tr><th scope="row">${contributorLink(l.sponsor_login)}</th><td>${l.repos.map(r => txt(r)).join(', ')}</td><td class="num">${l.remaining} of ${l.capacity}</td><td>${day(l.expires_at)}</td></tr>`).join('\n')}
 </tbody>
 </table></div>` : '<p class="small">No sponsor line is active right now.</p>';
+  // W83: the lookup form (no script): a GET of ?user=<login> here, answered with a 302 to that login's passport.
+  const lookup = `<form class="lookup-form" method="get" action="${isGitBillsHost ? CONTRIBUTORS_PATH : `/gitbills${CONTRIBUTORS_PATH}`}">
+<label for="standing-user-input">Look up any GitHub contributor</label>
+<input id="standing-user-input" name="user" type="text" maxlength="40" placeholder="github-username" autocomplete="off" spellcheck="false" required>
+<button class="btn primary" type="submit">View Track Record &rarr;</button>
+</form>`;
   const main = `<article aria-labelledby="standing-title">
 <header>
-<p class="eyebrow">${STANDING_PROTOCOL} &middot; Portable contributor standing &middot; counts of commit-pinned receipts &middot; no score, no rank</p>
+<p class="eyebrow">Contributor Standing &middot; Verified merges &amp; co-signs &middot; no score, no rank</p>
 <h1 id="standing-title">Standing you can carry, one merged pull request at a time.</h1>
 <p class="lede">Every contributor here starts at zero and earns standing the same way: a merged pull request, pinned to its commit, or a co-signature on someone else&#39;s that merges. ${plural(p.total, 'contributor')} on record.</p>
+${lookup}
 </header>
 ${howItWorks()}
 <section class="section" aria-labelledby="directory-head">
 <p class="eyebrow">Directory</p>
 <h2 id="directory-head">Contributors on record</h2>
-<p class="measure">${esc(STANDING_NO_SCORE_NOTICE)} Open a login for its Portable Standing Passport, with every receipt behind its counts.</p>
+<p class="measure">${esc(STANDING_NO_SCORE_NOTICE)} Open a login for its track record, with every receipt behind its counts.</p>
 ${table}
 ${pager}
 </section>
 <section class="section" aria-labelledby="bills-head">
-<p class="eyebrow">${WORK_BILL_PROTOCOL}</p>
-<h2 id="bills-head">Open Reciprocal Work Bills</h2>
-<p class="measure">Work offered for a review, with no cash. Each bill was confirmed by its proposer on the pull request it names. Propose one with a JSON POST to ${code(WORK_BILLS_PATH)}, then comment its ${code('/gitbills work-bill')} line on that pull request within 24 hours.</p>
-${workBillsTable(p.work_bills, {caption: 'Open work bills &middot; newest first', emptyText: 'No work bill is open right now.'})}
+<p class="eyebrow">Work for review</p>
+<h2 id="bills-head">Open Review Credits</h2>
+<p class="measure">Work offered in exchange for a review, with no cash. Each Review Credit was confirmed by its proposer on the pull request it names. Propose one with a JSON POST to ${code(WORK_BILLS_PATH)}, then comment its ${code('/gitbills work-bill')} line on that pull request within 24 hours.</p>
+${workBillsTable(p.work_bills, {caption: 'Open Review Credits &middot; newest first', emptyText: 'No Review Credit is open right now.'})}
 </section>
 <section class="section" aria-labelledby="lines-head">
 <p class="eyebrow">Sponsors</p>
@@ -1882,14 +1922,14 @@ ${lines}
 <p class="eyebrow">Read with care</p>
 <h2 id="care-head">What standing is, and what it is not</h2>
 <ol class="list">
-<li><strong>Counts, not judgments.</strong> A count is a number of receipts or avals, each listed on its passport with its commit and diff hash.</li>
-<li><strong>Bookkeeping, not payment.</strong> Carry and payout figures record how a funded issue would split; nothing on this page moves money.</li>
-<li><strong>Bounded.</strong> When a list is full, the contributor holding the most records gives up their oldest first; a contributor gone quiet for a long time may drop off a full list, never one with an open aval. A closed scout line stays closed either way.</li>
+<li><strong>Counts, not judgments.</strong> A count is a number of receipts or co-signs, each listed on its passport with its commit and diff hash.</li>
+<li><strong>Bookkeeping, not payment.</strong> Reviewer Share and payout figures record how a funded issue would split; nothing on this page moves money.</li>
+<li><strong>Bounded.</strong> When a list is full, the contributor holding the most records gives up their oldest first; a contributor gone quiet for a long time may drop off a full list, never one with an open co-sign. A tripped circuit breaker stays tripped either way.</li>
 </ol>
 </section>
 </article>`;
   return shell({
-    title: 'Portable contributor standing', description: `Portable contributor standing on GitBills: counts of commit-pinned merge receipts and Scout Avals, no score and no rank. ${plural(p.total, 'contributor')} on record.`,
+    title: 'Portable contributor standing', description: `Portable contributor standing on GitBills: counts of commit-pinned merge receipts and co-signs, no score and no rank. ${plural(p.total, 'contributor')} on record.`,
     canonicalUrl: p.page > 1 ? `${p.canonical_url}?page=${p.page}` : p.canonical_url, ogTitle: 'Portable contributor standing on GitBills',
     ogImage: `${p.origin}/${isGitBillsHost ? 'gitbills-gate-og.png' : 'og.png'}`, ogAlt: OG_ALT, noindex: false, isGitBillsHost, main,
     footer: `${STANDING_PROTOCOL} &middot; <a href="${CONTRIBUTORS_PATH}?format=json${p.page > 1 ? `&amp;page=${p.page}` : ''}">This page as JSON</a> &middot; <a href="/gate">PR Gate</a> &middot; <a href="/app">Install hub</a>`,
@@ -1924,9 +1964,9 @@ ${rows.join('\n')}
   const notes = [g.stale ? 'GitHub could not be read just now: these counts are from the last read.' : '',
     g.incomplete_results ? 'GitHub marked a search incomplete: a count may be low.' : ''].filter(Boolean).map(s => ` ${s}`).join('');
   return `<section class="section" aria-labelledby="github-head">
-<p class="eyebrow">${GITHUB_RECORD_PROTOCOL} &middot; GitHub public search &middot; not GitBills receipts</p>
+<p class="eyebrow">GitHub public search &middot; Public repositories of other owners</p>
 <h2 id="github-head">Public Open-Source Track Record (GitHub)</h2>
-<p class="measure"><span class="${TIER_STAGE[g.standing_tier]}">${esc(capitalized(TIER_WORDS[g.standing_tier]))}</span>${g.burst_warning ? ' <span class="stage verdict-flagged">Burst warning</span>' : ''} Read from GitHub&#39;s public search on ${day(g.checked_at)}: pull requests by ${txt(`@${g.login}`)} in public, unarchived repositories of other owners. These are GitHub&#39;s counts, not commit-pinned GitBills receipts: they open no Scout Vouch Line and move nothing. The tier is fixed thresholds over them, not a score.</p>
+<p class="measure"><span class="${TIER_STAGE[g.standing_tier]}">${esc(capitalized(TIER_WORDS[g.standing_tier]))}</span>${g.burst_warning ? ' <span class="stage verdict-flagged">Burst warning</span>' : ''} Read from GitHub&#39;s public search on ${day(g.checked_at)}: pull requests by ${txt(`@${g.login}`)} in public, unarchived repositories of other owners. These are GitHub&#39;s counts, not commit-pinned GitBills receipts: they open no co-sign capacity and move nothing. The tier is fixed thresholds over them, not a score.</p>
 <ul class="badges">
 ${cards}
 </ul>
@@ -1941,69 +1981,83 @@ ${burst}${merges}
 function renderPassport(p, {isGitBillsHost}) {
   const who = `@${p.login}`, st = p.stats, cb = p.circuit_breaker;
   const g = githubShown(p.github_public_record) ? p.github_public_record : null;
+  // W83, day 0: nothing on GitBills yet (no receipt, no co-sign, no tripped breaker) and a public GitHub record to show,
+  // so the page leads with that record and its badge; the GitBills counts, all zero, follow under their own heading.
+  const dayZero = g !== null && !p.known && !cb.tripped;
   const card = (label, amount, small) => `<li class="badge"><span class="label">${label}</span><span class="index-amount">${amount}</span><span class="small">${small}</span></li>`;
   const cards = [
     card('Verified merges', commas(st.merged_prs), `in ${plural(st.distinct_repos, 'repository', 'repositories')}`),
     card('Scouted merges', commas(st.scouted_merged_prs), `${st.scouted_rejected_prs} rejected as slop &middot; ${st.scouted_closed_good_faith + st.scouted_expired} neutral`),
-    card('Scout Vouch Line', p.vouch_line_capacity > 0 ? `${p.open_avals_count} of ${p.vouch_line_capacity}` : (p.open_avals_count > 0 ? `${p.open_avals_count} open` : 'not yet'),
-      p.vouch_line_capacity > 0 ? `open now &middot; one more per scouted merge, up to ${MAX_VOUCH_LINE}` : 'opens with verified merges from 2 repository owners'),
-    card('Circuit breaker', cb.tripped ? 'tripped' : 'clear', `${(cb.adverse_rate * 100).toFixed(1)}% adverse over ${plural(cb.resolved_avals, 'judged aval')} &middot; trips above 22% at 3 or more`),
-    card('Carry on record', dollars(st.carry_earned_cents), `${UNDERWRITER_CARRY_BPS / 100}% carry on funded merges &middot; bookkeeping`),
+    card('Co-sign capacity', p.vouch_line_capacity > 0 ? `${p.open_avals_count} of ${p.vouch_line_capacity}` : (p.open_avals_count > 0 ? `${p.open_avals_count} open` : 'not yet'),
+      p.vouch_line_capacity > 0 ? `open now &middot; one more per co-signed merge, up to ${MAX_VOUCH_LINE}` : 'opens with verified merges from 2 repository owners'),
+    card('Circuit breaker', cb.tripped ? 'tripped' : 'clear', `${(cb.adverse_rate * 100).toFixed(1)}% adverse over ${plural(cb.resolved_avals, 'reviewed co-sign')} &middot; trips above 22% at 3 or more`),
+    card('Reviewer Share earned', dollars(st.carry_earned_cents), `${UNDERWRITER_CARRY_BPS / 100}% Reviewer Share on funded merges &middot; bookkeeping`),
   ].join('\n');
   const receipts = p.merge_receipts.length ? `<div class="table-wrap"><table class="plain">
 <caption>Portable Merge Receipts &middot; newest first</caption>
-<thead><tr><th scope="col">Pull request</th><th scope="col">Commit</th><th scope="col">Diff sha256</th><th scope="col">Merged</th><th scope="col">Co-signed by</th><th scope="col">Split (builder &middot; carry &middot; platform)</th></tr></thead>
+<thead><tr><th scope="col">Pull request</th><th scope="col">Commit</th><th scope="col">Diff sha256</th><th scope="col">Merged</th><th scope="col">Co-signed by</th><th scope="col">Split (builder &middot; Reviewer Share &middot; platform)</th></tr></thead>
 <tbody>
 ${p.merge_receipts.map(r => `<tr><th scope="row">${prLink(r.repo, r.pr_number)}</th><td>${code(r.head_sha.slice(0, 12))}</td><td>${code(`${r.diff_sha256.slice(0, 16)}`)}&hellip;</td><td>${day(r.merged_at)}</td>`
   + `<td>${r.scout_login ? contributorLink(r.scout_login) : 'none'}</td><td>${r.funded_amount_cents ? `${dollars(r.builder_payout_cents)} &middot; ${dollars(r.carry_earned_cents)} &middot; ${dollars(r.platform_fee_cents)}` : 'not funded'}</td></tr>`).join('\n')}
 </tbody>
 </table></div>` : '<p class="small">No merge receipt yet.</p>';
   const avals = p.scout_avals.length ? `<div class="table-wrap"><table class="plain">
-<caption>Scout Avals &middot; newest first</caption>
-<thead><tr><th scope="col">Pull request</th><th scope="col">Author</th><th scope="col">Commit</th><th scope="col">Status</th><th scope="col">Recorded</th><th scope="col">Carry</th></tr></thead>
+<caption>Co-signed pull requests &middot; newest first</caption>
+<thead><tr><th scope="col">Pull request</th><th scope="col">Author</th><th scope="col">Commit</th><th scope="col">Status</th><th scope="col">Recorded</th><th scope="col">Reviewer Share</th></tr></thead>
 <tbody>
 ${p.scout_avals.map(a => `<tr><th scope="row">${prLink(a.repo, a.pr_number)}</th><td>${contributorLink(a.author)}</td><td>${code(a.head_sha.slice(0, 12))}</td>`
   + `<td>${esc(AVAL_WORDS[a.status])}</td><td>${day(a.at)}</td><td>${a.carry_earned_cents ? dollars(a.carry_earned_cents) : '&mdash;'}</td></tr>`).join('\n')}
 </tbody>
-</table></div>` : '<p class="small">No Scout Aval yet.</p>';
+</table></div>` : '<p class="small">No co-signed pull request yet.</p>';
   // Plain text (the lede and the description are escaped where they are written).
   const githubWords = g ? `GitHub's public search shows ${plural(g.external_merged_prs, 'merged pull request')} by this login in repositories of other owners${g.external_merge_rate === null ? '' : ` (${percent(g.external_merge_rate)} of ${commas(g.external_resolved_prs)} resolved)`}` : '';
   const lede = p.known
     ? `${plural(st.merged_prs, 'verified merge')} in ${plural(st.distinct_repos, 'repository', 'repositories')}, ${plural(st.scouted_merged_prs, 'co-signed pull request')} merged and ${st.scouted_rejected_prs} rejected as slop. The receipts behind every count are listed below.`
     : g ? `No GitBills receipts yet. ${githubWords}: the public track record is below. One pull request merged in a public repository that runs the GitBills App, as an outside contributor and by a maintainer who is not its author, earns the first receipt.`
       : 'No receipts yet. Everyone starts here: one pull request merged in a public repository that runs the GitBills App, as an outside contributor and by a maintainer who is not its author, earns the first receipt.';
-  const main = `<article aria-labelledby="passport-title">
-<header>
-<p class="eyebrow">${STANDING_PROTOCOL} &middot; Portable Standing Passport &middot; counts of commit-pinned receipts</p>
-<h1 id="passport-title">${txt(who)}</h1>
-<p class="lede">${esc(lede)}</p>
-</header>
-<section aria-labelledby="counts-head">
+  const counts = dayZero ? `<section class="section" aria-labelledby="counts-head">
+<p class="eyebrow">Verified by the GitBills App</p>
+<h2 id="counts-head">GitBills App Receipts (0 yet)</h2>
+<p class="measure">Counted only from pull requests merged in public repositories that run the GitBills App, each receipt pinned to its commit.</p>
+<ul class="badges">
+${cards}
+</ul>
+</section>
+` : `<section aria-labelledby="counts-head">
 <h2 id="counts-head" class="sr-only">Counts</h2>
 <ul class="badges">
 ${cards}
 </ul>
 </section>
-${g ? githubRecordSection(g, {isGitBillsHost}) : ''}<section class="section" aria-labelledby="badge-head">
+`;
+  const badge = `<section class="section" aria-labelledby="badge-head">
 <p class="eyebrow">README badge</p>
 <h2 id="badge-head">Show this standing anywhere</h2>
 <p class="measure">Paste this Markdown into a profile or a README. The badge reads the same counts, live.</p>
 <pre class="bill-cmd" aria-label="Markdown standing badge"><code>${txt(p.badge.markdown)}</code></pre>
 </section>
-<section class="section" aria-labelledby="receipts-head">
+`;
+  const github = g ? githubRecordSection(g, {isGitBillsHost}) : '';
+  const main = `<article aria-labelledby="passport-title">
+<header>
+<p class="eyebrow">Contributor Standing &middot; Open-source track record &amp; verified merges</p>
+<h1 id="passport-title">${txt(who)}</h1>
+<p class="lede">${esc(lede)}</p>
+</header>
+${dayZero ? `${github}${badge}${counts}` : `${counts}${github}${badge}`}<section class="section" aria-labelledby="receipts-head">
 <p class="eyebrow">Receipts</p>
 <h2 id="receipts-head">Portable Merge Receipts</h2>
 ${receipts}
 </section>
 <section class="section" aria-labelledby="avals-head">
-<p class="eyebrow">${SCOUT_AVAL_PROTOCOL}</p>
-<h2 id="avals-head">Scout Avals</h2>
+<p class="eyebrow">Co-signs</p>
+<h2 id="avals-head">Co-signed Pull Requests</h2>
 ${avals}
 </section>
 <section class="section" aria-labelledby="bills-head">
-<p class="eyebrow">${WORK_BILL_PROTOCOL}</p>
-<h2 id="bills-head">Open Reciprocal Work Bills</h2>
-${workBillsTable(p.work_bills, {caption: 'Open work bills by this contributor', emptyText: 'No open work bill.'})}
+<p class="eyebrow">Work for review</p>
+<h2 id="bills-head">Open Review Credits</h2>
+${workBillsTable(p.work_bills, {caption: 'Open Review Credits by this contributor', emptyText: 'No open Review Credit.'})}
 </section>
 <section class="section" aria-labelledby="care-head">
 <p class="eyebrow">Read with care</p>
@@ -2011,9 +2065,9 @@ ${workBillsTable(p.work_bills, {caption: 'Open work bills by this contributor', 
 <ol class="list">
 <li><strong>${esc(STANDING_NO_SCORE_NOTICE)}</strong></li>
 <li><strong>Receipts come from GitHub.</strong> A merge counts when GitHub reports an outside contributor&#39;s pull request merged by a person other than its author (never a bot), in a public repository running the GitBills App. A repository that goes private drops off.</li>
-<li><strong>Bookkeeping only.</strong> Carry and payout figures record how a funded issue splits; nothing on this page moves money.</li>
+<li><strong>Bookkeeping only.</strong> Reviewer Share and payout figures record how a funded issue splits; nothing on this page moves money.</li>
 </ol>
-<p class="small"><a href="${CONTRIBUTORS_PATH}">All contributors</a> &middot; <a href="${CONTRIBUTORS_PATH}#how-head">How Scout Aval &amp; Underwriter Carry Works</a></p>
+<p class="small"><a href="${CONTRIBUTORS_PATH}">All contributors</a> &middot; <a href="${CONTRIBUTORS_PATH}#how-head">How Co-signing &amp; Reviewer Share Work</a></p>
 </section>
 </article>`;
   const description = p.known
@@ -2038,17 +2092,30 @@ function renderInvalidPage({isGitBillsHost, heading, message}) {
 }
 
 // ------------------------------------------------------------------------------------------------ the routes
-const QUERY_HELP = 'The directory takes only format=html or format=json and page=N; a passport takes only format, each at most once. Link-tracking parameters are ignored.';
+const QUERY_HELP = 'The directory takes only format=html or format=json and page=N, or user=LOGIN (without page or format=json) to open that passport; a passport takes only format, each at most once. Link-tracking parameters are ignored.';
 const LOGIN_HELP = 'A contributor link names one GitHub login: letters, digits, hyphens and underscores, at most 39 characters.';
+const LOOKUP_HELP = 'Type a GitHub username: letters, digits, hyphens and underscores, at most 39 characters, with or without a leading @.';
 const PAGE_RE = /^[1-9][0-9]{0,4}$/;
+// The lookup form's answer (W83): a redirect to a passport, never kept on the way.
+const LOOKUP_REDIRECT_HEADERS = Object.freeze({'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer'});
+// The login the lookup form names: one leading @ dropped, then a GitHub login exactly, else null. The query was decoded
+// once already (URLSearchParams), and is never decoded again.
+const lookupLogin = raw => {
+  const name = typeof raw === 'string' ? raw.replace(/^@/, '') : '';
+  return isLogin(name) ? name : null;
+};
 
 /**
  * GET /contributors (loginParam null: the directory) and GET /contributors/<login> (loginParam: the path segment, as
  * sent or decoded). The query's format=html|json decides the format; the directory also takes page=N (100 per page).
- * Options: store (a standing store), origin, isGitBillsHost, now, githubPublicRecord (W82: the login's public GitHub
- * record, as fetchPublicGitHubStanding reads it; anything that is not one about this login is left out, and with none
- * the passport is as it was, github_public_record: null). Returns {status, headers, body, payload}: 400 invalid_query or
- * invalid_login with fixed text that echoes nothing, as HTML or, when the query asks for it, as JSON.
+ * W83: the directory's lookup form sends user=<login>: one leading @ dropped, a GitHub login is a 302 to its passport
+ * (/gitbills first off GitBills' own host), its Location built from the login alone (no-store, an empty body, payload
+ * null); anything else is 400 invalid_login, and user with page or format=json is 400 invalid_query. An empty user is
+ * no lookup. Options: store (a standing store), origin, isGitBillsHost, now, githubPublicRecord (W82: the login's public
+ * GitHub record, as fetchPublicGitHubStanding reads it; anything that is not one about this login is left out, and with
+ * none the passport is as it was, github_public_record: null). Returns {status, headers, body, payload}: 400
+ * invalid_query or invalid_login with fixed text that echoes nothing, as HTML or, when the query asks for it, as JSON.
  */
 export function createStandingResponse({loginParam = null, query, store, origin = GITBILLS_SITE, isGitBillsHost = true, now = Date.now(),
   githubPublicRecord = null} = {}) {
@@ -2073,6 +2140,13 @@ export function createStandingResponse({loginParam = null, query, store, origin 
     if (json) return {status: 200, headers: payload.known ? STANDING_JSON_HEADERS : NOINDEX_JSON_HEADERS, body: toWireJson(payload), payload};
     return {status: 200, headers: payload.known ? STANDING_HEADERS : NOINDEX_HEADERS,
       body: keepCodeWhole(renderPassport(payload, {isGitBillsHost: gitBills})), payload};
+  }
+  if (q.user) {
+    if (json || Object.hasOwn(q, 'page')) return refuse('invalid_query', 'This standing link is not valid', QUERY_HELP);
+    const login = lookupLogin(q.user);
+    if (!login) return refuse('invalid_login', 'That is not a GitHub username', LOOKUP_HELP);
+    return {status: 302, headers: Object.freeze({...LOOKUP_REDIRECT_HEADERS, Location: `${gitBills ? '' : '/gitbills'}${pathSafe(passportPath(login))}`}),
+      body: '', payload: null};
   }
   if (q.page !== undefined && q.page !== '' && !PAGE_RE.test(q.page)) return refuse('invalid_query', 'This standing link is not valid', QUERY_HELP);
   const page = q.page ? Number(q.page) : 1;
@@ -2100,17 +2174,39 @@ export function createStandingApiResponse({loginParam, query, store, origin = GI
   return createStandingResponse({loginParam, query: json, store, origin, isGitBillsHost, now, githubPublicRecord});
 }
 
-/** GET /badge/standing/<login>.svg: the README badge, counts only (no login in it). Returns {status, headers, body}. */
-export function createStandingBadgeResponse({loginParam, store, now = Date.now()} = {}) {
+// W83: the day-0 badge's words and color from a public GitHub record githubRecordView let through: a burst first (amber),
+// a high-volume low-merge record next (amber, never green), then external merges and the merge rate (green), else grey.
+function githubBadgeWords(g) {
+  if (g.burst_warning) return [`${plural(g.external_merged_prs, 'external merge')} ${MIDDOT} high PR volume`, BADGE_CAUTION];
+  if (g.external_merged_prs > 0 && g.standing_tier === 'high_volume_low_merge' && g.external_merge_rate !== null)
+    return [`${plural(g.external_merged_prs, 'external merge')} ${MIDDOT} ${percent(g.external_merge_rate)} merged`, BADGE_CAUTION];
+  if (g.external_merged_prs > 0 && g.external_merge_rate !== null)
+    return [`${plural(g.external_merged_prs, 'external merge')} ${MIDDOT} ${percent(g.external_merge_rate)} merged`, BADGE_LIVE];
+  if (g.external_merged_prs > 0) return [plural(g.external_merged_prs, 'external merge'), BADGE_LIVE];
+  return [`0 external merges ${MIDDOT} ${commas(g.recent_7d_external_prs)} this week`, BADGE_DUST];
+}
+
+/**
+ * GET /badge/standing/<login>.svg: the README badge, counts only (no login in it). W83: a login with no record here and
+ * no tripped breaker, given its public GitHub record (githubPublicRecord, as the passport takes it: anything that is not
+ * one about this login, or one with nothing resolved, is left out), shows GitHub's counts in place of the zeros. Records
+ * here and a tripped breaker always win (W83-RT: the routes ask standingWantsGithubRecord first, so they read no record
+ * then). Counts only: one tally of the login's records and its breaker. Returns {status, headers, body}.
+ */
+export function createStandingBadgeResponse({loginParam, store, now = Date.now(), githubPublicRecord = null} = {}) {
   assertStore(store);
   const login = loginFromParam(loginParam);
   if (!login) return {status: 400, headers: BADGE_ERROR_HEADERS, body: renderBadge(BADGE_LABEL, 'invalid login', BADGE_DUST)};
-  const s = buildContributorStanding(store, login, {now});
-  const st = s.stats;
-  const right = s.circuit_breaker.tripped
-    ? `${plural(st.merged_prs, 'verified merge')} ${MIDDOT} line closed`
-    : `${plural(st.merged_prs, 'verified merge')} ${MIDDOT} ${commas(st.scouted_merged_prs)} scouted`;
-  const color = s.circuit_breaker.tripped ? BADGE_CAUTION : s.known ? BADGE_LIVE : BADGE_DUST;
+  const key = lower(login), t = tallyLogin(store, key, nowOf(now)), breaker = breakerOf(store, key);
+  const g = githubStandsIn(t, breaker).badge ? githubRecordView(githubPublicRecord, login, GITBILLS_SITE, true) : null;
+  if (githubShown(g)) {
+    const [words, fill] = githubBadgeWords(g);
+    return {status: 200, headers: STANDING_BADGE_HEADERS, body: renderBadge(BADGE_LABEL, words, fill)};
+  }
+  const right = breaker.tripped
+    ? `${plural(t.merged_prs, 'verified merge')} ${MIDDOT} line closed`
+    : `${plural(t.merged_prs, 'verified merge')} ${MIDDOT} ${commas(t.scouted_merged_prs)} scouted`;
+  const color = breaker.tripped ? BADGE_CAUTION : t.records > 0 ? BADGE_LIVE : BADGE_DUST;
   return {status: 200, headers: STANDING_BADGE_HEADERS, body: renderBadge(BADGE_LABEL, right, color)};
 }
 
@@ -2120,14 +2216,15 @@ const STANDING_CARDS = createPngCardCache({max: 256});
 
 // What renderStandingPng draws from a passport, and nothing else: the card's cache key and its only input. W82: with no
 // verified merge on record and a public GitHub record that shows activity, the card draws that record's counts (only
-// its counts and tier, so a new read with the same counts draws no new card).
+// its counts and tier, so a new read with the same counts draws no new card). W83-RT: never past a tripped breaker, as
+// the passport and its badge.
 function standingCardInput(store, login, nowMs, github = null) {
   const key = lower(login), t = tallyLogin(store, key, nowMs), breaker = breakerOf(store, key);
   const input = {login: t.login ?? store.logins.get(key)?.login ?? store.counters.get(key)?.login ?? login,
     stats: {merged_prs: t.merged_prs, scouted_merged_prs: t.scouted_merged_prs, adverse_rate: breaker.adverse_rate},
     circuit_breaker: {tripped: breaker.tripped, adverse_rate: breaker.adverse_rate},
     vouch_line_capacity: lineCapacity(store, t), open_avals_count: t.active_scout_avals};
-  if (t.merged_prs === 0 && githubShown(github)) {
+  if (githubStandsIn(t, breaker).card && githubShown(github)) {
     input.github_public_record = {external_merged_prs: github.external_merged_prs, external_closed_unmerged_prs: github.external_closed_unmerged_prs,
       external_resolved_prs: github.external_resolved_prs, external_merge_rate: github.external_merge_rate,
       recent_7d_external_prs: github.recent_7d_external_prs, burst_warning: github.burst_warning, standing_tier: github.standing_tier};
@@ -2140,8 +2237,9 @@ function standingCardInput(store, login, nowMs, github = null) {
  * only. A login it cannot take is the one 400 card that names nobody, rendered once, no-store; a login with no record
  * yet is the card of every count at 0, as everyone starts, kept a minute as the passport is. W82: given the login's
  * public GitHub record (githubPublicRecord) and no verified merge on record, the card draws GitHub's counts instead:
- * external merges, the merge rate and the tier. A card is drawn once per distinct set of counts (a 256-card LRU) and
- * carries the SHA-256 ETag of its bytes. Returns {status, headers, body}.
+ * external merges, the merge rate and the tier (W83-RT: never for a tripped breaker, whose card shows it tripped). A
+ * card is drawn once per distinct set of counts (a 256-card LRU) and carries the SHA-256 ETag of its bytes. Returns
+ * {status, headers, body}.
  */
 export function createStandingCardResponse({loginParam, store, now = Date.now(), githubPublicRecord = null} = {}) {
   assertStore(store);

@@ -7,24 +7,23 @@ export const PRODUCT_NAV = Object.freeze([
   ['/tab', 'Agent Tabs'], ['/coop', 'Compute Co-op'], ['/zcash', 'Zcash'], ['/network', 'Network'], ['/start', 'Start'],
 ].map(Object.freeze));
 
-// The main nav of GitBills' pages on gitbills.com (Wave 78): the standalone product's eight routes, Home first and the
+// The main nav of GitBills' pages on gitbills.com: five routes since Wave 83 (Wave 78 had eight), Home first and the
 // install hub last, so a maintainer on gitbills.com never lands on Valun's network, agent or payment pages from it.
-// Each path is one gitbills.com serves at its root once lib/http.mjs wires Waves 78 to 80 (/docs and /pricing are
-// lib/pilot/gitbills-home.mjs's, /contributors the standing pages'; /triage, /radar, /study and /app are served today).
-// Its words stay clear of the forbidden words, Zcash's included.
+// /radar, /study and /pricing left the nav, not the site: they are served as before, and renderGitBillsFooter (below)
+// still links them. /docs is lib/pilot/gitbills-home.mjs's, /contributors the standing pages'. Its words stay clear of
+// every one of the gate's forbidden words, with no exception.
 export const GITBILLS_NAV = Object.freeze([
   ['/', 'Home'],
   ['/triage', 'Triage'],
-  ['/radar', 'Radar'],
   ['/contributors', 'Standing'],
-  ['/study', 'Evidence'],
   ['/docs', 'Docs'],
-  ['/pricing', 'Pricing'],
   ['/app', 'Install'],
 ].map(Object.freeze));
 
+// The separator between links, built from its code point so this file stays plain ASCII.
+const MIDDOT = String.fromCharCode(0xb7);
 const navLinks = (items, current) => items
-  .map(([href, label]) => `<a href="${href}"${href === current ? ' aria-current="page"' : ''}>${label}</a>`).join(' · ');
+  .map(([href, label]) => `<a href="${href}"${href === current ? ' aria-current="page"' : ''}>${label}</a>`).join(` ${MIDDOT} `);
 
 export const productNav = current => navLinks(PRODUCT_NAV, current);
 export const gitBillsNav = current => navLinks(GITBILLS_NAV, current);
@@ -41,7 +40,8 @@ export function renderGitBillsTopHeader(current = '', {isGitBillsHost = true} = 
 }
 
 // The footer of the same pages: the product's own links and one line. On gitbills.com it names GitBills alone; on
-// valun.tech it adds where the signed receipts come from. GitBills-only pages are /gitbills/<name> on valun.tech.
+// valun.tech it adds where the signed receipts come from. GitBills-only pages are /gitbills/<name> on valun.tech. It
+// keeps the pages the slimmer nav dropped (Wave 83: /pricing, /radar and /study) one click away.
 const FOOTER_LINKS = Object.freeze([
   ['docs', 'Docs'], ['pricing', 'Pricing'], ['/radar', 'Radar'], ['/study', 'Evidence'], ['contributors', 'Standing'], ['/app', 'Install'],
 ].map(Object.freeze));
@@ -51,7 +51,7 @@ export function renderGitBillsFooter({isGitBillsHost = true} = {}) {
   const links = FOOTER_LINKS.map(([path, label]) => `<li><a href="${href(path)}">${label}</a></li>`).join('');
   const repo = '<li><a href="https://github.com/fitzss/gitbills" rel="noopener noreferrer">GitHub</a></li>';
   const line = gitBills
-    ? '<p>GitBills · Standing for pull requests. Free for open source.</p>'
-    : '<p>GitBills · Standing for pull requests. Signed receipts follow the open Valun specification.</p>';
+    ? `<p>GitBills ${MIDDOT} Standing for pull requests. Free for open source.</p>`
+    : `<p>GitBills ${MIDDOT} Standing for pull requests. Signed receipts follow the open Valun specification.</p>`;
   return `<footer class="foot gb-foot">${line}<nav aria-label="Footer"><ul>${links}${repo}</ul></nav></footer>`;
 }

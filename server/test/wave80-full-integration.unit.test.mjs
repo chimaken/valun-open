@@ -232,11 +232,13 @@ test('W78 front door: /, /docs, /pricing, the script and the stylesheet on gitbi
     assert.ok(!refused.text.includes('evil.example'), 'echoes nothing');
     const homeJson = await req(w.port, 'GET', '/?format=json');
     assert.deepEqual([homeJson.status, homeJson.json.protocol, homeJson.json.page, homeJson.headers['access-control-allow-origin']], [200, 'gitbills-home/1', 'home', '*']);
-    // /docs and /pricing at gitbills.com's root; on valun.tech only under /gitbills/.
-    for (const [p, current] of [['/docs', 'Docs'], ['/pricing', 'Pricing']]) {
+    // /docs and /pricing at gitbills.com's root; on valun.tech only under /gitbills/. Since Wave 83 /pricing is linked from
+    // the front door's footer, not the main nav: Docs is the current nav link on /docs, and /pricing marks none.
+    for (const [p, current] of [['/docs', 'Docs'], ['/pricing', null]]) {
       const page = await req(w.port, 'GET', p);
       assert.equal(page.status, 200, p);
-      assert.ok(page.text.includes(`<a href="${p}" aria-current="page">${current}</a>`), p);
+      if (current) assert.ok(page.text.includes(`<a href="${p}" aria-current="page">${current}</a>`), p);
+      else assert.ok(page.text.includes(`<li><a href="${p}">Pricing</a></li>`) && !page.text.includes('aria-current="page"'), `${p}: the footer's link, no current nav link`);
       assert.ok(page.text.includes(`<link rel="canonical" href="https://gitbills.com${p}">`), p);
       assert.equal((await req(w.port, 'GET', p, {host: 'valun.tech'})).status, 404, `valun.tech${p}`);
       const prefixed = await req(w.port, 'GET', `/gitbills${p}`, {host: 'valun.tech'});

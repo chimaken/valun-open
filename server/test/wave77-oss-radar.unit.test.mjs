@@ -17,7 +17,7 @@ import {createPilotRoutes, PUBLIC_CACHE_MS} from '../lib/pilot/http.mjs';
 import {createHandler} from '../lib/http.mjs';
 import {CLIENT, ACTION_COMMIT_SHA} from '../lib/a2a.mjs';
 import {PUBLIC_ORIGIN} from '../lib/pilot/units.mjs';
-import {PRODUCT_NAV, GITBILLS_NAV, productNav, gitBillsNav} from '../lib/pilot/product-nav.mjs';
+import {PRODUCT_NAV, GITBILLS_NAV, productNav, gitBillsNav, renderGitBillsFooter} from '../lib/pilot/product-nav.mjs';
 import {EMPIRICAL_STUDY_DATA, STUDY_CSP, STUDY_PROTOCOL, createStudyResponse} from '../lib/pilot/gitbills-study.mjs';
 import {APP_CSP, APP_PAGE_PROTOCOL, createAppInstallResponse} from '../lib/pilot/gitbills-app-install.mjs';
 import {TRIAGE_PAGE_PATH, parseTriageRepo} from '../lib/pilot/gitbills-triage.mjs';
@@ -165,10 +165,12 @@ test('constants: protocol, path, /study\'s CSP, frozen headers, and the first cl
   assert.ok(notOlder(PREFLIGHT_CLI_MIN_VERSION, lastWithout) && PREFLIGHT_CLI_MIN_VERSION !== lastWithout);
   assert.equal(PR_TEMPLATE_PATH, '.github/PULL_REQUEST_TEMPLATE.md');
   assert.deepEqual([...AGENT_RULE_FILES], ['AGENTS.md', 'CLAUDE.md']);
-  // Wave 78 puts the radar in GITBILLS_NAV, third after Home and Triage; PRODUCT_NAV is as Wave 75 left it.
+  // Wave 78 put the radar in GITBILLS_NAV; Wave 83's five-link nav leaves it to the front door's footer, which still
+  // links it. PRODUCT_NAV is as Wave 75 left it.
   assert.ok(!PRODUCT_NAV.some(([href]) => href === '/radar'));
-  assert.deepEqual(GITBILLS_NAV[2], ['/radar', 'Radar']);
-  assert.deepEqual([GITBILLS_NAV.length, PRODUCT_NAV.length], [8, 14]);
+  assert.ok(!GITBILLS_NAV.some(([href]) => href === '/radar'));
+  assert.ok(renderGitBillsFooter().includes('<a href="/radar">Radar</a>') && renderGitBillsFooter({isGitBillsHost: false}).includes('<a href="/radar">Radar</a>'));
+  assert.deepEqual([GITBILLS_NAV.length, PRODUCT_NAV.length], [5, 14]);
 });
 
 // ======================================================================================================================
@@ -264,9 +266,9 @@ test('the page on both hosts: no script, /study\'s CSP, its own nav, the swap, t
     assert.ok(html.includes(`<meta http-equiv="Content-Security-Policy" content="${RADAR_CSP.replace(/'/g, '&#39;')}">`));
     assert.doesNotMatch(html, /<script\b|<style\b|\sstyle\s*=|\son[a-z]+\s*=|javascript:|<iframe|<object|<embed|<img\b/i);
     assert.ok(html.includes(`<nav aria-label="Main">${h.nav}</nav>`), `${h.name}: its own nav`);
-    // Wave 78: /radar is in GITBILLS_NAV, the page's one aria-current on gitbills.com; PRODUCT_NAV has none.
-    assert.equal((html.match(/aria-current/g) ?? []).length, h.isGitBillsHost ? 1 : 0, `${h.name}: aria-current`);
-    if (h.isGitBillsHost) assert.ok(html.includes('<a href="/radar" aria-current="page">Radar</a>'));
+    // Wave 83: /radar left GITBILLS_NAV (Wave 78 had it there), and PRODUCT_NAV never had it: no nav link is current.
+    assert.equal((html.match(/aria-current/g) ?? []).length, 0, `${h.name}: aria-current`);
+    assert.ok(!html.includes('aria-current="page">Radar<'));
     assert.ok(html.includes(`<a class="brand" href="/">${h.brand}</a>`));
     assert.ok(html.includes(`<link rel="canonical" href="${h.origin}/radar">`));
     assert.ok(html.includes(`<meta property="og:image" content="${h.origin}/${h.isGitBillsHost ? 'gitbills-gate-og.png' : 'og.png'}">`));

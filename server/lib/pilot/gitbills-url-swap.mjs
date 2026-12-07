@@ -44,6 +44,15 @@
 // the author wrote is ever part of it. On gitbills.com the contributor's pre-flight is GitBills' own CLI from PyPI
 // (`uvx gitbills preflight`); valun.tech keeps the pinned client's `gate check`.
 //
+// Wave 83 (the gist in three seconds): under the title, one line names the pull request on GitHub and its state, the
+// author (linked to their standing page; never beside a VOUCHED.td policy block) and the diff's size; the checks come
+// next, and the hashes and metadata are folded into a <details> below the paste box. On gitbills.com no word of the page
+// names Valun (the footer says what the engines are; the JSON keeps their protocols). The caller may add two things to a
+// page or its JSON, never to a card, and never kept in the cache: the author's cross-repo record (a public GitHub record
+// of the same login, shown in the standing card) and an AGENTS.md check (a fourth card), made by
+// evaluateReceiptAgentsPolicy from the receipt's pr_facts_for_policy: what the title, body and changed paths say, kept as
+// booleans and counts, so the cache never keeps the text. Neither changes the verdict, the paste line or the cards.
+//
 // One shared cache (createPrReceiptCache) answers every address and both hosts: a receipt for 2 minutes, a missing or
 // private pull request and a diff GitHub will not serve for 5 minutes, GitHub's rate limit and failures for a minute,
 // receipts and refusals in maps of their own (512 each, least recently used first), and a read in flight is shared.
@@ -66,7 +75,9 @@ import {PilotError} from './core.mjs';
 import {productNav, gitBillsNav} from './product-nav.mjs';
 import {GATE_EVAL_PROTOCOL, fetchDefaultBranchVouchedTd} from './gate-eval.mjs';
 import {DEEP_STATIC_RULE_IDS} from './tab-clearing.mjs';
-import {AUDIT_PROTOCOL, assertPublicGithubRepo} from './gitbills-audit.mjs';
+import {AUDIT_PROTOCOL, assertPublicGithubRepo, auditPrDiff} from './gitbills-audit.mjs';
+import {AGENTS_POLICY_PROTOCOL, AGENTS_POLICY_FILE_PATHS, AGENTS_POLICY_SOURCES, AGENTS_POLICY_STATUSES, AGENTS_POLICY_VIOLATIONS,
+  parseAgentsMdPolicy, evaluatePrAgainstAgentsPolicy, agentsPolicyTextFacts, agentsPolicyPathFacts} from './gitbills-agents-policy.mjs';
 import {parseVouchedTd} from './vouch-td.mjs';
 import {SLOP_GATE_PROTOCOL, cleanGateOrigin} from './slop-gate.mjs';
 import {createTriageResponse, parseTriageRepo, evaluateTriageRow, readTriagePrDiff, assignTriageBucket, TRIAGE_MAX_LIMIT} from './gitbills-triage.mjs';
@@ -589,6 +600,10 @@ export async function evaluatePublicPrReceipt(pilot, ref, {fetchImpl = globalThi
   // beside a VOUCHED.td policy block.
   const secretRuleName = id => (id === 'github_token' ? 'github_access_key' : id === 'github_pat' ? 'github_personal_access_key' : id);
   const policyBlocked = decision === 'blocked_by_vouched_td_policy';
+  // Wave 83: what an AGENTS.md check reads of this pull request (evaluateReceiptAgentsPolicy), as booleans and counts:
+  // the title and body are searched here, once, and never kept; the paths are the diff's, as the GitHub App's gate reads them.
+  const said = agentsPolicyTextFacts({title: meta.title, body: meta.body});
+  const touched = agentsPolicyPathFacts(auditPrDiff(read.text).paths);
   return {
     protocol: PR_RECEIPT_PROTOCOL,
     repo: r.repo,
@@ -638,7 +653,58 @@ export async function evaluatePublicPrReceipt(pilot, ref, {fetchImpl = globalThi
     gate_origin: GATE_ORIGIN,
     read_at: new Date(nowMs).toISOString(),
     github_requests: requests,
+    // Kept for an AGENTS.md check (Wave 83), not shown: nothing in it is text the pull request wrote.
+    pr_facts_for_policy: {
+      author_association: row.author_association,
+      author_is_bot: row.is_bot === true,
+      has_linked_issue: said.hasLinkedIssue,
+      has_disclosure: said.hasAgentDisclosure,
+      diff_lines: row.lines_added + row.lines_removed,
+      touches_code: touched.touchesCode,
+      touches_tests: touched.touchesTests,
+      is_vendor_pr: row.scope_reasons.includes('vendor_integration_listing'),
+    },
   };
+}
+
+/**
+ * A receipt's pull request against its repository's AGENTS.md (Wave 83): {policy, check}, prReceiptResponse's
+ * agentsPolicy value, or null. receipt: evaluatePublicPrReceipt's; its pr_facts_for_policy (booleans and counts, never
+ * the text) are the pull request's facts. policyDoc: fetchDefaultBranchAgentsMd's answer for the default branch (read it
+ * with 'HEAD'): {state: 'found', path, text, truncated} or {state: 'absent'}; or a policy parseAgentsMdPolicy already
+ * read (the policy routes' cache keeps one per repository). No file is {policy (present: false), check: null}; GitHub not
+ * answering (any other state), a file at another path, or a receipt without its facts is null. Nothing is read here. The
+ * author's open pull requests are not counted (that read is the GitHub App's), so max_open_prs_per_author is not checked,
+ * and no vouch, co-sign or bond is known, as on a pull request no maintainer has vouched for yet.
+ */
+export function evaluateReceiptAgentsPolicy(receipt, policyDoc) {
+  try {
+    const facts = plain(receipt) && Object.hasOwn(receipt, 'pr_facts_for_policy') && plain(receipt.pr_facts_for_policy) ? receipt.pr_facts_for_policy : null;
+    if (!facts || !plain(policyDoc)) return null;
+    const doc = key => (Object.hasOwn(policyDoc, key) ? policyDoc[key] : undefined);
+    const fact = key => (Object.hasOwn(facts, key) ? facts[key] : undefined);
+    let policy;
+    if (doc('protocol') === AGENTS_POLICY_PROTOCOL) policy = policyDoc;
+    else if (doc('state') === 'absent') policy = parseAgentsMdPolicy(null);
+    else if (doc('state') === 'found' && typeof doc('text') === 'string' && AGENTS_POLICY_FILE_PATHS.includes(doc('path'))) {
+      policy = parseAgentsMdPolicy(doc('text'), {path: doc('path'), truncated: doc('truncated') === true});
+    } else return null;
+    if (policy.present !== true) return {policy, check: null};
+    const count = v => (Number.isSafeInteger(v) && v >= 0 ? v : null);
+    const check = evaluatePrAgainstAgentsPolicy(policy, {
+      authorAssociation: typeof fact('author_association') === 'string' ? fact('author_association') : 'NONE',
+      authorIsBot: fact('author_is_bot') === true,
+      diffLines: count(fact('diff_lines')),
+      touchesCode: fact('touches_code') === true,
+      touchesTests: fact('touches_tests') === true,
+      isVendorPr: fact('is_vendor_pr') === true,
+      hasLinkedIssue: fact('has_linked_issue') === true,
+      hasAgentDisclosure: fact('has_disclosure') === true,
+    });
+    return {policy, check};
+  } catch {
+    return null;
+  }
 }
 
 /** The receipts' shared outcome cache: receipts and refusals in maps of their own, each bounded and least recently used
@@ -738,8 +804,138 @@ function gitBillsPreflight(receipt) {
   return base === null || base === receipt.default_branch ? 'uvx gitbills preflight' : `uvx gitbills preflight --base origin/${base}`;
 }
 
-// The receipt as JSON for this host: the cached data with its addresses, labels and commands.
-function receiptView(receipt, ref, {origin, isGitBillsHost, version}) {
+// ---------- what the caller adds to a receipt (Wave 83), checked before any of it is shown ----------
+
+// A login with a standing page (gitbills-standing.mjs's own rule): no bot's [bot] form.
+const PASSPORT_LOGIN_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,38}$/;
+// W83-RT: the receipt's author as a person with a standing page, or null: never beside a VOUCHED.td policy block (no
+// author then), and never a bot, also one GitHub names a Bot whose login has no [bot] form (is_bot, as the triage reads
+// the account's type), so no bot's record is looked up, shown or linked.
+const passportAuthor = receipt => (typeof receipt?.author === 'string' && receipt.is_bot !== true && PASSPORT_LOGIN_RE.test(receipt.author)
+  ? receipt.author : null);
+const passportPath = (login, gitBills) => `${gitBills ? '' : '/gitbills'}/contributors/${encodeURIComponent(login)}`;
+const policyPath = (display, gitBills) => `${gitBills ? '' : '/gitbills'}/policy/${display}`;
+// gitbills-standing.mjs's public GitHub record (gitbills-github-record/1) and the tiers it gives.
+const GITHUB_RECORD_PROTOCOL = 'gitbills-github-record/1';
+const STANDING_TIER_WORDS = Object.freeze(['proven_contributor', 'emerging_contributor', 'high_volume_low_merge', 'newcomer']);
+const wholeCount = v => Number.isSafeInteger(v) && v >= 0 && v <= 1e9;
+// What the caller gives is read as its own data only: nothing inherited, so a polluted prototype completes nothing.
+const ownOf = (o, key) => (Object.hasOwn(o, key) ? o[key] : undefined);
+
+/**
+ * The receipt author's cross-repo record as the receipt shows it, or null: a public GitHub record about the receipt's own
+ * author (its login the same, compared case-insensitively), never beside a VOUCHED.td policy block (no author then), its
+ * four counts whole numbers that add up and its merge rate theirs (to within half a percent); the rate shown is the
+ * counts' own. burst_warning and standing_tier are the record's (the standing module derives both from the same counts).
+ */
+function authorRecordView(record, receipt, {origin, gitBills}) {
+  const author = receipt.author;
+  if (!passportAuthor(receipt) || !plain(record)) return null;
+  const get = key => ownOf(record, key);
+  if (get('protocol') !== undefined && get('protocol') !== GITHUB_RECORD_PROTOCOL) return null;
+  const login = get('login');
+  if (typeof login !== 'string' || login.length > 39 || login.toLowerCase() !== author.toLowerCase()) return null;
+  const merged = get('external_merged_prs'), closed = get('external_closed_unmerged_prs');
+  const resolved = get('external_resolved_prs'), recent = get('recent_7d_external_prs');
+  if (![merged, closed, resolved, recent].every(wholeCount) || resolved !== merged + closed) return null;
+  const rate = resolved > 0 ? Math.round((merged / resolved) * 10_000) / 10_000 : null;
+  const given = get('external_merge_rate');
+  if (rate === null ? given !== null : !(typeof given === 'number' && Math.abs(given - rate) <= 0.005)) return null;
+  const burst = get('burst_warning'), tier = get('standing_tier');
+  if (typeof burst !== 'boolean' || !STANDING_TIER_WORDS.includes(tier)) return null;
+  return {
+    login: author,
+    external_merged_prs: merged,
+    external_closed_unmerged_prs: closed,
+    external_resolved_prs: resolved,
+    external_merge_rate: rate,
+    recent_7d_external_prs: recent,
+    burst_warning: burst,
+    standing_tier: tier,
+    passport_url: `${origin}${passportPath(author, gitBills)}`,
+  };
+}
+
+const POLICY_STATUS_RANK = Object.freeze({pass: 0, needs_vouch: 1, needs_bond: 2, blocked_policy: 3});
+const HEX64_RE = /^[0-9a-f]{64}$/;
+/**
+ * The AGENTS.md check as the receipt shows it, or null: evaluateReceiptAgentsPolicy's {policy, check} for a file at
+ * AGENTS.md or .github/AGENTS.md (no file, or anything else, is null), the check made against that very policy (the
+ * same policy_sha256) and its status the strongest of its violations, each a violation the evaluator knows.
+ */
+function agentsPolicyView(value, ref, {origin, gitBills}) {
+  if (!plain(value)) return null;
+  const p = ownOf(value, 'policy'), c = ownOf(value, 'check');
+  if (!plain(p) || !plain(c)) return null;
+  const path = ownOf(p, 'path'), source = ownOf(p, 'source'), sha = ownOf(p, 'policy_sha256'), status = ownOf(c, 'status');
+  if (ownOf(p, 'protocol') !== AGENTS_POLICY_PROTOCOL || ownOf(p, 'present') !== true || !AGENTS_POLICY_FILE_PATHS.includes(path)) return null;
+  if (!AGENTS_POLICY_SOURCES.includes(source) || source === 'default' || typeof sha !== 'string' || !HEX64_RE.test(sha)) return null;
+  if (ownOf(c, 'protocol') !== AGENTS_POLICY_PROTOCOL || ownOf(c, 'policy_sha256') !== sha || !AGENTS_POLICY_STATUSES.includes(status)) return null;
+  const violations = ownOf(c, 'violations');
+  if (!Array.isArray(violations) || violations.length > Object.keys(AGENTS_POLICY_VIOLATIONS).length) return null;
+  const codes = [];
+  for (const v of violations) {
+    const code = plain(v) ? ownOf(v, 'code') : null;
+    if (typeof code !== 'string' || !Object.hasOwn(AGENTS_POLICY_VIOLATIONS, code) || codes.includes(code)) return null;
+    codes.push(code);
+  }
+  const strongest = codes.reduce((s, code) => {
+    const given = AGENTS_POLICY_VIOLATIONS[code].status;
+    return POLICY_STATUS_RANK[given] > POLICY_STATUS_RANK[s] ? given : s;
+  }, 'pass');
+  if (strongest !== status) return null;
+  const exempt = ownOf(c, 'exempt') === 'maintainer' && codes.length === 0 ? 'maintainer' : null;
+  const rules = ownOf(p, 'rules');
+  const cap = plain(rules) ? ownOf(rules, 'max_open_prs_per_author') : null;
+  return {
+    detected: true,
+    path,
+    source,
+    policy_sha256: sha,
+    status,
+    passes: status === 'pass',
+    violation_codes: codes,
+    exempt,
+    not_evaluated: exempt === null && Number.isSafeInteger(cap) ? ['max_open_prs_per_author'] : [],
+    policy_url: `${origin}${policyPath(ref.display, gitBills)}`,
+  };
+}
+
+// How long a page waits for the caller's additions before it is drawn without them (the passport's own wait is
+// gitbills-standing.mjs's GITHUB_RECORD_WAIT_MS, 2.5 seconds); what comes later is left out of that answer.
+export const PR_RECEIPT_ADDITIONS_WAIT_MS = 3000;
+// An option's value for this receipt: the value itself, or what its function gives for (receipt, ref) within waitMs;
+// null for anything that throws, rejects or comes too late.
+async function optionValue(option, receipt, ref, waitMs) {
+  if (typeof option !== 'function') return option ?? null;
+  let timer;
+  try {
+    const late = new Promise(resolve => { timer = setTimeout(resolve, waitMs, null); });
+    return (await Promise.race([Promise.resolve().then(() => option(receipt, ref)), late])) ?? null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+// The caller's additions for one page answer, each checked (a check that throws keeps nothing). The author's record is
+// asked for only when the receipt names an author with a standing page (passportAuthor): never beside a VOUCHED.td
+// policy block (no author then), never for a bot.
+async function receiptAdditions(receipt, ref, {authorGithubRecord, agentsPolicy, origin, gitBills, waitMs}) {
+  const named = passportAuthor(receipt) !== null;
+  const [record, policy] = await Promise.all([named ? optionValue(authorGithubRecord, receipt, ref, waitMs) : null,
+    optionValue(agentsPolicy, receipt, ref, waitMs)]);
+  const checked = (fn, value) => {
+    try { return value === null ? null : fn(value); } catch { return null; }
+  };
+  return {
+    authorGithubRecord: checked(v => authorRecordView(v, receipt, {origin, gitBills}), record),
+    agentsPolicy: checked(v => agentsPolicyView(v, ref, {origin, gitBills}), policy),
+  };
+}
+
+// The receipt as JSON for this host: the cached data with its addresses, labels and commands, and what the caller added.
+function receiptView(receipt, ref, {origin, isGitBillsHost, version, additions = {}}) {
   const gitBills = isGitBillsHost === true;
   const path = prPath(ref.display, ref.number, gitBills);
   const v = PR_RECEIPT_VERDICTS[receipt.verdict];
@@ -769,6 +965,9 @@ function receiptView(receipt, ref, {origin, isGitBillsHost, version}) {
     layer1: receipt.layer1,
     security: receipt.security,
     standing: receipt.standing,
+    // Wave 83: the author's cross-repo record and the AGENTS.md check, when the caller adds them (null otherwise).
+    author_github_record: additions.authorGithubRecord ?? null,
+    agents_policy: additions.agentsPolicy ?? null,
     scope_reasons: receipt.scope_reasons,
     files_changed: receipt.files_changed,
     lines_added: receipt.lines_added,
@@ -802,6 +1001,15 @@ function receiptView(receipt, ref, {origin, isGitBillsHost, version}) {
 
 const codes = list => list.map(c => `<code>${esc(c)}</code>`).join(', ');
 const stateText = v => (v.merged ? 'merged' : v.state === 'closed' ? 'closed' : v.state === 'open' ? (v.draft ? 'open (draft)' : 'open') : 'state unknown');
+// The AGENTS.md card's value and its line: the violations' codes, or why it passes; a rule not checked here is named.
+const POLICY_STATUS_WORDS = deepFreeze({pass: 'Passed', needs_vouch: 'Needs vouch', needs_bond: 'Needs bond', blocked_policy: 'Violated'});
+function policyNote(ap) {
+  const file = `<code>${esc(ap.path)}</code>`;
+  const said = ap.violation_codes.length ? `${ap.source === 'explicit_section' ? `Missed in ${file}` : 'Missed (default rules)'}: ${codes(ap.violation_codes)}`
+    : ap.exempt === 'maintainer' ? `Maintainers pass every rule in ${file}`
+      : ap.source === 'explicit_section' ? `Meets every rule in ${file}` : `${file} sets no rules for agents: the defaults apply`;
+  return `${said}${ap.not_evaluated.length ? `${DOT}not checked here: ${codes(ap.not_evaluated)}` : ''}`;
+}
 function verdictSentence(v) {
   if (v.verdict === 'attention_required') return `Read this first: ${v.attention_reasons.map(r => REASON_LABELS[r] ?? r).join('; ')}.`;
   if (v.verdict === 'ready_for_review') return `Standing passes (${v.standing.label}) and no high-risk signal: review as usual.`;
@@ -826,6 +1034,9 @@ function renderReceiptPage(v, {isGitBillsHost}) {
   const jsonPath = `${prPath(v.repo_display, v.pr_number, gitBills)}?format=json`;
   const triagePath = gitBills ? repoPath(v.repo_display, true) : `/triage?repo=${repoParam(v.repo_display)}`;
   const base = v.base_ref ?? 'main';
+  // The engines as the footer names them: their protocols on valun.tech; on gitbills.com what they are, so no word of
+  // the page there names Valun (the JSON keeps the protocols on both hosts).
+  const engines = gitBills ? `gate: deterministic${DOT}Layer 1: diff tripwire` : `gate: ${GATE_EVAL_PROTOCOL}${DOT}Layer 1: ${SLOP_GATE_PROTOCOL}`;
   const signals = sec.signals.length ? `<ul class="list">
 ${sec.signals.map(s => `<li><span class="tag">${esc(s.severity)}</span> <code>${esc(s.rule)}</code> ${esc(s.file ?? 'unknown file')}: ${esc(s.remediation ?? '')}</li>`).join('\n')}
 </ul>
@@ -850,40 +1061,60 @@ ${sec.signals.map(s => `<li><span class="tag">${esc(s.severity)}</span> <code>${
     : `<p>The same checks on your machine before you open or update a pull request (the diff is not uploaded):</p>
 <pre class="bill-cmd"><code>git diff origin/${esc(base)}...HEAD &gt; pr.diff
 ${esc(v.preflight_command)}</code></pre>`;
+  // Wave 83, the gist in three seconds: under the title one line (the pull request on GitHub and its state, the author
+  // and their standing page, the diff's size), then the checks, and the hashes folded away below the paste box.
+  const authorHref = passportAuthor(v) ? passportPath(v.author, gitBills) : null;
+  const byline = v.author ? `${DOT}by ${authorHref ? `<a href="${esc(authorHref)}">@${esc(v.author)}</a>` : `@${esc(v.author)}`}` : '';
+  const gist = `<p class="small"><a href="${esc(v.pr_url)}" rel="noopener noreferrer">github.com/${esc(v.repo_display)}/pull/${v.pr_number}</a>${DOT}${esc(stateText(v))}${byline}${DOT}+${v.lines_added}/-${v.lines_removed} in ${plural(v.files_changed, 'file')}</p>`;
+  const rec = v.author_github_record;
+  const crossRepo = rec ? `<span class="small">Cross-repo GitHub: <strong>${plural(rec.external_merged_prs, 'external merge')}</strong>`
+    + `${rec.external_merge_rate === null ? '' : ` (${Math.round(rec.external_merge_rate * 100)}% of ${rec.external_resolved_prs} resolved)`}`
+    + `${DOT}${rec.recent_7d_external_prs} opened in 7d${rec.burst_warning ? `${DOT}<strong class="verdict-flagged">burst warning</strong>` : ''}`
+    + `${DOT}<a href="${esc(passportPath(rec.login, gitBills))}">standing</a></span>` : '';
+  const ap = v.agents_policy;
+  const policyCard = ap ? `<li class="badge"><span class="label">AGENTS.md Policy</span><span class="value${ap.passes ? ' verdict-clean' : ap.status === 'blocked_policy' ? ' verdict-flagged' : ''}">${POLICY_STATUS_WORDS[ap.status]}</span>`
+    + `<span class="small">${policyNote(ap)}${DOT}<a href="${esc(policyPath(v.repo_display, gitBills))}">policy</a></span></li>\n` : '';
+  const added = [
+    rec ? 'The cross-repo record counts the author&#39;s pull requests in public repositories of other owners, from GitHub&#39;s search: GitHub&#39;s counts, not GitBills receipts.' : null,
+    ap ? `The AGENTS.md check reads <code>${esc(ap.path)}</code> on the default branch against this pull request&#39;s title, body and changed paths, before any vouch.` : null,
+  ].filter(Boolean).map(s => ` ${s}`).join('');
   const main = `<article class="bill-card" aria-labelledby="receipt-title">
 <header class="bill-head">
 <p class="eyebrow">GitBills PR Receipt ${MIDDOT} Replace &quot;hub&quot; with &quot;bills&quot; in any GitHub URL</p>
 <h1 id="receipt-title">${esc(heading)}</h1>
 <p class="receipt-verdict ${tone}" id="receipt-verdict"><strong>${esc(v.verdict_label)}</strong> <span>${esc(verdictSentence(v))}</span></p>
 <p class="ref">${v.title ? esc(v.title) : '(no title)'}</p>
+${gist}
 </header>
-<section aria-labelledby="facts-head">
-<h2 id="facts-head">Receipt</h2>
+<section aria-labelledby="checks-head">
+<h2 id="checks-head">${ap ? 'Four checks' : 'Three checks'}</h2>
+<ul class="badges receipt-cards">
+<li class="badge"><span class="label">Layer 1 Diff Tripwire</span><span class="value ${l1.flagged ? 'verdict-flagged' : 'verdict-clean'}">${l1.score}/100${DOT}${l1.flagged ? 'flagged' : 'clean'}</span><span class="small">${l1.reasons.length ? `Rules: ${codes(l1.reasons)}` : 'Below the flag line (50 of 100).'}</span></li>
+<li class="badge"><span class="label">${DEEP_STATIC_RULE_IDS.length}-Rule Security X-Ray</span><span class="value ${sec.risk_grade === 'A' ? 'verdict-clean' : 'verdict-flagged'}">Grade ${esc(sec.risk_grade)}</span><span class="small">${plural(sec.signal_count, 'signal')}${DOT}risk score ${sec.risk_score}${DOT}${sec.secret_findings.length ? `secret patterns (values never shown): ${codes(sec.secret_findings)}` : 'no confirmed secret'}${sec.audit_findings.length ? `${DOT}audit: ${codes(sec.audit_findings)}` : ''}</span></li>
+<li class="badge"><span class="label">Layer 2 Contributor Standing</span><span class="value${v.standing.passes ? ' verdict-clean' : ''}">${esc(v.standing.label)}</span><span class="small">VOUCHED.td: ${vt.detected ? `${esc(VOUCH_STATUS_LABELS[vt.status] ?? 'not listed')} (<code>${esc(vt.path)}</code>)` : 'none on the default branch'}${DOT}GitHub association <code>${esc(v.author_association)}</code></span>${crossRepo}</li>
+${policyCard}</ul>
+${signals}</section>
+${vouch}${share}<section aria-labelledby="facts-head">
+<details class="receipt-details">
+<summary id="facts-head">Receipt audit hashes &amp; metadata</summary>
 <dl class="facts">
 <div><dt>Pull request</dt><dd><a href="${esc(v.pr_url)}" rel="noopener noreferrer">github.com/${esc(v.repo_display)}/pull/${v.pr_number}</a>${DOT}${esc(stateText(v))}</dd></div>
 <div><dt>Author</dt><dd>${v.author ? `<code>${esc(v.author)}</code>` : 'unknown'}${DOT}GitHub association <code>${esc(v.author_association)}</code></dd></div>
 <div><dt>Head commit</dt><dd>${v.head_sha ? `<code>${esc(v.head_sha)}</code>` : 'unknown'}</dd></div>
 <div><dt>Diff</dt><dd>+${v.lines_added}/-${v.lines_removed} in ${plural(v.files_changed, 'file')}${v.partially_scanned ? `${DOT}partially scanned (over 256 KiB)` : ''}</dd></div>
 <div><dt>Diff sha256</dt><dd>${v.diff_sha256 ? `<code>${esc(v.diff_sha256)}</code>` : 'none (empty diff)'}</dd></div>
-<div><dt>Gate sha256</dt><dd>${v.gate_sha256 ? `<code>${esc(v.gate_sha256)}</code> (${esc(GATE_EVAL_PROTOCOL)})` : 'none (empty diff)'}</dd></div>
+<div><dt>Gate sha256</dt><dd>${v.gate_sha256 ? `<code>${esc(v.gate_sha256)}</code>${gitBills ? '' : ` (${esc(GATE_EVAL_PROTOCOL)})`}` : 'none (empty diff)'}</dd></div>
 <div><dt>Read</dt><dd>${esc(v.read_at)}${DOT}${plural(v.github_requests, 'GitHub API read')}${DOT}zero checkout, no code run, no LLM</dd></div>
 </dl>
+</details>
 </section>
-<section aria-labelledby="checks-head">
-<h2 id="checks-head">Three checks</h2>
-<ul class="badges receipt-cards">
-<li class="badge"><span class="label">Layer 1 Diff Tripwire</span><span class="value ${l1.flagged ? 'verdict-flagged' : 'verdict-clean'}">${l1.score}/100${DOT}${l1.flagged ? 'flagged' : 'clean'}</span><span class="small">${l1.reasons.length ? `Rules: ${codes(l1.reasons)}` : 'Below the flag line (50 of 100).'}</span></li>
-<li class="badge"><span class="label">${DEEP_STATIC_RULE_IDS.length}-Rule Security X-Ray</span><span class="value ${sec.risk_grade === 'A' ? 'verdict-clean' : 'verdict-flagged'}">Grade ${esc(sec.risk_grade)}</span><span class="small">${plural(sec.signal_count, 'signal')}${DOT}risk score ${sec.risk_score}${DOT}${sec.secret_findings.length ? `secret patterns (values never shown): ${codes(sec.secret_findings)}` : 'no confirmed secret'}${sec.audit_findings.length ? `${DOT}audit: ${codes(sec.audit_findings)}` : ''}</span></li>
-<li class="badge"><span class="label">Layer 2 Contributor Standing</span><span class="value${v.standing.passes ? ' verdict-clean' : ''}">${esc(v.standing.label)}</span><span class="small">VOUCHED.td: ${vt.detected ? `${esc(VOUCH_STATUS_LABELS[vt.status] ?? 'not listed')} (<code>${esc(vt.path)}</code>)` : 'none on the default branch'}${DOT}GitHub association <code>${esc(v.author_association)}</code></span></li>
-</ul>
-${signals}</section>
-${vouch}${share}<section aria-labelledby="next-head">
+<section aria-labelledby="next-head">
 <h2 id="next-head">Next</h2>
 <p class="cta"><a class="btn primary" href="${esc(triagePath)}">Triage the whole queue</a> <a class="btn" href="/app?repo=${esc(repoParam(v.repo_display))}">Install on every PR</a> <a class="btn" href="/gate?pr=${esc(encodeURIComponent(`${v.repo_display}#${v.pr_number}`))}">Inspect on the PR Gate</a></p>
 <h3>Contributor local pre-flight</h3>
 ${preflight}
 </section>
-<p class="honesty">Read live from GitHub's REST API with no checkout, no code run and no LLM, and kept ${PR_RECEIPT_CACHE_MS / 60_000} minutes. Standing here is GitHub's author association and the repository's VOUCHED.td on its default branch; the queue triage also recognizes maintainers from recent merges and CODEOWNERS, and the AI config the repository already keeps.</p>
+<p class="honesty">Read live from GitHub's REST API with no checkout, no code run and no LLM, and kept ${PR_RECEIPT_CACHE_MS / 60_000} minutes. Standing here is GitHub's author association and the repository's VOUCHED.td on its default branch; the queue triage also recognizes maintainers from recent merges and CODEOWNERS, and the AI config the repository already keeps.${added}</p>
 </article>`;
   return keepCodeWhole(`<!doctype html>
 <html lang="en">
@@ -922,7 +1153,7 @@ ${preflight}
 <main id="main" class="bill">
 ${main}
 </main>
-<footer class="foot"><p>${PR_RECEIPT_PROTOCOL}${DOT}gate: ${GATE_EVAL_PROTOCOL}${DOT}Layer 1: ${SLOP_GATE_PROTOCOL}${DOT}audit: ${AUDIT_PROTOCOL}${DOT}${DEEP_STATIC_RULE_IDS.length} security rules${DOT}<a href="${esc(jsonPath)}">Data as JSON</a>${DOT}<a href="/triage">PR Queue Triage</a>${DOT}<a href="/gate">PR Gate</a></p></footer>
+<footer class="foot"><p>${PR_RECEIPT_PROTOCOL}${DOT}${engines}${DOT}audit: ${AUDIT_PROTOCOL}${DOT}${DEEP_STATIC_RULE_IDS.length} security rules${DOT}<a href="${esc(jsonPath)}">Data as JSON</a>${DOT}<a href="/triage">PR Queue Triage</a>${DOT}<a href="/gate">PR Gate</a></p></footer>
 </body>
 </html>`);
 }
@@ -978,10 +1209,18 @@ function receiptCard(receipt, ref, {isGitBillsHost}) {
  *   admit     called once before a read starts ({invalid: false}) and before a 400 ({invalid: true}): the caller's
  *             budgets. A PilotError with status 429 it throws is a 429 answer (no-store, Retry-After); nothing is kept.
  *   evaluate  ref => evaluatePublicPrReceipt's receipt (ref: {owner, name, repo, display, number}).
+ *   authorGithubRecord, agentsPolicy (Wave 83, both optional): a value, or a function (receipt, ref) => a value or a
+ *             promise of one, asked for a page or its JSON only, once a receipt is in hand (never for a card or a
+ *             refusal), and never kept in the cache. authorGithubRecord: the author's public GitHub record
+ *             (gitbills-standing.mjs fetchPublicGitHubStanding's; asked for only when the receipt names an author with a
+ *             standing page); agentsPolicy: evaluateReceiptAgentsPolicy's {policy, check}. Each is checked before it is
+ *             shown (see authorRecordView and agentsPolicyView); what throws, rejects, does not check out or takes longer
+ *             than additionsWaitMs (PR_RECEIPT_ADDITIONS_WAIT_MS, 1 to 60,000) is left out of that answer (null).
  * A fresh entry is answered with no budget spent and no read: the page, the JSON and both cards share one entry, and
  * the PNG card is drawn once per entry and host and kept on it (the caller charges its read budget before it asks).
  */
-export async function prReceiptResponse(input, query, {kind = 'page', cache, admit = () => {}, evaluate, origin, isGitBillsHost = true, client = CLIENT} = {}) {
+export async function prReceiptResponse(input, query, {kind = 'page', cache, admit = () => {}, evaluate, origin, isGitBillsHost = true, client = CLIENT,
+  authorGithubRecord = null, agentsPolicy = null, additionsWaitMs = PR_RECEIPT_ADDITIONS_WAIT_MS} = {}) {
   const gitBills = isGitBillsHost === true;
   const svg = kind === 'svg';
   const png = kind === 'png';
@@ -1021,7 +1260,9 @@ export async function prReceiptResponse(input, query, {kind = 'page', cache, adm
       () => renderPrReceiptPng(receiptView(outcome.receipt, ref, {origin: site, isGitBillsHost: gitBills, version})));
     return sendableCard(200, pngCard);
   }
-  const view = receiptView(outcome.receipt, ref, {origin: site, isGitBillsHost: gitBills, version});
+  const waitMs = Number.isSafeInteger(additionsWaitMs) && additionsWaitMs >= 1 && additionsWaitMs <= 60_000 ? additionsWaitMs : PR_RECEIPT_ADDITIONS_WAIT_MS;
+  const additions = await receiptAdditions(outcome.receipt, ref, {authorGithubRecord, agentsPolicy, origin: site, gitBills, waitMs});
+  const view = receiptView(outcome.receipt, ref, {origin: site, isGitBillsHost: gitBills, version, additions});
   if (json) return {status: 200, headers: PR_RECEIPT_JSON_HEADERS, body: safeJson(view), payload: view};
   return {status: 200, headers: PR_RECEIPT_HEADERS, body: renderReceiptPage(view, {isGitBillsHost: gitBills}), payload: view};
 }

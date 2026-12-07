@@ -29,8 +29,8 @@ import {createStudyResponse} from './pilot/gitbills-study.mjs';
 import {RADAR_PAGE_PATH, createRadarResponse} from './pilot/gitbills-radar.mjs';
 import {createGitBillsHomeResponse, createGitBillsDocsResponse, createGitBillsPricingResponse, renderGitBillsHomeClientScript, HOME_SCRIPT_HEADERS, GITBILLS_HOME_SCRIPT_PATH, GITBILLS_OG_IMAGE_PATH} from './pilot/gitbills-home.mjs';
 import {renderBrandOgPng, pngOgHeaders, pngOgNotModified} from './pilot/gitbills-png-og.mjs';
-import {createAgentsPolicyCache, createAgentsPolicyResponse, matchAgentsPolicyPath} from './pilot/gitbills-agents-policy.mjs';
-import {createStandingStore, createStandingResponse, createStandingBadgeResponse, createStandingCardResponse, createStandingApiResponse, standingPassportLogin,
+import {createAgentsPolicyCache, createAgentsPolicyResponse, createAgentsPolicyBadgeResponse, fetchDefaultBranchAgentsMd, matchAgentsPolicyPath} from './pilot/gitbills-agents-policy.mjs';
+import {createStandingStore, createStandingResponse, createStandingBadgeResponse, createStandingCardResponse, createStandingApiResponse, standingPassportLogin, standingWantsGithubRecord,
   fetchPublicGitHubStanding, GITHUB_RECORD_WAIT_MS} from './pilot/gitbills-standing.mjs';
 import {defaultPublicGitHubFetch} from './pilot/github-public-fetch.mjs';
 import {createPortableCoverResponse} from './pilot/gitbills-cover.mjs';
@@ -49,7 +49,7 @@ import {buildGitHubAppManifest} from './pilot/gitbills-github-app.mjs';
 import {OG_HEADERS, OG_TYPE} from './pilot/gitbills-og.mjs';
 import {A2A_PATHS, LOCAL_MCP, CLIENT} from './a2a.mjs';
 import {ON_TESTNET, PUBLIC_ORIGIN, NETWORK} from './pilot/units.mjs';
-import {BUILD_SHA, gitBillsInstallResponse} from './pilot/http.mjs';
+import {BUILD_SHA, gitBillsInstallResponse, rateLimited as limitedError} from './pilot/http.mjs';
 import {ipKey} from './ipkey.mjs';
 import {STAGING_DOCS, stagingPage} from './staging-docs.mjs';
 import {LOCAL_FILES, localPage} from './local-pages.mjs';
@@ -552,7 +552,7 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
     if (policyRoute && (!pilotRoutes || !p.startsWith('/pilot/v1/'))) {
       if (pilotRoutes?.agentsPolicy) return pilotRoutes.agentsPolicy(req, res, policyRoute, url, send, clientIp, {isGitBillsHost});
       const r = await createAgentsPolicyResponse({repoParam: policyRoute.repoParam, query: url.searchParams, origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
-        isGitBillsHost, cache: agentsPolicyCache, fetchImpl: cfg.fetchImpl ?? globalThis.fetch, clientIpKey: clientIp(req), format: policyRoute.format});
+        isGitBillsHost, cache: agentsPolicyCache, fetchImpl: cfg.agentsPolicyFetch ?? cfg.fetchImpl ?? globalThis.fetch, clientIpKey: clientIp(req), format: policyRoute.format});
       return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
     }
     // W80: portable contributor standing (lib/pilot/gitbills-standing.mjs) on both hosts: the directory and a passport
@@ -576,7 +576,9 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
     }
     if (GH && (sm = /^\/badge\/standing\/([^/]{1,160})\.svg$/.exec(p))) {
       if (pilotRoutes?.standingBadge) return pilotRoutes.standingBadge(req, res, sm[1], send, clientIp);
-      const r = createStandingBadgeResponse({loginParam: sm[1], store: offlineStanding});
+      // W83-RT: the record only where the badge draws it, and never for a HEAD (no body to draw it in), as on the network.
+      const wanted = req.method !== 'HEAD' && standingWantsGithubRecord({loginParam: sm[1], store: offlineStanding});
+      const r = createStandingBadgeResponse({loginParam: sm[1], store: offlineStanding, githubPublicRecord: wanted ? await offlineGithubRecord(req, sm[1], null) : null});
       return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
     }
     // W78/W80: the 1200x630 PNG social cards (lib/pilot/gitbills-png-og.mjs), which X, Slack, Discord, Telegram and
@@ -592,7 +594,8 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
     }
     if (GH && (sm = /^\/og\/standing\/([^/]{1,160})\.png$/.exec(p))) {
       if (pilotRoutes?.standingPng) return pilotRoutes.standingPng(req, res, sm[1], send, clientIp);
-      return sendPng(createStandingCardResponse({loginParam: sm[1], store: offlineStanding, githubPublicRecord: await offlineGithubRecord(req, sm[1], null)}));
+      const wanted = standingWantsGithubRecord({loginParam: sm[1], store: offlineStanding, kind: 'card'});
+      return sendPng(createStandingCardResponse({loginParam: sm[1], store: offlineStanding, githubPublicRecord: wanted ? await offlineGithubRecord(req, sm[1], null) : null}));
     }
     const prPng = GH ? matchPrReceiptPngPath(p) : null;
     if (prPng) {
@@ -809,6 +812,25 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
       const repoInput = `${decodeSegment(lm[1])}/${decodeSegment(lm[2])}`;
       if (pilotRoutes?.triageBadge) return pilotRoutes.triageBadge(req, res, repoInput, send, clientIp, {isGitBillsHost});
       const r = triageBadgeOfflineResponse(repoInput, {isGitBillsHost});
+      return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+    }
+    // W83: a repository's AGENTS.md shield (lib/pilot/gitbills-agents-policy.mjs). The segments go as sent, never decoded,
+    // as /policy/{owner}/{repo} takes them: an encoded character, a third segment or an empty one is the 400 shield.
+    if (GH && p.startsWith('/badge/policy/') && p.endsWith('.svg')) {
+      const rest = p.slice('/badge/policy/'.length, -'.svg'.length);
+      const parts = rest.split('/');
+      const repoInput = parts.length === 2 ? `${parts[0]}/${parts[1]}` : '';
+      if (pilotRoutes?.agentsPolicyBadge) return pilotRoutes.agentsPolicyBadge(req, res, repoInput, send, clientIp);
+      const fetchImpl = cfg.agentsPolicyFetch ?? cfg.fetchImpl ?? globalThis.fetch;
+      // W83-RT: a miss spends the policy reads' own budgets (10 a minute for one address, 30 for everyone), as
+      // /policy/{owner}/{repo} does here; over either it is the 429 shield, and nothing is read.
+      const r = await createAgentsPolicyBadgeResponse(repoInput, {cache: agentsPolicyCache,
+        fetchDoc: (o, n, ref) => fetchDefaultBranchAgentsMd(o, n, ref, {fetchImpl}),
+        admit: ({invalid}) => {
+          if (invalid) return;
+          const admitted = agentsPolicyCache.admit(clientIp(req));
+          if (!admitted.admitted) throw limitedError(admitted.retry_after_ms);
+        }});
       return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
     }
     if (GH && (lm = /^\/badge\/pioneer\/([^/]{1,64})\.svg$/.exec(p))) {

@@ -166,7 +166,7 @@ test('Wave 73 /houses HTML: strict CSP, no inline code, one product nav, OG card
     'Independent Acceptance Houses', 'Operator &amp; Team Lab Houses', 'Unclassified Houses', 'class="houses-kpis"', 'First light (E-CIRC-1)',
     'Wave 69 Adversarial Circuit-Breaker Visualizer', 'Wave 69 deterministic 2,000-PR simulation (SEED 2026120469)', SIM, LIVE,
     'Operate an Acceptance House in 3 Commands', 'data-copy-target="house-cmd-vouch"', 'data-copy-target="house-cmd-outcome"',
-    'data-copy-target="house-cmd-scorecard"', 'npx --yes @fitzdoud/valun@0.9.23 endorse --from your-house --to contributor-handle --purpose vouch_pr',
+    'data-copy-target="house-cmd-scorecard"', 'npx --yes @fitzdoud/valun@0.9.24 endorse --from your-house --to contributor-handle --purpose vouch_pr',
     'endorse outcome --from maintainer-handle', 'endorse scorecard --handle your-house --server https://valun.tech',
     '1000/1000 (100.0%)', '767/1000 (76.7%)', '0/1000 (0.0%)', '27/1000 (2.7%)', '471/471 (100.0%)', '0/471 (0.0%)', '456/471 (96.82%)', '7.6000 Cr',
     'Cash Bond 0.20 Cr', 'Layer 1 Static', 'Competitive Acceptance Houses', '6,400 bps', '783 bps', '633 bps', '344 bps equilibrium fee',
@@ -268,16 +268,16 @@ test('Wave 73 /houses query: only handle and format, once each; unsafe origins a
   // Empty values are no values; a local origin is fine.
   assert.equal(H.createHousesResponse(null, 'handle=&format=', {}).payload.selected_handle, null);
   assert.equal(H.createHousesResponse(null, {handle: 'steady-house'}, {origin: 'http://localhost:4320'}).payload.canonical_url, 'http://localhost:4320/houses?handle=steady-house');
-  // The client pin: the release given, never older than 0.9.23, and nothing else is ever written into a command.
-  assert.equal(H.housesClientVersion('valun==0.9.23'), '0.9.23');
+  // The client pin: the release given, never older than 0.9.24, and nothing else is ever written into a command.
+  assert.equal(H.housesClientVersion('valun==0.9.24'), '0.9.24');
   assert.equal(H.housesClientVersion('valun==0.10.2'), '0.10.2');
   assert.equal(H.housesClientVersion('valun==1.0.0'), '1.0.0');
-  assert.equal(H.housesClientVersion('valun==0.8.27'), '0.9.23');
-  for (const client of ['$(touch hostile) <script>alert(1)</script>', 'valun==0.9.23; rm -rf /', 'valun==0.9.23\nx', null, 15]) {
+  assert.equal(H.housesClientVersion('valun==0.8.27'), '0.9.24');
+  for (const client of ['$(touch hostile) <script>alert(1)</script>', 'valun==0.9.24; rm -rf /', 'valun==0.9.24\nx', null, 15]) {
     const r = H.createHousesResponse(null, '', {client});
     assert.equal(r.status, 200);
     assert.ok(!r.body.includes('touch hostile') && !r.body.includes('rm -rf'));
-    assert.ok(r.body.includes('npx --yes @fitzdoud/valun@0.9.23 endorse'));
+    assert.ok(r.body.includes('npx --yes @fitzdoud/valun@0.9.24 endorse'));
     assertNoInlineCode(r.body);
   }
 });

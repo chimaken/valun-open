@@ -10,8 +10,8 @@
 import {sha256} from './sha256.js';
 import {bytesToHex, utf8} from './bytes.js';
 
-export const PINNED_CLIENT_VERSION = '0.9.23';
-export const PINNED_SKILL_SHA256 = 'd57971fc624019d461db1c85989118128632dbd28184f2573cfd15645bbc01eb';
+export const PINNED_CLIENT_VERSION = '0.9.24';
+export const PINNED_SKILL_SHA256 = 'fd101b9927dd899a63f9e4be6500ef603f14e51e52574a81e3eb277c2e333109';
 export const PINNED_SKILL_SOURCE = 'valun-app public/skill-testnet.md (served as /skill.md)';
 export const RELEASE_PATH = '/.well-known/valun-release.json';
 export const SKILL_PATH = '/skill.md';

@@ -625,8 +625,10 @@ test('W82 fetchPublicGitHubStanding waitMs: a slow GitHub answers null at once, 
   assert.equal((await fetchPublicGitHubStanding('octo-dev', {fetchImpl: slow, waitMs: 20})).external_merged_prs, 42, 'the read kept its record');
   assert.equal(slow.calls.length, 3);
   // Through the public fetch: the searches ask a 10-minute window, so a reader that forgot its records reads none again.
+  // The clock starts at T0 (noon UTC), never near midnight: the recent search names a date, and 5 minutes past 23:55 UTC
+  // would name the next one (W83-RT: this test failed between 23:55 and midnight UTC).
   const gh = searchGitHub(OCTO);
-  let t = Date.now();
+  let t = T0;
   const layer = createPublicGitHubFetch({fetchImpl: gh, clock: () => t});
   const reader = createGitHubStandingReader({fetchImpl: layer, clock: () => t});
   await reader.read('octo-dev');
@@ -678,7 +680,9 @@ test('W82 the passport: github_public_record beside the receipts, never in them;
       'No GitBills receipts yet. GitHub&#39;s public search shows 42 merged pull requests by this login in repositories of other owners (93% of 45 resolved)']) {
       assert.ok(html.includes(s), `${h.name}: ${s}`);
     }
-    assert.ok(html.indexOf('github-head') < html.indexOf('badge-head'), 'the record comes right after the counts');
+    // W83, day 0 (no GitBills record yet): the record leads, then its badge, then the GitBills counts (all zero).
+    assert.ok(html.indexOf('github-head') < html.indexOf('badge-head') && html.indexOf('badge-head') < html.indexOf('counts-head'),
+      'the record leads, then the badge, then the zero counts');
     assert.doesNotMatch(html, /<script|\sstyle=|\son[a-z]+=/i);
     // As Wave 80's pages: valun.tech's own product nav names its network; everything else holds no forbidden word.
     const nav = h.isGitBillsHost ? gitBillsNav('/contributors') : productNav('/contributors');

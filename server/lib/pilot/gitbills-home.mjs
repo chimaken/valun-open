@@ -21,6 +21,10 @@
 // (`uvx gitbills ...`, GITBILLS_UVX), and /docs#agents names the MCP server (`uvx gitbills mcp`, the MCP Registry's
 // io.github.fitzss/gitbills) and the standalone Hermes plugin (fitzss/hermes-plugin-gitbills).
 //
+// Wave 83: /docs#url-swap gives a GitHub CLI alias (GITBILLS_GH_ALIAS_COMMAND: `gh bills` prints the repository's
+// GitBills address), and /docs#agents-md the README line of a repository's AGENTS.md shield (gitbills-agents-policy.mjs
+// policyBadgeMarkdown; GET /badge/policy/<owner>/<repo>.svg, which lib/http.mjs routes to createAgentsPolicyBadgeResponse).
+//
 // The query: format=html|json, at most once, on every page; the home page also takes q=, which the inspect form sends
 // when its script did not run. q names a public GitHub repository or pull request (owner/repo, owner/repo#123,
 // owner/repo/pull/123, or a github.com or gitbills.com address of either): the answer is a 302 to that repository's or
@@ -38,6 +42,7 @@
 import {PilotError} from './core.mjs';
 import {renderGitBillsTopHeader, renderGitBillsFooter} from './product-nav.mjs';
 import {RESERVED_FIRST_SEGMENTS} from './gitbills-url-swap.mjs';
+import {POLICY_BADGE_PREFIX, policyBadgeMarkdown} from './gitbills-agents-policy.mjs';
 import {APP_SLUG_RE} from './gitbills-app-install.mjs';
 import {EMPIRICAL_STUDY_DATA} from './gitbills-study.mjs';
 import {TRIAGE_MAX_LIMIT, TRIAGE_PAGE_PATH, TRIAGE_REPO_PATH} from './gitbills-triage.mjs';
@@ -64,14 +69,14 @@ export const GITBILLS_PAGE_PATHS = deepFreeze({
 // The public GitHub App (https://github.com/apps/gitbills-pr-gate) and the standalone repository's CLI and Action, at
 // its release: under Node the CLI runs the release tag, as the repository's README does (npm's `gitbills` name is not
 // published, so never by name there), and the Action is pinned to the tag's commit (`git ls-remote
-// https://github.com/fitzss/gitbills refs/tags/v0.1.2`) by full SHA, as its docs/github-action.md says: a moved tag never
+// https://github.com/fitzss/gitbills "refs/tags/v0.2.0^{}"`) by full SHA, as its docs/github-action.md says: a moved tag never
 // runs in an adopter's pull_request_target job, and the site's own Diff X-Ray grades the workflow clean. The install hub
 // (gitbills-app-install.mjs) reads these pins too, inside its functions only: this module imports it as well.
 export const GITBILLS_APP_SLUG = 'gitbills-pr-gate';
 export const GITBILLS_APP_INSTALL_URL = `https://github.com/apps/${GITBILLS_APP_SLUG}/installations/new`;
 export const GITBILLS_REPO_URL = 'https://github.com/fitzss/gitbills';
-export const GITBILLS_RELEASE = 'v0.1.2';
-export const GITBILLS_RELEASE_COMMIT = '3844c1c8da98d42825fb8b27873d93d00d869544';
+export const GITBILLS_RELEASE = 'v0.2.0';
+export const GITBILLS_RELEASE_COMMIT = '9a014243a09163bc094a0a367d3464bd030c27e5';
 export const GITBILLS_CLI = `npx --yes github:fitzss/gitbills#${GITBILLS_RELEASE}`;
 export const GITBILLS_PREFLIGHT_COMMAND = `${GITBILLS_CLI} preflight`;
 export const GITBILLS_ACTION_USES = `fitzss/gitbills@${GITBILLS_RELEASE_COMMIT}`;
@@ -85,6 +90,12 @@ export const GITBILLS_HERMES_PLUGIN_REPO = 'fitzss/hermes-plugin-gitbills';
 // Hermes installs a plugin straight from its GitHub repository; the bare name (`hermes plugins install gitbills`) works
 // only once Hermes' own plugin catalog lists GitBills, which it does not yet, so /docs names the repository's address.
 export const GITBILLS_HERMES_INSTALL_COMMAND = `hermes plugins install https://github.com/${GITBILLS_HERMES_PLUGIN_REPO}`;
+// Wave 83: a GitHub CLI alias, so `gh bills` prints the current repository's GitBills address (`gh bills owner/repo` for
+// another). gh splits an alias as a shell does, and drops the backslash of a \n inside double quotes (the address would
+// end in a stray n), so the template holds no space, quote or backslash: {{println}} ends the line. One pair of double
+// quotes then reads the same in bash, zsh, PowerShell and cmd (checked with gh 2.102.1 in Git Bash, Windows PowerShell
+// 5.1 and cmd: https://gitbills.com/cli/cli and a newline).
+export const GITBILLS_GH_ALIAS_COMMAND = 'gh alias set bills "repo view --json nameWithOwner --template https://gitbills.com/{{.nameWithOwner}}{{println}}"';
 // The first path segments inspectPathOf never sends to: the URL swap's reserved names and this wave's pages, less any
 // name the gate's word list holds (valun.tech's /zcash): the client script carries this list, and nothing served on
 // gitbills.com names one. Such an owner is sent to its swapped path, where the URL swap's own reserved check answers 404.
@@ -411,8 +422,11 @@ const APIS = deepFreeze([
   {method: 'POST', path: TRIAGE_REPO_PATH, returns: 'A repository\'s newest open pull requests, triaged. Body: {"repo": "owner/repo"}.'},
   {method: 'GET', path: '/api/v1/policy/owner/repo', returns: 'The repository\'s AGENTS.md policy, parsed.'},
   {method: 'GET', path: '/contributors/LOGIN?format=json', returns: 'A contributor\'s standing: counts of commit-pinned receipts.'},
+  {method: 'GET', path: `${POLICY_BADGE_PREFIX}owner/repo.svg`, returns: 'The repository\'s AGENTS.md shield for a README: enforced, active, or its live PR queue.'},
   {method: 'GET', path: GITBILLS_OG_IMAGE_PATH, returns: 'The GitBills card.'},
 ]);
+// The README line /docs suggests (gitbills.com's addresses on both hosts, as the public JSON and PNG are).
+const POLICY_BADGE_EXAMPLE = 'owner/repo';
 const DOC_SECTIONS = deepFreeze([
   {id: 'url-swap', title: 'Instant URL swap'},
   {id: 'app', title: 'GitHub App and vouches'},
@@ -482,10 +496,13 @@ function docsPayload(ctx) {
     ...base('docs', ctx),
     sections: DOC_SECTIONS.map(s => ({id: s.id, title: s.title})),
     url_swap: {rule: SWAP_RULE, examples: SWAP_EXAMPLES.map(e => ({kind: e.kind, github_url: `https://${e.from}`, gitbills_url: `${GITBILLS_SITE}${e.path}`, opens: e.opens})),
-      json: 'Add ?format=json to either address for its data.'},
+      json: 'Add ?format=json to either address for its data.',
+      gh_alias: {command: GITBILLS_GH_ALIAS_COMMAND, run: 'gh bills', prints: `${GITBILLS_SITE}/owner/repo`, pull_request: 'Add /pull/123 for that pull request\'s receipt.'}},
     github_app: {install_url: installUrlOf(ctx.app), commands: VOUCH_COMMANDS.map(v => ({...v})), co_signs: bare(CO_SIGNS), review_credits: bare(REVIEW_CREDITS)},
     agents_md: {file: 'AGENTS.md', heading: '## Pull requests from agents', directives: DIRECTIVES.map(d => ({...d, values: [...d.values]})),
-      snippet: GITBILLS_AGENTS_SNIPPET, exempt: 'Repository owners, members and collaborators.'},
+      snippet: GITBILLS_AGENTS_SNIPPET, exempt: 'Repository owners, members and collaborators.',
+      badge: {svg_url: `${GITBILLS_SITE}${POLICY_BADGE_PREFIX}${POLICY_BADGE_EXAMPLE}.svg`, markdown: policyBadgeMarkdown(POLICY_BADGE_EXAMPLE),
+        says: ['AGENTS.md enforced', 'AGENTS.md active', 'live PR queue']}},
     cli: {needs: 'Node 18 or later (npx), or uv (uvx)', uvx: `Each npx command also runs as ${GITBILLS_UVX} <command>.`, commands: CLI_COMMANDS.map(c => ({...c}))},
     action: {uses: GITBILLS_ACTION_USES, release: GITBILLS_RELEASE, workflow: ACTION_WORKFLOW},
     integrations: INTEGRATIONS.map(i => ({id: i.id, name: i.name, how: bare(i.how), command: i.command, snippets: i.snippets.map(s => ({...s}))})),
@@ -645,6 +662,8 @@ function renderDocs(p, {gitBills}) {
 ${swapRows}
 </tbody></table></div>
 <p>Add <code>?format=json</code> to either address for its data.</p>
+<p id="gh-alias">From a terminal: with the GitHub CLI, this one-time alias makes <code>gh bills</code> print the current repository&#39;s GitBills address (<code>gh bills owner/repo</code> for another). Add <code>/pull/123</code> for a pull request&#39;s receipt. It needs nothing but <code>gh</code>, and reads the same in bash, zsh, PowerShell and cmd.</p>
+${copyLine(p.url_swap.gh_alias.command)}
 </section>
 <section class="gb-doc" id="app" aria-labelledby="app-title">
 <h2 id="app-title">GitHub App and vouches</h2>
@@ -661,6 +680,8 @@ ${vouchRows}
 <p>Put a <code>## Pull requests from agents</code> section in <code>AGENTS.md</code>. GitBills reads its directives, one <code>key: value</code> per line, and holds agent pull requests to them. Repository owners, members and collaborators are exempt. Examples inside code fences are never read as policy.</p>
 <p>The GitHub App reads the file from the default branch of a public repository on every pull request. A rule that blocks, such as <code>maintainers_only</code> or a missing linked issue, fails the check until a maintainer vouches for the commit; the sticky comment lists every rule the pull request misses. <a href="/policy">Check a repository's policy</a>.</p>
 ${codeBlock(GITBILLS_AGENTS_SNIPPET, 'AGENTS.md')}
+<p id="policy-badge">Show it in your <code>README.md</code> or <code>CONTRIBUTING.md</code>: the shield reads <code>AGENTS.md enforced</code> once the section is on the default branch (<code>AGENTS.md active</code> for a file whose rules are prose only), and links to the repository&#39;s live PR queue. Put your <code>owner/repo</code> in both addresses.</p>
+${copyLine(p.agents_md.badge.markdown)}
 <div class="gb-table-wrap"><table class="gb-table"><caption>The eight directives</caption><thead><tr><th scope="col">Directive</th><th scope="col">Values</th><th scope="col">Default</th><th scope="col">Means</th></tr></thead><tbody>
 ${directiveRows}
 </tbody></table></div>
