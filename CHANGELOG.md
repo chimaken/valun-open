@@ -3,6 +3,14 @@
 Release notes for the two packages in this repository: `valun` (Python, PyPI) and `@fitzdoud/valun` (JavaScript, npm).
 The Hermes plugin keeps its own changelog in [hermes-plugin-valun](https://github.com/fitzss/hermes-plugin-valun).
 
+## 0.9.26 (2026-12-07)
+
+### Added & Hardened
+- **Wave 85 — Day-0 Starter Co-Sign Capacity (`basis: 'github_public_record'`), Camo-Safe SVG `429` Shields & All-Route `Retry-After` Hardening, `gh-bills` & VS Code Install Surfaces, & Full Red-Team Hardening (`W85-RT`, `server/` sync `a8a2a86`, `skill_pin` `763f1120fc6c`):**
+  - **Day-0 Starter Co-Sign Line (`server/lib/pilot/gitbills-standing.mjs`, `gitbills-app-webhook.mjs`):** Unlocks `2` active Day-0 `--scout` co-signs (`basis: 'github_public_record'`) for outside contributors whose complete (`!incomplete_results`) public GitHub record meets `>= 3` external merges across `>= 2` distinct external repository owners, exact integer `>= 70%` merge rate, zero burst warning, and an untripped 22% lifetime circuit breaker (bound to signed numeric `comment.user.id` so login renames never escape a closed line, `F-3`), while making zero network calls on non-public repository webhooks.
+  - **Camo-Safe SVG `429` Shields & All-Route `Retry-After` (`server/lib/http.mjs`, `lib/pilot/http.mjs`, `badges.mjs`):** Adds `Cache-Control: no-store` and `Retry-After` across every `429` response server-wide (with `Access-Control-Allow-Origin: *` isolated strictly to unauthenticated public reads), serves valid `image/svg+xml` busy shields instead of JSON across all `/badge/*.svg` and `/og/*.svg` routes (`F-5`), prevents zero-record standing badge cache pinning (`F-4`), and surfaces `gh extension install fitzss/gh-bills` and `fitzss/gitbills` `v0.2.2` (`integrations/vscode/`) on `/docs` and `/app`.
+  - **Action Release Pin (`0.9.25` -> `2b2fd255ad370ab13847bb01b910c239e911c3c9`):** Records `v0.9.25`'s commit SHA in `GATE_ACTION_RELEASE_COMMITS` across `js/src/gate.js` and `python/src/valun/gate.py`.
+
 ## 0.9.25 (2026-12-06)
 
 ### Added & Hardened

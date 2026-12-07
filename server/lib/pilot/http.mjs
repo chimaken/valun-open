@@ -32,7 +32,7 @@ import {attestCard} from './card.mjs';
 import {counterStatements, presentmentStatements, counterPublish, counterWithdraw, counterRead, presentableOrigins, presentmentOpen, presentmentProtest, presentmentGet, presentmentList,
   parsePresentmentQuery, PRESENTMENT_ID_RE} from './presentment.mjs';
 import {billStatements, billPost, billAward, billWithdraw, billGet, billList, billView, billHash, BILL_FIELDS, parseBillQuery, renderBillPage, renderBillNotFound, BILL_ID_RE} from './bills.mjs';
-import {renderCounterPage, renderCounterNotFound, billBadge, counterBadge, contributorBadge, repoBadge, repoErrorBadge, prAuditBadge, prAuditErrorBadge, notFoundBadge, agentCounterSummary, BADGE_TYPE, BADGE_HEADERS} from './badges.mjs';
+import {renderCounterPage, renderCounterNotFound, billBadge, counterBadge, contributorBadge, repoBadge, repoErrorBadge, prAuditBadge, prAuditErrorBadge, notFoundBadge, agentCounterSummary, busyBadge, BADGE_TYPE, BADGE_HEADERS} from './badges.mjs';
 // Wave 35: the discovery indexes, GET /counters (JSON) and the pages GET /bills and GET /counters.
 import {parseCounterListQuery, counterList, renderBillsIndexPage, renderCountersIndexPage, renderGitBillsLandingPage, renderGitBillsLlmsTxt, renderGitBillsAuditPage, renderGitBillsTopupPage, renderGitBillsLeaderboardPage, GITBILLS_ORIGIN, renderIndexQueryError} from './discovery.mjs';
 import {parsePrRef, fetchPublicPrAndAudit} from './gitbills-audit.mjs';
@@ -1062,8 +1062,8 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
         mainnet_proofs_url: `${origin}/pilot/v1/mainnet-proofs`,
         quickstart: {
           earn: openTasks[0]?.issue_url || `${origin}/tasks`,
-          endorse: `npx --yes @fitzdoud/valun@0.9.25 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
-          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.25 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
+          endorse: `npx --yes @fitzdoud/valun@0.9.26 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
+          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.26 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
         },
         tracker_mutated: false,
       }, undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
@@ -2718,12 +2718,22 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
   // (standingWantsGithubRecord): a login with GitBills' own counts to draw instead, a tripped breaker or a login the route
   // refuses spends no GitHub search. Nor does a badge's HEAD, which has no body to draw it in (a card's HEAD reads as its
   // GET does, so both carry the same ETag).
+  // W85E: a fresh render in the public read cache is served before the read budget is charged, as the other README
+  // badges are (GitHub's camo proxy fetches them from a few addresses, which share every per-address budget); over the
+  // budget on a miss, lib/http.mjs answers the busy shield, never JSON. Only a GET's 200 is kept: a HEAD reads no GitHub
+  // record, so its render need not be the one a GET draws. W85-RT: and only a render every address would draw: one that
+  // wanted the login's public GitHub record and got none (this address's GitHub search budget spent, GitHub limited or
+  // slow) is sent to its caller alone, never kept, so no address can pin a record-less badge in front of everyone else's
+  // (GitHub's image proxy among them) by asking for it while its own search budget is spent.
   handle.standingBadge = async (req, res, loginParam, send, clientIp) => {
+    const key = `standing-badge:${loginParam}`, hit = cachedHit(key);
+    if (hit) { const r = await hit; return send(res, r.status, r.body, r.headers['Content-Type'], r.headers); }
     readBudget(req, clientIp);
     const store = standingStoreForPilot(pilot);
-    const githubPublicRecord = req.method !== 'HEAD' && standingWantsGithubRecord({loginParam, store})
-      ? await githubStandingRecord(req, clientIp, loginParam, null) : null;
+    const wanted = req.method !== 'HEAD' && cfg.githubPublicStanding !== false && standingWantsGithubRecord({loginParam, store});
+    const githubPublicRecord = wanted ? await githubStandingRecord(req, clientIp, loginParam, null) : null;
     const r = createStandingBadgeResponse({loginParam, store, githubPublicRecord});
+    if (req.method !== 'HEAD' && r.status === 200 && (!wanted || githubPublicRecord !== null)) cachedRead(key, async () => r);
     return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
   };
   handle.standingPng = async (req, res, loginParam, send, clientIp) => {
@@ -2897,9 +2907,13 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       .some(tag => tag.trim() === '*' || tag.trim().replace(/^W\//, '') === headers.ETag);
     return send(res, unchanged ? 304 : 200, unchanged ? null : svg, OG_TYPE, headers);
   };
-  const sendOgError = (res, status, svg, send, error = null) => send(res, status, svg, OG_TYPE,
-    {...OG_HEADERS, 'Cache-Control': 'no-store', ...(status === 429
-      ? {'Retry-After': String(Math.ceil((error?.extra?.retry_after_ms ?? 60_000) / 1000))} : {})});
+  // W85-RT: a refusal (429) a badge or card handler catches itself is the busy shield the shared error path sends
+  // (lib/pilot/badges.mjs busyBadge, the badges' CSP, no-store, Retry-After): a refusal says nothing of the repository,
+  // bill or contributor the address names, so never their "invalid repo" or "not found" badge.
+  const sendBusySvg = (req, res, send, error) => send(res, 429, busyBadge({isGitBillsHost: req ? gitBillsHost(req) : true}), BADGE_TYPE,
+    {...BADGE_HEADERS, 'Cache-Control': 'no-store', 'Retry-After': String(Math.max(1, Math.ceil((error?.extra?.retry_after_ms ?? 60_000) / 1000)))});
+  const sendOgError = (res, status, svg, send, error = null, req = null) => (status === 429 ? sendBusySvg(req, res, send, error)
+    : send(res, status, svg, OG_TYPE, {...OG_HEADERS, 'Cache-Control': 'no-store'}));
   handle.billOg = async (req, res, id, send, clientIp) => {
     try {
       const key = `bill-og:${id}`, hit = cachedHit(key);
@@ -2918,7 +2932,7 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       return sendOg(req, res, r.body, send);
     } catch (error) {
       if (!(error instanceof PilotError)) throw error;
-      return sendOgError(res, error.status, notFoundBadge('bill'), send, error);
+      return sendOgError(res, error.status, notFoundBadge('bill'), send, error, req);
     }
   };
   handle.repoOg = async (req, res, repoInput, send, clientIp) => {
@@ -2936,7 +2950,7 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       return sendOg(req, res, r.body, send);
     } catch (error) {
       if (!(error instanceof PilotError)) throw error;
-      return sendOgError(res, error.status, repoErrorBadge(), send, error);
+      return sendOgError(res, error.status, repoErrorBadge(), send, error, req);
     }
   };
   handle.contributorOg = async (req, res, name, send, clientIp) => {
@@ -2950,7 +2964,7 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       return sendOg(req, res, r.body, send);
     } catch (error) {
       if (!(error instanceof PilotError)) throw error;
-      return sendOgError(res, error.status, notFoundBadge('contributor'), send, error);
+      return sendOgError(res, error.status, notFoundBadge('contributor'), send, error, req);
     }
   };
   // The badges (GET /badge/bill/<id>.svg and GET /badge/counter/<handle>.svg, lib/http.mjs; lib/pilot/badges.mjs): SVG
@@ -2974,8 +2988,8 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       return send(res, r.status, r.body, BADGE_TYPE, BADGE_HEADERS);
     } catch (error) {
       if (!(error instanceof PilotError)) throw error;
-      return send(res, error.status, repoErrorBadge(), BADGE_TYPE, {...BADGE_HEADERS, 'Cache-Control': 'no-store',
-        ...(error.status === 429 ? {'Retry-After': String(Math.ceil((error.extra?.retry_after_ms ?? 60_000) / 1000))} : {})});
+      if (error.status === 429) return sendBusySvg(req, res, send, error);
+      return send(res, error.status, repoErrorBadge(), BADGE_TYPE, {...BADGE_HEADERS, 'Cache-Control': 'no-store'});
     }
   };
   handle.billBadge = async (req, res, id, send, clientIp) => {
@@ -3026,7 +3040,7 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
     let r;
     try { r = createPioneerResponse(h, null, {pilot, format: 'json'}); } catch (error) {
       if (!(error instanceof PilotError)) throw error;
-      return sendOgError(res, error.status, notFoundBadge('pioneer'), send, error);
+      return sendOgError(res, error.status, notFoundBadge('pioneer'), send, error, req);
     }
     const card = await cachedRead(key, async () => ({status: 200, body: renderPioneerCardSvg(r.payload)}));
     return sendOg(req, res, card.body, send);
@@ -3048,8 +3062,8 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       return send(res, r.status, r.body, BADGE_TYPE, BADGE_HEADERS);
     } catch (error) {
       if (!(error instanceof PilotError)) throw error;
-      return send(res, error.status, repoErrorBadge(), BADGE_TYPE, {...BADGE_HEADERS, 'Cache-Control': 'no-store',
-        ...(error.status === 429 ? {'Retry-After': String(Math.ceil((error.extra?.retry_after_ms ?? 60_000) / 1000))} : {})});
+      if (error.status === 429) return sendBusySvg(req, res, send, error);
+      return send(res, error.status, repoErrorBadge(), BADGE_TYPE, {...BADGE_HEADERS, 'Cache-Control': 'no-store'});
     }
   };
   handle.xrayOg = async (req, res, repoInput, send, clientIp) => {
@@ -3069,7 +3083,7 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       return sendOg(req, res, r.body, send);
     } catch (error) {
       if (!(error instanceof PilotError)) throw error;
-      return sendOgError(res, error.status, repoErrorBadge(), send, error);
+      return sendOgError(res, error.status, repoErrorBadge(), send, error, req);
     }
   };
   // For the tests: how many public reads were computed (not served from the cache).

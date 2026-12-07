@@ -510,7 +510,7 @@ test('/app Path 3: triage link, the released CLI command and the README shield, 
       id: 'instant_triage', title: h.isGitBillsHost ? 'Local CLI, MCP and instant triage' : 'Instant queue triage',
       triage_path: '/triage?repo=Acme/Widgets', triage_url: `${h.origin}/triage?repo=Acme/Widgets`,
       cli_command: triageCommand('Acme/Widgets'),
-      ...(h.isGitBillsHost ? {preflight_command: 'uvx gitbills preflight', mcp_command: 'uvx gitbills mcp'} : {}),
+      ...(h.isGitBillsHost ? {preflight_command: 'uvx gitbills preflight', mcp_command: 'uvx gitbills mcp', gh_extension_command: 'gh extension install fitzss/gh-bills'} : {}),
       badge: {repo: 'Acme/Widgets', label, svg_path: '/badge/triage/Acme/Widgets.svg', svg_url: `${h.origin}/badge/triage/Acme/Widgets.svg`,
         markdown: `[![${label}](${h.origin}/badge/triage/Acme/Widgets.svg)](${h.origin}/triage?repo=Acme/Widgets)`, limit: 10, cache_seconds: 600},
     });

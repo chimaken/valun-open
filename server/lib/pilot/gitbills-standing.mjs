@@ -18,13 +18,16 @@
 //     they or a friend control) or one merged Scout Aval drawn on their own or a sponsor's line; then 2 open avals at
 //     once (STARTER_VOUCH_LINE), one more per such merged aval, at most 10 (MAX_VOUCH_LINE). A sponsor's newcomer line
 //     (grantSponsorNewcomerLine), or the operator's bootstrap option, lends a scout with no line of their own the starter
-//     line of 2; an aval on the bootstrap line (basis 'bootstrap') never opens or grows a line.
+//     line of 2; an aval on the bootstrap line (basis 'bootstrap') never opens or grows a line. W85D: so does the scout's
+//     own public GitHub record when it meets the Day-0 rules (below; basis 'github_public_record'), after a sponsor's
+//     line and before the bootstrap line; such an aval, once merged, opens and grows a line of one's own.
 //   - The circuit breaker (ADR-034's 22% line, at a scout's smaller numbers): a judged aval is merged or rejected_slop
 //     (a repository maintainer's `/gitbills reject-slop`, rejectScoutAvalAsSlop). With 3 or more judged and more than 22%
 //     of them rejected as slop (rejected * 10,000 > judged * 2,200, in integers), the scout records no new aval, for
 //     good. Neutral endings are never judged. The judgements are counted for life per scout (scout_counters: judged,
 //     adverse, tripped_at, the moment the running counts first crossed the line, as ADR-034's suspended_at), apart from
-//     the bounded record lists: trimming or dropping records never re-opens a line the breaker closed.
+//     the bounded record lists: trimming or dropping records never re-opens a line the breaker closed. W85-RT: with the
+//     scout's numeric GitHub account id when the webhook names it (user_id), so a renamed login never re-opens one either.
 //   - Underwriter Carry on a funded issue (splitFundedAmount): with a Scout Aval on the merged commit, floor(85%) to the
 //     builder and floor(carry_bps; 10% by default) to the scout; without one, floor(95%) to the builder; the platform's
 //     5% takes the rest, which includes the rounding (under 2 cents). Bookkeeping only: nothing here moves money.
@@ -56,6 +59,16 @@
 // W83-RT: the badge and the card read a public GitHub record only when they would draw it (standingWantsGithubRecord):
 // never past a tripped breaker, nor where GitBills' own counts are drawn instead (any record here for the badge, a
 // verified merge for the card), so such a view spends no GitHub search.
+//
+// W85D, the Day-0 starter line: a scout with no line of their own and no sponsor's line, whose public GitHub record holds
+// 3 or more external merged pull requests, samples from repositories of 2 or more owners (distinct_external_owners, so
+// accounts merging each other's pull requests in one repository never qualify), a merge rate of 70% or more (in
+// integers), no burst warning and an emerging or proven tier (qualifiesForGithubRecordStarterLine; W85-RT: and none of
+// its searches cut short, incomplete_results false), may co-sign with the starter line of 2 (basis
+// 'github_public_record'); a tripped breaker closes it as every other line. The record is read
+// through the same checks as the passport's view (githubRecordFacts), never saved, and never a receipt: stats, receipts
+// and co-signs stay GitBills' own. A passport given such a record shows that line as its vouch_line_capacity when the
+// login holds none here (github_public_record.day0_vouch_line: qualifies, in_effect, unmet, rules).
 //
 // HTTP, where lib/http.mjs routes it (the Release Integrator wires the routes):
 //   GET /contributors[?format=json&page=N]   the directory, How Co-signing & Reviewer Share Work, open Review Credits,
@@ -110,6 +123,11 @@ export const SCOUT_AVAL_OUTCOMES = Object.freeze(['merged', 'closed_good_faith',
 export const SCOUT_AVAL_STATUSES = Object.freeze(['open', 'merged', 'closed_good_faith', 'rejected_slop', 'expired']);
 // The line an aval was drawn on: the scout's own record, a sponsor's line, or the operator's bootstrap line.
 export const SCOUT_AVAL_BASES = Object.freeze(['record', 'sponsor_line', 'bootstrap']);
+// W85D: the Day-0 starter line, drawn on the scout's public GitHub record (qualifiesForGithubRecordStarterLine). Once an
+// aval on it merges it grows a line of one's own, as one on a sponsor's line does. Saved avals are read back with every
+// basis: SCOUT_AVAL_BASES and this one.
+export const DAY0_COSIGN_BASIS = 'github_public_record';
+const AVAL_LINE_BASES = Object.freeze([...SCOUT_AVAL_BASES, DAY0_COSIGN_BASIS]);
 // A maintainer's `/gitbills reject-slop` still judges an aval closed in good faith this long after it closed.
 export const REJECT_SLOP_WINDOW_MS = 7 * 86_400_000;
 // Reciprocal Work Bills.
@@ -218,7 +236,10 @@ const isPr = v => Number.isSafeInteger(v) && v >= 1 && v <= PR_NUMBER_MAX;
 const isCents = v => Number.isSafeInteger(v) && v >= 0 && v <= MAX_FUNDED_CENTS;
 const isIso = v => typeof v === 'string' && v.length <= 40 && ISO_RE.test(v) && Number.isFinite(Date.parse(v));
 const isBps = v => Number.isSafeInteger(v) && v >= 0 && v <= UNDERWRITER_CARRY_BPS;
+// W85-RT: a GitHub account's numeric id, which stays the same when its login is renamed.
+const isUserId = v => Number.isSafeInteger(v) && v >= 1;
 const loginOf = (v, field) => (isLogin(v) ? v : bad(`${field} must be a GitHub login.`));
+const userIdOf = (v, field) => (v === null || v === undefined ? null : isUserId(v) ? v : bad(`${field} must be a GitHub account id.`));
 const repoOf = (v, field) => (repoParts(v) ? v.toLowerCase() : bad(`${field} must be owner/repo.`));
 const prOf = (v, field) => (isPr(v) ? v : bad(`${field} must be a pull request number from 1 to 9,999,999.`));
 const sha40Of = (v, field) => (typeof v === 'string' && SHA40_RE.test(v) ? v.toLowerCase() : bad(`${field} must be a full 40-character commit SHA.`));
@@ -389,12 +410,13 @@ function avalRecord(a) {
     && (a.status === 'open' ? a.resolved_at === null : isIso(a.resolved_at))
     && (a.resolution_reason === null || (typeof a.resolution_reason === 'string' && /^[a-z_]{1,32}$/.test(a.resolution_reason)))
     && isCents(a.carry_earned_cents) && isCents(a.funded_amount_cents)
-    && (a.basis === undefined || SCOUT_AVAL_BASES.includes(a.basis));
+    && (a.basis === undefined || AVAL_LINE_BASES.includes(a.basis));
   // A record saved without its basis builds no line: only a sponsor's line is known from the record itself.
   const basis = a.basis ?? (a.sponsor_line_id === null ? 'bootstrap' : 'sponsor_line');
-  return ok ? {aval_id: a.aval_id, kind: 'scout_aval', by: a.by, author: a.author, repo: a.repo, pr_number: a.pr_number,
-    head_sha: a.head_sha, diff_sha256: a.diff_sha256, carry_bps: a.carry_bps, sponsor_line_id: a.sponsor_line_id, basis,
-    status: a.status, at: a.at, resolved_at: a.resolved_at, resolution_reason: a.resolution_reason,
+  // W85-RT: the scout's account id (by_id) is optional; one that is not an id is left out, never the aval with it.
+  return ok ? {aval_id: a.aval_id, kind: 'scout_aval', by: a.by, ...(isUserId(a.by_id) ? {by_id: a.by_id} : {}), author: a.author,
+    repo: a.repo, pr_number: a.pr_number, head_sha: a.head_sha, diff_sha256: a.diff_sha256, carry_bps: a.carry_bps,
+    sponsor_line_id: a.sponsor_line_id, basis, status: a.status, at: a.at, resolved_at: a.resolved_at, resolution_reason: a.resolution_reason,
     carry_earned_cents: a.carry_earned_cents, funded_amount_cents: a.funded_amount_cents} : null;
 }
 
@@ -429,7 +451,9 @@ function counterRecord(c) {
   if (!plain(c)) return null;
   const ok = isLogin(c.login) && Number.isSafeInteger(c.judged) && c.judged >= 0 && Number.isSafeInteger(c.adverse)
     && c.adverse >= 0 && c.adverse <= c.judged && (c.tripped_at === null || isIso(c.tripped_at));
-  return ok ? {login: c.login, judged: c.judged, adverse: c.adverse, tripped_at: c.tripped_at} : null;
+  // W85-RT: the account id (user_id) is optional; one that is not an id is left out, never the counts (a closed line).
+  return ok ? {login: c.login, judged: c.judged, adverse: c.adverse, tripped_at: c.tripped_at, ...(isUserId(c.user_id) ? {user_id: c.user_id} : {})}
+    : null;
 }
 
 function loadSnapshot(store, saved) {
@@ -446,9 +470,11 @@ function loadSnapshot(store, saved) {
   // The judgements the saved records hold are a floor of the lifetime counts (a snapshot from before the counters
   // existed holds only these): a scout whose counters say less takes the records' counts.
   for (const [key, derived] of judgementsFromRecords(store)) {
-    const had = store.counters.get(key);
-    if (!had || had.judged < derived.judged || had.adverse < derived.adverse)
-      store.counters.set(key, {...derived, tripped_at: had?.tripped_at ?? derived.tripped_at});
+    const had = store.counters.get(key), id = had?.user_id ?? derived.user_id;
+    if (!had || had.judged < derived.judged || had.adverse < derived.adverse) {
+      store.counters.set(key, {login: derived.login, judged: derived.judged, adverse: derived.adverse, tripped_at: had?.tripped_at ?? derived.tripped_at,
+        ...(id === undefined ? {} : {user_id: id})});
+    } else if (had.user_id === undefined && id !== undefined) store.counters.set(key, {...had, user_id: id});
   }
   trimCounters(store);
   trimRecords(store);
@@ -602,10 +628,13 @@ function trimRecords(store) {
 const crossed = (adverse, judged) => judged >= CIRCUIT_BREAKER_MIN_RESOLVED && adverse * 10_000 > judged * MAX_ADVERSE_BPS;
 
 // One judgement of `login`'s aval (merged: adverse false; rejected as slop: adverse true), counted for life (F-2):
-// judged and adverse only grow, and tripped_at, set when the running counts first cross the line, never clears.
-function countJudgement(store, login, adverse, nowMs) {
-  const key = lower(login), had = store.counters.get(key);
-  const c = {login, judged: (had?.judged ?? 0) + 1, adverse: (had?.adverse ?? 0) + (adverse ? 1 : 0), tripped_at: had?.tripped_at ?? null};
+// judged and adverse only grow, and tripped_at, set when the running counts first cross the line, never clears. W85-RT:
+// userId, the aval's by_id when the webhook named the scout's GitHub account, is kept on the counter (user_id), so a
+// closed line stays closed for that account under any login it is renamed to (idTripped).
+function countJudgement(store, login, adverse, nowMs, userId = null) {
+  const key = lower(login), had = store.counters.get(key), id = isUserId(userId) ? userId : had?.user_id;
+  const c = {login, judged: (had?.judged ?? 0) + 1, adverse: (had?.adverse ?? 0) + (adverse ? 1 : 0), tripped_at: had?.tripped_at ?? null,
+    ...(id === undefined ? {} : {user_id: id})};
   if (c.tripped_at === null && crossed(c.adverse, c.judged)) c.tripped_at = iso(nowMs);
   store.counters.delete(key);
   store.counters.set(key, c);
@@ -628,21 +657,31 @@ function judgementsFromRecords(store) {
   for (const a of store.avals.values()) {
     if (a.status !== 'merged' && a.status !== 'rejected_slop') continue;
     const key = lower(a.by);
-    if (!byScout.has(key)) byScout.set(key, {login: a.by, list: []});
-    byScout.get(key).list.push([a.resolved_at, a.status === 'rejected_slop']);
+    if (!byScout.has(key)) byScout.set(key, {login: a.by, list: [], userId: undefined});
+    const scout = byScout.get(key);
+    scout.list.push([a.resolved_at, a.status === 'rejected_slop']);
+    if (a.by_id !== undefined) scout.userId = a.by_id;
   }
   const out = new Map();
-  for (const [key, {login, list}] of byScout) {
+  for (const [key, {login, list, userId}] of byScout) {
     let judged = 0, adverse = 0, trippedAt = null;
     for (const [at, isAdverse] of list.sort((x, y) => byText(x[0], y[0]))) {
       judged++;
       if (isAdverse) adverse++;
       if (trippedAt === null && crossed(adverse, judged)) trippedAt = at;
     }
-    out.set(key, {login, judged, adverse, tripped_at: trippedAt});
+    out.set(key, {login, judged, adverse, tripped_at: trippedAt, ...(userId === undefined ? {} : {user_id: userId})});
   }
   return out;
 }
+
+// W85-RT: whether the breaker closed a line for this GitHub account under any login (a login renamed after its line was
+// closed keeps its numeric id, and its public GitHub record follows it, so a login of its own must not re-open one).
+const idTripped = (store, userId) => {
+  if (!isUserId(userId)) return false;
+  for (const c of store.counters.values()) if (c.user_id === userId && c.tripped_at !== null) return true;
+  return false;
+};
 
 // ------------------------------------------------------------------------------------------------ avals and counts
 const avalEnd = a => Date.parse(a.at) + SCOUT_AVAL_TTL_MS;
@@ -782,7 +821,7 @@ export function grantSponsorNewcomerLine(store, {sponsorLogin, repos, capacity =
 // ------------------------------------------------------------------------------------------------ scout eligibility
 const ELIGIBILITY_MESSAGES = Object.freeze({
   scout_circuit_breaker_tripped: 'This scout line is closed for good: more than 22% of 3 or more judged avals were rejected as slop.',
-  scout_no_standing: 'A Scout Aval needs verified merges in repositories of 2 or more owners, a merged Scout Aval or a sponsor line first.',
+  scout_no_standing: 'A Scout Aval needs verified merges in repositories of 2 or more owners, a merged Scout Aval, a sponsor line or a public GitHub record that opens the starter line first.',
   scout_line_full: 'This scout line is full until one of its open avals settles.',
   sponsor_line_not_found: 'No such sponsor line.',
   sponsor_line_expired: 'This sponsor line has ended.',
@@ -790,13 +829,16 @@ const ELIGIBILITY_MESSAGES = Object.freeze({
   sponsor_line_exhausted: 'Every aval of this sponsor line is in use.',
 });
 
-function eligibility(store, {scoutKey, repo, bootstrap, sponsorLineId, findSponsorLine, nowMs}) {
+// The lines in order: one's own, then a sponsor's line, then the Day-0 starter line of a public GitHub record (day0: the
+// record qualifies and is the scout's), then the operator's bootstrap line. A tripped breaker closes every one; W85-RT:
+// so does one tripped for the scout's GitHub account (scoutUserId) under another login.
+function eligibility(store, {scoutKey, scoutUserId = null, repo, bootstrap, sponsorLineId, findSponsorLine, day0 = false, nowMs}) {
   const t = tallyLogin(store, scoutKey, nowMs);
   const breaker = breakerOf(store, scoutKey);
   const own = lineCapacity(store, t);
   const out = {ok: false, reason: null, vouch_line_capacity: own, own_capacity: own, open_avals_count: t.active_scout_avals,
     circuit_breaker: breaker, basis: own > 0 ? 'record' : null, sponsor_line_id: null};
-  if (breaker.tripped) return {...out, reason: 'scout_circuit_breaker_tripped'};
+  if (breaker.tripped || idTripped(store, scoutUserId)) return {...out, reason: 'scout_circuit_breaker_tripped'};
   if (sponsorLineId) {
     const problem = lineProblem(store, sponsorLineId, repo, scoutKey, nowMs);
     if (problem) return {...out, reason: problem};
@@ -806,6 +848,7 @@ function eligibility(store, {scoutKey, repo, bootstrap, sponsorLineId, findSpons
     const line = pickLine(store, repo, scoutKey, nowMs);
     if (line) { out.sponsor_line_id = line.line_id; out.vouch_line_capacity = STARTER_VOUCH_LINE; out.basis = 'sponsor_line'; }
   }
+  if (out.vouch_line_capacity === 0 && day0 === true) { out.vouch_line_capacity = STARTER_VOUCH_LINE; out.basis = DAY0_COSIGN_BASIS; }
   if (out.vouch_line_capacity === 0 && bootstrap) { out.vouch_line_capacity = STARTER_VOUCH_LINE; out.basis = 'bootstrap'; }
   if (out.vouch_line_capacity === 0) return {...out, reason: 'scout_no_standing'};
   if (t.active_scout_avals >= out.vouch_line_capacity) return {...out, reason: 'scout_line_full'};
@@ -814,18 +857,23 @@ function eligibility(store, {scoutKey, repo, bootstrap, sponsorLineId, findSpons
 
 /**
  * Whether `scoutLogin` may record a Scout Aval on `repo` now, without recording one: {ok, reason, vouch_line_capacity,
- * own_capacity, open_avals_count, circuit_breaker, basis ('record' | 'sponsor_line' | 'bootstrap'), sponsor_line_id}.
- * A line of one's own needs verified merges from 2 repository owners (minDistinctRepoOwners) or a merged aval not on
- * the bootstrap line. findSponsorLine: true looks for a sponsor line when the scout has no line of their own;
- * bootstrap: true lends the starter line to a scout with none (the operator's allowBootstrapScouts).
+ * own_capacity, open_avals_count, circuit_breaker, basis ('record' | 'sponsor_line' | 'github_public_record' |
+ * 'bootstrap'), sponsor_line_id}. A line of one's own needs verified merges from 2 repository owners
+ * (minDistinctRepoOwners) or a merged aval not on the bootstrap line. findSponsorLine: true looks for a sponsor line when
+ * the scout has no line of their own; githubPublicRecord (W85D: the scout's record, as fetchPublicGitHubStanding reads
+ * it) opens the Day-0 starter line to a scout with neither when it qualifies (qualifiesForGithubRecordStarterLine, its
+ * login the scout's); bootstrap: true lends the starter line to a scout with none (the operator's allowBootstrapScouts).
+ * Anything else given as githubPublicRecord opens nothing. scoutUserId (W85-RT): the scout's numeric GitHub account id,
+ * as the signed delivery names it; a breaker tripped for that account under any login closes every line.
  */
-export function checkScoutEligibility(store, {scoutLogin, repo, bootstrap = false, sponsorLineId = null, findSponsorLine = false,
-  now = Date.now()} = {}) {
+export function checkScoutEligibility(store, {scoutLogin, scoutUserId = null, repo, bootstrap = false, sponsorLineId = null, findSponsorLine = false,
+  githubPublicRecord = null, now = Date.now()} = {}) {
   assertStore(store);
-  const scout = loginOf(scoutLogin, 'scoutLogin'), repoKey = repoOf(repo, 'repo');
+  const scout = loginOf(scoutLogin, 'scoutLogin'), scoutId = userIdOf(scoutUserId, 'scoutUserId'), repoKey = repoOf(repo, 'repo');
   if (sponsorLineId !== null && (typeof sponsorLineId !== 'string' || !LINE_ID_RE.test(sponsorLineId))) bad('sponsorLineId must be a gbl_ line id.');
-  return deepFreeze(eligibility(store, {scoutKey: lower(scout), repo: repoKey, bootstrap: bootstrap === true, sponsorLineId,
-    findSponsorLine: findSponsorLine === true, nowMs: nowOf(now)}));
+  const nowMs = nowOf(now);
+  return deepFreeze(eligibility(store, {scoutKey: lower(scout), scoutUserId: scoutId, repo: repoKey, bootstrap: bootstrap === true, sponsorLineId,
+    findSponsorLine: findSponsorLine === true, day0: day0Opens(githubPublicRecord, scout, nowMs), nowMs}));
 }
 
 // ------------------------------------------------------------------------------------------------ records and views
@@ -892,7 +940,7 @@ export function recordVerifiedMergeReceipt(store, {login, repo, prNumber, headSh
   const split = splitFundedAmount(fundedAmountCents, {scouted: Boolean(match), carryBps: match ? match.carry_bps : UNDERWRITER_CARRY_BPS});
   if (match) {
     // Judged once: an aval already resolved as merged (resolveScoutAvalOutcome) was counted then.
-    if (match.status === 'open') countJudgement(store, match.by, false, nowMs);
+    if (match.status === 'open') countJudgement(store, match.by, false, nowMs, match.by_id ?? null);
     match.status = 'merged';
     match.resolved_at = iso(nowMs);
     match.resolution_reason = 'merge_receipt';
@@ -915,15 +963,19 @@ export function recordVerifiedMergeReceipt(store, {login, repo, prNumber, headSh
  * Records `scoutLogin`'s Scout Aval on `authorLogin`'s pull request, pinned to its 40-hex head commit and diff sha256.
  * Refuses: the author co-signing their own (scout_self_vouch_refused), another scout's open aval on the same commit
  * (scout_aval_exists), a tripped circuit breaker, no line (scout_no_standing: no line of one's own, no usable
- * sponsorLineId and no bootstrap), a full line (scout_line_full), and a sponsor line that does not apply. The same aval
- * again is answered with the record it made; an open aval pinned to another commit or diff expires first. Returns the
- * aval (frozen): {aval_id, kind: 'scout_aval', by, head_sha, diff_sha256, carry_bps, basis, at, status, ...}. The
- * caller decides who may co-sign where: the webhook never records one for a repository's own collaborator.
+ * sponsorLineId, no githubPublicRecord that opens the Day-0 starter line and no bootstrap), a full line
+ * (scout_line_full), and a sponsor line that does not apply. githubPublicRecord (W85D): the scout's public GitHub
+ * record, as checkScoutEligibility takes it; an aval drawn on it has basis 'github_public_record'. The same aval again is
+ * answered with the record it made; an open aval pinned to another commit or diff expires first. Returns the aval
+ * (frozen): {aval_id, kind: 'scout_aval', by, head_sha, diff_sha256, carry_bps, basis, at, status, ...}. The caller
+ * decides who may co-sign where: the webhook never records one for a repository's own collaborator. scoutUserId
+ * (W85-RT): the scout's numeric GitHub account id, kept with the aval (by_id, never shown) and with the scout's lifetime
+ * counts once it is judged, so a breaker tripped for that account stays tripped under any login (checkScoutEligibility).
  */
-export function recordScoutAval(store, {scoutLogin, authorLogin, repo, prNumber, headSha, diffSha256, carryBps = UNDERWRITER_CARRY_BPS,
-  sponsorLineId = null, bootstrap = false, now = Date.now()} = {}) {
+export function recordScoutAval(store, {scoutLogin, scoutUserId = null, authorLogin, repo, prNumber, headSha, diffSha256, carryBps = UNDERWRITER_CARRY_BPS,
+  sponsorLineId = null, bootstrap = false, githubPublicRecord = null, now = Date.now()} = {}) {
   assertStore(store);
-  const scout = loginOf(scoutLogin, 'scoutLogin'), author = loginOf(authorLogin, 'authorLogin');
+  const scout = loginOf(scoutLogin, 'scoutLogin'), scoutId = userIdOf(scoutUserId, 'scoutUserId'), author = loginOf(authorLogin, 'authorLogin');
   if (lower(scout) === lower(author)) fail('scout_self_vouch_refused', 'A scout never co-signs their own pull request.');
   const repoKey = repoOf(repo, 'repo'), number = prOf(prNumber, 'prNumber');
   const head = sha40Of(headSha, 'headSha'), diff = sha64Of(diffSha256, 'diffSha256');
@@ -939,13 +991,15 @@ export function recordScoutAval(store, {scoutLogin, authorLogin, repo, prNumber,
     }
     supersede(store, a, nowMs, 'head_moved');
   }
-  const e = eligibility(store, {scoutKey: lower(scout), repo: repoKey, bootstrap, sponsorLineId, findSponsorLine: false, nowMs});
+  const e = eligibility(store, {scoutKey: lower(scout), scoutUserId: scoutId, repo: repoKey, bootstrap, sponsorLineId, findSponsorLine: false,
+    day0: day0Opens(githubPublicRecord, scout, nowMs), nowMs});
   if (!e.ok) fail(e.reason, ELIGIBILITY_MESSAGES[e.reason]);
   touchLogin(store, scout, nowMs);
   const at = iso(nowMs);
   const aval = {
     aval_id: idOf('gba', {protocol: SCOUT_AVAL_PROTOCOL, by: lower(scout), repo: repoKey, pr_number: number, head_sha: head, diff_sha256: diff, at}),
-    kind: 'scout_aval', by: scout, author, repo: repoKey, pr_number: number, head_sha: head, diff_sha256: diff, carry_bps: carryBps,
+    kind: 'scout_aval', by: scout, ...(scoutId === null ? {} : {by_id: scoutId}), author, repo: repoKey, pr_number: number, head_sha: head,
+    diff_sha256: diff, carry_bps: carryBps,
     sponsor_line_id: e.sponsor_line_id, basis: e.basis, status: 'open', at, resolved_at: null, resolution_reason: null, carry_earned_cents: 0,
     funded_amount_cents: 0,
   };
@@ -973,7 +1027,7 @@ export function resolveScoutAvalOutcome(store, {avalId, outcome, now = Date.now(
   a.status = outcome;
   a.resolved_at = iso(nowMs);
   a.resolution_reason = 'outcome';
-  if (outcome !== 'closed_good_faith') countJudgement(store, a.by, outcome === 'rejected_slop', nowMs);
+  if (outcome !== 'closed_good_faith') countJudgement(store, a.by, outcome === 'rejected_slop', nowMs, a.by_id ?? null);
   touchLogin(store, a.by, nowMs);
   store.revision++;
   return frozenAval(a, nowMs);
@@ -1005,7 +1059,7 @@ export function rejectScoutAvalAsSlop(store, {repo, prNumber, byLogin, now = Dat
   a.status = 'rejected_slop';
   a.resolved_at = iso(nowMs);
   a.resolution_reason = 'reject_slop';
-  countJudgement(store, a.by, true, nowMs);
+  countJudgement(store, a.by, true, nowMs, a.by_id ?? null);
   touchLogin(store, a.by, nowMs);
   store.revision++;
   return frozenAval(a, nowMs);
@@ -1280,6 +1334,27 @@ export const STANDING_TIERS = Object.freeze(['proven_contributor', 'emerging_con
 export const STANDING_TIER_RULES = Object.freeze({burst_min_prs_7d: 15, low_merge_rate: 0.25, low_merge_min_resolved: 5, proven_min_merged: 5,
   proven_min_merge_rate: 0.7});
 export const GITHUB_RECORD_SCOPE = 'pull requests by the login in public, unarchived repositories of other owners';
+// W85D: what a public GitHub record needs to open the Day-0 starter line (qualifiesForGithubRecordStarterLine), all of it:
+// 3 or more external merged pull requests; samples (the newest merges, up to GITHUB_SAMPLE_MAX) from repositories of 2 or
+// more owners, so a pair of accounts merging each other's pull requests in one repository never opens a line; a merge
+// rate of 70% or more, in integers (merged * 10,000 >= resolved * 7,000); no burst warning; a tier these rules allow (no
+// other tier githubStandingTier gives can meet them); and a record read within GITHUB_RECORD_STALE_MS (a day, the
+// reader's own bound), at most 5 minutes ahead of now. Fixed counts, no score. W85-RT: and a complete record: GitHub
+// marks a search that ran out of time incomplete_results, and its count may be low, so a closed-unmerged count cut short
+// would lift the merge rate over the line (incomplete_results: false).
+export const DAY0_COSIGN_MIN_EXTERNAL_MERGES = 3;
+export const DAY0_COSIGN_MIN_EXTERNAL_OWNERS = MIN_DISTINCT_REPO_OWNERS;
+export const DAY0_COSIGN_MIN_MERGE_RATE = 0.7;
+export const DAY0_COSIGN_MIN_MERGE_BPS = 7000;
+export const DAY0_COSIGN_TIERS = Object.freeze(['emerging_contributor', 'proven_contributor']);
+// The rules a passport names beside a record (github_public_record.day0_vouch_line.rules), and the codes of the ones a
+// record misses (unmet), in this order.
+export const DAY0_COSIGN_RULES = deepFreeze({min_external_merged_prs: DAY0_COSIGN_MIN_EXTERNAL_MERGES,
+  min_distinct_external_owners: DAY0_COSIGN_MIN_EXTERNAL_OWNERS, min_external_merge_rate: DAY0_COSIGN_MIN_MERGE_RATE, burst_warning: false,
+  standing_tiers: [...DAY0_COSIGN_TIERS], max_record_age_hours: GITHUB_RECORD_STALE_MS / HOUR_MS, incomplete_results: false});
+export const DAY0_COSIGN_UNMET_CODES = Object.freeze(['external_merged_prs', 'distinct_external_owners', 'external_merge_rate', 'burst_warning',
+  'standing_tier', 'checked_at', 'incomplete_results']);
+const DAY0_RECORD_SKEW_MS = 300_000;
 const GITHUB_SEARCH_API = 'https://api.github.com/search/issues';
 const GITHUB_SEARCH_MAX_BYTES = 2_097_152;
 const GITHUB_WAIT_MIN_MS = 1000;
@@ -1352,10 +1427,16 @@ function githubSamples(items, login) {
   return out.sort((a, b) => byText(b.merged_at, a.merged_at) || byText(lower(a.repo), lower(b.repo)) || a.pr_number - b.pr_number);
 }
 
+// W85D: the repository owners of a record's samples, each counted once in any case: distinct_external_owners, a number a
+// reader checks against the merges the record lists.
+const sampleOwners = samples => new Set(samples.map(s => lower(s.repo.slice(0, s.repo.indexOf('/'))))).size;
+
 /**
  * A gitbills-github-record/1 record (frozen) from the three searches' counts: mergedTotal, closedUnmergedTotal and
  * recent7dTotal (whole numbers), mergedItems (the merged search's items, for the samples), incomplete (GitHub's
- * incomplete_results on any of them) and now (the time of the read).
+ * incomplete_results on any of them) and now (the time of the read). W85D: distinct_external_owners is the number of
+ * repository owners among the samples (recent_external_merges: the merged search's items by the login, in public
+ * repositories of other owners, at most GITHUB_SAMPLE_MAX), each owner once in any case and never the login itself.
  */
 export function buildGitHubPublicRecord(login, {mergedTotal, closedUnmergedTotal, recent7dTotal, mergedItems = [], incomplete = false,
   now = Date.now()} = {}) {
@@ -1363,14 +1444,90 @@ export function buildGitHubPublicRecord(login, {mergedTotal, closedUnmergedTotal
   for (const [field, n] of [['mergedTotal', mergedTotal], ['closedUnmergedTotal', closedUnmergedTotal], ['recent7dTotal', recent7dTotal]])
     if (!Number.isSafeInteger(n) || n < 0 || n > 1e9) bad(`${field} must be a count.`);
   const resolved = mergedTotal + closedUnmergedTotal, rate = rateOf(mergedTotal, resolved), burst = burstOf(recent7dTotal, rate);
+  const samples = githubSamples(mergedItems, name);
   return deepFreeze({
     protocol: GITHUB_RECORD_PROTOCOL, source: 'github_public_search', login: name, scope: GITHUB_RECORD_SCOPE,
     external_merged_prs: mergedTotal, external_closed_unmerged_prs: closedUnmergedTotal, external_resolved_prs: resolved,
     external_merge_rate: rate, recent_7d_external_prs: recent7dTotal, burst_warning: burst,
     standing_tier: githubStandingTier({external_merged_prs: mergedTotal, external_resolved_prs: resolved, external_merge_rate: rate, burst_warning: burst}),
-    recent_external_merges: githubSamples(mergedItems, name), incomplete_results: incomplete === true, checked_at: iso(nowMs),
-    verify_urls: githubVerifyUrls(name, nowMs), counts_are_receipts: false, stale: false,
+    recent_external_merges: samples, distinct_external_owners: sampleOwners(samples), incomplete_results: incomplete === true,
+    checked_at: iso(nowMs), verify_urls: githubVerifyUrls(name, nowMs), counts_are_receipts: false, stale: false,
   });
+}
+
+// W85D: one field of a value from outside, read only as its own data property: never inherited, never through a getter.
+function ownValue(o, key) {
+  const d = Object.getOwnPropertyDescriptor(o, key);
+  return d !== undefined && Object.hasOwn(d, 'value') ? d.value : undefined;
+}
+
+// W85D: a public GitHub record about `login` as the facts it holds, or null for anything that is not one: every field read
+// as the record's own data; protocol and login (in any case) its own; every count a whole number, resolved the sum of
+// merged and closed unmerged; the rate, burst and tier the ones those counts give; each sample (the first
+// GITHUB_SAMPLE_MAX) a merged pull request in a repository of another owner; and distinct_external_owners, when the
+// record states it, the number of those samples' owners. The passport's view and the Day-0 starter line both read a
+// record through this, so neither ever reads a record the other would not. Never throws.
+function githubRecordFacts(rec, login) {
+  try {
+    if (!plain(rec) || !isLogin(login)) return null;
+    const get = key => ownValue(rec, key);
+    const name = get('login'), checkedAt = get('checked_at');
+    if (get('protocol') !== GITHUB_RECORD_PROTOCOL || !isLogin(name) || lower(name) !== lower(login) || !isIso(checkedAt)) return null;
+    const merged = get('external_merged_prs'), closed = get('external_closed_unmerged_prs');
+    const resolved = get('external_resolved_prs'), recent = get('recent_7d_external_prs');
+    if (![merged, closed, resolved, recent].every(n => Number.isSafeInteger(n) && n >= 0 && n <= 1e9) || resolved !== merged + closed) return null;
+    const rate = rateOf(merged, resolved), burst = burstOf(recent, rate);
+    const tier = githubStandingTier({external_merged_prs: merged, external_resolved_prs: resolved, external_merge_rate: rate, burst_warning: burst});
+    if (get('external_merge_rate') !== rate || get('burst_warning') !== burst || get('standing_tier') !== tier) return null;
+    const key = lower(login), listed = get('recent_external_merges');
+    const samples = (Array.isArray(listed) ? Array.prototype.slice.call(listed, 0, GITHUB_SAMPLE_MAX) : [])
+      .map(s => (plain(s) ? {repo: ownValue(s, 'repo'), pr_number: ownValue(s, 'pr_number'), title: ownValue(s, 'title'), merged_at: ownValue(s, 'merged_at')} : null))
+      .filter(s => s !== null && repoParts(s.repo) && lower(s.repo.slice(0, s.repo.indexOf('/'))) !== key && isPr(s.pr_number) && isIso(s.merged_at));
+    const owners = sampleOwners(samples), stated = get('distinct_external_owners');
+    if (stated !== undefined && stated !== owners) return null;
+    return {login: name, merged, closed, resolved, recent, rate, burst, tier, samples, owners, checkedMs: Date.parse(checkedAt),
+      incomplete: get('incomplete_results') === true, stale: get('stale') === true};
+  } catch {
+    return null;
+  }
+}
+
+// W85D: the Day-0 rules a record's facts miss at nowMs (DAY0_COSIGN_UNMET_CODES, in order): none, and the record opens
+// the starter line. The rate in integers, never the rounded rate (2,333 of 3,333 is 69.997%: under 70%).
+function day0Unmet(f, nowMs) {
+  const unmet = [];
+  if (f.merged < DAY0_COSIGN_MIN_EXTERNAL_MERGES) unmet.push('external_merged_prs');
+  if (f.owners < DAY0_COSIGN_MIN_EXTERNAL_OWNERS) unmet.push('distinct_external_owners');
+  if (f.rate === null || f.merged * 10_000 < f.resolved * DAY0_COSIGN_MIN_MERGE_BPS) unmet.push('external_merge_rate');
+  if (f.burst !== false) unmet.push('burst_warning');
+  if (!DAY0_COSIGN_TIERS.includes(f.tier)) unmet.push('standing_tier');
+  if (!(nowMs - f.checkedMs < GITHUB_RECORD_STALE_MS && f.checkedMs - nowMs <= DAY0_RECORD_SKEW_MS)) unmet.push('checked_at');
+  if (f.incomplete) unmet.push('incomplete_results');
+  return unmet;
+}
+
+// Whether `record` opens the Day-0 starter line to `login` at nowMs (the callers' checked login and time).
+const day0Opens = (record, login, nowMs) => {
+  const f = githubRecordFacts(record, login);
+  return f !== null && day0Unmet(f, nowMs).length === 0;
+};
+
+/**
+ * W85D: whether a public GitHub record (gitbills-github-record/1, as fetchPublicGitHubStanding reads it) opens the Day-0
+ * starter line of STARTER_VOUCH_LINE co-signs (basis 'github_public_record'): a record that adds up (its own fields only;
+ * rate, burst, tier and distinct_external_owners the ones its counts and samples give) with every rule of
+ * DAY0_COSIGN_RULES: 3 or more external merged pull requests, samples from repositories of 2 or more owners, a merge rate
+ * of 70% or more in integers, no burst warning, tier emerging or proven contributor, read within the last day, and
+ * complete (W85-RT: no search GitHub marked incomplete_results, whose count may be low).
+ * login: when given, the record must be that login's (in any case). now: the time the rules are read at. A tripped
+ * breaker, or a line the scout already holds, is the store's to weigh (checkScoutEligibility). Never throws.
+ */
+export function qualifiesForGithubRecordStarterLine(githubPublicRecord, {login = null, now = Date.now()} = {}) {
+  let name = login;
+  if (name === null || name === undefined) {
+    try { name = plain(githubPublicRecord) ? ownValue(githubPublicRecord, 'login') : null; } catch { name = null; }
+  }
+  return Number.isFinite(now) && day0Opens(githubPublicRecord, name, Math.floor(now));
 }
 
 async function readJsonCapped(res, maxBytes) {
@@ -1577,32 +1734,29 @@ export async function fetchPublicGitHubStanding(login, {fetchImpl = defaultPubli
   }
 }
 
-// A record as a passport shows it, or null for anything that is not one about this login (see the header): every count a
-// whole number, the rate, burst and tier the ones the counts give, each sample a repository of another owner. Links go
-// to the URL swap on this site (gitbills_url) and to GitHub, every forbidden word in them percent-encoded.
-function githubRecordView(rec, login, site, gitBills) {
-  if (!plain(rec) || rec.protocol !== GITHUB_RECORD_PROTOCOL || !isLogin(rec.login) || lower(rec.login) !== lower(login) || !isIso(rec.checked_at)) return null;
-  const counts = ['external_merged_prs', 'external_closed_unmerged_prs', 'external_resolved_prs', 'recent_7d_external_prs'];
-  if (!counts.every(k => Number.isSafeInteger(rec[k]) && rec[k] >= 0 && rec[k] <= 1e9)) return null;
-  const merged = rec.external_merged_prs, resolved = rec.external_resolved_prs;
-  if (resolved !== merged + rec.external_closed_unmerged_prs) return null;
-  const rate = rateOf(merged, resolved), burst = burstOf(rec.recent_7d_external_prs, rate);
-  const tier = githubStandingTier({external_merged_prs: merged, external_resolved_prs: resolved, external_merge_rate: rate, burst_warning: burst});
-  if (rec.external_merge_rate !== rate || rec.burst_warning !== burst || rec.standing_tier !== tier) return null;
-  const checkedMs = Date.parse(rec.checked_at), key = lower(login);
-  const samples = (Array.isArray(rec.recent_external_merges) ? rec.recent_external_merges : []).slice(0, GITHUB_SAMPLE_MAX)
-    .filter(s => plain(s) && repoParts(s.repo) && lower(s.repo.slice(0, s.repo.indexOf('/'))) !== key && isPr(s.pr_number) && isIso(s.merged_at))
-    .map(s => ({repo: s.repo, pr_number: s.pr_number, title: githubTitle(s.title), merged_at: iso(Date.parse(s.merged_at)),
-      github_url: pathSafe(prUrl(s.repo, s.pr_number)), gitbills_url: `${site}${pathSafe(`${gitBills ? '' : '/gitbills'}${swapPath(s.repo, s.pr_number)}`)}`}));
-  const verify = githubVerifyUrls(rec.login, checkedMs);
+// A record as a passport shows it, or null for anything that is not one about this login (see the header and
+// githubRecordFacts): every count a whole number, the rate, burst and tier the ones the counts give, each sample a
+// repository of another owner. Links go to the URL swap on this site (gitbills_url) and to GitHub, every forbidden word in
+// them percent-encoded. W85D: distinct_external_owners (the samples' owners) and day0_vouch_line, what the record opens at
+// nowMs: {basis, capacity, qualifies, in_effect (false here; the passport sets it), unmet, rules}.
+function githubRecordView(rec, login, site, gitBills, nowMs) {
+  const f = githubRecordFacts(rec, login);
+  if (f === null) return null;
+  const samples = f.samples.map(s => ({repo: s.repo, pr_number: s.pr_number, title: githubTitle(s.title), merged_at: iso(Date.parse(s.merged_at)),
+    github_url: pathSafe(prUrl(s.repo, s.pr_number)), gitbills_url: `${site}${pathSafe(`${gitBills ? '' : '/gitbills'}${swapPath(s.repo, s.pr_number)}`)}`}));
+  const verify = githubVerifyUrls(f.login, f.checkedMs), unmet = day0Unmet(f, nowMs);
   return {
-    protocol: GITHUB_RECORD_PROTOCOL, source: 'github_public_search', login: rec.login, scope: GITHUB_RECORD_SCOPE,
-    external_merged_prs: merged, external_closed_unmerged_prs: rec.external_closed_unmerged_prs, external_resolved_prs: resolved,
-    external_merge_rate: rate, recent_7d_external_prs: rec.recent_7d_external_prs, burst_warning: burst, standing_tier: tier,
-    recent_external_merges: samples, incomplete_results: rec.incomplete_results === true, checked_at: iso(checkedMs), stale: rec.stale === true,
+    protocol: GITHUB_RECORD_PROTOCOL, source: 'github_public_search', login: f.login, scope: GITHUB_RECORD_SCOPE,
+    external_merged_prs: f.merged, external_closed_unmerged_prs: f.closed, external_resolved_prs: f.resolved,
+    external_merge_rate: f.rate, recent_7d_external_prs: f.recent, burst_warning: f.burst, standing_tier: f.tier,
+    recent_external_merges: samples, distinct_external_owners: f.owners, incomplete_results: f.incomplete, checked_at: iso(f.checkedMs),
+    stale: f.stale,
     verify_urls: {merged: pathSafe(verify.merged), closed_unmerged: pathSafe(verify.closed_unmerged), recent_7d: pathSafe(verify.recent_7d)},
     counts_are_receipts: false,
-    receipt_markdown: githubReceiptMarkdown(login, site, {merged, resolved, rate, burst, tier, checkedAt: iso(checkedMs)}),
+    receipt_markdown: githubReceiptMarkdown(login, site, {merged: f.merged, resolved: f.resolved, rate: f.rate, burst: f.burst, tier: f.tier,
+      checkedAt: iso(f.checkedMs)}),
+    day0_vouch_line: {basis: DAY0_COSIGN_BASIS, capacity: STARTER_VOUCH_LINE, qualifies: unmet.length === 0, in_effect: false, unmet,
+      rules: DAY0_COSIGN_RULES},
   };
 }
 const githubShown = g => Boolean(g) && (g.external_merged_prs > 0 || g.external_closed_unmerged_prs > 0);
@@ -1716,7 +1870,7 @@ export const STANDING_HOW_IT_WORKS = deepFreeze([
   {id: 'zero', title: 'Everyone starts at zero',
     text: 'A developer anywhere, or an agent with no history, starts with nothing on record here. Get a pull request merged in a public repository that runs the GitBills App, as an outside contributor and by a maintainer who is not you (never by a bot), and you hold your first receipt. Until then, your page can show your public open-source track record from GitHub\'s search.'},
   {id: 'line', title: 'Co-sign capacity',
-    text: 'Receipts from repositories of 2 or more owners let you co-sign 2 pull requests at once; one owner\'s repositories alone never do. Each pull request you co-sign that merges adds one more, up to 10.'},
+    text: 'Receipts from repositories of 2 or more owners let you co-sign 2 pull requests at once; one owner\'s repositories alone never do. Each pull request you co-sign that merges adds one more, up to 10. With no capacity here yet, a public GitHub record of 3 or more merged pull requests in repositories of other owners, the newest of them from 2 or more owners, a merge rate of 70% or more and no burst warning unlocks the same 2 from day 0.'},
   {id: 'aval', title: 'Co-sign one exact commit',
     text: 'Comment the line below on a clean pull request by someone else, in a repository you do not maintain, naming its full head commit. Your co-sign is pinned to that commit and its diff; a new commit, or 30 days open, ends it without penalty. Maintainers stay in charge: a co-sign is a second opinion, not a merge, and a maintainer\'s own vouch is a vouch, not a co-sign.',
     command: '/gitbills vouch <40-hex head SHA> --scout'},
@@ -1745,8 +1899,10 @@ const policyView = store => ({
     max_days: WORK_BILL_MAX_TTL_MS / DAY_MS, offer_kinds: [...WORK_BILL_OFFER_KINDS], requested_actions: [...WORK_BILL_REQUESTED_ACTIONS]},
 });
 const activeLines = (store, nowMs) => [...store.sponsorLines.values()].map(l => lineView(store, l, nowMs)).filter(l => l.active);
+// A row's co-sign capacity: its own line, or open co-signs on a starter line (a sponsor's, the operator's, or W85D's Day-0
+// line of a public GitHub record, which the directory does not read).
 const lineWords = r => (r.vouch_line_capacity > 0 ? `${r.active_scout_avals} of ${r.vouch_line_capacity}`
-  : r.active_scout_avals > 0 ? `${r.active_scout_avals} open, on a lent line` : 'none yet');
+  : r.active_scout_avals > 0 ? `${r.active_scout_avals} open, on a starter line` : 'none yet');
 
 function directoryPayload(store, {origin, page, nowMs}) {
   const rows = [...tallyAll(store, nowMs).values()].filter(t => t.records > 0).sort((a, b) => byText(lower(a.login), lower(b.login)) || byText(a.login, b.login));
@@ -1774,16 +1930,23 @@ function directoryPayload(store, {origin, page, nowMs}) {
 }
 
 // github: the passport's public GitHub record as githubRecordView shows it, or null (none read, or none to read).
+// W85D: when that record opens the Day-0 starter line, the login holds no line of its own here and its breaker is clear,
+// the starter line is the passport's line: vouch_line_capacity is STARTER_VOUCH_LINE, available_avals what is left of it,
+// and github_public_record.day0_vouch_line.in_effect says so. stats, the receipts and the co-signs stay GitBills' own.
 function passportPayload(standing, origin, github = null) {
   const login = standing.login;
+  const day0 = github !== null && github.day0_vouch_line.qualifies && standing.vouch_line_capacity === 0 && !standing.circuit_breaker.tripped;
+  const capacity = day0 ? STARTER_VOUCH_LINE : standing.vouch_line_capacity;
   return {
     ...standing,
+    vouch_line_capacity: capacity,
+    available_avals: standing.circuit_breaker.tripped ? 0 : Math.max(0, capacity - standing.open_avals_count),
     passport_url: `${origin}${pathSafe(passportPath(login))}`,
     json_url: `${origin}${pathSafe(passportPath(login))}?format=json`,
     directory_url: `${origin}${CONTRIBUTORS_PATH}`,
     og_image: `${origin}${pathSafe(standingOgImagePath(login))}`,
     badge: {svg_url: `${origin}${pathSafe(standingBadgePath(login))}`, markdown: standingBadgeMarkdown(login, origin)},
-    github_public_record: github,
+    github_public_record: github === null ? null : {...github, day0_vouch_line: {...github.day0_vouch_line, in_effect: day0}},
     no_score: STANDING_NO_SCORE_NOTICE,
   };
 }
@@ -1936,10 +2099,17 @@ ${lines}
   });
 }
 
+// W85D: the Day-0 rules in words (the newest merges are the ones a passport lists), and what they unlock.
+const DAY0_RULE_WORDS = `${DAY0_COSIGN_MIN_EXTERNAL_MERGES} or more merged pull requests in repositories of other owners, the newest of them `
+  + `from ${DAY0_COSIGN_MIN_EXTERNAL_OWNERS} or more owners, a merge rate of ${DAY0_COSIGN_MIN_MERGE_BPS / 100}% or more and no burst warning`;
+const STARTER_WORDS = `${STARTER_VOUCH_LINE} active co-signs unlocked from the public GitHub record`;
+
 // W82: the passport's public GitHub record, its own section: GitHub's counts, said to be GitHub's and apart from the
 // receipts, the tier as fixed thresholds give it, the newest merges linked on GitHub and on this site, the two lines to
-// paste into a pull request, and the three searches that check every count.
-function githubRecordSection(g, {isGitBillsHost}) {
+// paste into a pull request, and the three searches that check every count. W85D: starter, the record opens the Day-0
+// starter line and it is this passport's line (said so, with the command); hint, no line here yet and none opened by the
+// record (the rules it would need are named).
+function githubRecordSection(g, {isGitBillsHost, starter = false, hint = false}) {
   const card = (label, amount, small, extra = '') => `<li class="badge${extra}"><span class="label">${label}</span><span class="index-amount">${amount}</span><span class="small">${small}</span></li>`;
   const rate = g.external_merge_rate === null ? '&mdash;' : esc(percent(g.external_merge_rate));
   const cards = [
@@ -1963,10 +2133,13 @@ ${rows.join('\n')}
     : '';
   const notes = [g.stale ? 'GitHub could not be read just now: these counts are from the last read.' : '',
     g.incomplete_results ? 'GitHub marked a search incomplete: a count may be low.' : ''].filter(Boolean).map(s => ` ${s}`).join('');
+  const opens = starter
+    ? `These are GitHub&#39;s counts, not commit-pinned GitBills receipts. They meet every starter rule (${esc(DAY0_RULE_WORDS)}), so they unlock ${STARTER_VOUCH_LINE} active co-signs here: comment ${code('/gitbills vouch <40-hex head SHA> --scout')} on a clean pull request by someone else. They move nothing.`
+    : `These are GitHub&#39;s counts, not commit-pinned GitBills receipts: they open no co-sign capacity and move nothing.${hint ? ` A record with ${esc(DAY0_RULE_WORDS)} unlocks ${STARTER_VOUCH_LINE} starter co-signs.` : ''}`;
   return `<section class="section" aria-labelledby="github-head">
 <p class="eyebrow">GitHub public search &middot; Public repositories of other owners</p>
 <h2 id="github-head">Public Open-Source Track Record (GitHub)</h2>
-<p class="measure"><span class="${TIER_STAGE[g.standing_tier]}">${esc(capitalized(TIER_WORDS[g.standing_tier]))}</span>${g.burst_warning ? ' <span class="stage verdict-flagged">Burst warning</span>' : ''} Read from GitHub&#39;s public search on ${day(g.checked_at)}: pull requests by ${txt(`@${g.login}`)} in public, unarchived repositories of other owners. These are GitHub&#39;s counts, not commit-pinned GitBills receipts: they open no co-sign capacity and move nothing. The tier is fixed thresholds over them, not a score.</p>
+<p class="measure"><span class="${TIER_STAGE[g.standing_tier]}">${esc(capitalized(TIER_WORDS[g.standing_tier]))}</span>${g.burst_warning ? ' <span class="stage verdict-flagged">Burst warning</span>' : ''} Read from GitHub&#39;s public search on ${day(g.checked_at)}: pull requests by ${txt(`@${g.login}`)} in public, unarchived repositories of other owners. ${opens} The tier is fixed thresholds over them, not a score.</p>
 <ul class="badges">
 ${cards}
 </ul>
@@ -1984,12 +2157,17 @@ function renderPassport(p, {isGitBillsHost}) {
   // W83, day 0: nothing on GitBills yet (no receipt, no co-sign, no tripped breaker) and a public GitHub record to show,
   // so the page leads with that record and its badge; the GitBills counts, all zero, follow under their own heading.
   const dayZero = g !== null && !p.known && !cb.tripped;
+  // W85D: starter, the public GitHub record's Day-0 starter line is this passport's line (passportPayload); hint, there is
+  // no line here and the record opens none, so its section names the rules.
+  const starter = g !== null && g.day0_vouch_line.in_effect === true;
+  const hint = g !== null && !starter && p.vouch_line_capacity === 0 && !cb.tripped;
   const card = (label, amount, small) => `<li class="badge"><span class="label">${label}</span><span class="index-amount">${amount}</span><span class="small">${small}</span></li>`;
   const cards = [
     card('Verified merges', commas(st.merged_prs), `in ${plural(st.distinct_repos, 'repository', 'repositories')}`),
     card('Scouted merges', commas(st.scouted_merged_prs), `${st.scouted_rejected_prs} rejected as slop &middot; ${st.scouted_closed_good_faith + st.scouted_expired} neutral`),
     card('Co-sign capacity', p.vouch_line_capacity > 0 ? `${p.open_avals_count} of ${p.vouch_line_capacity}` : (p.open_avals_count > 0 ? `${p.open_avals_count} open` : 'not yet'),
-      p.vouch_line_capacity > 0 ? `open now &middot; one more per co-signed merge, up to ${MAX_VOUCH_LINE}` : 'opens with verified merges from 2 repository owners'),
+      starter ? STARTER_WORDS
+        : p.vouch_line_capacity > 0 ? `open now &middot; one more per co-signed merge, up to ${MAX_VOUCH_LINE}` : 'opens with verified merges from 2 repository owners'),
     card('Circuit breaker', cb.tripped ? 'tripped' : 'clear', `${(cb.adverse_rate * 100).toFixed(1)}% adverse over ${plural(cb.resolved_avals, 'reviewed co-sign')} &middot; trips above 22% at 3 or more`),
     card('Reviewer Share earned', dollars(st.carry_earned_cents), `${UNDERWRITER_CARRY_BPS / 100}% Reviewer Share on funded merges &middot; bookkeeping`),
   ].join('\n');
@@ -2012,8 +2190,8 @@ ${p.scout_avals.map(a => `<tr><th scope="row">${prLink(a.repo, a.pr_number)}</th
   // Plain text (the lede and the description are escaped where they are written).
   const githubWords = g ? `GitHub's public search shows ${plural(g.external_merged_prs, 'merged pull request')} by this login in repositories of other owners${g.external_merge_rate === null ? '' : ` (${percent(g.external_merge_rate)} of ${commas(g.external_resolved_prs)} resolved)`}` : '';
   const lede = p.known
-    ? `${plural(st.merged_prs, 'verified merge')} in ${plural(st.distinct_repos, 'repository', 'repositories')}, ${plural(st.scouted_merged_prs, 'co-signed pull request')} merged and ${st.scouted_rejected_prs} rejected as slop. The receipts behind every count are listed below.`
-    : g ? `No GitBills receipts yet. ${githubWords}: the public track record is below. One pull request merged in a public repository that runs the GitBills App, as an outside contributor and by a maintainer who is not its author, earns the first receipt.`
+    ? `${plural(st.merged_prs, 'verified merge')} in ${plural(st.distinct_repos, 'repository', 'repositories')}, ${plural(st.scouted_merged_prs, 'co-signed pull request')} merged and ${st.scouted_rejected_prs} rejected as slop. The receipts behind every count are listed below.${starter ? ` ${capitalized(STARTER_WORDS)}: ${p.available_avals} ready to use now.` : ''}`
+    : g ? `No GitBills receipts yet. ${githubWords}${starter ? `: ${STARTER_WORDS}, ready to use now. The public track record is below.` : ': the public track record is below.'} One pull request merged in a public repository that runs the GitBills App, as an outside contributor and by a maintainer who is not its author, earns the first receipt.`
       : 'No receipts yet. Everyone starts here: one pull request merged in a public repository that runs the GitBills App, as an outside contributor and by a maintainer who is not its author, earns the first receipt.';
   const counts = dayZero ? `<section class="section" aria-labelledby="counts-head">
 <p class="eyebrow">Verified by the GitBills App</p>
@@ -2037,7 +2215,7 @@ ${cards}
 <pre class="bill-cmd" aria-label="Markdown standing badge"><code>${txt(p.badge.markdown)}</code></pre>
 </section>
 `;
-  const github = g ? githubRecordSection(g, {isGitBillsHost}) : '';
+  const github = g ? githubRecordSection(g, {isGitBillsHost, starter, hint}) : '';
   const main = `<article aria-labelledby="passport-title">
 <header>
 <p class="eyebrow">Contributor Standing &middot; Open-source track record &amp; verified merges</p>
@@ -2072,7 +2250,7 @@ ${workBillsTable(p.work_bills, {caption: 'Open Review Credits by this contributo
 </article>`;
   const description = p.known
     ? `${scrub(who)} on GitBills: ${plural(st.merged_prs, 'verified merge')}, ${plural(st.scouted_merged_prs, 'scouted merge')}, ${st.scouted_rejected_prs} rejected as slop. Counts of commit-pinned receipts, no score.`
-    : g ? `${scrub(who)} has no receipts on GitBills yet. ${githubWords}. Counts, no score.`
+    : g ? `${scrub(who)} has no receipts on GitBills yet. ${githubWords}${starter ? `: ${STARTER_WORDS}` : ''}. Counts, no score.`
       : `${scrub(who)} has no receipts on GitBills yet. Everyone starts at zero: one merged pull request earns the first.`;
   return shell({
     title: `${scrub(who)}: Portable Standing Passport`, description, canonicalUrl: p.passport_url, ogTitle: `${scrub(who)}: portable standing on GitBills`,
@@ -2114,7 +2292,9 @@ const lookupLogin = raw => {
  * null); anything else is 400 invalid_login, and user with page or format=json is 400 invalid_query. An empty user is
  * no lookup. Options: store (a standing store), origin, isGitBillsHost, now, githubPublicRecord (W82: the login's public
  * GitHub record, as fetchPublicGitHubStanding reads it; anything that is not one about this login is left out, and with
- * none the passport is as it was, github_public_record: null). Returns {status, headers, body, payload}: 400
+ * none the passport is as it was, github_public_record: null; W85D: a record that opens the Day-0 starter line, for a
+ * login with no line here and a clear breaker, is the passport's line, shown with its two co-signs and the command).
+ * Returns {status, headers, body, payload}: 400
  * invalid_query or invalid_login with fixed text that echoes nothing, as HTML or, when the query asks for it, as JSON.
  */
 export function createStandingResponse({loginParam = null, query, store, origin = GITBILLS_SITE, isGitBillsHost = true, now = Date.now(),
@@ -2136,7 +2316,7 @@ export function createStandingResponse({loginParam = null, query, store, origin 
     const login = loginFromParam(loginParam);
     if (!login) return refuse('invalid_login', 'This contributor link is not valid', LOGIN_HELP);
     const standing = buildContributorStanding(store, login, {now: nowMs});
-    const payload = passportPayload(standing, site, githubRecordView(githubPublicRecord, standing.login, site, gitBills));
+    const payload = passportPayload(standing, site, githubRecordView(githubPublicRecord, standing.login, site, gitBills, nowMs));
     if (json) return {status: 200, headers: payload.known ? STANDING_JSON_HEADERS : NOINDEX_JSON_HEADERS, body: toWireJson(payload), payload};
     return {status: 200, headers: payload.known ? STANDING_HEADERS : NOINDEX_HEADERS,
       body: keepCodeWhole(renderPassport(payload, {isGitBillsHost: gitBills})), payload};
@@ -2197,8 +2377,8 @@ export function createStandingBadgeResponse({loginParam, store, now = Date.now()
   assertStore(store);
   const login = loginFromParam(loginParam);
   if (!login) return {status: 400, headers: BADGE_ERROR_HEADERS, body: renderBadge(BADGE_LABEL, 'invalid login', BADGE_DUST)};
-  const key = lower(login), t = tallyLogin(store, key, nowOf(now)), breaker = breakerOf(store, key);
-  const g = githubStandsIn(t, breaker).badge ? githubRecordView(githubPublicRecord, login, GITBILLS_SITE, true) : null;
+  const nowMs = nowOf(now), key = lower(login), t = tallyLogin(store, key, nowMs), breaker = breakerOf(store, key);
+  const g = githubStandsIn(t, breaker).badge ? githubRecordView(githubPublicRecord, login, GITBILLS_SITE, true, nowMs) : null;
   if (githubShown(g)) {
     const [words, fill] = githubBadgeWords(g);
     return {status: 200, headers: STANDING_BADGE_HEADERS, body: renderBadge(BADGE_LABEL, words, fill)};
@@ -2248,7 +2428,8 @@ export function createStandingCardResponse({loginParam, store, now = Date.now(),
     const card = invalidStandingCard();
     return {status: 400, headers: {...card.headers, 'Cache-Control': 'no-store'}, body: card.body};
   }
-  const input = standingCardInput(store, login, nowOf(now), githubRecordView(githubPublicRecord, login, GITBILLS_SITE, true));
+  const nowMs = nowOf(now);
+  const input = standingCardInput(store, login, nowMs, githubRecordView(githubPublicRecord, login, GITBILLS_SITE, true, nowMs));
   const card = STANDING_CARDS.get(JSON.stringify(input), () => renderStandingPng(input));
   return {status: 200, headers: {...card.headers, 'Cache-Control': 'public, max-age=60'}, body: card.body};
 }

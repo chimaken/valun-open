@@ -222,3 +222,10 @@ export const repoErrorBadge = () => renderBadge(REPO_BADGE_LABEL, 'invalid repo'
 export const notFoundBadge = kind => (kind === 'pr' ? renderBadge(PR_AUDIT_LABEL, 'not found')
   : kind === 'contributor' ? renderBadge(CONTRIBUTOR_LABEL, 'not found')
     : kind === 'bill' ? renderBadge(BILL_LABEL, 'Not Found') : renderBadge(COUNTER_LABEL, 'None'));
+// W85E: the one shield an SVG image address (a README badge under /badge/, a card under /og/) answers a refusal (429)
+// with: grey, since a refusal says nothing of the repository, bill or contributor the address names; GitBills' label on
+// gitbills.com, Valun's elsewhere. Drawn once. lib/http.mjs sends it from the shared error path; W85-RT: the handlers
+// that catch their own refusal (lib/pilot/http.mjs) send it too, never a "not found" or "invalid repo" badge.
+export const BUSY_BADGE_TEXT = 'busy, retry soon';
+const BUSY_BADGES = Object.freeze({gitbills: renderBadge('GitBills', BUSY_BADGE_TEXT), valun: renderBadge('Valun', BUSY_BADGE_TEXT)});
+export const busyBadge = ({isGitBillsHost = true} = {}) => (isGitBillsHost ? BUSY_BADGES.gitbills : BUSY_BADGES.valun);

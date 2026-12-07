@@ -9,7 +9,7 @@ import {renderLoopNotFound} from './pilot/loops.mjs';
 import {renderAgentNotFound, renderMaintainersPage} from './pilot/agents.mjs';
 import {renderBackerNotFound} from './pilot/backer.mjs';
 import {renderBillNotFound} from './pilot/bills.mjs';
-import {renderCounterNotFound, notFoundBadge, repoErrorBadge, prAuditErrorBadge, BADGE_TYPE, BADGE_HEADERS} from './pilot/badges.mjs';
+import {renderCounterNotFound, notFoundBadge, repoErrorBadge, prAuditErrorBadge, busyBadge, BADGE_TYPE, BADGE_HEADERS} from './pilot/badges.mjs';
 import {renderIndexUnavailable, asGitBillsShell, renderGitBillsAuditPage, renderGitBillsTopupPage, renderGitBillsLlmsTxt, renderGitBillsLeaderboardPage, GITBILLS_ORIGIN} from './pilot/discovery.mjs';
 import {renderGitBillsLaunchPage, renderGitBillsScanPage} from './pilot/discovery.mjs';
 import {renderBountyAtomXml, parseRepoRef} from './pilot/gitbills-scan.mjs';
@@ -191,6 +191,41 @@ const PUBLIC_TOOL_PREFLIGHT = Object.freeze({
   'Access-Control-Allow-Headers': 'Content-Type',
   'Access-Control-Max-Age': '600',
 });
+// W85E: every 429 says when to retry. Retry-After is the refusal's retry_after_ms in whole seconds, at least 1, and a
+// minute when it names none, as the routes that answer their own 429 write it.
+export const retryAfterSeconds = ms => String(Math.max(1, Math.ceil((Number.isFinite(ms) && ms > 0 ? ms : 60_000) / 1000)));
+// W85E: the one 429 an SVG image address answers (a README badge under /badge/, a card under /og/) when a refusal
+// reaches the shared error path, a budget spent before its handler drew anything. README images come through GitHub's
+// camo proxy, whose few addresses share every per-address budget, and JSON there is a broken image: so it is a valid
+// two-part shield under the badges' own CSP, never JSON. Grey, since a refusal says nothing of the repository or the
+// contributor; GitBills' label on gitbills.com, Valun's elsewhere. Drawn once, in lib/pilot/badges.mjs (W85-RT), where
+// the handlers that answer their own refusal draw the same one.
+export {BUSY_BADGE_TEXT, busyBadge} from './pilot/badges.mjs';
+const SVG_IMAGE_PATH_RE = /^\/(?:badge|og)\/.+\.svg$/;
+// A request's path, or null for an address that does not parse.
+const pathOf = req => { try { return new URL(req.url, 'http://x').pathname; } catch { return null; } };
+const svgImageAddress = req => SVG_IMAGE_PATH_RE.test(pathOf(req) ?? '');
+const gitBillsRequest = req => GITBILLS_HOSTS.has(String(req.headers.host || '').toLowerCase().replace(/:\d+$/, ''));
+// W85E: what every 429 this server sends carries, whichever route sent it (the shared error path, a route's own
+// refusal, the A2A front door, the legacy desk): Cache-Control: no-store, and Retry-After when the route gave none, from
+// a JSON body's retry_after_ms (a minute when it names none). A route's own Retry-After stands.
+function refusalHeaders(body, extra) {
+  const given = Object.keys(extra ?? {}).some(k => k.toLowerCase() === 'retry-after');
+  const ms = body !== null && typeof body === 'object' && !Buffer.isBuffer(body) ? body.retry_after_ms : undefined;
+  return {'Cache-Control': 'no-store', ...(given ? {} : {'Retry-After': retryAfterSeconds(ms)})};
+}
+// W85E: CORS on the refusal (429) of a public read outside /pilot/v1, where publicRead gives it: a page, its JSON or a
+// script, GET or HEAD, sent with no credential. A page on another site then reads when to retry instead of a CORS error,
+// as W84-RT gave the front door's and the receipt's. Never the admin routes, the webhooks, /mcp or the legacy desk's
+// /api (its /api/v1 reads are public), and never a request that sends a credential. null: no CORS header.
+function publicRefusalCors(req) {
+  const p = pathOf(req);
+  if (p === null || (req.method !== 'GET' && req.method !== 'HEAD')) return null;
+  if (req.headers.authorization || req.headers['x-valun-token'] || req.headers['x-valun-admin']) return null;
+  if (p.startsWith('/pilot/') || p.startsWith('/admin/') || p === '/mcp' || GITBILLS_WEBHOOK_PATHS.has(p)) return null;
+  if (p.startsWith('/api/') && !p.startsWith('/api/v1/')) return null;
+  return {'Access-Control-Allow-Origin': '*'};
+}
 const HTML = 'text/html; charset=utf-8';
 const TYPES = {'.md': 'text/markdown; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.json': 'application/json; charset=utf-8', '.jpg': 'image/jpeg', '.vtt': 'text/vtt; charset=utf-8', '.mp4': 'video/mp4'};
 const SEC_HEADERS = {
@@ -267,7 +302,7 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
     // missing last chunk when a connection between it and this server ended early (http.client: IncompleteRead with
     // the whole body read).
     const length = status === 204 || status === 304 ? {} : {'Content-Length': Buffer.byteLength(payload)};
-    res.writeHead(status, {'Content-Type': type, ...SEC_HEADERS, ...extra, ...length});
+    res.writeHead(status, {'Content-Type': type, ...SEC_HEADERS, ...extra, ...(status === 429 ? refusalHeaders(body, extra) : {}), ...length});
     res.end(payload);
   };
   // A streamed file (STREAMED): read from disk as it is sent, never whole into memory, and one byte range of it on request
@@ -1056,7 +1091,15 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
       if (e instanceof UserError) return send(res, e.code, {error: e.message}, undefined, cors);
       if (e.name === 'PilotError') {
         const {www_authenticate: wwwAuth, ...restExtra} = e.extra || {};
-        const hdrs = wwwAuth ? {...cors, 'WWW-Authenticate': wwwAuth} : cors;
+        // W85E: a refusal (429) thrown here, most often the per-address read budget a route spends before it answers
+        // (readBudget in lib/pilot/http.mjs), says when to retry and is never kept. On an SVG image address it is the
+        // busy shield, never JSON; elsewhere the JSON every budget gives, with CORS on a public read (publicRead on
+        // /pilot/v1, publicRefusalCors elsewhere).
+        const limit = e.status === 429 ? {'Cache-Control': 'no-store', 'Retry-After': retryAfterSeconds(e.extra?.retry_after_ms)} : null;
+        if (limit && svgImageAddress(req)) {
+          return send(res, 429, busyBadge({isGitBillsHost: gitBillsRequest(req)}), BADGE_TYPE, {...BADGE_HEADERS, ...limit});
+        }
+        const hdrs = {...cors, ...(limit ? {...publicRefusalCors(req), ...limit} : {}), ...(wwwAuth ? {'WWW-Authenticate': wwwAuth} : {})};
         return send(res, e.status, {error: e.code, message: e.message, ...restExtra}, undefined, hdrs);
       }
       console.error(`[${new Date().toISOString()}] ${req.method} ${req.url}: ${e.message}`);

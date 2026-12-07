@@ -316,7 +316,10 @@ test('L1: a cached badge is served before the per-address read budget is charged
   assert.equal(routes.cacheStats().computed, 2, 'each badge computed once');
   badgeHeaders(await get('GET', '/badge/bill/vb_0000000000000000.svg'), 404);
   const limited = await get('GET', '/badge/counter/nobody-here.svg');
-  assert.equal(limited.status, 429, 'past the budget an uncached read is refused'); assert.match(limited.text, /rate_limited/);
+  assert.equal(limited.status, 429, 'past the budget an uncached read is refused');
+  // W85E: a README image's refusal is an image too (the busy shield, never JSON a README draws broken), not kept.
+  assert.deepEqual([limited.headers.get('content-type'), limited.headers.get('cache-control')], ['image/svg+xml; charset=utf-8', 'no-store']);
+  assert.match(limited.headers.get('retry-after'), /^[1-9][0-9]*$/); assert.match(limited.text, /^<svg[\s\S]*busy, retry soon/);
   badgeHeaders(await get('GET', `/badge/bill/${b.body.bill_id}.svg`), 200);
   badgeHeaders(await get('GET', '/badge/counter/alice-ctr.svg'), 200);
   // A change moves the generation: the next view recomputes, and is charged (the budget is spent: 429).

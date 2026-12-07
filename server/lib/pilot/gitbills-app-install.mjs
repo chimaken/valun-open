@@ -26,7 +26,8 @@
 // the fitzss/gitbills Action (standaloneReadOnlyWorkflowYaml: pull_request_target, as that Action's docs ask, with
 // read-only permissions and its comment off), pinned to gitbills-home.mjs's GITBILLS_RELEASE_COMMIT, which is also the
 // descriptor's fallback_action there; path 3 adds the local CLI and MCP server from PyPI (`uvx gitbills preflight`,
-// `uvx gitbills mcp`) to instant triage, and its terminal triage is `uvx gitbills triage`. valun.tech keeps the
+// `uvx gitbills mcp`) and, since Wave 85, the GitHub CLI extension (`gh extension install fitzss/gh-bills`) to instant
+// triage, and its terminal triage is `uvx gitbills triage`. valun.tech keeps the
 // fitzss/valun-open paths. On both hosts the App's commands are the `/gitbills` ones (APP_COMMANDS); the App reads
 // `/valun` as their other name. gitbills-home.mjs imports this module too, so each reads the other's bindings inside
 // functions only, never while a module loads.
@@ -63,7 +64,10 @@ import {keepCodeWhole} from '../code-words.mjs';
 import {CLIENT} from '../a2a.mjs';
 // Read inside functions only: gitbills-home.mjs imports this module (APP_SLUG_RE), so at load time one of the two is
 // still unevaluated.
-import {GITBILLS_RELEASE, GITBILLS_RELEASE_COMMIT, GITBILLS_UVX, GITBILLS_UVX_PREFLIGHT_COMMAND, GITBILLS_MCP_COMMAND} from './gitbills-home.mjs';
+import {GITBILLS_RELEASE, GITBILLS_RELEASE_COMMIT, GITBILLS_UVX, GITBILLS_UVX_PREFLIGHT_COMMAND, GITBILLS_MCP_COMMAND, GITBILLS_GH_EXTENSION_INSTALL_COMMAND}
+  from './gitbills-home.mjs';
+// Wave 85: the GitHub CLI extension's names, gitbills-home.mjs's, from here too (a re-export reads nothing at load time).
+export {GITBILLS_GH_EXTENSION_REPO, GITBILLS_GH_EXTENSION_INSTALL_COMMAND} from './gitbills-home.mjs';
 
 export const APP_INFO_PROTOCOL = 'gitbills-app-info/1';
 export const APP_PAGE_PROTOCOL = 'gitbills-app-install/1';
@@ -483,6 +487,8 @@ ${xrayLine}
 <pre class="bill-cmd"><code>${esc(triagePath.preflight_command)}</code></pre>
 <p class="measure">Give Claude Code, Cursor, OpenAI Codex or Windsurf GitBills as an MCP server over stdio (<a href="/docs#agents">setup for each</a>):</p>
 <pre class="bill-cmd"><code>${esc(triagePath.mcp_command)}</code></pre>
+<p class="measure">Use the GitHub CLI? Its ${code('gh bills')} extension triages a queue, checks a pull request and runs the same preflight in your terminal (<a href="/docs#gh-extension">its commands</a>):</p>
+<pre class="bill-cmd"><code>${esc(triagePath.gh_extension_command)}</code></pre>
 <p class="measure">Paste a public repository into <a href="${esc(triagePath.triage_path)}">PR Queue Triage</a>, or triage it from a terminal:</p>`
     : `<h2 id="triage-head">Instant triage and the README queue shield</h2>
 <p class="measure">Paste a public repository into <a href="${esc(triagePath.triage_path)}">PR Queue Triage</a>, or run the same engines from a terminal (Node 18 or later, nothing to install or configure):</p>`;
@@ -596,7 +602,7 @@ ${path3Intro}
  * isGitBillsHost, format, client (valun==X.Y.Z), actionSha (tests), app (the App's settings, githubAppOptionsFromEnv's
  * shape: only githubAppStatus's boolean, slug and link come out of it). On gitbills.com client and actionSha change
  * nothing: every pin and command there is the standalone gitbills release's (client_version is its X.Y.Z), and path 3
- * adds preflight_command and mcp_command. Returns {status, headers, body, payload} (payload null on a 400, with error
+ * adds preflight_command, mcp_command and gh_extension_command. Returns {status, headers, body, payload} (payload null on a 400, with error
  * {code, message}).
  */
 export function createAppInstallResponse(query, {origin, isGitBillsHost = true, format = 'html', client = CLIENT, actionSha, app = {}} = {}) {
@@ -655,7 +661,7 @@ export function createAppInstallResponse(query, {origin, isGitBillsHost = true, 
         triage_path: triagePath,
         triage_url: `${cleanOrigin}${triagePath}`,
         cli_command: gitBills ? `${GITBILLS_UVX} triage ${repo}` : `npx --yes @fitzdoud/valun@${triageCliVersion(client)} triage ${repo}`,
-        ...(gitBills ? {preflight_command: GITBILLS_UVX_PREFLIGHT_COMMAND, mcp_command: GITBILLS_MCP_COMMAND} : {}),
+        ...(gitBills ? {preflight_command: GITBILLS_UVX_PREFLIGHT_COMMAND, mcp_command: GITBILLS_MCP_COMMAND, gh_extension_command: GITBILLS_GH_EXTENSION_INSTALL_COMMAND} : {}),
         badge: {
           repo,
           label,

@@ -29,6 +29,16 @@
 //     collaborators', and an aval satisfies an AGENTS.md vouch_required only where it passed the gate. A collaborator's
 //     --scout is their maintainer vouch and nothing more: no aval is recorded in a repository the scout maintains, so
 //     nobody builds standing in their own repositories. A new head commit or diff expires an aval (neutral).
+//     W85D, the Day-0 starter line: a scout the store answers scout_no_standing (no line of their own, no sponsor's line;
+//     a tripped breaker, a held line or a full one is answered from the store alone) with fewer open avals than the
+//     starter line, on a repository the signed payload names public (repository.private === false, never a private or
+//     unnamed one), has their public GitHub record read (fetchPublicGitHubStanding: three public searches, kept 10
+//     minutes and shared with the passports, against one search budget for every delivery). A record that opens the
+//     starter line (qualifiesForGithubRecordStarterLine) lets the aval be recorded on it (basis 'github_public_record'),
+//     and the sticky comment says so. githubStanding: false turns the read off; see handleGithubPrGateWebhook. W85-RT: a
+//     scout lent only the operator's bootstrap line (allowBootstrapScouts) is read too, as the Day-0 line comes first; and
+//     the commenter's numeric GitHub account id (comment.user.id) goes with every --scout, so a breaker tripped for that
+//     account closes its lines under a renamed login as well.
 //   - `/gitbills reject-slop` (or `/valun reject-slop`), from a repository OWNER, MEMBER or COLLABORATOR who is neither a
 //     bot, the pull request's author nor its scout: the pull request's Scout Aval (open, or closed in good faith within 7
 //     days) is judged rejected_slop, adverse for the scout's 22% circuit breaker (the signed delivery names everyone; no
@@ -79,8 +89,10 @@ import {
   SCOUT_AVAL_PROTOCOL, UNDERWRITER_CARRY_BPS, STANDING_ERRORS, WORK_BILL_ID_RE, isStandingStore, createStandingStore,
   standingStoreForPilot, flushStandingStore, checkScoutEligibility, recordScoutAval, findOpenScoutAval,
   expireSupersededScoutAvals, resolveScoutAvalOutcome, recordVerifiedMergeReceipt, getScoutAval, confirmWorkBill,
-  rejectScoutAvalAsSlop, purgeRepositoryRecords,
+  rejectScoutAvalAsSlop, purgeRepositoryRecords, fetchPublicGitHubStanding, STARTER_VOUCH_LINE, DAY0_COSIGN_BASIS,
+  DAY0_COSIGN_MIN_EXTERNAL_MERGES, DAY0_COSIGN_MIN_EXTERNAL_OWNERS, DAY0_COSIGN_MIN_MERGE_BPS, GITHUB_RECORD_WAIT_MS,
 } from './gitbills-standing.mjs';
+import {defaultPublicGitHubFetch} from './github-public-fetch.mjs';
 import {AGENTS_POLICY_PROTOCOL, fetchDefaultBranchAgentsMd, parseAgentsMdPolicy, evaluatePrAgainstAgentsPolicy} from './gitbills-agents-policy.mjs';
 
 export const GITHUB_WEBHOOK_PROTOCOL = 'gitbills-github-webhook/1';
@@ -126,6 +138,11 @@ const DEFAULT_TIMEOUT_MS = 8_000;
 // The last AGENTS.md policy read for a repository stands this long when GitHub does not serve the file (F-9).
 const POLICY_LAST_GOOD_MS = 86_400_000;
 const POLICY_LAST_GOOD_MAX = 1_024;
+// W85D: the search budget every delivery's Day-0 record read counts against (the reader's budget of one address: 6
+// searches, 2 records, a minute): GitHub sends every delivery, so no commenter spends a budget of their own, and the
+// webhook never takes more than that share of the search budget the passports read with.
+const DAY0_SEARCH_CLIENT = 'gitbills-webhook';
+const DAY0_WAIT_MAX_MS = 60_000;
 
 const SIGNATURE_RE = /^sha256=[0-9a-fA-F]{64}$/;
 const DELIVERY_RE = /^[A-Za-z0-9_-]{1,128}$/;
@@ -866,12 +883,17 @@ const SCOUT_NOTES = Object.freeze({
   private_repository: 'standing never names a private repository.',
   scout_aval_exists: 'another scout already co-signed this commit.',
   scout_line_full: 'the scout line is full until one of its open avals settles.',
-  scout_no_standing: 'the scout has no verified merge, merged aval or sponsor line yet.',
+  scout_no_standing: 'the scout has no verified merge, merged aval, sponsor line or public GitHub record that opens the starter line yet.',
   scout_circuit_breaker_tripped: 'the scout line is closed by the 22% circuit breaker.',
   scout_self_vouch_refused: 'a scout never co-signs their own pull request.',
   standing_store_full: 'standing is full for now.',
   repository_collaborator: 'a repository collaborator\'s `--scout` is their maintainer vouch here; Scout Avals build standing only in repositories the scout does not maintain.',
 });
+// W85D: the sticky comment's line under a Scout Aval drawn on the Day-0 starter line.
+const DAY0_STICKY_LINE = `- **Co-sign line:** the starter line of ${STARTER_VOUCH_LINE} the scout's public GitHub record opens `
+  + `(${DAY0_COSIGN_MIN_EXTERNAL_MERGES} or more merged pull requests in public repositories of other owners, the newest of them from `
+  + `${DAY0_COSIGN_MIN_EXTERNAL_OWNERS} or more owners, a merge rate of ${DAY0_COSIGN_MIN_MERGE_BPS / 100}% or more, no burst warning); `
+  + 'the scout holds no co-sign line of GitBills receipts yet.';
 
 // The codes of the AGENTS.md violations that block the check (blocked_policy), in the evaluator's order, and of every
 // violation that holds it (any other status).
@@ -1001,6 +1023,8 @@ function renderGateBody(view) {
   if (view.scoutAval) {
     const a = view.scoutAval;
     lines.push(`- **Scout Aval:** Scout Aval recorded by ${shown(`@${a.by}`)} for commit \`${shortSha(a.head_sha)}\` (\`${SCOUT_AVAL_PROTOCOL}\`, diff sha256 \`${a.diff_sha256.slice(0, 16)}…\`, underwriter carry ${a.carry_bps / 100}% of a funded issue on merge); a new commit ends it without penalty.`);
+    // W85D: an aval on the Day-0 starter line says which line it is drawn on.
+    if (a.basis === DAY0_COSIGN_BASIS) lines.push(DAY0_STICKY_LINE);
   }
   if (view.scoutAttempt && !view.scoutAttempt.recorded) {
     lines.push(`- **Scout Aval:** ${shown(`@${view.scoutAttempt.by}`)} commented \`/${view.command} vouch <sha> --scout\`; not recorded: ${SCOUT_NOTES[view.scoutAttempt.reason] ?? SCOUT_NOTES.not_applicable}`);
@@ -1141,9 +1165,10 @@ async function concludeScout(run, target, outcome, comment, applicable) {
     if (refused) attempt = {by, applied: false, recorded: false, reason: refused};
     else {
       try {
-        const aval = recordScoutAval(standing, {scoutLogin: by, authorLogin: outcome.pr.login, repo: target.repo, prNumber: outcome.number,
-          headSha: outcome.headSha, diffSha256: gate.diff_sha256, carryBps: UNDERWRITER_CARRY_BPS, sponsorLineId: comment.sponsorLineId ?? null,
-          bootstrap: run.allowBootstrapScouts, now: run.nowMs});
+        const aval = recordScoutAval(standing, {scoutLogin: by, scoutUserId: comment.scoutUserId ?? null, authorLogin: outcome.pr.login,
+          repo: target.repo, prNumber: outcome.number, headSha: outcome.headSha, diffSha256: gate.diff_sha256, carryBps: UNDERWRITER_CARRY_BPS,
+          sponsorLineId: comment.sponsorLineId ?? null, bootstrap: run.allowBootstrapScouts, githubPublicRecord: comment.githubPublicRecord ?? null,
+          now: run.nowMs});
         attempt = {by, applied: false, recorded: true, aval_id: aval.aval_id};
       } catch (error) {
         if (!(error instanceof PilotError) || !Object.hasOwn(STANDING_ERRORS, error.code)) throw error;
@@ -1501,11 +1526,21 @@ async function onIssueComment(run, payload) {
   const usedComments = storeAuxMap(USED_COMMENTS_BY_STORE, run.vouches);
   if (commentKey !== null && usedComments.has(commentKey)) return ignored(run, 'vouch_comment_replayed', where);
   // An outsider's standing is read before anything is read from GitHub: without a line, the comment costs no GitHub call.
-  let sponsorLineId = null;
+  // W85D: but for one read, the scout's public GitHub record (day0Line), when only it could open a line. W85-RT: also when
+  // only the operator's bootstrap line is open, since the Day-0 line comes before it (an aval on it grows a line of one's
+  // own; one on the bootstrap line never does); and the scout's numeric GitHub account id (scoutUserId, from the signed
+  // delivery) keeps a breaker tripped under an earlier login closed.
+  const scoutUserId = Number.isSafeInteger(user.id) && user.id > 0 ? user.id : null;
+  let sponsorLineId = null, githubPublicRecord = null;
   if (scoutOnly) {
-    const line = checkScoutEligibility(run.standing, {scoutLogin: login, repo: target.repo, bootstrap: run.allowBootstrapScouts,
+    let line = checkScoutEligibility(run.standing, {scoutLogin: login, scoutUserId, repo: target.repo, bootstrap: run.allowBootstrapScouts,
       findSponsorLine: true, now: run.nowMs});
-    if (!line.ok) return ignored(run, line.reason, {...where, scout: login});
+    if (!line.ok || line.basis === 'bootstrap') {
+      const day0 = await day0Line(run, payload, target, login, scoutUserId, line);
+      if (!day0.line.ok) return ignored(run, day0.line.reason, {...where, scout: login, ...(day0.detail ? {detail: day0.detail} : {})});
+      line = day0.line;
+      githubPublicRecord = day0.record;
+    }
     sponsorLineId = line.sponsor_line_id;
   }
   return withPrLock(prKey(target.repo, number), async () => {
@@ -1527,8 +1562,34 @@ async function onIssueComment(run, payload) {
     if (outcome.skip) return skipped(run, target, outcome);
     if (commentKey !== null) boundedSet(usedComments, commentKey, run.nowMs);
     return conclude(run, access, target, outcome, {login, id: commentId, unvouch: Boolean(command.unvouch), scout, collaborator,
-      brand: command.brand, sponsorLineId});
+      brand: command.brand, sponsorLineId, githubPublicRecord, scoutUserId});
   });
+}
+
+// W85D: the Day-0 starter line of a scout the store refused (line: checkScoutEligibility's answer, with no record):
+// {line, record, detail}. The scout's public GitHub record is read only when nothing else could open a line
+// (scout_no_standing), the starter line could take one more aval, the route reads records (run.githubStandingFetch) and
+// the signed payload names the repository public (repository.private === false: never a private repository, nor one
+// whose payload does not say), so a tripped breaker, a held line and a full one cost no read. A scout with no line here
+// and a starter line's worth of open avals (on a sponsor's line, or this one) is answered scout_line_full, again with no
+// read. With the record, the store is asked again (checkScoutEligibility with githubPublicRecord); detail says why a
+// read record opened no line (github_record_unmet) or that none could be read (github_record_unavailable: GitHub
+// limited or failing, the search budget spent, or no answer within run.githubStandingWaitMs). W85-RT: a scout the store
+// lends only the operator's bootstrap line (line.ok, basis 'bootstrap') is read the same way, since the Day-0 line comes
+// before it; with no record, or one that opens nothing, the bootstrap line stands. scoutUserId: the signed delivery's
+// numeric account id of the scout, so the store's second answer weighs a breaker tripped for that account too.
+async function day0Line(run, payload, target, login, scoutUserId, line) {
+  const refused = {line, record: null, detail: null};
+  const unlined = line.ok ? line.basis === 'bootstrap' : line.reason === 'scout_no_standing';
+  if (!unlined || run.githubStandingFetch === null) return refused;
+  if (!plain(payload.repository) || payload.repository.private !== false || target.isPrivate) return refused;
+  if (!line.ok && line.open_avals_count >= STARTER_VOUCH_LINE) return {...refused, line: {...line, reason: 'scout_line_full'}};
+  const record = await fetchPublicGitHubStanding(login, {fetchImpl: run.githubStandingFetch, clientKey: DAY0_SEARCH_CLIENT,
+    waitMs: run.githubStandingWaitMs, now: run.nowMs});
+  const again = checkScoutEligibility(run.standing, {scoutLogin: login, scoutUserId, repo: target.repo, bootstrap: run.allowBootstrapScouts,
+    findSponsorLine: true, githubPublicRecord: record, now: run.nowMs});
+  if (again.ok) return {line: again, record, detail: null};
+  return {line: again, record: null, detail: again.reason !== 'scout_no_standing' ? null : record ? 'github_record_unmet' : 'github_record_unavailable'};
 }
 
 /**
@@ -1543,7 +1604,11 @@ async function onIssueComment(run, payload) {
  * timeoutMs, and the shared state (deliveries, vouches, tokens) for tests. Scout Avals and merge receipts:
  * standingStore (a gitbills-standing.mjs store; by default the pilot's own, standingStoreForPilot, else one in memory),
  * allowScoutPass (false: an aval is recorded and shown but passes nothing) and allowBootstrapScouts (false: an outsider
- * needs verified merges from 2 repository owners, a merged aval or a sponsor line before their first aval). agentsPolicy
+ * needs verified merges from 2 repository owners, a merged aval, a sponsor line or, W85D, a public GitHub record that
+ * opens the Day-0 starter line before their first aval). W85D: githubStanding (false: no record is read),
+ * githubStandingFetch (the fetch records are read with; by default the process's public reads when the route reads
+ * GitHub with globalThis.fetch, and none when it brings a fetch of its own unless githubStanding is true) and
+ * githubStandingWaitMs (GITHUB_RECORD_WAIT_MS: how long a delivery waits for a record; the read goes on). agentsPolicy
  * (false: no AGENTS.md is read; lib/pilot/http.mjs sets it true) holds public pull requests to their repository's
  * AGENTS.md section, read with fetchImpl, through agentsPolicyCache when given (createAgentsPolicyCache's: the outcome
  * shared across deliveries, and the last good policy standing for 24 hours when GitHub does not serve the file).
@@ -1605,11 +1670,15 @@ function runOptions(options, nowMs, deliveryId, event, action) {
   if (policyCache !== null && !(typeof policyCache === 'object' && typeof policyCache.peek === 'function' && typeof policyCache.begin === 'function'))
     unconfigured('agentsPolicyCache must come from createAgentsPolicyCache.');
   const pilot = pilotStore(options.pilot);
+  const day0Wait = options.githubStandingWaitMs ?? GITHUB_RECORD_WAIT_MS;
+  if (!Number.isSafeInteger(day0Wait) || day0Wait < 1 || day0Wait > DAY0_WAIT_MAX_MS) unconfigured('githubStandingWaitMs must be 1 to 60,000.');
   return {
     event, action, deliveryId, nowMs, fetchImpl, timeoutMs, policyMode,
     standing: standingStore ?? (pilot ? standingStoreForPilot(pilot) : DEFAULT_STANDING),
     allowScoutPass: options.allowScoutPass === true,
     allowBootstrapScouts: options.allowBootstrapScouts === true,
+    githubStandingFetch: githubStandingFetchOf(options, fetchImpl),
+    githubStandingWaitMs: day0Wait,
     agentsPolicy: options.agentsPolicy === true,
     agentsPolicyCache: policyCache,
     origin: cleanGateOrigin(options.origin ?? 'https://valun.tech'),
@@ -1625,6 +1694,21 @@ function runOptions(options, nowMs, deliveryId, event, action) {
     vouches: options.vouches ?? DEFAULT_VOUCHES,
     tokens: options.tokens instanceof Map ? options.tokens : DEFAULT_TOKENS,
   };
+}
+
+// W85D: the fetch a scout's public GitHub record is read with for the Day-0 starter line, or null for none: none with
+// githubStanding: false; githubStandingFetch when given; else, when the route reads GitHub with globalThis.fetch (as
+// lib/pilot/http.mjs does unless cfg brings a fetch of its own), the process's public reads (defaultPublicGitHubFetch: the
+// passports' cache and search budget, with the server's public credential); a route with a fetch of its own (a test's
+// GitHub) reads none unless githubStanding is true, and then reads through that fetch.
+function githubStandingFetchOf(options, fetchImpl) {
+  const on = options.githubStanding ?? null, own = options.githubStandingFetch ?? null;
+  if (on !== null && typeof on !== 'boolean') unconfigured('githubStanding must be true or false.');
+  if (own !== null && typeof own !== 'function') unconfigured('githubStandingFetch must be a function.');
+  if (on === false) return null;
+  if (own !== null) return own;
+  if (fetchImpl === globalThis.fetch) return defaultPublicGitHubFetch;
+  return on === true ? fetchImpl : null;
 }
 
 /** The route's GitHub settings from the environment. The App key may hold literal \n escapes (one-line secrets). */

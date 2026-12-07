@@ -421,11 +421,11 @@ test('W84-RT F-2 receipt bursts: 10 a minute for one address and 30 for everyone
 // @version 0.2.1 is pinned beside them: a userscript manager installs an update only for a higher @version, so a change
 // to the overlay ships as a new USERSCRIPT_DEFAULT_VERSION and a new extension release, and then these pins move.
 const SHIPPED_V021 = Object.freeze({
-  release: 'v0.2.1',
-  commit: ['f182197bf659e2e1', '38fa530fc3d37590', 'f8b49092'].join(''),
+  release: 'v0.2.2',
+  commit: ['28f742133e31dd2f', '5def841a10445620', 'afb99f5d'].join(''),
   contentScript: {bytes: 17909, sha256: ['23995594862682c4', '7b4654f37a581bad', '59be1c0f3d924d14', '81447309f7ea74fe'].join('')},
   styles: {bytes: 1901, sha256: ['f262a2ffcd6a2af8', 'c5cb37352302d2b9', 'd94bc03daff6167a', '66a46d995d075ade'].join('')},
-  userscript: {bytes: 20065, sha256: ['b928fd3d98a68a57', '601f038c5e77d79e', '1ed44b786b5379d9', 'd96c63dd1a85b2d8'].join('')},
+  userscript: {bytes: 20065, sha256: ['724eaf198defa389', '79c2dcafe2cc9671', '44a5a09f351ff045', '4990ec49c53c4e5f'].join('')},
 });
 
 test('W84-RT parity: the extension files and the served userscript are the bytes v0.2.1 ships, one overlay; /docs and /report link exactly them', () => {

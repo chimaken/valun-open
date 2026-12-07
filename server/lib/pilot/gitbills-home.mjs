@@ -29,6 +29,12 @@
 // gitbills.com serves at /github.user.js and the same overlay as a Chrome extension (the standalone repository's
 // extension/ folder). That module imports this one, so this one names the userscript's address itself.
 //
+// Wave 85: /docs#gh-extension, under the gh alias, gives the GitHub CLI extension's install command
+// (GITBILLS_GH_EXTENSION_INSTALL_COMMAND, fitzss/gh-bills) and its commands, and says to delete the alias first (gh
+// installs no extension over an alias of the same name); /docs#editor-extension, under the CLI's commands, names the
+// status-bar extension for VS Code, Cursor and Windsurf (integrations/vscode in fitzss/gitbills). Both in the JSON too
+// (url_swap.gh_extension, cli.editor_extension); the home page is unchanged.
+//
 // The query: format=html|json, at most once, on every page; the home page also takes q=, which the inspect form sends
 // when its script did not run. q names a public GitHub repository or pull request (owner/repo, owner/repo#123,
 // owner/repo/pull/123, or a github.com or gitbills.com address of either): the answer is a 302 to that repository's or
@@ -79,8 +85,8 @@ export const GITBILLS_PAGE_PATHS = deepFreeze({
 export const GITBILLS_APP_SLUG = 'gitbills-pr-gate';
 export const GITBILLS_APP_INSTALL_URL = `https://github.com/apps/${GITBILLS_APP_SLUG}/installations/new`;
 export const GITBILLS_REPO_URL = 'https://github.com/fitzss/gitbills';
-export const GITBILLS_RELEASE = 'v0.2.1';
-export const GITBILLS_RELEASE_COMMIT = 'f182197bf659e2e138fa530fc3d37590f8b49092';
+export const GITBILLS_RELEASE = 'v0.2.2';
+export const GITBILLS_RELEASE_COMMIT = '28f742133e31dd2f5def841a10445620afb99f5d';
 export const GITBILLS_CLI = `npx --yes github:fitzss/gitbills#${GITBILLS_RELEASE}`;
 export const GITBILLS_PREFLIGHT_COMMAND = `${GITBILLS_CLI} preflight`;
 export const GITBILLS_ACTION_USES = `fitzss/gitbills@${GITBILLS_RELEASE_COMMIT}`;
@@ -100,6 +106,19 @@ export const GITBILLS_HERMES_INSTALL_COMMAND = `hermes plugins install https://g
 // quotes then reads the same in bash, zsh, PowerShell and cmd (checked with gh 2.102.1 in Git Bash, Windows PowerShell
 // 5.1 and cmd: https://gitbills.com/cli/cli and a newline).
 export const GITBILLS_GH_ALIAS_COMMAND = 'gh alias set bills "repo view --json nameWithOwner --template https://gitbills.com/{{.nameWithOwner}}{{println}}"';
+// Wave 85: the GitHub CLI extension (its own repository, fitzss/gh-bills): `gh bills` triages the current repository's
+// queue in the terminal, `gh bills 123` checks a pull request, `gh bills preflight` runs the offline preflight and `gh
+// bills standing LOGIN` shows a contributor's standing. gh refuses to install an extension whose name an alias already
+// takes, so whoever set the alias above deletes it first (GITBILLS_GH_ALIAS_DELETE_COMMAND). And the editor extension
+// for VS Code, Cursor and Windsurf, in the standalone repository's integrations/vscode folder: the same preflight, its
+// verdict in the status bar. /docs names both (#gh-extension under the URL swap, #editor-extension under the CLI), and
+// /app's Path 3 the install command (gitbills-app-install.mjs).
+export const GITBILLS_GH_EXTENSION_REPO = 'fitzss/gh-bills';
+export const GITBILLS_GH_EXTENSION_URL = `https://github.com/${GITBILLS_GH_EXTENSION_REPO}`;
+export const GITBILLS_GH_EXTENSION_INSTALL_COMMAND = `gh extension install ${GITBILLS_GH_EXTENSION_REPO}`;
+export const GITBILLS_GH_ALIAS_DELETE_COMMAND = 'gh alias delete bills';
+export const GITBILLS_VSCODE_EXTENSION_PATH = 'integrations/vscode';
+export const GITBILLS_VSCODE_EXTENSION_URL = `${GITBILLS_REPO_URL}/tree/main/${GITBILLS_VSCODE_EXTENSION_PATH}`;
 // Wave 84: the browser overlay, a pull request's receipt inline on github.com: the userscript (gitbills-userscript.mjs
 // USERSCRIPT_PATH on gitbills.com) and the Chrome extension, from the standalone repository's main branch.
 export const GITBILLS_USERSCRIPT_URL = 'https://gitbills.com/github.user.js';
@@ -383,6 +402,17 @@ const CLI_COMMANDS = deepFreeze([
   {command: `${GITBILLS_CLI} policy owner/repo`, does: 'The repository\'s AGENTS.md policy, parsed.'},
   {command: `${GITBILLS_CLI} standing LOGIN`, does: 'A contributor\'s verified merges, co-signed merges and circuit breaker.'},
 ]);
+// Wave 85: the gh extension's commands (/docs#gh-extension) and the editor extension (/docs#editor-extension).
+const GH_BILLS_PREFLIGHT = 'gh bills preflight';
+const GH_EXTENSION_COMMANDS = deepFreeze([
+  {command: 'gh bills', does: 'The current repository\'s open pull requests, triaged (gh bills owner/repo for another).'},
+  {command: 'gh bills 123', does: 'Pull request 123: its security grade, AGENTS.md check and its author\'s cross-repo record.'},
+  {command: GH_BILLS_PREFLIGHT, does: 'The offline security, slop and AGENTS.md checks on your branch, before you open a pull request.'},
+  {command: 'gh bills standing LOGIN', does: 'A contributor\'s public record across repositories.'},
+]);
+const GH_EXTENSION_ALIAS_NOTE = 'gh will not install an extension over an alias of the same name.';
+const EDITOR_EXTENSION = deepFreeze({editors: ['VS Code', 'Cursor', 'Windsurf'], repository: 'fitzss/gitbills', path: GITBILLS_VSCODE_EXTENSION_PATH,
+  url: GITBILLS_VSCODE_EXTENSION_URL, does: 'Runs the preflight when you switch branches or commit, and shows its verdict in the status bar.'});
 // The release's own workflow (fitzss/gitbills docs/github-action.md), its commit filled in. pull_request_target: the
 // workflow comes from the base branch, so a pull request cannot replace the gate (under pull_request it supplies the
 // workflow file); the gate reads the diff through the API and never checks out pull request code. A comment run starts
@@ -508,6 +538,8 @@ function docsPayload(ctx) {
     url_swap: {rule: SWAP_RULE, examples: SWAP_EXAMPLES.map(e => ({kind: e.kind, github_url: `https://${e.from}`, gitbills_url: `${GITBILLS_SITE}${e.path}`, opens: e.opens})),
       json: 'Add ?format=json to either address for its data.',
       gh_alias: {command: GITBILLS_GH_ALIAS_COMMAND, run: 'gh bills', prints: `${GITBILLS_SITE}/owner/repo`, pull_request: 'Add /pull/123 for that pull request\'s receipt.'},
+      gh_extension: {repo: GITBILLS_GH_EXTENSION_REPO, url: GITBILLS_GH_EXTENSION_URL, install: GITBILLS_GH_EXTENSION_INSTALL_COMMAND,
+        commands: GH_EXTENSION_COMMANDS.map(c => ({...c})), after_alias: {command: GITBILLS_GH_ALIAS_DELETE_COMMAND, why: GH_EXTENSION_ALIAS_NOTE}},
       browser_overlay: {userscript_url: GITBILLS_USERSCRIPT_URL, userscript_managers: ['Tampermonkey', 'Violentmonkey'], extension_url: GITBILLS_EXTENSION_URL,
         extension_browsers: ['Chrome', 'Edge', 'Brave', 'Arc'], shows: [...BROWSER_OVERLAY_SHOWS], private_repositories: 'never read'}},
     github_app: {install_url: installUrlOf(ctx.app), commands: VOUCH_COMMANDS.map(v => ({...v})), co_signs: bare(CO_SIGNS), review_credits: bare(REVIEW_CREDITS)},
@@ -515,7 +547,8 @@ function docsPayload(ctx) {
       snippet: GITBILLS_AGENTS_SNIPPET, exempt: 'Repository owners, members and collaborators.',
       badge: {svg_url: `${GITBILLS_SITE}${POLICY_BADGE_PREFIX}${POLICY_BADGE_EXAMPLE}.svg`, markdown: policyBadgeMarkdown(POLICY_BADGE_EXAMPLE),
         says: ['AGENTS.md enforced', 'AGENTS.md active', 'live PR queue']}},
-    cli: {needs: 'Node 18 or later (npx), or uv (uvx)', uvx: `Each npx command also runs as ${GITBILLS_UVX} <command>.`, commands: CLI_COMMANDS.map(c => ({...c}))},
+    cli: {needs: 'Node 18 or later (npx), or uv (uvx)', uvx: `Each npx command also runs as ${GITBILLS_UVX} <command>.`, commands: CLI_COMMANDS.map(c => ({...c})),
+      editor_extension: {...EDITOR_EXTENSION, editors: [...EDITOR_EXTENSION.editors]}},
     action: {uses: GITBILLS_ACTION_USES, release: GITBILLS_RELEASE, workflow: ACTION_WORKFLOW},
     integrations: INTEGRATIONS.map(i => ({id: i.id, name: i.name, how: bare(i.how), command: i.command, snippets: i.snippets.map(s => ({...s}))})),
     mcp: {command: GITBILLS_MCP_COMMAND, registry_name: GITBILLS_MCP_REGISTRY_NAME, transport: 'stdio'},
@@ -660,6 +693,10 @@ function renderDocs(p, {gitBills}) {
   const snippetBlock = s => (s.text.includes('\n') ? `<p>${esc(s.label)}:</p>${codeBlock(s.text, s.label)}` : `<p>${esc(s.label)}:</p>${copyLine(s.text)}`);
   const integrations = INTEGRATIONS.map(i => `<li id="agents-${i.id.replace('_', '-')}"><h3>${esc(i.name)}</h3><p>${rich(i.how)}</p>${i.command ? copyLine(i.command) : ''}${i.snippets.map(snippetBlock).join('')}</li>`).join('\n');
   const apiRows = APIS.map(a => `<tr><td><code>${esc(a.method)}</code></td><td><code>${esc(`${GITBILLS_SITE}${a.path}`)}</code></td><td>${esc(a.returns)}</td></tr>`).join('\n');
+  // Wave 85: the gh extension under the alias, and the editor extension under the CLI's commands.
+  const ghExt = p.url_swap.gh_extension, editor = p.cli.editor_extension;
+  const ghRows = ghExt.commands.map(c => `<li>${copyLine(c.command)}<p>${esc(c.does)}</p></li>`).join('\n');
+  const editors = `${editor.editors.slice(0, -1).join(', ')} or ${editor.editors.at(-1)}`;
   const main = `<div class="gb-docs">
 <nav class="gb-toc" aria-label="On this page"><p class="gb-toc-title">On this page</p><ul>${toc}</ul></nav>
 <article class="gb-doc-body" aria-labelledby="gb-docs-title">
@@ -676,6 +713,12 @@ ${swapRows}
 <p>Add <code>?format=json</code> to either address for its data.</p>
 <p id="gh-alias">From a terminal: with the GitHub CLI, this one-time alias makes <code>gh bills</code> print the current repository&#39;s GitBills address (<code>gh bills owner/repo</code> for another). Add <code>/pull/123</code> for a pull request&#39;s receipt. It needs nothing but <code>gh</code>, and reads the same in bash, zsh, PowerShell and cmd.</p>
 ${copyLine(p.url_swap.gh_alias.command)}
+<h3 id="gh-extension">GitHub CLI extension</h3>
+<p>More than the address: the <a href="${esc(ghExt.url)}" rel="noopener noreferrer"><code>${esc(ghExt.repo)}</code></a> extension brings a queue, a pull request&#39;s checks and the preflight to your terminal. Set the alias above already? Run <code>${esc(ghExt.after_alias.command)}</code> first: ${esc(ghExt.after_alias.why)}</p>
+${copyLine(ghExt.install)}
+<ul class="gb-cli">
+${ghRows}
+</ul>
 <h3 id="browser-overlay">Browser overlay (github.com)</h3>
 <p>The same receipt on the pull request itself: its verdict, security grade, diff tripwire, AGENTS.md check and the author&#39;s cross-repo record, under the title, with links to the receipt and the queue. No login, no OAuth, no GitHub permission, and nothing is read for a private repository.</p>
 <p><a class="gb-btn gb-btn-primary" href="${esc(p.url_swap.browser_overlay.userscript_url)}" rel="noopener noreferrer">Install the userscript</a> <a class="gb-btn" href="${esc(p.url_swap.browser_overlay.extension_url)}" rel="noopener noreferrer">Chrome extension</a></p>
@@ -708,6 +751,7 @@ ${directiveRows}
 <ul class="gb-cli">
 ${cliRows}
 </ul>
+<p id="editor-extension">In ${esc(editors)}: the GitBills editor extension, in <a href="${esc(editor.url)}" rel="noopener noreferrer"><code>${esc(editor.path)}</code></a> of <code>${esc(editor.repository)}</code>, runs this preflight when you switch branches or commit, and shows its verdict in the status bar. From the GitHub CLI, <code>${esc(GH_BILLS_PREFLIGHT)}</code> runs it too (<a href="#gh-extension">the gh extension</a>).</p>
 <p>The Action runs the same checks on every pull request:</p>
 ${codeBlock(ACTION_WORKFLOW, '.github/workflows/gitbills.yml')}
 </section>
