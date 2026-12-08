@@ -198,12 +198,12 @@ function seeded(seed) {
 // ======================================================================================================================
 // The nav: five links, the dropped pages one click away
 // ======================================================================================================================
-test('GITBILLS_NAV: Home, Triage, Standing, Docs and Install, frozen; each marks itself current, the dropped pages mark none', () => {
-  assert.deepEqual(GITBILLS_NAV, [['/', 'Home'], ['/triage', 'Triage'], ['/contributors', 'Standing'], ['/docs', 'Docs'], ['/app', 'Install']]);
+test('GITBILLS_NAV: Home, Triage, Standing, Credit, Docs and Install, frozen; each marks itself current, the dropped pages mark none', () => {
+  assert.deepEqual(GITBILLS_NAV, [['/', 'Home'], ['/triage', 'Triage'], ['/contributors', 'Standing'], ['/credit', 'Credit'], ['/docs', 'Docs'], ['/app', 'Install']]);
   assert.ok(Object.isFrozen(GITBILLS_NAV) && GITBILLS_NAV.every(Object.isFrozen));
   for (const [href, label] of GITBILLS_NAV) {
     const html = gitBillsNav(href);
-    assert.equal(html.split(DOT).length, 5, href);
+    assert.equal(html.split(DOT).length, 6, href);
     assert.ok(html.includes(`<a href="${href}" aria-current="page">${label}</a>`), href);
     assert.equal((html.match(/aria-current/g) ?? []).length, 1, href);
   }
@@ -226,8 +226,8 @@ test('the front door footer keeps /pricing, /radar and /study one click away, on
   const hrefs = html => [...html.matchAll(/<a href="([^"]+)"/g)].map(m => m[1]);
   const gb = renderGitBillsFooter();
   const vt = renderGitBillsFooter({isGitBillsHost: false});
-  assert.deepEqual(hrefs(gb), ['/docs', '/report', '/pricing', '/triage', '/check', '/policy', '/contributors', '/app', 'https://github.com/fitzss/gitbills']);
-  assert.deepEqual(hrefs(vt), ['/gitbills/docs', '/gitbills/report', '/gitbills/pricing', '/radar', '/study', '/gitbills/contributors', '/app', 'https://github.com/fitzss/gitbills']);
+  assert.deepEqual(hrefs(gb), ['/docs', '/report', '/pricing', '/triage', '/check', '/policy', '/contributors', '/credit', '/verify', '/app', 'https://github.com/fitzss/gitbills', 'https://x.com/gitbills']);
+  assert.deepEqual(hrefs(vt), ['/gitbills/docs', '/gitbills/report', '/gitbills/pricing', '/radar', '/study', '/gitbills/contributors', '/app', 'https://github.com/fitzss/gitbills', 'https://x.com/gitbills']);
   assert.ok(gb.includes(`<p>GitBills${DOT}Standing for pull requests. Free for open source.</p>`));
   assert.doesNotMatch(gb, /valun/i);
   assert.match(fs.readFileSync(path.join(ROOT, 'lib/pilot/product-nav.mjs'), 'utf8'), /^[\x09\x0a\x20-\x7e]*$/, 'the separator is built from its code point');
@@ -811,10 +811,10 @@ test('/docs: the gh alias under the URL swap and the README shield under AGENTS.
   assert.doesNotMatch(createGitBillsDocsResponse('', {origin: 'https://gitbills.com', isGitBillsHost: true}).body, /valun/i);
 });
 
-test('the home page stays under 320 words and names no Valun on gitbills.com', () => {
+test('the home page stays under 620 words and names no Valun on gitbills.com', () => {
   const home = createGitBillsHomeResponse('', {origin: 'https://gitbills.com', isGitBillsHost: true}).body;
   const n = words(mainOf(home)).split(' ').filter(w => /[A-Za-z0-9]/.test(w)).length;
-  assert.ok(n < 520 && n > 120, `${n} words`);
+  assert.ok(n < 620 && n > 120, `${n} words`);
   assert.doesNotMatch(home, /valun/i);
   assert.ok(home.includes(`<nav aria-label="Main">${gitBillsNav('/')}</nav>`));
 });

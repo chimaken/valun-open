@@ -1357,7 +1357,7 @@ function pageShell({title, description = null, canonical = null, origin = null, 
     canonical ? `<meta property="og:title" content="${esc(title)}">` : null,
     canonical && description ? `<meta property="og:description" content="${esc(description)}">` : null,
     canonical ? `<meta property="og:image" content="${esc(ogImage)}">\n<meta property="og:image:type" content="image/png">\n<meta property="og:image:width" content="1200">\n<meta property="og:image:height" content="630">` : null,
-    canonical ? `<meta name="twitter:card" content="summary_large_image">\n<meta name="twitter:title" content="${esc(title)}">${description ? `\n<meta name="twitter:description" content="${esc(description)}">` : ''}\n<meta name="twitter:image" content="${esc(ogImage)}">` : null,
+    canonical ? `<meta name="twitter:card" content="summary_large_image">\n<meta name="twitter:site" content="@gitbills">\n<meta name="twitter:creator" content="@Fitz_Doud">\n<meta name="twitter:title" content="${esc(title)}">${description ? `\n<meta name="twitter:description" content="${esc(description)}">` : ''}\n<meta name="twitter:image" content="${esc(ogImage)}">` : null,
   ].filter(Boolean).join('\n');
   const gateLink = gitBills ? '' : `${DOT}<a href="/gate">PR Gate</a>`;
   return keepCodeWhole(`<!doctype html>

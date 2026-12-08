@@ -117,6 +117,7 @@
 .vf-anchor-state { margin: 0 0 0.5rem; font-size: 0.95rem; }
 .vf-anchor-ok { color: var(--live); font-weight: 400; }
 .vf-anchor-wait { color: var(--work); font-weight: 400; }
+.vf-honesty-warn { color: var(--caution); font-weight: 400; }
 .vf-anchor .vf-values { margin: 0 0 0.7rem; }
 .vf-anchor .vf-values code { font-size: inherit; overflow-wrap: anywhere; word-break: break-all; }
 .vf-anchor .cmd pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.78rem; }

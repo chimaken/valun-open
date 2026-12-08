@@ -92,10 +92,14 @@ export function blake2b(data, length = 32) {
   return Uint8Array.from({length}, (_, i) => Number((h[i >> 3] >> BigInt(8 * (i & 7))) & 0xffn));
 }
 
-export async function sha256Hex(text) {
+export async function sha256BytesHex(bytes) {
   const subtle = globalThis.crypto?.subtle;
   if (!subtle) throw new Error('this browser offers no WebCrypto here: open the page over https, or on localhost');
-  return toHex(new Uint8Array(await subtle.digest('SHA-256', utf8(text))));
+  return toHex(new Uint8Array(await subtle.digest('SHA-256', bytes)));
+}
+
+export async function sha256Hex(text) {
+  return sha256BytesHex(utf8(text));
 }
 
 // The server's canonical JSON and terms hash (lib/pilot/core.mjs canonical, termsHash), byte for byte.
@@ -1615,6 +1619,379 @@ export const CARD_SPECIMEN = {
 };
 // specimen:end
 
+// ---------- Instrument 4: Bitcoin / Lightning HTLC & L1 CLTV Timeout Script Verifier (valun-htlc-proof/1) ----------
+
+export const HTLC_PROOF_PROTOCOL = 'valun-htlc-proof/1';
+export const HTLC_NETWORKS = Object.freeze(['bitcoin-regtest', 'bitcoin-testnet', 'bitcoin-signet', 'bitcoin-mainnet']);
+export const HTLC_GROUPS = Object.freeze([
+  {id: 'protocol', title: 'Protocol & network honesty'},
+  {id: 'preimage', title: 'Atomic HTLC preimage (SHA-256)'},
+  {id: 'script', title: 'Bitcoin L1 HTLC & CLTV witness script'},
+]);
+
+export const HTLC_SPECIMEN = Object.freeze({
+  protocol: 'valun-htlc-proof/1',
+  network: 'bitcoin-regtest',
+  preimage_hex: 'e4770cbbee458017dcbda4560d20ed0963558af02aa18c98d1c59a0e79b26d1d',
+  payment_hash_hex: '960afbc4a291506175d585fce9816c300423a4e019e36e65cb51cbffc776ce86',
+  claim_pubkey_hex: '03cc7914606aa078516f9f8db5e1f2810c65c5f141b35f05932425a1bed430f3ca',
+  refund_pubkey_hex: '03d667f8a49622a877d70f6f68d7f0929f838ac1f34508224584f3f7e85b13f926',
+  cltv_expiry_height: 500,
+  witness_script_hex: '63a820960afbc4a291506175d585fce9816c300423a4e019e36e65cb51cbffc776ce86882103cc7914606aa078516f9f8db5e1f2810c65c5f141b35f05932425a1bed430f3caac6702f401b1752103d667f8a49622a877d70f6f68d7f0929f838ac1f34508224584f3f7e85b13f926ac68',
+  witness_script_sha256: 'ab72b983be5d50a68c8bd8c32b3777921794688fe08ae1794c3ca50ca03e37ba',
+  p2wsh_script_pubkey_hex: '0020ab72b983be5d50a68c8bd8c32b3777921794688fe08ae1794c3ca50ca03e37ba',
+  amount_sats: 25000,
+});
+
+// Minimal Bitcoin CScriptNum push for positive CLTV lock height (1..0xffffffff).
+export function encodeCltvHeightPush(height) {
+  if (!Number.isSafeInteger(height) || height < 1 || height > 0xffffffff) {
+    throw new Error('cltv_expiry_height must be an integer between 1 and 4294967295');
+  }
+  if (height <= 16) return Uint8Array.of(0x50 + height);
+  const le = [];
+  let v = height;
+  while (v > 0) {
+    le.push(v & 0xff);
+    v = Math.floor(v / 256);
+  }
+  if (le[le.length - 1] & 0x80) le.push(0x00);
+  return Uint8Array.of(le.length, ...le);
+}
+
+export function buildCanonicalHtlcScriptHex({payment_hash_hex, claim_pubkey_hex, refund_pubkey_hex, cltv_expiry_height}) {
+  const ph = fromHex(payment_hash_hex);
+  const claim = fromHex(claim_pubkey_hex);
+  const refund = fromHex(refund_pubkey_hex);
+  if (ph.length !== 32) throw new Error('payment_hash_hex must be 32 bytes');
+  if (claim.length !== 33 || !decompress(claim)) throw new Error('claim_pubkey_hex must be a compressed secp256k1 point');
+  if (refund.length !== 33 || !decompress(refund)) throw new Error('refund_pubkey_hex must be a compressed secp256k1 point');
+  const cltvPush = encodeCltvHeightPush(cltv_expiry_height);
+  return toHex(concat(
+    Uint8Array.of(0x63, 0xa8, 0x20),
+    ph,
+    Uint8Array.of(0x88, 0x21),
+    claim,
+    Uint8Array.of(0xac, 0x67),
+    cltvPush,
+    Uint8Array.of(0xb1, 0x75, 0x21),
+    refund,
+    Uint8Array.of(0xac, 0x68),
+  ));
+}
+
+// Parses raw Bitcoin L1 HTLC witness script opcodes:
+// 0x63 (OP_IF) 0xa8 (OP_SHA256) 0x20 <32B payment_hash> 0x88 (OP_EQUALVERIFY) 0x21 <33B claim_pubkey> 0xac (OP_CHECKSIG)
+// 0x67 (OP_ELSE) <minimal CLTV height> 0xb1 (OP_CHECKLOCKTIMEVERIFY) 0x75 (OP_DROP) 0x21 <33B refund_pubkey> 0xac (OP_CHECKSIG) 0x68 (OP_ENDIF)
+export function parseHtlcWitnessScript(scriptHex) {
+  const bad = reason => ({ok: false, reason});
+  if (typeof scriptHex !== 'string' || !scriptHex.length || scriptHex.length > 512) {
+    return bad('witness_script_hex must be a non-empty lowercase hex string');
+  }
+  let raw;
+  try { raw = fromHex(scriptHex); } catch { return bad('witness_script_hex is not lowercase hex with whole bytes'); }
+  let pos = 0;
+  const needByte = (want, name) => {
+    if (pos >= raw.length) return `unexpected end of script where ${name} (0x${want.toString(16)}) belongs`;
+    const got = raw[pos++];
+    return got === want ? null : `expected ${name} (0x${want.toString(16)}) at byte ${pos - 1}, saw 0x${got.toString(16).padStart(2, '0')}`;
+  };
+  for (const [op, name] of [[0x63, 'OP_IF'], [0xa8, 'OP_SHA256'], [0x20, 'PUSH_32']]) {
+    const err = needByte(op, name);
+    if (err) return bad(err);
+  }
+  if (pos + 32 > raw.length) return bad('truncated 32-byte payment_hash push');
+  const payment_hash = toHex(raw.subarray(pos, pos + 32));
+  pos += 32;
+  for (const [op, name] of [[0x88, 'OP_EQUALVERIFY'], [0x21, 'PUSH_33']]) {
+    const err = needByte(op, name);
+    if (err) return bad(err);
+  }
+  if (pos + 33 > raw.length) return bad('truncated 33-byte claim_pubkey push');
+  const claim_pubkey = toHex(raw.subarray(pos, pos + 33));
+  pos += 33;
+  for (const [op, name] of [[0xac, 'OP_CHECKSIG'], [0x67, 'OP_ELSE']]) {
+    const err = needByte(op, name);
+    if (err) return bad(err);
+  }
+  if (pos >= raw.length) return bad('missing compact CLTV lock height push after OP_ELSE');
+  const pushOp = raw[pos++];
+  let cltv_expiry_height = 0;
+  if (pushOp >= 0x51 && pushOp <= 0x60) {
+    cltv_expiry_height = pushOp - 0x50;
+  } else if (pushOp >= 0x01 && pushOp <= 0x05) {
+    if (pos + pushOp > raw.length) return bad('truncated CLTV lock height push');
+    const numBytes = raw.subarray(pos, pos + pushOp);
+    pos += pushOp;
+    if (pushOp === 1 && numBytes[0] <= 16) return bad('non-minimal 1-byte push for small CLTV integer (0..16)');
+    if ((numBytes[pushOp - 1] & 0x80) !== 0) return bad('negative CScriptNum in CLTV lock height');
+    if ((numBytes[pushOp - 1] & 0x7f) === 0 && (pushOp === 1 || (numBytes[pushOp - 2] & 0x80) === 0)) {
+      return bad('non-minimal zero padding in CScriptNum CLTV lock height');
+    }
+    let acc = 0;
+    for (let i = 0; i < pushOp; i++) acc += numBytes[i] * (256 ** i);
+    if (!Number.isSafeInteger(acc) || acc < 1 || acc > 0xffffffff) {
+      return bad('CLTV lock height exceeds uint32 locktime bounds');
+    }
+    cltv_expiry_height = acc;
+  } else {
+    return bad(`invalid CLTV height push opcode 0x${pushOp.toString(16).padStart(2, '0')} after OP_ELSE`);
+  }
+  for (const [op, name] of [[0xb1, 'OP_CHECKLOCKTIMEVERIFY'], [0x75, 'OP_DROP'], [0x21, 'PUSH_33']]) {
+    const err = needByte(op, name);
+    if (err) return bad(err);
+  }
+  if (pos + 33 > raw.length) return bad('truncated 33-byte refund_pubkey push');
+  const refund_pubkey = toHex(raw.subarray(pos, pos + 33));
+  pos += 33;
+  for (const [op, name] of [[0xac, 'OP_CHECKSIG'], [0x68, 'OP_ENDIF']]) {
+    const err = needByte(op, name);
+    if (err) return bad(err);
+  }
+  if (pos !== raw.length) return bad(`trailing bytes after OP_ENDIF (${raw.length - pos} extra byte(s))`);
+  return {
+    ok: true,
+    payment_hash,
+    claim_pubkey,
+    refund_pubkey,
+    cltv_expiry_height,
+    opcodes: `OP_IF OP_SHA256 <32B:${payment_hash.slice(0, 12)}...> OP_EQUALVERIFY <33B:${claim_pubkey.slice(0, 10)}...> OP_CHECKSIG OP_ELSE <${cltv_expiry_height}> OP_CHECKLOCKTIMEVERIFY OP_DROP <33B:${refund_pubkey.slice(0, 10)}...> OP_CHECKSIG OP_ENDIF`,
+  };
+}
+
+export function parseHtlcProof(text) {
+  if (typeof text !== 'string') return {error: 'there is no JSON to read'};
+  if (text.length > MAX_RECEIPT_CHARS) return {error: 'it is longer than an HTLC reserve proof (over 200,000 characters)'};
+  let value;
+  try { value = JSON.parse(text); } catch (e) { return {error: `not readable JSON (${String(e.message).slice(0, 160)})`}; }
+  if (!isObj(value)) return {error: 'an HTLC reserve proof is one JSON object'};
+  const twice = duplicateKey(text);
+  if (twice !== null) return {error: `the name "${twice.slice(0, 60)}" appears twice in one object, so a reader and a checker could see different values`};
+  return {proof: value};
+}
+
+export function tamperHtlcPreimage(proof) {
+  const copy = structuredClone(proof);
+  const field = typeof copy?.preimage_hex === 'string' ? 'preimage_hex' : (typeof copy?.preimage === 'string' ? 'preimage' : null);
+  const raw = field ? copy[field] : null;
+  if (!raw || !/^[0-9a-f]{64}$/.test(raw)) return null;
+  const flipped = raw.slice(0, -1) + (parseInt(raw.at(-1), 16) ^ 1).toString(16);
+  copy[field] = flipped;
+  return {proof: copy, change: {path: field, from: `...${raw.slice(-8)}`, to: `...${flipped.slice(-8)}`}};
+}
+
+export function tamperHtlcScript(proof) {
+  const copy = structuredClone(proof);
+  const field = typeof copy?.witness_script_hex === 'string'
+    ? 'witness_script_hex'
+    : (typeof copy?.redeem_script_hex === 'string' ? 'redeem_script_hex' : null);
+  const raw = field ? copy[field] : null;
+  if (!raw || !/^[0-9a-f]+$/.test(raw) || raw.length < 160) return null;
+  // Flip OP_CHECKLOCKTIMEVERIFY (0xb1) -> OP_NOP (0x61) inside the timeout branch.
+  const b1Index = raw.indexOf('b17521', 140);
+  if (b1Index < 0) return null;
+  const tampered = `${raw.slice(0, b1Index)}61${raw.slice(b1Index + 2)}`;
+  copy[field] = tampered;
+  return {proof: copy, change: {path: `${field} (CLTV opcode)`, from: '0xb1 (OP_CHECKLOCKTIMEVERIFY)', to: '0x61 (OP_NOP)'}};
+}
+
+export async function verifyHtlcReserveProof(input) {
+  const unread = error => ({
+    ok: false,
+    protocol: HTLC_PROOF_PROTOCOL,
+    error,
+    network: null,
+    is_mainnet: false,
+    mainnet_value: false,
+    honesty_warning: null,
+    preimage_verified: false,
+    computed_payment_hash: null,
+    extracted: null,
+    checks: [],
+    passed: 0,
+    total: 0,
+    failed: [],
+    proof: null,
+  });
+  let p = input;
+  if (typeof input === 'string') {
+    const parsed = parseHtlcProof(input);
+    if (parsed.error) return unread(parsed.error);
+    p = parsed.proof;
+  }
+  if (!isObj(p)) return unread('an HTLC reserve proof is one JSON object');
+
+  const network = typeof p.network === 'string' && p.network.trim() ? p.network.trim() : null;
+  const isMainnet = network === 'bitcoin-mainnet';
+  const honestyWarning = !isMainnet
+    ? `Constitutional Evidence Honesty (${network ?? 'untagged'}): non-mainnet regtest and testnet proofs carry no monetary value, and tracker records alone never prove Bitcoin L1 state without a confirmed transaction and preimage.`
+    : 'Offline math proves SHA-256 preimage match and L1 CLTV opcode structure; verify unspent or confirmed UTXO state directly on your own Bitcoin node.';
+
+  const preimageHex = typeof p.preimage_hex === 'string' ? p.preimage_hex : (typeof p.preimage === 'string' ? p.preimage : null);
+  const paymentHashHex = typeof p.payment_hash_hex === 'string' ? p.payment_hash_hex : (typeof p.payment_hash === 'string' ? p.payment_hash : null);
+  const scriptHex = typeof p.witness_script_hex === 'string'
+    ? p.witness_script_hex
+    : (typeof p.redeem_script_hex === 'string' ? p.redeem_script_hex : (typeof p.script_hex === 'string' ? p.script_hex : null));
+  const statedClaimKey = typeof p.claim_pubkey_hex === 'string' ? p.claim_pubkey_hex : (typeof p.claim_pubkey === 'string' ? p.claim_pubkey : null);
+  const statedRefundKey = typeof p.refund_pubkey_hex === 'string' ? p.refund_pubkey_hex : (typeof p.refund_pubkey === 'string' ? p.refund_pubkey : null);
+  const statedCltv = p.cltv_expiry_height;
+
+  let computedPaymentHash = null;
+  let preimageError = null;
+  if (typeof preimageHex === 'string' && HASH_RE.test(preimageHex)) {
+    try { computedPaymentHash = await sha256BytesHex(fromHex(preimageHex)); }
+    catch (e) { preimageError = String(e.message); }
+  }
+
+  const parsedScript = parseHtlcWitnessScript(scriptHex);
+  let computedScriptSha256 = null;
+  if (typeof scriptHex === 'string' && /^[0-9a-f]+$/.test(scriptHex) && scriptHex.length % 2 === 0) {
+    try { computedScriptSha256 = await sha256BytesHex(fromHex(scriptHex)); } catch { computedScriptSha256 = null; }
+  }
+
+  const checks = [];
+  const check = (id, group, kind, title, run) => {
+    let out;
+    try { out = run(); } catch (e) { out = no(`this could not be checked: ${String(e.message).slice(0, 160)}`); }
+    checks.push({id, group, kind, title, status: out.status, detail: out.detail, values: out.values ?? []});
+  };
+
+  check('htlc_protocol', 'protocol', 'shape', 'HTLC proof protocol', () => (
+    p.protocol === HTLC_PROOF_PROTOCOL
+      ? yes(`Names ${HTLC_PROOF_PROTOCOL}.`)
+      : no(`Names ${show(p.protocol)}; expected ${HTLC_PROOF_PROTOCOL}.`)
+  ));
+
+  check('htlc_network', 'protocol', 'shape', 'Bitcoin network tag & Evidence Honesty', () => {
+    if (!network || !HTLC_NETWORKS.includes(network)) {
+      return no(`network must be one of ${HTLC_NETWORKS.join(', ')} (got ${show(p.network)}).`);
+    }
+    return yes(honestyWarning, [['network', network], ['mainnet value', isMainnet ? 'mainnet tag stated (verify UTXO on node)' : 'none (test / regtest proof)']]);
+  });
+
+  check('preimage_sha256', 'preimage', 'hash', 'WebCrypto SHA-256(preimage) == payment_hash', () => {
+    if (typeof preimageHex !== 'string' || !HASH_RE.test(preimageHex)) {
+      return no('preimage_hex must be 32 bytes (64 lowercase hex characters).');
+    }
+    if (typeof paymentHashHex !== 'string' || !HASH_RE.test(paymentHashHex)) {
+      return no('payment_hash_hex must be 32 bytes (64 lowercase hex characters).');
+    }
+    if (preimageError) return no(preimageError);
+    const same = computedPaymentHash === paymentHashHex;
+    const values = [
+      ['preimage', preimageHex],
+      ['stated payment_hash', paymentHashHex],
+      ['computed sha256(preimage)', computedPaymentHash, !same],
+    ];
+    return same
+      ? yes('Exact 32-byte match: sha256(preimage) equals payment_hash, proving atomic BOLT11 / HTLC preimage knowledge.', values)
+      : no('sha256(preimage) does not equal payment_hash: this preimage cannot unlock this HTLC.', values);
+  });
+
+  check('witness_script_opcodes', 'script', 'script', 'Canonical L1 HTLC & CLTV witness script opcodes', () => {
+    if (!parsedScript.ok) {
+      return no(`Script rejected: ${parsedScript.reason}.`);
+    }
+    return yes('Parsed canonical Bitcoin L1 HTLC witness script (OP_IF OP_SHA256 <32B> OP_EQUALVERIFY <33B> OP_CHECKSIG OP_ELSE <height> OP_CHECKLOCKTIMEVERIFY OP_DROP <33B> OP_CHECKSIG OP_ENDIF).', [
+      ['opcodes', parsedScript.opcodes],
+      ['extracted payment_hash', parsedScript.payment_hash],
+      ['extracted cltv_expiry_height', String(parsedScript.cltv_expiry_height)],
+    ]);
+  });
+
+  check('script_hash_lock_match', 'script', 'match', 'Script OP_SHA256 hash lock matches payment_hash', () => {
+    if (!parsedScript.ok) return no('cannot compare script payment_hash until witness script opcodes parse cleanly');
+    if (typeof paymentHashHex !== 'string' || !HASH_RE.test(paymentHashHex)) return no('payment_hash_hex is missing or invalid');
+    const same = parsedScript.payment_hash === paymentHashHex;
+    return same
+      ? yes('The 32-byte digest pushed inside OP_IF OP_SHA256 ... OP_EQUALVERIFY matches payment_hash_hex byte for byte.', [
+        ['script payment_hash', parsedScript.payment_hash],
+        ['receipt payment_hash', paymentHashHex],
+      ])
+      : no('The 32-byte digest inside the L1 script does not match payment_hash_hex.', [
+        ['script payment_hash', parsedScript.payment_hash, true],
+        ['receipt payment_hash', paymentHashHex],
+      ]);
+  });
+
+  check('script_keys_and_cltv', 'script', 'match', 'Claim key, refund key & CLTV lock height on secp256k1', () => {
+    if (!parsedScript.ok) return no('cannot inspect keys and CLTV lock height until witness script opcodes parse cleanly');
+    const claimOnCurve = KEY_RE.test(parsedScript.claim_pubkey) && !!decompress(fromHex(parsedScript.claim_pubkey));
+    const refundOnCurve = KEY_RE.test(parsedScript.refund_pubkey) && !!decompress(fromHex(parsedScript.refund_pubkey));
+    if (!claimOnCurve) return no('extracted 33-byte claim_pubkey is not a valid compressed point on secp256k1');
+    if (!refundOnCurve) return no('extracted 33-byte refund_pubkey is not a valid compressed point on secp256k1');
+    if (parsedScript.claim_pubkey === parsedScript.refund_pubkey) {
+      return no('claim_pubkey and refund_pubkey inside the HTLC script must be two distinct secp256k1 keys');
+    }
+    const mismatches = [];
+    if (statedClaimKey !== null && statedClaimKey !== parsedScript.claim_pubkey) {
+      mismatches.push(`stated claim_pubkey_hex differs from script (${show(statedClaimKey)})`);
+    }
+    if (statedRefundKey !== null && statedRefundKey !== parsedScript.refund_pubkey) {
+      mismatches.push(`stated refund_pubkey_hex differs from script (${show(statedRefundKey)})`);
+    }
+    if (statedCltv !== undefined && statedCltv !== parsedScript.cltv_expiry_height) {
+      mismatches.push(`stated cltv_expiry_height (${show(statedCltv)}) differs from script opcode (${parsedScript.cltv_expiry_height})`);
+    }
+    const values = [
+      ['claim_pubkey', parsedScript.claim_pubkey],
+      ['refund_pubkey', parsedScript.refund_pubkey],
+      ['cltv_expiry_height', String(parsedScript.cltv_expiry_height)],
+    ];
+    return mismatches.length
+      ? no(`Receipt fields disagree with raw L1 script opcodes: ${mismatches.join('; ')}.`, values)
+      : yes(`Both keys lie on secp256k1, and the OP_ELSE timeout branch enforces OP_CHECKLOCKTIMEVERIFY at block height ${parsedScript.cltv_expiry_height}.`, values);
+  });
+
+  check('p2wsh_commitment', 'script', 'hash', 'P2WSH witness script SHA-256 commitment', () => {
+    if (!parsedScript.ok || !computedScriptSha256) return no('cannot compute P2WSH script digest from invalid witness_script_hex');
+    const computedP2wsh = `0020${computedScriptSha256}`;
+    if (p.witness_script_sha256 !== undefined && p.witness_script_sha256 !== computedScriptSha256) {
+      return no('stated witness_script_sha256 does not match SHA-256(witness_script_hex).', [
+        ['stated', String(p.witness_script_sha256)],
+        ['computed', computedScriptSha256, true],
+      ]);
+    }
+    if (p.p2wsh_script_pubkey_hex !== undefined && p.p2wsh_script_pubkey_hex !== computedP2wsh) {
+      return no('stated p2wsh_script_pubkey_hex does not match 0020 || SHA-256(witness_script_hex).', [
+        ['stated', String(p.p2wsh_script_pubkey_hex)],
+        ['computed', computedP2wsh, true],
+      ]);
+    }
+    return yes('SegWit v0 P2WSH output scriptPubKey is 0x00 0x20 followed by SHA-256(witness_script).', [
+      ['witness_script_sha256', computedScriptSha256],
+      ['p2wsh_script_pubkey_hex', computedP2wsh],
+    ]);
+  });
+
+  const failed = checks.filter(c => c.status !== 'pass').map(c => c.id);
+  const preimageVerified = !failed.includes('preimage_sha256');
+  return {
+    ok: failed.length === 0,
+    protocol: HTLC_PROOF_PROTOCOL,
+    error: null,
+    network,
+    is_mainnet: isMainnet,
+    mainnet_value: isMainnet,
+    honesty_warning: honestyWarning,
+    preimage_verified: preimageVerified,
+    computed_payment_hash: computedPaymentHash,
+    extracted: parsedScript.ok ? {
+      payment_hash: parsedScript.payment_hash,
+      claim_pubkey: parsedScript.claim_pubkey,
+      refund_pubkey: parsedScript.refund_pubkey,
+      cltv_expiry_height: parsedScript.cltv_expiry_height,
+      witness_script_sha256: computedScriptSha256,
+      p2wsh_script_pubkey_hex: computedScriptSha256 ? `0020${computedScriptSha256}` : null,
+    } : null,
+    checks,
+    passed: checks.length - failed.length,
+    total: checks.length,
+    failed,
+    proof: p,
+  };
+}
+
 // ---------- the clearing orrery: a model, not the network ----------
 // Six made-up agents. A note is what its issuer owes its holder: face, the part portable cover rides on (covered), and
 // the part held because the backer paid it (held). As the server's lot ledger does (lib/pilot/lots.mjs): covered units
@@ -1863,7 +2240,7 @@ function svg(doc, tag, attrs = {}, ...kids) {
   return node;
 }
 const GLYPHS = {pass: '✓', fail: '✕', missing: '–'};
-const KINDS = {shape: 'form', match: 'match', hash: 'hash', sig: 'signature', proof: 'AVL+ proof'};
+const KINDS = {shape: 'form', match: 'match', hash: 'hash', sig: 'signature', proof: 'AVL+ proof', script: 'L1 script'};
 const short = key => (typeof key === 'string' && key.length > 14 ? `${key.slice(0, 8)}…${key.slice(-4)}` : key ?? '');
 const resourceCount = () => globalThis.performance?.getEntriesByType?.('resource')?.length ?? null;
 
@@ -1949,7 +2326,7 @@ function renderBoundary(doc, result) {
 }
 
 // `cards`: the card checker (startCardCheck), which takes a budget card or an AVL+ proof pasted here.
-function startDissector(doc, cards = null) {
+function startDissector(doc, cards = null, htlc = null) {
   const $ = id => doc.getElementById(id);
   const editor = $('receipt-json');
   let base = SPECIMEN, written = '', latest = 0;
@@ -2003,6 +2380,11 @@ function startDissector(doc, cards = null) {
   $('tamper-sig').addEventListener('click', () => tamper(tamperBackerSignature, 'This receipt has no backer signature to change.'));
   $('verify-pasted').addEventListener('click', () => {
     const parsed = parseReceipt(editor.value);
+    if (parsed.receipt && htlc && parsed.receipt.protocol === HTLC_PROOF_PROTOCOL) {
+      htlc.check(editor.value);
+      changed('That JSON is a Bitcoin / Lightning HTLC reserve proof (valun-htlc-proof/1), not a note receipt: it is checked below, under “Check a Bitcoin / Lightning HTLC & L1 CLTV timeout script”.');
+      return;
+    }
     if (parsed.receipt && cards && proofKind(parsed.receipt)) {
       cards.check(editor.value);
       changed(proofKind(parsed.receipt) === 'mandate' ? 'That JSON is a signed mandate (valun-mandate/1), not a note receipt: it is checked below, under “Check a budget card against its tracker box”.'
@@ -2340,8 +2722,122 @@ function startOrrery(doc) {
   render();
 }
 
+function renderHtlcVerdict(doc, result) {
+  const $ = id => doc.getElementById(id);
+  const box = $('htlc-instrument');
+  box.classList.toggle('is-ok', result.ok);
+  box.classList.toggle('is-broken', !result.ok);
+  const glyph = el(doc, 'span', {class: 'vf-glyph', 'aria-hidden': 'true'}, result.ok ? GLYPHS.pass : GLYPHS.fail);
+  const words = result.error ? 'This is not an HTLC proof the page can check'
+    : result.ok ? `${result.passed} of ${result.total} checks pass` : `${result.total - result.passed} of ${result.total} checks fail`;
+  $('htlc-verdict').replaceChildren(glyph, ' ', words);
+  const lines = $('htlc-verdict-failed');
+  const summary = $('htlc-summary');
+  if (result.error) {
+    summary.hidden = true;
+    lines.replaceChildren(`Refused: ${result.error}.`);
+    return;
+  }
+  if (result.ok) {
+    lines.replaceChildren('WebCrypto SHA-256(preimage) == payment_hash and canonical Bitcoin L1 HTLC / CLTV witness script opcodes verified offline.');
+  } else {
+    const titles = new Map(result.checks.map(c => [c.id, c.title]));
+    const links = result.failed.flatMap((id, i) => [i ? ', ' : '', el(doc, 'a', {href: `#htlc-check-${id}`}, titles.get(id))]);
+    lines.replaceChildren('Refused. Broken: ', ...links, '.');
+  }
+  if (result.extracted || result.network) {
+    summary.hidden = false;
+    $('htlc-network-banner').replaceChildren(
+      el(doc, 'strong', {class: result.is_mainnet ? 'vf-anchor-ok' : 'vf-honesty-warn'},
+        result.is_mainnet ? 'Mainnet network tag' : `! ${result.network ?? 'untagged'} (no monetary value)`),
+      ' ',
+      result.honesty_warning ?? '',
+    );
+    $('htlc-network').textContent = result.network ?? 'invalid';
+    $('htlc-payment-hash').textContent = result.extracted?.payment_hash ?? result.computed_payment_hash ?? 'invalid';
+    $('htlc-claim-key').textContent = result.extracted?.claim_pubkey ?? 'invalid';
+    $('htlc-refund-key').textContent = result.extracted?.refund_pubkey ?? 'invalid';
+    $('htlc-cltv-height').textContent = result.extracted ? `${result.extracted.cltv_expiry_height} blocks` : 'invalid';
+    $('htlc-p2wsh').textContent = result.extracted?.p2wsh_script_pubkey_hex ?? 'invalid';
+  } else {
+    summary.hidden = true;
+  }
+}
+
+function renderHtlcChecks(doc, result) {
+  const groups = HTLC_GROUPS.map(group => {
+    const rows = result.checks.filter(c => c.group === group.id);
+    if (!rows.length) return null;
+    const head = el(doc, 'h4', {}, el(doc, 'span', {}, group.title), el(doc, 'span', {class: 'vf-count'}, `${rows.filter(c => c.status === 'pass').length} of ${rows.length}`));
+    const items = rows.map(c => {
+      const values = c.values.length ? el(doc, 'dl', {class: 'vf-values'}, c.values.flatMap(([label, value, differs]) => [
+        el(doc, 'dt', {}, label), el(doc, 'dd', differs ? {class: 'differs'} : {}, value)])) : null;
+      return el(doc, 'li', {class: `vf-check ${c.status}`, id: `htlc-check-${c.id}`},
+        el(doc, 'span', {class: 'vf-glyph', 'aria-hidden': 'true'}, GLYPHS[c.status]),
+        el(doc, 'div', {class: 'vf-check-body'},
+          el(doc, 'p', {class: 'vf-check-title'}, el(doc, 'span', {}, c.title), el(doc, 'span', {class: 'vf-kind'}, KINDS[c.kind]),
+            el(doc, 'span', {class: 'vf-status'}, c.status)),
+          el(doc, 'p', {class: 'vf-detail'}, c.detail),
+          values));
+    });
+    return el(doc, 'section', {class: 'vf-group'}, head, el(doc, 'ol', {class: 'vf-checks'}, items));
+  });
+  doc.getElementById('htlc-checks').replaceChildren(...groups.filter(Boolean));
+}
+
+function startHtlcCheck(doc) {
+  const $ = id => doc.getElementById(id);
+  const editor = $('htlc-json');
+  if (!editor) return null;
+  let base = null, written = '', latest = 0;
+  const write = proof => { written = JSON.stringify(proof, null, 2); editor.value = written; };
+  const changed = (change, line = -1) => {
+    if (!change) { $('htlc-change').replaceChildren(); return; }
+    if (typeof change === 'string') { $('htlc-change').replaceChildren(change); return; }
+    $('htlc-change').replaceChildren(line < 0 ? 'One value changed: ' : `One value changed, on line ${line + 1}: `, el(doc, 'code', {}, change.path),
+      ' from ', el(doc, 'code', {}, change.from), ' to ', el(doc, 'strong', {}, change.to));
+  };
+  async function run() {
+    const mine = ++latest;
+    const before = resourceCount();
+    const result = await verifyHtlcReserveProof(editor.value);
+    const after = resourceCount();
+    if (mine !== latest) return;
+    renderHtlcVerdict(doc, result);
+    renderHtlcChecks(doc, result);
+    $('net-count').textContent = before === null ? '' : `The last check made ${after - before} network requests, as your browser counts them.`;
+  }
+  const check = () => run().catch(e => { $('htlc-verdict').textContent = 'The check could not run'; $('htlc-verdict-failed').textContent = String(e.message); });
+  function tamper(change, none) {
+    let proof = base;
+    if (editor.value !== written || !proof) {
+      const parsed = parseHtlcProof(editor.value);
+      if (parsed.error) { changed(`The editor holds no readable HTLC proof: ${parsed.error}. Load the regtest specimen, then tamper.`); return; }
+      proof = parsed.proof;
+    }
+    const out = change(proof);
+    if (!out) { changed(none); return; }
+    base = proof;
+    const before = JSON.stringify(proof, null, 2);
+    write(out.proof);
+    changed(out.change, firstDifference(before, written));
+    check();
+  }
+  $('htlc-load').addEventListener('click', () => { base = HTLC_SPECIMEN; write(base); editor.scrollTop = 0; changed(null); check(); });
+  $('htlc-tamper-preimage').addEventListener('click', () => tamper(tamperHtlcPreimage, 'This proof has no 32-byte preimage_hex to tamper.'));
+  $('htlc-tamper-script').addEventListener('click', () => tamper(tamperHtlcScript, 'This proof has no canonical CLTV witness script to tamper.'));
+  $('htlc-verify').addEventListener('click', () => {
+    const parsed = parseHtlcProof(editor.value);
+    if (parsed.proof) { base = parsed.proof; written = editor.value; }
+    changed(null);
+    check();
+  });
+  return {check: text => { editor.value = text; written = text; base = parseHtlcProof(text).proof ?? null; changed(null); check(); }};
+}
+
 if (typeof document !== 'undefined' && typeof window !== 'undefined') {
   const cards = startCardCheck(document);
-  startDissector(document, cards);
+  const htlc = startHtlcCheck(document);
+  startDissector(document, cards, htlc);
   startOrrery(document);
 }

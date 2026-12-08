@@ -117,7 +117,7 @@ export const RESERVED_FIRST_SEGMENTS = Object.freeze([
   'topup', 'audit', 'badge', 'og', 'gitbills', 'owner', 'admin', 'public', 'assets', 'media', '.well-known', 'favicon.ico',
   'robots.txt', 'sitemap.xml', 'llms.txt', 'skill.md', 'agents.md', 'feed.xml',
   'xray', 'cover', 'endorse', 'memory', 'verify', 'fonts', 'a2a', 'favicon.svg', 'skill-testnet.md', 'llms-testnet.txt',
-  'docs', 'pricing', 'contributors', 'policy', 'overview', 'bounties', 'report', 'github.user.js',
+  'docs', 'pricing', 'contributors', 'policy', 'overview', 'bounties', 'report', 'credit', 'github.user.js',
 ]);
 const RESERVED = new Set(RESERVED_FIRST_SEGMENTS);
 export const PR_NUMBER_RE = /^[1-9][0-9]{0,6}$/;
@@ -1408,6 +1408,8 @@ ${nextSection}
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="${esc(alt)}">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@gitbills">
+<meta name="twitter:creator" content="@Fitz_Doud">
 <meta name="twitter:title" content="${esc(title)}">
 <meta name="twitter:description" content="${esc(description)}">
 <meta name="twitter:image" content="${esc(v.og_image_url)}">
@@ -1773,6 +1775,8 @@ ${list}
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@gitbills">
+<meta name="twitter:creator" content="@Fitz_Doud">
 <meta name="twitter:title" content="${esc(title)}">
 <meta name="twitter:description" content="${esc(description)}">
 <meta name="twitter:image" content="${esc(ogImage)}">

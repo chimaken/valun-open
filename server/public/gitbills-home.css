@@ -132,6 +132,7 @@ html:has(> body.gb) { background: #07090e; }
 .gb-roles { padding: 4rem 0 5rem; border-top: 1px solid var(--gb-border); }
 .gb-roles h2 { margin: 0 0 2rem; font-size: clamp(1.6rem, 3.4vw, 2.3rem); font-weight: 540; letter-spacing: -0.02em; }
 .gb-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; overflow: hidden; background: var(--gb-border); border: 1px solid var(--gb-border); border-radius: 16px; }
+.gb-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .gb-role { display: flex; flex-direction: column; gap: 0.9rem; min-width: 0; padding: 2rem; background: var(--gb-raised); }
 .gb-role h3 { margin: 0; font-size: 1.2rem; font-weight: 560; letter-spacing: -0.01em; }
 .gb-role p { margin: 0; max-width: 34em; color: var(--gb-muted); }
@@ -233,7 +234,7 @@ html:has(> body.gb) { background: #07090e; }
 .gb .gb-foot nav ul { margin-top: 0.4rem; }
 
 @media (max-width: 760px) {
-  .gb-grid { grid-template-columns: minmax(0, 1fr); }
+  .gb-grid, .gb-grid-3 { grid-template-columns: minmax(0, 1fr); }
   .gb-role { padding: 1.5rem; }
 }
 @media (max-width: 640px) {

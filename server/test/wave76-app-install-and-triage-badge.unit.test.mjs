@@ -394,7 +394,7 @@ test('/app: no script, /study\'s CSP, each host\'s nav and card, three paths sid
   }
   // GITBILLS_NAV (Wave 83's five links) ends with /app (Install); PRODUCT_NAV is as Wave 75 left it (W74-RT-09 holds both whole).
   assert.ok(!PRODUCT_NAV.some(([href]) => href === '/app') && GITBILLS_NAV.at(-1)[0] === '/app');
-  assert.equal(GITBILLS_NAV.length, 5);
+  assert.equal(GITBILLS_NAV.length, 6);
   assert.equal(PRODUCT_NAV.length, 14);
 });
 

@@ -654,12 +654,12 @@ const TRACKING_PARAM_RE = /^(?:utm_[a-z_]{1,32}|fbclid|gclid|msclkid|mc_[ce]id|r
 const FORMATS = new Set(['html', 'json']);
 const QUERY_MAX = 512;
 const QUERY_HELP = 'Use only format=html or format=json and preset=<one of the four preset names>, each at most once.';
-const DEFAULT_VERSION = '0.9.30';
+const DEFAULT_VERSION = '0.9.32';
 const CLIENT_RE = /^valun==((?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,3}))$/;
 const WORKFLOW_PATH = '.github/workflows/valun-gate.yml';
 const GITBILLS_WORKFLOW_PATH = '.github/workflows/gitbills.yml';
-const GITBILLS_STANDALONE_RELEASE = 'v0.3.3';
-const GITBILLS_STANDALONE_COMMIT = '9322594ec3c0b35d3a68bace190cf9f473dfa6e1';
+const GITBILLS_STANDALONE_RELEASE = 'v0.4.1';
+const GITBILLS_STANDALONE_COMMIT = 'cefced26a3d629fd5de0b447acfe609e9bc14014';
 const GITBILLS_STANDALONE_USES = `fitzss/gitbills@${GITBILLS_STANDALONE_COMMIT}`;
 const GITBILLS_STANDALONE_YAML = [
   'name: GitBills PR Gate',
@@ -842,6 +842,8 @@ function renderCheckPage(p, {isGitBillsHost}) {
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="${esc(ogAlt)}">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@gitbills">
+<meta name="twitter:creator" content="@Fitz_Doud">
 <meta name="twitter:title" content="${esc(SHORT_TITLE)}">
 <meta name="twitter:description" content="${esc(DESCRIPTION)}">
 <meta name="twitter:image" content="${esc(ogImage)}">
@@ -926,7 +928,7 @@ ${preset ? fieldText(preset.body) : ''}</textarea>
 // page (W74-RT-11); when it asked for JSON (format=json in the query or the format option), it throws PilotError
 // invalid_query (400), as lib/http.mjs answers any PilotError. An invalid format or origin option throws the same.
 // actionSha overrides the SHA the install workflow pins (tests); left out, it is the release's (buildGatePayload).
-export function createCheckResponse(query, {origin = 'https://gitbills.com', isGitBillsHost = true, format = 'html', client = 'valun==0.9.30', actionSha} = {}) {
+export function createCheckResponse(query, {origin = 'https://gitbills.com', isGitBillsHost = true, format = 'html', client = 'valun==0.9.32', actionSha} = {}) {
   const gitBills = isGitBillsHost === true;
   let q;
   try {

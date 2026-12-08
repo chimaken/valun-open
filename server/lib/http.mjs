@@ -30,11 +30,16 @@ import {RADAR_PAGE_PATH, createRadarResponse} from './pilot/gitbills-radar.mjs';
 import {createGitBillsHomeResponse, createGitBillsDocsResponse, createGitBillsPricingResponse, renderGitBillsHomeClientScript, renderPureGitBillsLlmsTxt, HOME_SCRIPT_HEADERS, GITBILLS_HOME_SCRIPT_PATH, GITBILLS_OG_IMAGE_PATH, GITBILLS_FAVICON_SVG} from './pilot/gitbills-home.mjs';
 import {gitBillsNav} from './pilot/product-nav.mjs';
 import {createGitBillsReportResponse, GITBILLS_REPORT_OG_IMAGE_PATH} from './pilot/gitbills-report.mjs';
+import {createGitBillsCreditResponse, GITBILLS_CREDIT_OG_IMAGE_PATH} from './pilot/gitbills-credit.mjs';
 import {createGitBillsUserscriptResponse, USERSCRIPT_PATH} from './pilot/gitbills-userscript.mjs';
-import {renderBrandOgPng, renderReportOgPng, pngOgHeaders, pngOgNotModified} from './pilot/gitbills-png-og.mjs';
+import {renderBrandOgPng, renderReportOgPng, renderCreditOgPng, pngOgHeaders, pngOgNotModified} from './pilot/gitbills-png-og.mjs';
 import {createAgentsPolicyCache, createAgentsPolicyResponse, createAgentsPolicyBadgeResponse, fetchDefaultBranchAgentsMd, matchAgentsPolicyPath} from './pilot/gitbills-agents-policy.mjs';
 import {createStandingStore, createStandingResponse, createStandingBadgeResponse, createStandingCardResponse, createStandingApiResponse, standingPassportLogin, standingWantsGithubRecord,
-  fetchPublicGitHubStandingStatus, GITHUB_RECORD_WAIT_MS} from './pilot/gitbills-standing.mjs';
+  fetchPublicGitHubStandingStatus, githubStandingReaderFor, GITHUB_RECORD_WAIT_MS, toWireJson} from './pilot/gitbills-standing.mjs';
+import {
+  GITHUB_BIND_PATH, GITHUB_BINDINGS_PATH, GITHUB_BIND_MAX_BYTES, GITHUB_BIND_HEADERS,
+  bindGithubIdentity, getGithubBinding, createGithubBindingsGetResponse,
+} from './pilot/gitbills-github-bind.mjs';
 import {defaultPublicGitHubFetch} from './pilot/github-public-fetch.mjs';
 import {createPortableCoverResponse} from './pilot/gitbills-cover.mjs';
 import {createProbePreviewResponse} from './pilot/gitbills-probe-preview.mjs';
@@ -163,9 +168,9 @@ export function byteRange(header, size) {
 // the landing too, on any host.
 const HOME_HOSTS = new Set(['valun.tech', 'www.valun.tech']);
 export const GITBILLS_HOSTS = new Set(['gitbills.com', 'www.gitbills.com']);
-const GITBILLS_SEALED_UI_RE = /^\/gitbills\/?$|^\/(?:gitbills\/)?(?:circulate|endorse|houses|houses\.js|zcash|tab|coop|bond|tasks|network|start|home|trust|bills|counters|bounties|topup|audit|launch|leaderboard|demo|cases|specialists|claim|claim\.js|cover|probe|scan|pioneer|xray|install|maintainers|memory|verify|feed\.xml)(?:\/|$)|^\/(?:bill|counter|agent|backer|loop)(?:\/|$)|^\/(?:pilot(?:\.js|\.css|\/?$)|app\.js$|styles\.css$|home\.(?:js|css)$|loop\.css$|counter\.css$|houses\.css$|story\.(?:js|css)$|trust\.(?:js|css)$|start\.(?:js|css)$|memory\.(?:js|css)$|verify\.(?:js|css)$|evidence-attacks\.json$|who\.js$|og\.png$|media\/)|^\/(?:skill\.md|skill-testnet\.md|skill-local\.md|agents\.md|llms-testnet\.txt|llms-local\.txt|\.well-known\/(?:valun-release|agent-card)\.json|a2a)$/;
-const GITBILLS_SEALED_API_RE = /^\/pilot\/v1\/(?:info|clearing|chain|participants|loops?|deals|offers|notes|bills|counters|endorse|reserves|ledger|tabs|coop|zcash|bonds|microtasks|mainnet-proofs|join|me)(?:\/|$)|^\/pilot\/v1\/gitbills\/(?:cases|demo|specialists|claim-lookup|cover|probe-preview|probe-request|xray|network|pioneer|feed|repo-scan|bounties|topup-quote|audit-pr|launch-issue|launch-request|leaderboard)(?:\/|$)/;
-const GITBILLS_TRAILING_SLASH_RE = /^(\/(?:gitbills\/)?(?:docs|pricing|report|triage|policy(?:\/[^/]+\/[^/]+)?|contributors(?:\/[^/]+)?|app|radar|check|study))\/$/;
+const GITBILLS_SEALED_UI_RE = /^\/gitbills\/?$|^\/gitbills\/(?:houses|houses\.js)(?:\/|$)|^\/(?:gitbills\/)?(?:zcash|tab|coop|bond|tasks|network|start|home|trust|bills|counters|bounties|topup|audit|launch|leaderboard|demo|cases|specialists|claim|claim\.js|cover|probe|scan|pioneer|xray|install|maintainers|memory|feed\.xml)(?:\/|$)|^\/(?:bill|counter|agent|backer|loop)(?:\/|$)|^\/(?:pilot(?:\.js|\.css|\/?$)|app\.js$|styles\.css$|home\.(?:js|css)$|loop\.css$|counter\.css$|story\.(?:js|css)$|trust\.(?:js|css)$|start\.(?:js|css)$|memory\.(?:js|css)$|evidence-attacks\.json$|who\.js$|og\.png$|media\/)|^\/(?:skill\.md|skill-testnet\.md|skill-local\.md|agents\.md|llms-testnet\.txt|llms-local\.txt|\.well-known\/(?:valun-release|agent-card)\.json|a2a)$/;
+const GITBILLS_SEALED_API_RE = /^\/pilot\/v1\/(?:info|chain|participants|loops?|deals|offers|notes|bills|counters|reserves|ledger|tabs|coop|zcash|bonds|microtasks|mainnet-proofs|join|me)(?:\/|$)|^\/pilot\/v1\/gitbills\/(?:cases|demo|specialists|claim-lookup|cover|probe-preview|probe-request|xray|network|pioneer|feed|repo-scan|bounties|topup-quote|audit-pr|launch-issue|launch-request|leaderboard)(?:\/|$)/;
+const GITBILLS_TRAILING_SLASH_RE = /^(\/(?:gitbills\/)?(?:docs|pricing|report|credit|triage|policy(?:\/[^/]+\/[^/]+)?|contributors(?:\/[^/]+)?|app|radar|check|study))\/$/;
 const GITBILLS_ROBOTS_TXT = 'User-agent: *\nAllow: /\nDisallow: /pilot/\nDisallow: /api/\n';
 const RESERVED_SWAP_SET = new Set(RESERVED_FIRST_SEGMENTS);
 function validSwapOwnerRepo(owner, repoRaw) {
@@ -335,14 +340,16 @@ function gitBillsHomePageOf(p, isGitBillsHost) {
   if (p === '/') return LOCAL ? null : 'home';
   return p === '/docs' ? 'docs' : p === '/pricing' ? 'pricing' : p === '/report' ? 'report' : null;
 }
-// The flagship social cards (GET /og/gitbills.png and GET /og/report.png): the same bytes every time, rendered once.
+// The flagship social cards (GET /og/gitbills.png, GET /og/report.png and GET /og/credit.png): the same bytes every time, rendered once.
 let brandOgPng = null;
 let reportOgPng = null;
+let creditOgPng = null;
 export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null, a2a = null, deskAvailable = null}) {
   // Waves 79 and 80 without the network: AGENTS.md policies read through this handler's own outcome cache and budgets,
   // and standing from an empty store (every count 0, as everyone starts). The network has its own (lib/pilot/http.mjs).
   const agentsPolicyCache = createAgentsPolicyCache();
   const offlineStanding = createStandingStore();
+  const offlineBindings = {s: {github_bindings: {}}, save: async () => {}};
   // W82: a passport's public GitHub record without the network too (gitbills-standing.mjs fetchPublicGitHubStandingStatus, over
   // lib/pilot/github-public-fetch.mjs unless cfg brings its own fetchImpl), read only for a passport this answers; the
   // page waits at most GITHUB_RECORD_WAIT_MS and is drawn without it otherwise. cfg.githubPublicStanding: false turns it off.
@@ -483,6 +490,9 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
     if (GH && isGitBillsHost && (p === '/gate' || p === '/gate/' || p === '/gitbills/gate' || p === '/gitbills/gate/')) {
       return send(res, 302, '', TYPES['.txt'], {...SWAP_REDIRECT_HEADERS, Location: gitBillsGateRedirectLocation(url)});
     }
+    if (GH && isGitBillsHost && /^\/(?:gitbills\/)?(?:circulate|endorse)\/?$/.test(p)) {
+      return send(res, 302, '', TYPES['.txt'], {...SWAP_REDIRECT_HEADERS, Location: '/credit'});
+    }
     let slashMatch;
     if (GH && isGitBillsHost && (slashMatch = GITBILLS_TRAILING_SLASH_RE.exec(p))) {
       const location = `${slashMatch[1]}${url.search}`;
@@ -603,6 +613,11 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
       const r = createMicrotasksResponse(url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost});
       return send(res, r.status, r.body, r.headers['Content-Type'], {...r.headers, ...(r.headers['Content-Type'].includes('json') ? {'Access-Control-Allow-Origin': '*'} : {})});
     }
+    if (GH && (p === '/credit' || p === '/gitbills/credit')) {
+      if (pilotRoutes?.creditPage) return pilotRoutes.creditPage(req, res, url, send, clientIp, {isGitBillsHost});
+      const r = createGitBillsCreditResponse(offlineBindings, url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost});
+      return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+    }
     if (GH && (p === '/circulate' || p === '/endorse' || p === '/gitbills/circulate')) {
       if (pilotRoutes?.circulatePage) return pilotRoutes.circulatePage(req, res, url, send, clientIp, {isGitBillsHost});
       const format = url.searchParams.get('format') === 'json' ? 'json' : 'html';
@@ -700,15 +715,18 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
         if (acc?.type === 'Organization') accountType = 'Organization';
       }
       const r = createStandingResponse({loginParam, query: url.searchParams, store: offlineStanding, origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost,
-        githubPublicRecord: gh.record, githubSearchBusy: gh.status === 'busy' && accountType !== 'Organization', accountType});
+        githubPublicRecord: gh.record, githubSearchBusy: gh.status === 'busy' && accountType !== 'Organization', accountType,
+        githubBinding: checkLogin ? getGithubBinding(offlineBindings, checkLogin) : null});
       return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
     }
     // W82: /api/v1/standing/{login}, a passport as JSON (CORS *), with the login's public GitHub record when one is read.
     if (GH && (sm = /^\/api\/v1\/standing\/([^/]{1,160})$/.exec(p))) {
       if (pilotRoutes?.standingApi) return pilotRoutes.standingApi(req, res, sm[1], url, send, clientIp, {isGitBillsHost});
       const gh = await offlineGithubStatus(req, sm[1], url.searchParams, {api: true});
+      const apiLogin = standingPassportLogin({loginParam: sm[1], query: url.searchParams, api: true});
       const r = createStandingApiResponse({loginParam: sm[1], query: url.searchParams, store: offlineStanding, origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
-        isGitBillsHost, githubPublicRecord: gh.record, githubSearchBusy: gh.status === 'busy'});
+        isGitBillsHost, githubPublicRecord: gh.record, githubSearchBusy: gh.status === 'busy',
+        githubBinding: apiLogin ? getGithubBinding(offlineBindings, apiLogin) : null});
       return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
     }
     if (GH && (sm = /^\/badge\/standing\/([^/]{1,160})\.svg$/.exec(p))) {
@@ -734,6 +752,11 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
       reportOgPng ??= {body: renderReportOgPng(), headers: null};
       reportOgPng.headers ??= pngOgHeaders(reportOgPng.body);
       return sendPng({status: 200, body: reportOgPng.body, headers: reportOgPng.headers});
+    }
+    if (GH && p === GITBILLS_CREDIT_OG_IMAGE_PATH) {
+      creditOgPng ??= {body: renderCreditOgPng(), headers: null};
+      creditOgPng.headers ??= pngOgHeaders(creditOgPng.body);
+      return sendPng({status: 200, body: creditOgPng.body, headers: creditOgPng.headers});
     }
     if (GH && (sm = /^\/og\/standing\/([^/]{1,160})\.png$/.exec(p))) {
       if (pilotRoutes?.standingPng) return pilotRoutes.standingPng(req, res, sm[1], send, clientIp);
@@ -1072,8 +1095,30 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
       return send(res, 503, {error: 'github_unavailable', message: 'GitBills discovery is temporarily unavailable.'}, undefined,
         {'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store'});
     // W74-RT-22 / W75: POST /pilot/v1/check/diff (served with or without the network) and POST /pilot/v1/gate/evaluate + /pilot/v1/gate/triage-repo (with it).
-    if (req.method === 'OPTIONS' && (p === CHECK_DIFF_PATH || (pilotRoutes && (p === '/pilot/v1/gate/evaluate' || p === TRIAGE_REPO_PATH)))) {
+    if (req.method === 'OPTIONS' && (p === CHECK_DIFF_PATH || p === GITHUB_BIND_PATH || (pilotRoutes && (p === '/pilot/v1/gate/evaluate' || p === TRIAGE_REPO_PATH)))) {
       return send(res, 204, null, undefined, PUBLIC_TOOL_PREFLIGHT);
+    }
+    if (!pilotRoutes && p === GITHUB_BIND_PATH) {
+      if (req.method !== 'POST') return send(res, 405, {error: 'method_not_allowed', message: 'Use POST.'}, undefined, {Allow: 'POST', ...GITHUB_BIND_HEADERS});
+      const rawBody = await readBody(req, GITHUB_BIND_MAX_BYTES);
+      const standingReader = cfg.githubStandingReader
+        ?? (cfg.githubPublicStanding === false ? null : githubStandingReaderFor(cfg.githubStandingFetch ?? cfg.fetchImpl ?? defaultPublicGitHubFetch));
+      const out = await bindGithubIdentity(offlineBindings, rawBody, {
+        fetchImpl: cfg.githubGistFetch ?? cfg.githubFetch ?? cfg.fetchImpl ?? globalThis.fetch,
+        githubToken: cfg.githubToken ?? (typeof process !== 'undefined' ? (process.env.GITHUB_TOKEN || process.env.GH_TOKEN || undefined) : undefined),
+        standingStore: offlineStanding,
+        standingReader,
+        standingRecord: cfg.githubStandingRecord ?? null,
+        standingFetch: cfg.githubStandingFetch ?? cfg.fetchImpl ?? defaultPublicGitHubFetch,
+        allowStandingSearch: cfg.githubPublicStanding !== false,
+        clientIpKey: clientIp(req),
+      });
+      return send(res, 200, toWireJson(out), GITHUB_BIND_HEADERS['Content-Type'], GITHUB_BIND_HEADERS);
+    }
+    if (!pilotRoutes && p === GITHUB_BINDINGS_PATH) {
+      if (!GH) return send(res, 405, {error: 'method_not_allowed', message: 'Use GET.'}, undefined, {Allow: 'GET, HEAD', ...GITHUB_BIND_HEADERS});
+      const r = createGithubBindingsGetResponse(offlineBindings, url.searchParams);
+      return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
     }
     if (!pilotRoutes && req.method === 'POST' && p === CHECK_DIFF_PATH) {
       // W74-RT-08: the handler's own per-address limit (rateLimited: 120 in 10 minutes, keyed apart from the desk's
@@ -1184,10 +1229,12 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
         || p === '/pilot/v1/tabs/stats' || p === '/pilot/v1/tabs/claims' || p === '/pilot/v1/tabs/tools/deep-audit'
         || /^\/pilot\/v1\/tabs\/tools\/deep-audit\/vda_[0-9a-f]{16}$/.test(p)
         || p === '/pilot/v1/endorse' || p === '/pilot/v1/endorse/scorecard' || /^\/pilot\/v1\/endorse\/vend_[0-9a-f]{16}$/.test(p)
+        || p === GITHUB_BINDINGS_PATH
         || p === '/pilot/v1/loop' || p === '/pilot/v1/mainnet-proofs'
         || p === '/pilot/v1/zcash/quote' || p === '/pilot/v1/microtasks'
         || p === '/pilot/v1/coop' || p === '/pilot/v1/coop/match')
       || (req.method === 'POST' && (p === '/pilot/v1/gitbills/probe-preview' || p === '/pilot/v1/gitbills/xray'
+        || p === GITHUB_BIND_PATH
         || p === '/pilot/v1/bonds' || /^\/pilot\/v1\/bonds\/vbond_[0-9a-f]{16}\/(?:release|forfeit)$/.test(p)
         || p === '/pilot/v1/tabs/settle' || p === '/pilot/v1/tabs/tools/audit' || p === '/pilot/v1/tabs/tools/deep-audit'
         || p === '/pilot/v1/endorse' || p === '/pilot/v1/endorse/outcome' || p === '/pilot/v1/zcash/verify'

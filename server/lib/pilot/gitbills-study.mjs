@@ -296,12 +296,12 @@ export const EMPIRICAL_STUDY_DATA = deepFreeze({
 const HEADLINE = '452 Real Pull-Request Evaluations, 88 Open-Source Repos: 91% of Rejected PRs Passed a Diff-Only Check, and 50 of 50 in a Blind Holdout.';
 const SHORT_TITLE = '452 PR Evaluations, 88 OSS Repos: Rejected PRs Passed a Diff-Only Check, 50 of 50 in a Blind Holdout';
 const WORKFLOW_PATH = '.github/workflows/valun-gate.yml';
-const DEFAULT_VERSION = '0.9.30';
+const DEFAULT_VERSION = '0.9.32';
 const SCAN_EXAMPLE_REPO = 'fitzss/valun-open';
 const GITBILLS_WORKFLOW_PATH = '.github/workflows/gitbills.yml';
 const GITBILLS_EXAMPLE_REPO = 'fitzss/gitbills';
-const GITBILLS_STANDALONE_VERSION = '0.3.3';
-const GITBILLS_STANDALONE_COMMIT = '9322594ec3c0b35d3a68bace190cf9f473dfa6e1';
+const GITBILLS_STANDALONE_VERSION = '0.4.1';
+const GITBILLS_STANDALONE_COMMIT = 'cefced26a3d629fd5de0b447acfe609e9bc14014';
 const GITBILLS_STANDALONE_USES = `fitzss/gitbills@${GITBILLS_STANDALONE_COMMIT}`;
 const GITBILLS_STANDALONE_WORKFLOW = [
   'name: GitBills PR Gate',
@@ -932,7 +932,7 @@ function gitBillsStudyJsonView(data) {
   return rest;
 }
 
-export function createStudyResponse(query, {origin = 'https://gitbills.com', isGitBillsHost = true, format = 'html', client = 'valun==0.9.30', actionSha} = {}) {
+export function createStudyResponse(query, {origin = 'https://gitbills.com', isGitBillsHost = true, format = 'html', client = 'valun==0.9.32', actionSha} = {}) {
   const q = parseStudyQuery(query);
   const fmt = q.format ?? format;
   if (!FORMATS.has(fmt)) invalidQuery();

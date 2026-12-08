@@ -624,8 +624,6 @@ test('W88 HTTP Integration: gitbills.com hermetic Valun/crypto seal, /gate 302, 
       '/pilot/v1/notes',
       '/pilot/v1/bills',
       '/pilot/v1/counters',
-      '/pilot/v1/endorse',
-      '/pilot/v1/endorse/scorecard',
       '/pilot/v1/gitbills/cases',
       '/pilot/v1/gitbills/demo',
       '/pilot/v1/gitbills/specialists',
@@ -658,8 +656,6 @@ test('W88 HTTP Integration: gitbills.com hermetic Valun/crypto seal, /gate 302, 
       '/xray',
       '/network',
       '/install',
-      '/houses',
-      '/circulate',
       '/zcash',
       '/tab',
       '/coop',
@@ -672,6 +668,16 @@ test('W88 HTTP Integration: gitbills.com hermetic Valun/crypto seal, /gate 302, 
       assert.match(String(r.headers['content-type']), /^text\/html/, `gitbills.com ${p} must return HTML 404`);
       assert.ok(r.text.includes('Page not found'), `gitbills.com ${p} must render GitBills 404 page`);
     }
+
+    // Wave 91: /circulate and /endorse redirect 302 -> /credit on gitbills.com; /credit, /houses, /verify, and /pilot/v1/endorse are unsealed.
+    const circRedir = await httpCall(port, 'GET', '/circulate', {host: 'gitbills.com'});
+    assert.equal(circRedir.status, 302);
+    assert.equal(circRedir.headers.location, '/credit');
+    assert.equal((await httpCall(port, 'GET', '/credit', {host: 'gitbills.com'})).status, 200);
+    assert.equal((await httpCall(port, 'GET', '/houses', {host: 'gitbills.com'})).status, 200);
+    assert.equal((await httpCall(port, 'GET', '/verify', {host: 'gitbills.com'})).status, 200);
+    assert.equal((await httpCall(port, 'GET', '/pilot/v1/endorse', {host: 'gitbills.com'})).status, 200);
+    assert.equal((await httpCall(port, 'GET', '/pilot/v1/endorse/scorecard', {host: 'gitbills.com'})).status, 200);
 
     // Meanwhile valun.tech preserves /.well-known/valun-release.json, /skill.md, /gitbills, /gate, and /gitbills/llms.txt!
     assert.equal((await httpCall(port, 'GET', '/.well-known/valun-release.json', {host: 'valun.tech'})).status, 200);
@@ -714,12 +720,17 @@ test('W88 HTTP Integration: gitbills.com hermetic Valun/crypto seal, /gate 302, 
     const gbLlms = await httpCall(port, 'GET', '/llms.txt', {host: 'gitbills.com'});
     assert.equal(gbLlms.status, 200);
     assert.equal(gbLlms.text, renderPureGitBillsLlmsTxt('https://gitbills.com'));
-    assert.equal(gbLlms.text.trim().split('\n').length, 34);
+    assert.equal(gbLlms.text.trim().split('\n').length, 39);
     assert.ok(gbLlms.text.includes('uvx gitbills prove'));
     assert.ok(gbLlms.text.includes('uvx gitbills preflight'));
+    assert.ok(gbLlms.text.includes('uvx gitbills id init'));
+    assert.ok(gbLlms.text.includes('uvx gitbills endorse'));
+    assert.ok(gbLlms.text.includes('uvx gitbills credit'));
     assert.ok(gbLlms.text.includes('uvx gitbills mcp'));
+    assert.ok(gbLlms.text.includes('gitbills_verify_bill'));
+    assert.ok(gbLlms.text.includes('gitbills_credit'));
     assert.ok(gbLlms.text.includes('gh extension install fitzss/gh-bills'));
-    assert.equal(/valun|secp256k1|credits|bounty|counter/i.test(gbLlms.text), false);
+    assert.equal(/valun|bounty|counter/i.test(gbLlms.text), false);
     assert.equal(FORBIDDEN_RE.test(gbLlms.text), false);
 
     const fallback404 = await httpCall(port, 'GET', '/unmapped/four/segments/here', {host: 'gitbills.com'});

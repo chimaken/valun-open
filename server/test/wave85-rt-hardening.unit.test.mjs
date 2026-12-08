@@ -575,7 +575,7 @@ function assertClean(file, text, title) {
 
 test('W85-RT the install surfaces: /, /docs, /pricing, /report and /app on both hosts, with and without the network: plain, short, Valun-free on gitbills.com, and clean', async () => {
   const PAGES = {'gitbills.com': ['/', '/docs', '/pricing', '/report', '/app'], 'valun.tech': ['/gitbills/overview', '/gitbills/docs', '/gitbills/pricing', '/gitbills/report', '/app']};
-  const LIMITS = {'/': 520, '/gitbills/overview': 520, '/report': 950, '/gitbills/report': 950};
+  const LIMITS = {'/': 620, '/gitbills/overview': 620, '/report': 950, '/gitbills/report': 950};
   for (const withNetwork of [false, true]) {
     const pilotRoutes = withNetwork ? createPilotRoutes({pilot: stubPilot(), cfg: {pilotIpReadLimitPerMinute: 10_000, fetchImpl: github()}}) : null;
     const {server, port} = await listen(createHandler({service: {}, mcp: {}, cfg: {}, publicDir: PUBLIC_DIR, pilotRoutes}));

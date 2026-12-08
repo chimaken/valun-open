@@ -388,7 +388,7 @@ test('the page on gitbills.com and valun.tech: strict CSP, one external script, 
       assert.equal(pres[1], 'uvx gitbills preflight');
       assert.ok(text.includes('.github/workflows/gitbills.yml'));
     } else {
-      const gate = buildGatePayload({query: {}, client: 'valun==0.9.30', origin, isGitBillsHost: false});
+      const gate = buildGatePayload({query: {}, client: 'valun==0.9.32', origin, isGitBillsHost: false});
       assert.equal(pres[0], gate.workflow_yaml);
       assert.equal(pres[1], gate.init_command);
       assert.ok(text.includes('.github/workflows/valun-gate.yml'));
@@ -466,8 +466,8 @@ test('JSON mode (option or ?format=json): the exact descriptor, every preset, 14
       } else {
         assert.equal(j.install.workflow_path, '.github/workflows/valun-gate.yml');
         assert.equal(j.install.action_ref, `fitzss/valun-open@${ACTION_COMMIT_SHA}`);
-        assert.ok(j.install.workflow_yaml.includes(pinnedUses('0.9.30')));
-        assert.equal(j.install.workflow_yaml, buildGatePayload({query: {}, client: 'valun==0.9.30'}).workflow_yaml);
+        assert.ok(j.install.workflow_yaml.includes(pinnedUses('0.9.32')));
+        assert.equal(j.install.workflow_yaml, buildGatePayload({query: {}, client: 'valun==0.9.32'}).workflow_yaml);
         assert.deepEqual(j.links, {gate: `${h.opts.origin}/gate`, study: `${h.opts.origin}/study`});
       }
     }
@@ -478,9 +478,9 @@ test('JSON mode (option or ?format=json): the exact descriptor, every preset, 14
   assert.deepEqual(html.payload, createCheckResponse('format=json').payload);
   // The client pin reaches the install commands only as X.Y.Z.
   assert.ok(createCheckResponse('', {client: 'valun==1.2.3', isGitBillsHost: false}).body.includes(pinnedUses('1.2.3')));
-  for (const client of ['valun==0.9', 'pip install valun', 'valun==0.9.30"><b>x</b>', '', null, 42]) {
+  for (const client of ['valun==0.9', 'pip install valun', 'valun==0.9.32"><b>x</b>', '', null, 42]) {
     const r = createCheckResponse('', {client, isGitBillsHost: false});
-    assert.equal(r.payload.client_version, '0.9.30', String(client));
+    assert.equal(r.payload.client_version, '0.9.32', String(client));
     assert.doesNotMatch(r.body, /<b>/);
   }
 });
@@ -541,7 +541,7 @@ test('no forbidden word, private word or raw hidden character in any page, the s
     ...CHECK_PRESETS.flatMap(p => [`preset=${p.id}`, `format=json&preset=${p.id}`])];
   for (const h of HOSTS) {
     for (const q of queries) {
-      for (const client of ['valun==0.9.30', 'valun==10.20.300', 'nonsense']) where(`${h.name} ?${q} ${client}`, checkedText(createCheckResponse(q, {...h.opts, client}).body, h));
+      for (const client of ['valun==0.9.32', 'valun==10.20.300', 'nonsense']) where(`${h.name} ?${q} ${client}`, checkedText(createCheckResponse(q, {...h.opts, client}).body, h));
     }
   }
   where('/check.js', renderCheckClientScript());

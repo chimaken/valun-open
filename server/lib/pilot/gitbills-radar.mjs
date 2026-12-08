@@ -143,8 +143,8 @@ function holdoutRepoLanguages() {
 const LEADING_REPOS = Object.freeze([['fastapi/fastapi', 'Python'], ['ghostty-org/ghostty', 'Zig'], ['mitchellh/vouch', null]]);
 const OWN_REPO = 'fitzss/valun-open';
 const GITBILLS_OWN_REPO = 'fitzss/gitbills';
-const GITBILLS_STANDALONE_VERSION = '0.3.3';
-const GITBILLS_STANDALONE_COMMIT = '9322594ec3c0b35d3a68bace190cf9f473dfa6e1';
+const GITBILLS_STANDALONE_VERSION = '0.4.1';
+const GITBILLS_STANDALONE_COMMIT = 'cefced26a3d629fd5de0b447acfe609e9bc14014';
 const COHORTS = Object.freeze([
   ['cohort1_balanced_benchmark', 'Cohort 1'], ['cohort2_live_queues', 'Cohort 2'], ['cohort3_blind_holdout', 'Cohort 3'],
 ].map(Object.freeze));

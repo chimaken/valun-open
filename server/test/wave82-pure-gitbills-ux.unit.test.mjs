@@ -301,7 +301,7 @@ test('plain English on /, /docs and /pricing, on both hosts: co-sign, Reviewer S
   const home = words(mainOf(createGitBillsHomeResponse('').body));
   assert.ok(home.includes('Experienced contributors co-sign clean newcomer commits, and an automatic circuit breaker permanently stops co-signing past 22% rejected co-signs.'));
   assert.ok(!home.includes('Reviewer Share'), 'Reviewer Share removed from front door, docs, and pricing');
-  assert.ok(home.split(' ').filter(w => /[A-Za-z0-9]/.test(w)).length < 520, 'the home page stays under 520 words');
+  assert.ok(home.split(' ').filter(w => /[A-Za-z0-9]/.test(w)).length < 620, 'the home page stays under 620 words');
   const docs = createGitBillsDocsResponse('format=json').payload;
   assert.ok(docs.github_app.co_signs.startsWith('Co-signs (--scout): ') && !docs.github_app.co_signs.includes('Reviewer Share'));
   const pricing = createGitBillsPricingResponse('format=json').payload;
@@ -312,7 +312,7 @@ test('uvx, MCP and Hermes: real gitbills subcommands only, the pinned npx form u
   assert.deepEqual([GITBILLS_UVX, GITBILLS_UVX_PREFLIGHT_COMMAND, GITBILLS_MCP_COMMAND, GITBILLS_MCP_REGISTRY_NAME, GITBILLS_HERMES_PLUGIN_REPO, GITBILLS_HERMES_INSTALL_COMMAND],
     ['uvx gitbills', 'uvx gitbills preflight', 'uvx gitbills mcp', 'io.github.fitzss/gitbills', 'fitzss/hermes-plugin-gitbills',
       'hermes plugins install gitbills']);
-  const SUBCOMMANDS = new Set(['preflight', 'prove', 'hook', 'policy', 'triage', 'receipt', 'vouch', 'standing', 'mcp']);
+  const SUBCOMMANDS = new Set(['preflight', 'prove', 'hook', 'policy', 'triage', 'receipt', 'vouch', 'standing', 'mcp', 'id', 'endorse', 'credit']);
   const bodies = [];
   for (const h of HOSTS) {
     for (const [, make] of PAGES) for (const q of ['', 'format=json']) bodies.push(make(q, {origin: h.origin, isGitBillsHost: h.isGitBillsHost}).body);

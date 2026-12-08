@@ -386,6 +386,8 @@ ${robots ? '<meta name="robots" content="noindex">\n' : ''}<title>${esc(title)} 
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="${esc(OG_ALT)}">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@gitbills">
+<meta name="twitter:creator" content="@Fitz_Doud">
 <meta name="twitter:title" content="${esc(ogTitle)}">
 <meta name="twitter:description" content="${esc(description)}">
 <meta name="twitter:image" content="${esc(p.og_image_url)}">

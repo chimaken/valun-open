@@ -147,6 +147,60 @@
   </div>
 </section>
 
+<section class="vf vf-card" id="htlc-verifier" aria-labelledby="htlc-h">
+  <div class="vf-head">
+    <h2 id="htlc-h">Check a Bitcoin / Lightning HTLC &amp; L1 CLTV timeout script</h2>
+    <p class="lede">A Bitcoin or Lightning reserve proof (<code>valun-htlc-proof/1</code>) carries a 32-byte secret preimage, its SHA-256 payment hash and a canonical Bitcoin L1 HTLC witness script. Your browser recomputes <code>sha256(preimage) == payment_hash</code> with WebCrypto and parses the raw script opcodes byte for byte to extract the payment hash, claim key, refund key and CLTV lock height. Nothing is sent anywhere.</p>
+  </div>
+
+  <div class="vf-instrument" id="htlc-instrument">
+    <p class="vf-verdict" id="htlc-verdict" role="status">No HTLC proof checked yet</p>
+    <p class="vf-failed" id="htlc-verdict-failed">Load the regtest specimen, or paste a <code>valun-htlc-proof/1</code> JSON receipt.</p>
+    <div class="vf-anchor" id="htlc-summary" hidden>
+      <p class="vf-anchor-state" id="htlc-network-banner"></p>
+      <dl class="vf-values">
+        <dt>Network</dt><dd><code id="htlc-network"></code></dd>
+        <dt>Payment hash</dt><dd><code id="htlc-payment-hash"></code></dd>
+        <dt>Claim key (secp256k1)</dt><dd><code id="htlc-claim-key"></code></dd>
+        <dt>Refund key (secp256k1)</dt><dd><code id="htlc-refund-key"></code></dd>
+        <dt>CLTV expiry height</dt><dd><code id="htlc-cltv-height"></code></dd>
+        <dt>P2WSH scriptPubKey</dt><dd><code id="htlc-p2wsh"></code></dd>
+      </dl>
+    </div>
+    <p class="vf-boundline">Offline math proves <code>sha256(preimage) == payment_hash</code> and L1 CLTV opcode structure; it cannot show whether a UTXO is confirmed on your own Bitcoin node. <a href="#htlc-unproven">What it cannot show</a></p>
+  </div>
+
+  <div class="vf-tools" role="group" aria-label="HTLC verifier tools">
+    <button type="button" class="btn primary" id="htlc-load">Load regtest specimen</button>
+    <button type="button" class="btn" id="htlc-tamper-preimage">Tamper 1 byte in preimage</button>
+    <button type="button" class="btn" id="htlc-tamper-script">Tamper CLTV opcode in script</button>
+    <button type="button" class="btn" id="htlc-verify">Verify pasted HTLC proof</button>
+  </div>
+  <p class="vf-change" id="htlc-change" role="status"></p>
+  <div class="vf-editor">
+    <label for="htlc-json">HTLC reserve proof JSON (<code>valun-htlc-proof/1</code>). Paste your own here, or edit the regtest specimen.</label>
+    <textarea id="htlc-json" rows="12" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off"></textarea>
+    <p class="vf-specimen">The built-in specimen runs on <b>bitcoin-regtest</b> (test coins with no monetary value): a 32-byte preimage unlocking <code>payment_hash</code>, paired with an L1 P2WSH witness script whose timeout branch unlocks at block height <code>500</code> via <code>OP_CHECKLOCKTIMEVERIFY</code>.</p>
+  </div>
+
+  <div class="vf-blueprint">
+    <section class="vf-proven" aria-labelledby="htlc-proven-h">
+      <h3 id="htlc-proven-h" class="vf-col-h">Proven offline by SHA-256 &amp; Bitcoin Script opcodes</h3>
+      <p class="vf-col-say">Each row checks raw bytes: WebCrypto SHA-256 preimage equality, canonical L1 HTLC opcode parsing, curve points and P2WSH script digest.</p>
+      <div id="htlc-checks"></div>
+    </section>
+    <aside class="vf-unproven" id="htlc-unproven" aria-labelledby="htlc-unproven-h">
+      <h3 id="htlc-unproven-h" class="vf-col-h">Constitutional Evidence Honesty boundary</h3>
+      <p class="vf-col-say">Regtest and testnet proofs carry no monetary value, and signed tracker records alone never prove Bitcoin L1 chain state.</p>
+      <ol class="vf-limits">
+        <li><strong>Non-mainnet test proofs carry no monetary value.</strong> Any receipt tagged <code>bitcoin-regtest</code>, <code>bitcoin-testnet</code> or <code>bitcoin-signet</code> is a protocol proof with no mainnet value.</li>
+        <li><strong>Signed tracker records never prove L1 UTXOs.</strong> Offline preimage and script checks verify cryptographic hash-lock release and CLTV timeout terms; only your own Bitcoin node confirms an L1 funding or sweep transaction.</li>
+        <li><strong>Block height versus timelock.</strong> Before <code>cltv_expiry_height</code> only the preimage and <code>claim_pubkey</code> signature can spend the script; at or after <code>cltv_expiry_height</code> the refund branch also becomes spendable on chain.</li>
+      </ol>
+    </aside>
+  </div>
+</section>
+
 <section class="section vf-orrery" id="orrery" aria-labelledby="orrery-h">
   <h2 id="orrery-h">The Suffolk clearing orrery</h2>
   <p><span class="tag example">Interactive local model · no wallet needed</span></p>

@@ -3,6 +3,7 @@
 // network: the same input gives the same bytes.
 //   renderBrandOgPng()            GET /og/gitbills.png       the flagship card: A clean bill of health for pull requests
 //   renderReportOgPng()           GET /og/report.png         the 100-PR blind holdout card
+//   renderCreditOgPng()           GET /og/credit.png         the peer-to-peer credit and Proof-of-Work reserves card
 //   renderPrReceiptPng(receipt)   GET /og/pr/<o>/<r>/<n>.png a pull request's receipt (the URL swap's receipt JSON)
 //   renderRepoQueuePng(summary)   a repository's queue: ready, needs a vouch, attention, and a stacked bar
 //   renderStandingPng(standing)   a contributor's standing: verified merges, scouted merges, circuit breaker; with no
@@ -715,6 +716,27 @@ export function renderReportOgPng() {
   tile(cv, M + tw + gap, top, CONTENT - tw - gap, th, 'Author B (rejected PR)', `1 merge ${MIDDOT} 3%`, c.crimson,
     {valueScale: 4, note: `40 PRs in 7 days ${MIDDOT} clean diff`});
   footer(cv, 'gitbills.com/report', 'Reproducible study');
+  return cv.png();
+}
+
+/** GET /og/credit.png: state-free peer-to-peer agent credit and Proof-of-Work reserves social card. Always the same bytes. */
+export function renderCreditOgPng() {
+  const cv = frame({kind: 'Peer-to-peer agent credit', accent: 'emerald'});
+  const c = cv.c;
+  const lines = ['State-Free Agent Credit', '& Proof-of-Work Reserves'];
+  const h1 = fitScale(lines, CONTENT, {max: 6, min: 4, bold: true});
+  const h1Top = 140, line2 = h1Top + h1 * 12, subTop = line2 + h1 * 9 + 22;
+  cv.text(lines[0], M, h1Top, c.ink, {scale: h1, bold: true});
+  cv.text(lines[1], M, line2, c.ink, {scale: h1, bold: true});
+  cv.text(fitWidth(`secp256k1 Schnorr bills ${MIDDOT} Acceptance Houses ${MIDDOT} Par loop set-off`, CONTENT, {scale: 3}), M, subTop, c.muted, {scale: 3});
+  const top = 352, th = 166, gap = 16, tw = Math.floor((CONTENT - 2 * gap) / 3);
+  tile(cv, M, top, tw, th, 'Layer 1: Signed Bill', '0% lock', c.emerald,
+    {valueScale: 4, note: `secp256k1 ${MIDDOT} par set-off`});
+  tile(cv, M + tw + gap, top, tw, th, 'Layer 2: Cover', '22% cap', c.ink,
+    {valueScale: 4, note: `Acceptance Houses ${MIDDOT} FIFO`});
+  tile(cv, M + 2 * (tw + gap), top, CONTENT - 2 * (tw + gap), th, 'Layer 3: Reserves', 'HTLC + AVL+', c.emerald,
+    {valueScale: 4, note: 'Non-custodial PoW locks'});
+  footer(cv, 'gitbills.com/credit', `No state ${MIDDOT} No custodian ${MIDDOT} No printed coin`);
   return cv.png();
 }
 

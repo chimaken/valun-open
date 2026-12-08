@@ -3,6 +3,10 @@
 Release notes for the two packages in this repository: `valun` (Python, PyPI) and `@fitzdoud/valun` (JavaScript, npm).
 The Hermes plugin keeps its own changelog in [hermes-plugin-valun](https://github.com/fitzss/hermes-plugin-valun).
 
+## 0.9.32 (2026-12-08)
+
+- Sync public server snapshot with `valun-app` `0.9.32` (unified `/credit` cockpit, `gitbills-github-bind/1` dual-control `secp256k1` + GitHub Gist credit bridge, and client-side Bitcoin/Lightning HTLC & L1 CLTV reserve script verifier on `/verify`).
+
 ## 0.9.30 (2026-12-08)
 
 ### Added & Hardened

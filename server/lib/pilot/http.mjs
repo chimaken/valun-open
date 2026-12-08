@@ -55,11 +55,16 @@ import {createRadarResponse} from './gitbills-radar.mjs';
 // Waves 78 to 80: GitBills' front door, its PNG cards, AGENTS.md as executable policy, and portable standing.
 import {createGitBillsHomeResponse, createGitBillsDocsResponse, createGitBillsPricingResponse, renderPureGitBillsLlmsTxt} from './gitbills-home.mjs';
 import {createGitBillsReportResponse} from './gitbills-report.mjs';
+import {createGitBillsCreditResponse} from './gitbills-credit.mjs';
 import {createGitBillsUserscriptResponse} from './gitbills-userscript.mjs';
 import {createAgentsPolicyCache, createAgentsPolicyResponse, createAgentsPolicyBadgeResponse, fetchDefaultBranchAgentsMd, parseAgentsMdPolicy, matchAgentsPolicyPath} from './gitbills-agents-policy.mjs';
 import {standingStoreForPilot, createStandingResponse, createStandingBadgeResponse, createStandingCardResponse, createWorkBillsResponse, workBillPostRefusal, WORK_BILL_MAX_BYTES,
   createStandingApiResponse, standingPassportLogin, standingWantsGithubRecord, fetchPublicGitHubStanding, fetchPublicGitHubStandingStatus, githubStandingReaderFor, GITHUB_RECORD_WAIT_MS,
-  recordPublicExecutionReviews, forgetPublicExecutionReviews, flushStandingStore, screenPublicExecutionReviews, publicReviewPinOf} from './gitbills-standing.mjs';
+  recordPublicExecutionReviews, forgetPublicExecutionReviews, flushStandingStore, screenPublicExecutionReviews, publicReviewPinOf, toWireJson} from './gitbills-standing.mjs';
+import {
+  GITHUB_BIND_MAX_BYTES, GITHUB_BIND_HEADERS,
+  bindGithubIdentity, createGithubBindingsGetResponse,
+} from './gitbills-github-bind.mjs';
 import {createPublicReviewsCache} from './gitbills-public-reviews.mjs';
 import {defaultPublicGitHubFetch} from './github-public-fetch.mjs';
 import {createPortableCoverResponse} from './gitbills-cover.mjs';
@@ -920,6 +925,30 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
         store: standingStoreForPilot(pilot), origin: gitBillsHost(req) ? GITBILLS_ORIGIN : PUBLIC_ORIGIN});
       return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
     }
+    if (p === '/gitbills/bind-github') {
+      if (!P) return send(res, 405, {error: 'method_not_allowed', message: 'Use POST.'}, undefined, {Allow: 'POST', ...GITHUB_BIND_HEADERS});
+      const rawBody = await readRawBody(req, GITHUB_BIND_MAX_BYTES);
+      const standingStore = standingStoreForPilot(pilot);
+      const standingReader = cfg.githubStandingReader
+        ?? (cfg.githubPublicStanding === false ? null : githubStandingReaderFor(cfg.githubStandingFetch ?? githubPublicReads));
+      const out = await bindGithubIdentity(pilot, rawBody, {
+        fetchImpl: cfg.githubGistFetch ?? cfg.githubFetch ?? cfg.fetchImpl ?? globalThis.fetch,
+        githubToken: cfg.githubToken ?? (typeof process !== 'undefined' ? (process.env.GITHUB_TOKEN || process.env.GH_TOKEN || undefined) : undefined),
+        standingStore,
+        standingReader,
+        standingRecord: cfg.githubStandingRecord ?? null,
+        standingFetch: cfg.githubStandingFetch ?? githubPublicReads,
+        allowStandingSearch: cfg.githubPublicStanding !== false,
+        clientIpKey: ip,
+        now: typeof pilot.now === 'function' ? pilot.now() : Date.now(),
+      });
+      return send(res, 200, toWireJson(out), GITHUB_BIND_HEADERS['Content-Type'], GITHUB_BIND_HEADERS);
+    }
+    if (p === '/gitbills/bindings') {
+      if (!R) return send(res, 405, {error: 'method_not_allowed', message: 'Use GET.'}, undefined, {Allow: 'GET, HEAD', ...GITHUB_BIND_HEADERS});
+      const r = createGithubBindingsGetResponse(pilot, url.searchParams);
+      return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+    }
     if (R && p === '/gitbills/repo-scan') {
       const repoMeta = await cachedRepoMeta(req, clientIp, repoScanInput(url));
       const r = await cachedRead(`gitbills-repo-scan:${repoMeta.repo}:${repoMeta.checked_at}`, async () => ({status: 200,
@@ -1092,8 +1121,8 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
         mainnet_proofs_url: `${origin}/pilot/v1/mainnet-proofs`,
         quickstart: {
           earn: openTasks[0]?.issue_url || `${origin}/tasks`,
-          endorse: `npx --yes @fitzdoud/valun@0.9.30 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
-          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.30 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
+          endorse: `npx --yes @fitzdoud/valun@0.9.32 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
+          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.32 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
         },
         tracker_mutated: false,
       }, undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
@@ -2760,6 +2789,15 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
   handle.gitBillsUserscript = async (req, res, url, send, clientIp) => {
     if (pageOverBudget(req, res, send, clientIp)) return undefined;
     const r = createGitBillsUserscriptResponse(url.searchParams);
+    return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+  };
+  // W91: GET /credit and GET /gitbills/credit (lib/pilot/gitbills-credit.mjs), reading live endorsement chains and Acceptance House scorecards.
+  handle.creditPage = async (req, res, url, send, clientIp, {isGitBillsHost = false} = {}) => {
+    if (pageOverBudget(req, res, send, clientIp)) return undefined;
+    const r = createGitBillsCreditResponse(pilot, url.searchParams, {
+      origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
+      isGitBillsHost,
+    });
     return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
   };
   // W79: AGENTS.md as executable policy (lib/pilot/gitbills-agents-policy.mjs): the reader and one repository's policy, as

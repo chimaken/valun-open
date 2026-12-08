@@ -192,11 +192,11 @@ describe('buildCombineCatalog', () => {
       assert.ok(md.includes('https://valun.tech'));
       assert.ok(md.includes('carol'));
     });
-    it('quickstart_npx pinned to 0.9.30', () => {
-      assert.ok(buildCombineCatalog().passport_preview.quickstart_npx.includes('@fitzdoud/valun@0.9.30'));
+    it('quickstart_npx pinned to 0.9.32', () => {
+      assert.ok(buildCombineCatalog().passport_preview.quickstart_npx.includes('@fitzdoud/valun@0.9.32'));
     });
-    it('quickstart_uvx pinned to 0.9.30', () => {
-      assert.ok(buildCombineCatalog().passport_preview.quickstart_uvx.includes('valun==0.9.30'));
+    it('quickstart_uvx pinned to 0.9.32', () => {
+      assert.ok(buildCombineCatalog().passport_preview.quickstart_uvx.includes('valun==0.9.32'));
     });
     it('passport_preview is frozen', () => {
       assert.ok(Object.isFrozen(buildCombineCatalog().passport_preview));

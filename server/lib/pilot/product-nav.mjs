@@ -7,8 +7,8 @@ export const PRODUCT_NAV = Object.freeze([
   ['/tab', 'Agent Tabs'], ['/coop', 'Compute Co-op'], ['/zcash', 'Zcash'], ['/network', 'Network'], ['/start', 'Start'],
 ].map(Object.freeze));
 
-// The main nav of GitBills' pages on gitbills.com: five routes since Wave 83 (Wave 78 had eight), Home first and the
-// install hub last, so a maintainer on gitbills.com never lands on Valun's network, agent or payment pages from it.
+// The main nav of GitBills' pages on gitbills.com: six routes since Wave 91 (Wave 83 had five), Home first and the
+// install hub last, with /credit unifying state-free agent credit and Proof-of-Work reserves.
 // /radar, /study and /pricing left the nav, not the site: they are served as before, and renderGitBillsFooter (below)
 // still links them. /docs is lib/pilot/gitbills-home.mjs's, /contributors the standing pages'. Its words stay clear of
 // every one of the gate's forbidden words, with no exception.
@@ -16,6 +16,7 @@ export const GITBILLS_NAV = Object.freeze([
   ['/', 'Home'],
   ['/triage', 'Triage'],
   ['/contributors', 'Standing'],
+  ['/credit', 'Credit'],
   ['/docs', 'Docs'],
   ['/app', 'Install'],
 ].map(Object.freeze));
@@ -43,7 +44,7 @@ export function renderGitBillsTopHeader(current = '', {isGitBillsHost = true} = 
 // pure GitBills pages; on valun.tech it adds where the signed receipts come from. GitBills-only pages are /gitbills/<name>
 // on valun.tech.
 const GITBILLS_FOOTER_LINKS = Object.freeze([
-  ['docs', 'Docs'], ['report', 'Report'], ['pricing', 'Pricing'], ['/triage', 'Triage'], ['/check', 'Diff X-Ray'], ['/policy', 'AGENTS.md'], ['contributors', 'Standing'], ['/app', 'Install'],
+  ['docs', 'Docs'], ['report', 'Report'], ['pricing', 'Pricing'], ['/triage', 'Triage'], ['/check', 'Diff X-Ray'], ['/policy', 'AGENTS.md'], ['contributors', 'Standing'], ['credit', 'Credit'], ['/verify', 'Verify'], ['/app', 'Install'],
 ].map(Object.freeze));
 const VALUN_FOOTER_LINKS = Object.freeze([
   ['docs', 'Docs'], ['report', 'Report'], ['pricing', 'Pricing'], ['/radar', 'Radar'], ['/study', 'Evidence'], ['contributors', 'Standing'], ['/app', 'Install'],
@@ -54,8 +55,9 @@ export function renderGitBillsFooter({isGitBillsHost = true} = {}) {
   const items = gitBills ? GITBILLS_FOOTER_LINKS : VALUN_FOOTER_LINKS;
   const links = items.map(([path, label]) => `<li><a href="${href(path)}">${label}</a></li>`).join('');
   const repo = '<li><a href="https://github.com/fitzss/gitbills" rel="noopener noreferrer">GitHub</a></li>';
+  const xLink = '<li><a href="https://x.com/gitbills" rel="noopener noreferrer">@gitbills</a></li>';
   const line = gitBills
     ? `<p>GitBills ${MIDDOT} Standing for pull requests. Free for open source.</p>`
     : `<p>GitBills ${MIDDOT} Standing for pull requests. Signed receipts follow the open Valun specification.</p>`;
-  return `<footer class="foot gb-foot">${line}<nav aria-label="Footer"><ul>${links}${repo}</ul></nav></footer>`;
+  return `<footer class="foot gb-foot">${line}<nav aria-label="Footer"><ul>${links}${repo}${xLink}</ul></nav></footer>`;
 }

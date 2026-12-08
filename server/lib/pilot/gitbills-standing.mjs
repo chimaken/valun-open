@@ -2331,7 +2331,52 @@ function directoryPayload(store, {origin, page, nowMs, gitBills = true}) {
 // and github_public_record.day0_vouch_line.in_effect says so. stats, the receipts and the co-signs stay GitBills' own.
 // W86B: reviews, the public execution reviews the login gave and received ({given, received}, listPublicExecutionReviews's
 // rows, the newest STANDING_LIST_MAX of each), observed on public pull requests and kept apart from every count.
-function passportPayload(standing, origin, github = null, reviews = {given: [], received: []}, {githubSearchBusy = false} = {}) {
+const BIND_LOGIN_RE = /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const BIND_HANDLE_RE = /^[a-z][a-z0-9_-]{2,23}$/;
+const BIND_KEY_RE = /^0[23][0-9a-f]{64}$/;
+const BIND_GIST_RE = /^[0-9a-f]{20,40}$/;
+const BIND_TIERS = new Set(['veteran_builder', 'proven_builder', 'emerging_builder', 'cold_start_unbacked']);
+
+function githubBindingView(raw, login) {
+  if (!plain(raw) || !isLogin(login)) return null;
+  const key = lower(login);
+  if (typeof raw.github_login !== 'string' || raw.github_login !== key || !BIND_LOGIN_RE.test(raw.github_login)) return null;
+  if (typeof raw.handle !== 'string' || !BIND_HANDLE_RE.test(raw.handle)) return null;
+  if (typeof raw.pubkey !== 'string' || !BIND_KEY_RE.test(raw.pubkey)) return null;
+  if (typeof raw.gist_id !== 'string' || !BIND_GIST_RE.test(raw.gist_id)) return null;
+  if (!isIso(raw.bound_at) || !isIso(raw.verified_at)) return null;
+  if (!BIND_TIERS.has(raw.credit_tier) || !Number.isSafeInteger(raw.portable_cover_cap_units) || raw.portable_cover_cap_units < 0) return null;
+  const merged = Number.isSafeInteger(raw.external_merged) && raw.external_merged >= 0 ? raw.external_merged : 0;
+  const rate = typeof raw.merge_rate === 'number' && Number.isFinite(raw.merge_rate)
+    ? Math.max(0, Math.min(1, Math.round(raw.merge_rate * 10_000) / 10_000))
+    : 0;
+  const orgs = Number.isSafeInteger(raw.distinct_external_orgs) && raw.distinct_external_orgs >= 0 ? raw.distinct_external_orgs : 0;
+  return {
+    protocol: 'gitbills-github-bind/1',
+    github_login: raw.github_login,
+    handle: raw.handle,
+    pubkey: raw.pubkey,
+    gist_id: raw.gist_id,
+    gist_url: `https://gist.github.com/${raw.github_login}/${raw.gist_id}`,
+    bound_at: raw.bound_at,
+    verified_at: raw.verified_at,
+    external_merged: merged,
+    merge_rate: rate,
+    distinct_external_orgs: orgs,
+    credit_tier: raw.credit_tier,
+    portable_cover_cap_units: raw.portable_cover_cap_units,
+  };
+}
+
+function githubBindingFor(store, login, explicit = null) {
+  if (explicit !== null && explicit !== undefined) return githubBindingView(explicit, login);
+  const map = store?.pilot?.s?.github_bindings;
+  if (!plain(map)) return null;
+  const key = lower(login);
+  return Object.hasOwn(map, key) ? githubBindingView(map[key], login) : null;
+}
+
+function passportPayload(standing, origin, github = null, reviews = {given: [], received: []}, {githubSearchBusy = false, githubBinding = null} = {}) {
   const login = standing.login;
   const day0 = github !== null && github.day0_vouch_line.qualifies && standing.vouch_line_capacity === 0 && !standing.circuit_breaker.tripped;
   const capacity = day0 ? STARTER_VOUCH_LINE : standing.vouch_line_capacity;
@@ -2346,6 +2391,7 @@ function passportPayload(standing, origin, github = null, reviews = {given: [], 
     og_image: `${origin}${pathSafe(standingOgImagePath(login))}`,
     badge: {svg_url: `${origin}${pathSafe(standingBadgePath(login))}`, markdown: standingBadgeMarkdown(login, origin)},
     github_public_record: github === null ? null : {...github, day0_vouch_line: {...github.day0_vouch_line, in_effect: day0}},
+    ...(githubBinding ? {github_binding: githubBinding} : {}),
     ...(busy ? {github_search_busy: true} : {}),
     no_score: STANDING_NO_SCORE_NOTICE,
     public_execution_reviews_given: reviews.given.slice(0, STANDING_LIST_MAX),
@@ -2379,6 +2425,8 @@ function shell({title, description, canonicalUrl, ogTitle, ogImage, ogAlt, noind
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="${esc(ogAlt)}">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@gitbills">
+<meta name="twitter:creator" content="@Fitz_Doud">
 <meta name="twitter:title" content="${esc(ogTitle)}">
 <meta name="twitter:description" content="${esc(description)}">
 <meta name="twitter:image" content="${esc(ogImage)}">
@@ -2633,6 +2681,26 @@ ${burst}${merges}
 `;
 }
 
+function passportBindingSection(b, {isGitBillsHost}) {
+  if (!b) return '';
+  const creditPath = isGitBillsHost ? '/credit' : '/gitbills/credit';
+  const pubPrefix = `${b.pubkey.slice(0, 12)}...${b.pubkey.slice(-6)}`;
+  const tierWords = b.credit_tier === 'veteran_builder' ? 'Veteran builder'
+    : b.credit_tier === 'proven_builder' ? 'Proven builder'
+      : b.credit_tier === 'emerging_builder' ? 'Emerging builder'
+        : 'Cold-start unbacked';
+  return `<section class="section" aria-labelledby="github-bind-head">
+<p class="eyebrow">Dual-control Gist &amp; secp256k1 Schnorr proof &middot; Cold-start credit line</p>
+<h2 id="github-bind-head">Verified secp256k1 Credit Line</h2>
+<ul class="badges">
+<li class="badge counter"><span class="label">Bound secp256k1 handle</span><span class="index-amount">${txt(`@${b.handle}`)}</span><span class="small">key <code>${esc(pubPrefix)}</code></span></li>
+<li class="badge"><span class="label">Cold-start credit tier</span><span class="index-amount">${esc(tierWords)}</span><span class="small"><code>${esc(b.credit_tier)}</code> &middot; Portable Cover cap ${commas(b.portable_cover_cap_units)} units</span></li>
+<li class="badge"><span class="label">Dual-control Gist proof</span><span class="index-amount"><a href="${esc(pathSafe(b.gist_url))}" rel="noopener noreferrer">gist:${esc(b.gist_id.slice(0, 10))}</a></span><span class="small">bound ${day(b.bound_at)} &middot; <a href="${creditPath}">/credit</a></span></li>
+</ul>
+</section>
+`;
+}
+
 function renderPassport(p, {isGitBillsHost, githubSearchBusy = false, accountType = null}) {
   const who = `@${p.login}`, st = p.stats, cb = p.circuit_breaker;
   const g = githubShown(p.github_public_record) ? p.github_public_record : null;
@@ -2719,9 +2787,10 @@ ${cards}
       : 'public track record';
   const prOneLine = `Author track record: [${scrub(who)} on GitBills](${p.passport_url}) (${prSnippetSummary})`;
   const shareText = g && g.external_merged_prs > 0 && !p.known
-    ? `${scrub(who)} on GitBills: ${plural(g.external_merged_prs, 'external merged PR')}${g.external_merge_rate !== null ? ` (${percent(g.external_merge_rate)} merge rate)` : ''}`
-    : `Open-source PR track record for ${scrub(who)} on GitBills`;
+    ? `${scrub(who)} on @gitbills: ${plural(g.external_merged_prs, 'external merged PR')}${g.external_merge_rate !== null ? ` (${percent(g.external_merge_rate)} merge rate)` : ''}`
+    : `Open-source PR track record for ${scrub(who)} on @gitbills`;
   const shareXUrl = `https://x.com/intent/tweet?text=${encodeURIComponent(shareText)}&url=${encodeURIComponent(p.passport_url)}`;
+  const creditPath = isGitBillsHost ? '/credit' : '/gitbills/credit';
   const badge = `<section class="section" aria-labelledby="badge-head">
 <p class="eyebrow">README badge &amp; share</p>
 <h2 id="badge-head">Show this track record anywhere</h2>
@@ -2730,10 +2799,12 @@ ${cards}
 <pre class="bill-cmd" aria-label="Markdown standing badge"><code>${txt(p.badge.markdown)}</code></pre>
 <p class="measure">One-line snippet for a pull request description:</p>
 <pre class="bill-cmd" aria-label="One-line PR track record"><code>${txt(prOneLine)}</code></pre>
-<p class="cta"><a class="btn" href="${esc(shareXUrl)}" rel="noopener noreferrer">Share on X</a> <a class="btn" href="${esc(pathSafe(standingOgImagePath(p.login)))}">Preview social card (PNG)</a></p>
+<p class="cta"><a class="btn" href="${esc(shareXUrl)}" rel="noopener noreferrer">Share on X (@gitbills)</a> <a class="btn" href="${esc(pathSafe(standingOgImagePath(p.login)))}">Preview social card (PNG)</a></p>
+<p class="small">State-free agent credit &amp; signed endorsements &rarr; <a href="${creditPath}">/credit</a></p>
 </section>
 `;
   const github = g ? githubRecordSection(g, {isGitBillsHost, starter, hint}) : '';
+  const bindingBlock = passportBindingSection(p.github_binding ?? null, {isGitBillsHost});
   // W86B: public execution reviews given and received, observed on public pull requests (none: no section).
   const reviews = passportReviewsSection(p, {isGitBillsHost});
   const billsBlock = isGitBillsHost ? '' : `<section class="section" aria-labelledby="bills-head">
@@ -2756,7 +2827,7 @@ ${workBillsTable(p.work_bills, {caption: 'Open Review Credits by this contributo
 <h1 id="passport-title">${txt(who)}</h1>
 <p class="lede">${esc(lede)}</p>
 </header>
-${orgBanner}${busyBanner}${dayZero ? `${github}${badge}${counts}` : `${counts}${github}${badge}`}${reviews}<section class="section" aria-labelledby="receipts-head">
+${orgBanner}${busyBanner}${bindingBlock}${dayZero ? `${github}${badge}${counts}` : `${counts}${github}${badge}`}${reviews}<section class="section" aria-labelledby="receipts-head">
 <p class="eyebrow">Receipts</p>
 <h2 id="receipts-head">Portable Merge Receipts</h2>
 ${receipts}
@@ -2848,7 +2919,7 @@ const lookupLogin = raw => {
  * invalid_query or invalid_login with fixed text that echoes nothing, as HTML or, when the query asks for it, as JSON.
  */
 export function createStandingResponse({loginParam = null, query, store, origin = GITBILLS_SITE, isGitBillsHost = true, now = Date.now(),
-  githubPublicRecord = null, githubSearchBusy = false, accountType = null} = {}) {
+  githubPublicRecord = null, githubSearchBusy = false, accountType = null, githubBinding = null} = {}) {
   assertStore(store);
   const gitBills = isGitBillsHost === true;
   const site = siteOrigin(origin, gitBills);
@@ -2869,7 +2940,8 @@ export function createStandingResponse({loginParam = null, query, store, origin 
     const reviews = {given: listPublicExecutionReviews(store, {reviewer: login, origin: site, isGitBillsHost: gitBills, limit: STANDING_LIST_MAX}),
       received: listPublicExecutionReviews(store, {author: login, origin: site, isGitBillsHost: gitBills, limit: STANDING_LIST_MAX})};
     const ghView = githubRecordView(githubPublicRecord, standing.login, site, gitBills, nowMs);
-    const payload = passportPayload(standing, site, ghView, reviews, {githubSearchBusy});
+    const bindingView = githubBindingFor(store, standing.login, githubBinding);
+    const payload = passportPayload(standing, site, ghView, reviews, {githubSearchBusy, githubBinding: bindingView});
     const uncachedBusy = payload.github_search_busy === true;
     if (json) {
       const headers = uncachedBusy ? JSON_ERROR_HEADERS : payload.known ? STANDING_JSON_HEADERS : NOINDEX_JSON_HEADERS;
@@ -2901,7 +2973,7 @@ export function createStandingResponse({loginParam = null, query, store, origin 
  * payload}.
  */
 export function createStandingApiResponse({loginParam, query, store, origin = GITBILLS_SITE, isGitBillsHost = true, now = Date.now(),
-  githubPublicRecord = null, githubSearchBusy = false} = {}) {
+  githubPublicRecord = null, githubSearchBusy = false, githubBinding = null} = {}) {
   assertStore(store);
   const q = readQuery(query, PASSPORT_FIELDS);
   const refuse = (codeName, message) => ({status: 400, headers: JSON_ERROR_HEADERS, body: toWireJson({error: codeName, message}), payload: null,
@@ -2909,7 +2981,7 @@ export function createStandingApiResponse({loginParam, query, store, origin = GI
   if (q === null || (q.format && q.format !== 'json')) return refuse('invalid_query', 'The standing API takes no query but format=json.');
   if (!loginFromParam(loginParam)) return refuse('invalid_login', LOGIN_HELP);
   const json = new URLSearchParams([['format', 'json']]);
-  return createStandingResponse({loginParam, query: json, store, origin, isGitBillsHost, now, githubPublicRecord, githubSearchBusy});
+  return createStandingResponse({loginParam, query: json, store, origin, isGitBillsHost, now, githubPublicRecord, githubSearchBusy, githubBinding});
 }
 
 // W83: the day-0 badge's words and color from a public GitHub record githubRecordView let through: a burst first (amber),

@@ -45,11 +45,11 @@ const rejects = (promise, code, status, label) => assert.rejects(promise, err =>
 const decode = s => s.replace(/&#x([0-9a-f]+);/gi, (_, h) => cp(parseInt(h, 16))).replace(/&#(\d+);/g, (_, d) => cp(Number(d)))
   .replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 const settle = async () => { for (let i = 0; i < 3; i++) await new Promise(resolve => setImmediate(resolve)); };
-const INIT_COMMAND = 'npx --yes @fitzdoud/valun@0.9.30 gate init --write';
+const INIT_COMMAND = 'npx --yes @fitzdoud/valun@0.9.32 gate init --write';
 const GB_INIT_COMMAND = 'gh extension install fitzss/gh-bills';
-const GB_CLI_COMMAND = 'uvx --from gitbills==0.3.3 gitbills triage';
+const GB_CLI_COMMAND = 'uvx --from gitbills==0.4.1 gitbills triage';
 const GB_APP_INSTALL_URL = 'https://github.com/apps/gitbills-pr-gate/installations/new';
-const GB_ACTION_REF = 'fitzss/gitbills@9322594ec3c0b35d3a68bace190cf9f473dfa6e1';
+const GB_ACTION_REF = 'fitzss/gitbills@cefced26a3d629fd5de0b447acfe609e9bc14014';
 
 // Unified diff builders (git's own shapes, as the Wave 74 suites write them).
 const modify = (file, removed, added) => [
@@ -833,7 +833,7 @@ test('/triage page: the gate\'s CSP, one external script, no inline style or han
     assert.ok(unwrapped(createTriageResponse('', {isGitBillsHost: false, actionSha}).body).includes(`fitzss/valun-open@${ACTION_COMMIT_SHA}`), String(actionSha));
   }
   assert.ok(createTriageResponse('', {isGitBillsHost: false, client: 'valun==1.2.3'}).body.includes('npx --yes @fitzdoud/valun@1.2.3 gate init --write'));
-  for (const client of ['valun==0.9', 'valun==0.9.30"><b>x</b>', null, 42]) assert.ok(createTriageResponse('', {isGitBillsHost: false, client}).body.includes(INIT_COMMAND), String(client));
+  for (const client of ['valun==0.9', 'valun==0.9.32"><b>x</b>', null, 42]) assert.ok(createTriageResponse('', {isGitBillsHost: false, client}).body.includes(INIT_COMMAND), String(client));
   assert.equal(createTriageResponse('', {origin: 'javascript:alert(1)'}).payload.origin, 'https://gitbills.com');
   assert.equal(createTriageResponse('', {origin: 'https://evil.example/path', isGitBillsHost: false}).payload.origin, 'https://valun.tech');
   assert.equal(createTriageResponse('', {origin: 'https://staging.valun.tech:8443', isGitBillsHost: false}).payload.origin, 'https://staging.valun.tech:8443');
@@ -1128,7 +1128,7 @@ test('no forbidden word, private word or raw hidden character in any page, the s
   };
   for (const h of HOSTS) {
     for (const q of ['', 'format=json', 'repo=fastapi/fastapi', 'repo=a/b&limit=20&format=json', 'bogus=1', 'format=json&bogus=1', 'utm_source=x&fbclid=y']) {
-      for (const client of ['valun==0.9.30', 'valun==10.20.300', 'nonsense']) where(`${h.name} ?${q} ${client}`, checkedText(createTriageResponse(q, {...h.opts, client}).body, h));
+      for (const client of ['valun==0.9.32', 'valun==10.20.300', 'nonsense']) where(`${h.name} ?${q} ${client}`, checkedText(createTriageResponse(q, {...h.opts, client}).body, h));
     }
   }
   where('/triage.js', renderTriageClientScript());

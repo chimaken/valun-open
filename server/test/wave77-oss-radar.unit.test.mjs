@@ -170,7 +170,7 @@ test('constants: protocol, path, /study\'s CSP, frozen headers, and the first cl
   assert.ok(!PRODUCT_NAV.some(([href]) => href === '/radar'));
   assert.ok(!GITBILLS_NAV.some(([href]) => href === '/radar'));
   assert.ok(!renderGitBillsFooter().includes('<a href="/radar">Radar</a>') && renderGitBillsFooter({isGitBillsHost: false}).includes('<a href="/radar">Radar</a>'));
-  assert.deepEqual([GITBILLS_NAV.length, PRODUCT_NAV.length], [5, 14]);
+  assert.deepEqual([GITBILLS_NAV.length, PRODUCT_NAV.length], [6, 14]);
 });
 
 // ======================================================================================================================
@@ -361,7 +361,7 @@ test('the snippets: two lines for a PR template and three for an agent, the pref
     const s = r.payload.snippets;
     const expectedCmd = h.isGitBillsHost ? 'uvx gitbills preflight' : COMMAND;
     if (h.isGitBillsHost) {
-      assert.deepEqual(s.preflight, {command: 'uvx gitbills preflight', version: '0.3.3', min_version: '0.1.0', needs: 'uv or Node 18 or later'});
+      assert.deepEqual(s.preflight, {command: 'uvx gitbills preflight', version: '0.4.1', min_version: '0.1.0', needs: 'uv or Node 18 or later'});
     } else {
       assert.deepEqual(s.preflight, {command: COMMAND, version: PREFLIGHT, min_version: PREFLIGHT_CLI_MIN_VERSION, needs: 'Node 18 or later'});
     }
@@ -391,7 +391,7 @@ test('the snippets: two lines for a PR template and three for an agent, the pref
     ]) assert.ok(text.includes(w), `${h.name}: ${w}`);
     if (h.isGitBillsHost) {
       assert.match(r.payload.ci_option.action_ref, /^fitzss\/gitbills@[0-9a-f]{40}$/);
-      assert.equal(r.payload.ci_option.client, 'gitbills==0.3.3');
+      assert.equal(r.payload.ci_option.client, 'gitbills==0.4.1');
     } else {
       assert.deepEqual(r.payload.ci_option, {hub_path: '/app', hub_url: `${h.origin}/app`, action_ref: `fitzss/valun-open@${ACTION_COMMIT_SHA}`, client: CLIENT});
     }
@@ -404,7 +404,7 @@ test('the preflight release: the server\'s pin when it has the command, else the
   assert.equal(pf('valun==0.9.17').version, PREFLIGHT_CLI_MIN_VERSION, 'an older pin is raised to the first release with preflight');
   assert.equal(pf('valun==1.2.3').version, '1.2.3', 'a newer pin is kept');
   assert.equal(pf(`valun==${PREFLIGHT_CLI_MIN_VERSION}`).version, PREFLIGHT_CLI_MIN_VERSION);
-  for (const client of ['nonsense', 'valun==0.9.18"><b>', 'valun==0.9', 'valun==00.9.30', null, 7]) {
+  for (const client of ['nonsense', 'valun==0.9.18"><b>', 'valun==0.9', 'valun==00.9.32', null, 7]) {
     assert.equal(pf(client).version, PREFLIGHT, String(client));
     assert.equal(createRadarResponse('format=json', {client, isGitBillsHost: false}).payload.client_version, VERSION, String(client));
   }
@@ -458,7 +458,7 @@ test('?format=json: the page\'s data, plain ASCII, readable from any origin; the
     assert.deepEqual(Object.keys(j), ['protocol', 'origin', 'canonical_url', 'json_url', 'client_version', 'selected_language', 'swap', 'ecosystem',
       'directory', 'snippets', 'ci_option', 'links', 'persisted', 'tracker_mutated']);
     assert.deepEqual([j.protocol, j.origin, j.canonical_url, j.json_url, j.client_version, j.selected_language],
-      [RADAR_PROTOCOL, h.origin, `${h.origin}/radar`, `${h.origin}/radar?format=json`, h.isGitBillsHost ? '0.3.3' : VERSION, null]);
+      [RADAR_PROTOCOL, h.origin, `${h.origin}/radar`, `${h.origin}/radar?format=json`, h.isGitBillsHost ? '0.4.1' : VERSION, null]);
     assert.deepEqual(j.swap, {
       rule: 'Replace hub with bills: change github.com to gitbills.com in a public repository or pull request address.',
       examples: RADAR_SWAP_EXAMPLES.map(e => ({kind: e.kind, title: e.title, github_url: `https://github.com${e.path}`, gitbills_url: `https://gitbills.com${e.path}`, note: e.note})),

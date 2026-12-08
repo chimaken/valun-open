@@ -379,7 +379,7 @@ test('Wave 50 navigation: shared footer links use host-aware paths and keep the 
       // Wave 80: on gitbills.com these pages wear the unified GITBILLS_NAV of every GitBills page there (none of its five
       // links since Wave 83 is one of them); under /gitbills/ on valun.tech they keep Wave 40's.
       assert.deepEqual([...nav.matchAll(/href="([^"]+)"/g)].map(match => match[1]), isGitBillsHost
-        ? ['/', '/triage', '/contributors', '/docs', '/app']
+        ? ['/', '/triage', '/contributors', '/credit', '/docs', '/app']
         : [`${prefix}/gate`, `${prefix}/launch`, `${prefix}/scan`, `${prefix}/audit`, `${prefix}/cover`, `${prefix}/leaderboard`,
           '/#gb-open-h', '/#gb-counters-h', '/verify', 'https://github.com/fitzss/valun-open']);
       assert.ok(!nav.includes('aria-current'));

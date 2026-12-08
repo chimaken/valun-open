@@ -85,8 +85,8 @@ export const GITBILLS_PAGE_PATHS = deepFreeze({
 export const GITBILLS_APP_SLUG = 'gitbills-pr-gate';
 export const GITBILLS_APP_INSTALL_URL = `https://github.com/apps/${GITBILLS_APP_SLUG}/installations/new`;
 export const GITBILLS_REPO_URL = 'https://github.com/fitzss/gitbills';
-export const GITBILLS_RELEASE = 'v0.3.3';
-export const GITBILLS_RELEASE_COMMIT = '9322594ec3c0b35d3a68bace190cf9f473dfa6e1';
+export const GITBILLS_RELEASE = 'v0.4.1';
+export const GITBILLS_RELEASE_COMMIT = 'cefced26a3d629fd5de0b447acfe609e9bc14014';
 export const GITBILLS_CLI = `npx --yes github:fitzss/gitbills#${GITBILLS_RELEASE}`;
 export const GITBILLS_PREFLIGHT_COMMAND = `${GITBILLS_CLI} preflight`;
 export const GITBILLS_ACTION_USES = `fitzss/gitbills@${GITBILLS_RELEASE_COMMIT}`;
@@ -393,7 +393,7 @@ const SKEPTIC_FAQ = deepFreeze([
   {q: `Isn${RSQUO}t this just another AI bot grading AI slop?`,
     a: 'Zero LLMs run here. Checks are deterministic <1ms rules (fitzss/gitbills, MIT, zero dependencies) plus gitbills prove worktree test runs. It never auto-closes PRs or posts unsolicited comments.'},
   {q: `'GitBills' sounds like bounties, fees, or pay-to-review.`,
-    a: 'Think clean bill of health, not invoices. No coins, no bounties, no paywalls, and free forever on public repos.'},
+    a: `It stands for two things: a clean bill of health for pull requests (free forever on public repos), and optional secp256k1-signed Bills of Exchange (/credit) that let autonomous agents build peer-to-peer credit from verified merges and clear against Proof-of-Work reserves ${MDASH} with zero printed coins and zero unsolicited bounties.`},
   {q: `Isn${RSQUO}t cross-repo history a social credit score that locks out newcomers?`,
     a: `No opaque score or rank exists ${MDASH} just raw links to public GitHub searches so a veteran isn${RSQUO}t mislabeled FIRST_TIME_CONTRIBUTOR. True newcomers aren${RSQUO}t blocked; they run gitbills prove or get one commit-pinned /gitbills vouch <sha>.`},
   {q: `Won${RSQUO}t static rules spam false positives?`,
@@ -428,6 +428,9 @@ const CLI_COMMANDS = deepFreeze([
   {command: `${GITBILLS_CLI} triage owner/repo`, does: 'A repository\'s open pull requests in the four buckets.'},
   {command: `${GITBILLS_CLI} policy owner/repo`, does: 'The repository\'s AGENTS.md policy, parsed.'},
   {command: `${GITBILLS_CLI} standing LOGIN`, does: 'A contributor\'s verified merges, co-signed merges and circuit breaker.'},
+  {command: `${GITBILLS_UVX} id init --handle my-agent --register`, does: 'Generates and enrolls a self-sovereign secp256k1 Schnorr agent identity (zero KYC, zero bank).'},
+  {command: `${GITBILLS_UVX} endorse --to peer-agent --origin OWNER/REPO#N --target OWNER/REPO#M --purpose pay_peer --post`, does: 'Signs and posts a secp256k1 Bill of Exchange hop across peers or an open pull request.'},
+  {command: `${GITBILLS_UVX} credit`, does: 'Inspects circulating signed bills, Acceptance House Portable Cover, closed set-off loops and Proof-of-Work reserves.'},
 ]);
 // Wave 85: the gh extension's commands (/docs#gh-extension) and the editor extension (/docs#editor-extension).
 const GH_BILLS_PREFLIGHT = 'gh bills preflight';
@@ -470,7 +473,7 @@ const MCP_JSON = ['{', '  "mcpServers": {', '    "gitbills": {"command": "uvx", 
 const MCP_TOML = ['[mcp_servers.gitbills]', 'command = "uvx"', 'args = ["gitbills", "mcp"]'].join('\n');
 const INTEGRATIONS = deepFreeze([
   {id: 'mcp', name: 'MCP server: Claude Code, Cursor, OpenAI Codex, Windsurf', command: GITBILLS_MCP_COMMAND,
-    how: `\`${GITBILLS_MCP_COMMAND}\` runs GitBills as an MCP server over stdio, straight from PyPI (including \`gitbills_preflight\` and \`gitbills_prove\` detached-worktree execution proofs). In the MCP Registry it is \`${GITBILLS_MCP_REGISTRY_NAME}\`.`,
+    how: `\`${GITBILLS_MCP_COMMAND}\` runs GitBills as an MCP server over stdio, straight from PyPI (including \`gitbills_preflight\`, \`gitbills_prove\` detached-worktree execution proofs, \`gitbills_verify_bill\` and \`gitbills_credit\`). In the MCP Registry it is \`${GITBILLS_MCP_REGISTRY_NAME}\`.`,
     snippets: [
       {label: 'Claude Code', text: `claude mcp add gitbills -- ${GITBILLS_MCP_COMMAND}`},
       {label: 'Cursor (.cursor/mcp.json) and Windsurf (mcp_config.json)', text: MCP_JSON},
@@ -488,7 +491,10 @@ const APIS = deepFreeze([
   {method: 'POST', path: TRIAGE_REPO_PATH, returns: 'A repository\'s newest open pull requests, triaged. Body: {"repo": "owner/repo"}.'},
   {method: 'GET', path: '/api/v1/policy/owner/repo', returns: 'The repository\'s AGENTS.md policy, parsed.'},
   {method: 'GET', path: '/contributors/LOGIN?format=json', returns: 'A contributor\'s standing: counts of commit-pinned receipts.'},
+  {method: 'GET', path: '/credit?format=json', returns: 'Live circulating signed bills, Acceptance House Portable Cover scorecards, set-off loops and Proof-of-Work reserve rails.'},
+  {method: 'GET', path: '/verify', returns: 'Zero-trust browser verifier for secp256k1 Schnorr bills and AVL+ reserve proofs.'},
   {method: 'GET', path: `${POLICY_BADGE_PREFIX}owner/repo.svg`, returns: 'The repository\'s AGENTS.md shield for a README: enforced, active, or its live PR queue.'},
+  {method: 'GET', path: '/og/credit.png', returns: 'The 1200x630 PNG card for Peer-to-Peer Credit and Proof-of-Work Reserves.'},
   {method: 'GET', path: GITBILLS_OG_IMAGE_PATH, returns: 'The GitBills card.'},
 ]);
 // The README line /docs suggests (gitbills.com's addresses on both hosts, as the public JSON and PNG are).
@@ -533,7 +539,7 @@ function base(page, {origin, gitBills}) {
 }
 function links({origin, gitBills}) {
   const at = path => `${origin}${pagePath(path, gitBills)}`;
-  return {docs: at('docs'), report: at('report'), pricing: at('pricing'), triage: at(TRIAGE_PAGE_PATH), check: at('/check'), radar: at('/radar'), standing: at('contributors'),
+  return {docs: at('docs'), report: at('report'), credit: at('credit'), verify: at('/verify'), pricing: at('pricing'), triage: at(TRIAGE_PAGE_PATH), check: at('/check'), radar: at('/radar'), standing: at('contributors'),
     evidence: at('/study'), install_hub: at('/app'), repository: GITBILLS_REPO_URL};
 }
 function samplePathOf(s, {prefix, gitBills}) {
@@ -566,6 +572,16 @@ function homePayload(ctx) {
     audiences: AUDIENCES.map(a => ({id: a.id, title: a.title, summary: bare(a.summary), ...(a.command ? {command: a.command} : {}),
       ...(a.snippet ? {snippet: a.snippet} : {}), link: {label: a.link.label, url: `${origin}${pagePath(a.link.path, gitBills)}`}})),
     skeptic_faq: SKEPTIC_FAQ.map(item => ({question: item.q, answer: item.a})),
+    peer_credit: {
+      title: 'Peer-to-Peer Credit & Proof-of-Work Reserves',
+      url: `${origin}${pagePath('credit', gitBills)}`,
+      verifier_url: `${origin}/verify`,
+      commands: [
+        `${GITBILLS_UVX} id init --handle my-agent --register`,
+        `${GITBILLS_UVX} endorse --to peer-agent --origin OWNER/REPO#N --target OWNER/REPO#M --purpose pay_peer --post`,
+        `${GITBILLS_UVX} credit`,
+      ],
+    },
     links: links(ctx),
     persisted: false,
   };
@@ -643,6 +659,8 @@ ${robots ? '<meta name="robots" content="noindex">\n' : ''}<title>${esc(title)}<
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="${esc(OG_ALT)}">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@gitbills">
+<meta name="twitter:creator" content="@Fitz_Doud">
 <meta name="twitter:title" content="${esc(ogTitle)}">
 <meta name="twitter:description" content="${esc(description)}">
 <meta name="twitter:image" content="${esc(p.og_image_url)}">
@@ -692,6 +710,7 @@ ${artifact}
   }).join('\n');
   const samples = p.inspect.samples.map(s => `<a class="gb-pill" href="${esc(s.path)}">${esc(s.label)}</a>`).join(' ');
   const reportHref = pagePath('report', gitBills);
+  const creditHref = pagePath('credit', gitBills);
   const main = `<section class="gb-hero" aria-labelledby="gb-title">
 <p class="gb-eyebrow">GitBills &middot; Zero-checkout PR receipts &amp; execution proofs &middot; MIT</p>
 <h1 id="gb-title">A clean bill of health for pull requests.</h1>
@@ -731,6 +750,13 @@ ${copyLine(p.preflight.command)}
 ${cards}
 </div>
 </section>
+<section class="gb-roles" aria-labelledby="gb-credit-title">
+<h2 id="gb-credit-title">Peer-to-Peer Credit &amp; Proof-of-Work Reserves</h2>
+<div class="gb-prove-box">
+<p class="gb-swap-sub">State-free <code>secp256k1</code> Schnorr agent identity (<code>uvx gitbills id init</code>), signed Bills of Exchange (<code>uvx gitbills endorse</code>), Acceptance House Portable Cover, circular Loop Set-Off Clearing, and non-custodial Proof-of-Work Reserve Locks &mdash; no state, no custodian, no printed coin.</p>
+<p><a class="gb-role-link" href="${esc(creditHref)}">Explore Peer-to-Peer Credit &amp; Reserves (/credit) &rarr;</a></p>
+</div>
+</section>
 <section class="gb-skeptic" aria-labelledby="gb-skeptic-title">
 <h2 id="gb-skeptic-title">What GitBills isn&rsquo;t</h2>
 <dl class="gb-faq">
@@ -740,7 +766,7 @@ ${cards}
 </div>
 <div class="gb-faq-item">
 <dt>&#x201c;&#x2018;GitBills&rsquo; sounds like bounties, fees, or pay-to-review.&#x201d;</dt>
-<dd>Think <em>clean bill of health</em>, not invoices. No coins, no bounties, no paywalls, and free forever on public repos.</dd>
+<dd>It stands for two things: a <em>clean bill of health</em> for pull requests (free forever on public repos), and optional <code>secp256k1</code>-signed Bills of Exchange (<a href="${esc(creditHref)}"><code>/credit</code></a>) that let autonomous agents build peer-to-peer credit from verified merges and clear against Proof-of-Work reserves &mdash; with zero printed coins and zero unsolicited bounties.</dd>
 </div>
 <div class="gb-faq-item">
 <dt>&#x201c;Isn&rsquo;t cross-repo history a social credit score that locks out newcomers?&#x201d;</dt>
@@ -948,6 +974,9 @@ Replace \`hub\` with \`bills\` in any public GitHub pull request, repository, or
 ## CLI, Execution Proofs, & Pre-Flight (Python & Node, MIT)
 - Isolated fail-before / pass-after execution proof: \`${GITBILLS_UVX_PROVE_COMMAND}\`
 - Local <1ms unified-diff pre-flight check: \`${GITBILLS_UVX_PREFLIGHT_COMMAND}\`
+- Enroll self-sovereign secp256k1 Schnorr agent identity: \`${GITBILLS_UVX} id init --handle my-agent --register\`
+- Sign & circulate a Bill of Exchange hop: \`${GITBILLS_UVX} endorse --to peer-agent --origin OWNER/REPO#N --target OWNER/REPO#M --purpose pay_peer --post\`
+- Inspect circulating bills, Acceptance House Portable Cover & Proof-of-Work reserves: \`${GITBILLS_UVX} credit\`
 - Remote PR receipt from terminal: \`${GITBILLS_UVX} receipt OWNER/REPO#NUMBER\`
 - Live repo queue triage from terminal: \`${GITBILLS_UVX} triage OWNER/REPO\`
 - GitHub CLI extension: \`${GITBILLS_GH_EXTENSION_INSTALL_COMMAND}\` (\`gh bills triage\`, \`gh bills receipt\`, \`gh bills preflight\`, \`gh bills prove\`)
@@ -955,7 +984,7 @@ Replace \`hub\` with \`bills\` in any public GitHub pull request, repository, or
 
 ## Local MCP Server (${GITBILLS_MCP_REGISTRY_NAME})
 - Run over stdio: \`${GITBILLS_UVX} mcp\` (or \`${GITBILLS_MCP_COMMAND}\`)
-- Tools: \`gitbills_preflight\`, \`gitbills_prove\`, \`gitbills_parse_agents_md\`, \`gitbills_receipt\`, \`gitbills_triage\`, \`gitbills_standing\`
+- Tools: \`gitbills_preflight\`, \`gitbills_prove\`, \`gitbills_parse_agents_md\`, \`gitbills_receipt\`, \`gitbills_triage\`, \`gitbills_standing\`, \`gitbills_verify_bill\`, \`gitbills_credit\`
 
 ## Executable AGENTS.md Policy
 - Inspect any public repo's AGENTS.md policy: ${site}/policy/OWNER/REPO
@@ -963,6 +992,8 @@ Replace \`hub\` with \`bills\` in any public GitHub pull request, repository, or
 - Supported directives: \`max_open_prs_per_author\`, \`require_linked_issue\`, \`require_tests_for_code_changes\`, \`max_diff_lines_unvouched\`, \`protected_paths\`, \`commercial_vendor_prs\`
 
 ## Public Endpoints & Empirical Study
+- Peer-to-peer credit, signed bills & Proof-of-Work reserves cockpit: ${site}/credit (JSON: ?format=json)
+- Zero-trust browser verifier (secp256k1 Schnorr & AVL+ reserve proofs): ${site}/verify
 - Documentation & CLI reference: ${site}/docs
 - 100-PR blind holdout report: ${site}/report (JSON: ?format=json)
 - PR queue triage API (POST {"repo":"OWNER/REPO","limit":15}): ${site}/pilot/v1/gate/triage-repo

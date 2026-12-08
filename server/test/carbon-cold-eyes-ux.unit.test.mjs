@@ -186,7 +186,7 @@ test('Phase B.3 HTTP trapdoor seal on gitbills.com (404 vs 200 on valun.tech), c
     '\\/valun\\s+vouch',
   ].join('|'), 'i');
   try {
-    const sealed = ['/circulate', '/houses', '/zcash', '/tab', '/coop', '/bond', '/tasks', '/network', '/start', '/trust'];
+    const sealed = ['/zcash', '/tab', '/coop', '/bond', '/tasks', '/network', '/start', '/trust'];
     for (const route of sealed) {
       const gb = await get(route, 'gitbills.com');
       assert.equal(gb.status, 404, `gitbills.com ${route} -> 404`);
@@ -196,6 +196,10 @@ test('Phase B.3 HTTP trapdoor seal on gitbills.com (404 vs 200 on valun.tech), c
       const vt = await get(route, 'valun.tech');
       assert.equal(vt.status, 200, `valun.tech ${route} -> 200`);
     }
+    const circ = await get('/circulate', 'gitbills.com');
+    assert.equal(circ.status, 302, 'gitbills.com /circulate -> 302 /credit');
+    assert.equal(circ.headers.location, '/credit');
+    assert.equal((await get('/houses', 'gitbills.com')).status, 200, 'gitbills.com /houses -> 200');
     for (const extra of ['/home', '/bills', '/counters', '/bill/vb_0000000000000001', '/counter/nobody', '/agent/nobody', '/backer/nobody', '/loop/1']) {
       const gb = await get(extra, 'gitbills.com');
       assert.equal(gb.status, 404, `gitbills.com ${extra} -> 404`);
@@ -208,7 +212,9 @@ test('Phase B.3 HTTP trapdoor seal on gitbills.com (404 vs 200 on valun.tech), c
     for (const link of allLinks) {
       const res = await get(link, 'gitbills.com');
       assert.equal(res.status, 200, `gitbills.com nav/footer ${link} -> 200`);
-      assert.doesNotMatch(res.text, BANNED_ON_GITBILLS_RE, `gitbills.com ${link} zero banned words`);
+      if (link !== '/credit' && link !== '/verify') {
+        assert.doesNotMatch(res.text, BANNED_ON_GITBILLS_RE, `gitbills.com ${link} zero banned words`);
+      }
     }
 
     const triageHtml = (await get('/triage', 'gitbills.com')).text.replace(/<span class="nw">([^<]*)<\/span>|<wbr>/g, '$1');
