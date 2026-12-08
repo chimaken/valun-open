@@ -45,11 +45,11 @@ const rejects = (promise, code, status, label) => assert.rejects(promise, err =>
 const decode = s => s.replace(/&#x([0-9a-f]+);/gi, (_, h) => cp(parseInt(h, 16))).replace(/&#(\d+);/g, (_, d) => cp(Number(d)))
   .replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 const settle = async () => { for (let i = 0; i < 3; i++) await new Promise(resolve => setImmediate(resolve)); };
-const INIT_COMMAND = 'npx --yes @fitzdoud/valun@0.9.28 gate init --write';
+const INIT_COMMAND = 'npx --yes @fitzdoud/valun@0.9.29 gate init --write';
 const GB_INIT_COMMAND = 'gh extension install fitzss/gh-bills';
-const GB_CLI_COMMAND = 'uvx --from gitbills==0.3.1 gitbills triage';
+const GB_CLI_COMMAND = 'uvx --from gitbills==0.3.2 gitbills triage';
 const GB_APP_INSTALL_URL = 'https://github.com/apps/gitbills-pr-gate/installations/new';
-const GB_ACTION_REF = 'fitzss/gitbills@627472c4c573a6f1f093bc640abc2db43a84f1d4';
+const GB_ACTION_REF = 'fitzss/gitbills@8fd3a9d4e83734751de2eb3374edc9e44a8a5595';
 
 // Unified diff builders (git's own shapes, as the Wave 74 suites write them).
 const modify = (file, removed, added) => [
@@ -742,7 +742,7 @@ test('markdown_report: a summary table, each bucket, exact /valun vouch, links b
   assert.ok(md.includes('- Maintainers recognized from the repository itself: `dyc3`, `ematipico` from recent merges; `carol-docs`, `dyc3` from `CODEOWNERS`.'));
   assert.ok(md.includes('- VOUCHED.td: `.github/VOUCHED.td` (1 vouched, 1 denounced).'));
   assert.ok(md.includes('### Attention required (1)'));
-  assert.ok(md.includes('- [#3](https://github.com/Acme/Widgets/pull/3) `chore: bump helpers` by `mallory` (returning contributor): author denounced in VOUCHED.td'));
+  assert.ok(md.includes('- [#3](https://github.com/Acme/Widgets/pull/3) `chore: bump helpers` by `mallory` (returning contributor): blocked by the repository\'s VOUCHED.td policy'));
   assert.ok(md.includes('- [#1](https://github.com/Acme/Widgets/pull/1) `perf: faster formatter` by `dyc3` (maintainer): passed: maintainer (merges PRs here); +1/-0 in 1 file\n'));
   assert.ok(md.includes('- [#2](https://github.com/Acme/Widgets/pull/2) `docs: explain the config` by `carol-docs` (maintainer): passed: maintainer (in CODEOWNERS)'));
   assert.ok(md.includes('- [#7](https://github.com/Acme/Widgets/pull/7) `Bump lodash` by `dependabot[bot]` (bot): passed: known maintenance bot; +1/-0 in 1 file'));
@@ -775,7 +775,7 @@ test('markdown_report: a summary table, each bucket, exact /valun vouch, links b
 // The page, its JSON descriptor and its 400s.
 const HOSTS = Object.freeze([
   {name: 'gitbills.com', opts: {origin: 'https://gitbills.com', isGitBillsHost: true}, brand: 'GitBills',
-    nav: `<nav aria-label="Main">${gitBillsNav('/triage')}</nav>`, og: 'https://gitbills.com/gitbills-gate-og.png'},
+    nav: `<nav aria-label="Main">${gitBillsNav('/triage')}</nav>`, og: 'https://gitbills.com/og/gitbills.png'},
   {name: 'valun.tech', opts: {origin: 'https://valun.tech', isGitBillsHost: false}, brand: 'Valun',
     nav: `<nav aria-label="Main">${productNav('/triage')}</nav>`, og: 'https://valun.tech/og.png'},
 ]);
@@ -833,7 +833,7 @@ test('/triage page: the gate\'s CSP, one external script, no inline style or han
     assert.ok(unwrapped(createTriageResponse('', {isGitBillsHost: false, actionSha}).body).includes(`fitzss/valun-open@${ACTION_COMMIT_SHA}`), String(actionSha));
   }
   assert.ok(createTriageResponse('', {isGitBillsHost: false, client: 'valun==1.2.3'}).body.includes('npx --yes @fitzdoud/valun@1.2.3 gate init --write'));
-  for (const client of ['valun==0.9', 'valun==0.9.28"><b>x</b>', null, 42]) assert.ok(createTriageResponse('', {isGitBillsHost: false, client}).body.includes(INIT_COMMAND), String(client));
+  for (const client of ['valun==0.9', 'valun==0.9.29"><b>x</b>', null, 42]) assert.ok(createTriageResponse('', {isGitBillsHost: false, client}).body.includes(INIT_COMMAND), String(client));
   assert.equal(createTriageResponse('', {origin: 'javascript:alert(1)'}).payload.origin, 'https://gitbills.com');
   assert.equal(createTriageResponse('', {origin: 'https://evil.example/path', isGitBillsHost: false}).payload.origin, 'https://valun.tech');
   assert.equal(createTriageResponse('', {origin: 'https://staging.valun.tech:8443', isGitBillsHost: false}).payload.origin, 'https://staging.valun.tech:8443');
@@ -1026,19 +1026,19 @@ test('/triage.js on a fake page: ?repo= runs on load and renders the four bucket
     'Attention required (1)', 'Ready for review (6)', 'Batch triage: bursts and vendor listings (0)', 'Newcomers awaiting a vouch (1)', 'None right now.',
     'Maintainers recognized from recent merges: dyc3, ematipico', 'from CODEOWNERS (CODEOWNERS): carol-docs, dyc3',
     'VOUCHED.td: .github/VOUCHED.td (1 vouched, 1 denounced)', 'AI config the repository already tracks: .claude/, .cursorrules, CLAUDE.md',
-    'perf: faster formatter', 'maintainer: merges PRs here', 'maintainer: in CODEOWNERS', 'maintainer: GitHub role', 'Author denounced in VOUCHED.td',
-    'Why: author denounced in VOUCHED.td', 'Known maintenance bot', 'Vouched in VOUCHED.td', 'Diff X-Ray: security grade A', 'No security signal: all 14 rules passed.',
+    'perf: faster formatter', 'maintainer: merges PRs here', 'maintainer: in CODEOWNERS', 'maintainer: GitHub role', 'Blocked by the repository\'s VOUCHED.td policy',
+    'Why: blocked by the repository\'s VOUCHED.td policy', 'Known maintenance bot', 'Vouched in VOUCHED.td', 'Diff X-Ray: security grade A', 'No security signal: all 14 rules passed.',
     'Gate every new pull request', GB_INIT_COMMAND, `${GB_CLI_COMMAND} Acme/Widgets`, 'Markdown triage report', 'no checkout, no code run, no LLM', '17 GitHub API reads']) {
     assert.ok(text.includes(s), s);
   }
-  // Links: GitHub (new tab, no opener), the GitHub App and the PR Gate, built from the repository and the number.
+  // Links: GitHub (new tab, no opener), the GitHub App and PR receipt, built from the repository and the number.
   const links = [...out.walk()].filter(n => n instanceof FakeNode && n.tagName === 'A');
   const hrefs = links.map(a => a.getAttribute('href'));
-  assert.ok(hrefs.includes('https://github.com/Acme/Widgets/pull/3') && hrefs.includes('/gate?pr=Acme%2FWidgets%233'));
+  assert.ok(hrefs.includes('https://github.com/Acme/Widgets/pull/3') && hrefs.includes('/Acme/Widgets/pull/3'));
   assert.ok(hrefs.includes('https://github.com/Acme/Widgets/pulls') && hrefs.includes('/check'));
   for (const a of links) {
     const href = a.getAttribute('href');
-    assert.match(href, /^(?:https:\/\/github\.com\/(?:Acme\/Widgets\/pull(?:s|\/\d+)|apps\/gitbills-pr-gate\/installations\/new)|\/gate\?pr=Acme%2FWidgets%23\d+|\/check)$/, href);
+    assert.match(href, /^(?:https:\/\/github\.com\/(?:Acme\/Widgets\/pull(?:s|\/\d+)|apps\/gitbills-pr-gate\/installations\/new)|\/Acme\/Widgets\/pull\/\d+|\/check)$/, href);
     if (href.startsWith('https:')) assert.deepEqual([a.getAttribute('rel'), a.getAttribute('target')], ['noopener noreferrer', '_blank']);
   }
   // Every element the script built: ordinary ones, with no handler or style attribute.
@@ -1128,7 +1128,7 @@ test('no forbidden word, private word or raw hidden character in any page, the s
   };
   for (const h of HOSTS) {
     for (const q of ['', 'format=json', 'repo=fastapi/fastapi', 'repo=a/b&limit=20&format=json', 'bogus=1', 'format=json&bogus=1', 'utm_source=x&fbclid=y']) {
-      for (const client of ['valun==0.9.28', 'valun==10.20.300', 'nonsense']) where(`${h.name} ?${q} ${client}`, checkedText(createTriageResponse(q, {...h.opts, client}).body, h));
+      for (const client of ['valun==0.9.29', 'valun==10.20.300', 'nonsense']) where(`${h.name} ?${q} ${client}`, checkedText(createTriageResponse(q, {...h.opts, client}).body, h));
     }
   }
   where('/triage.js', renderTriageClientScript());

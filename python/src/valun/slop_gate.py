@@ -593,29 +593,67 @@ _TOKEN_RE = re.compile(r'[A-Za-z_][A-Za-z0-9_]*', _A)
 _UPPER_CONST_RE = re.compile(r'^[A-Z][A-Z0-9_]+\Z', _A)
 
 
+def _is_ident_start(ch: str) -> bool:
+    return ('A' <= ch <= 'Z') or ('a' <= ch <= 'z') or ch == '_'
+
+
+def _is_ident_part(ch: str) -> bool:
+    return _is_ident_start(ch) or ('0' <= ch <= '9')
+
+
 def _alpha_skeleton(code_lines: list[str]) -> str:
     rendered = []
     for ln in code_lines:
         parts = []
-        last_idx = 0
-        for m in _TOKEN_RE.finditer(ln):
-            start, end = m.span()
-            tok = m.group(0)
-            parts.append(ln[last_idx:start])
-            prev_char = ln[start - 1] if start > 0 else ''
-            k = end
-            while k < len(ln) and ln[k] in (' ', '\t'):
-                k += 1
-            next_non_ws = ln[k] if k < len(ln) else ''
-            is_call_or_prop = (prev_char == '.') or (next_non_ws == '(')
-            is_upper_const = len(tok) >= 2 and (_UPPER_CONST_RE.match(tok) is not None)
-            if tok in _KEYWORDS or is_call_or_prop or is_upper_const:
-                parts.append(tok)
-            else:
-                parts.append('$id')
-            last_idx = end
-        parts.append(ln[last_idx:])
-        rendered.append(re.sub(r'[ \t]+', ' ', ''.join(parts)))
+        prev_ws = False
+        unclosed = {'"': False, "'": False, '`': False}
+        i = 0
+        n = len(ln)
+        while i < n:
+            ch = ln[i]
+            if ch in ('"', "'", '`') and not unclosed[ch]:
+                j = i + 1
+                closed = False
+                while j < n:
+                    if ln[j] == '\\':
+                        j += 2
+                        continue
+                    if ln[j] == ch:
+                        closed = True
+                        break
+                    j += 1
+                if closed:
+                    parts.append(ln[i:j + 1])
+                    prev_ws = False
+                    i = j + 1
+                    continue
+                unclosed[ch] = True
+            if ch in (' ', '\t'):
+                if not prev_ws:
+                    parts.append(' ')
+                    prev_ws = True
+                i += 1
+                continue
+            if _is_ident_start(ch):
+                end = i + 1
+                while end < n and _is_ident_part(ln[end]):
+                    end += 1
+                tok = ln[i:end]
+                prev_char = ln[i - 1] if i > 0 else ''
+                k = end
+                while k < n and ln[k] in (' ', '\t'):
+                    k += 1
+                next_non_ws = ln[k] if k < n else ''
+                is_call_or_prop = (prev_char == '.') or (next_non_ws == '(')
+                is_upper_const = len(tok) >= 2 and (_UPPER_CONST_RE.match(tok) is not None)
+                parts.append(tok if (tok in _KEYWORDS or is_call_or_prop or is_upper_const) else '$id')
+                prev_ws = False
+                i = end
+                continue
+            parts.append(ch)
+            prev_ws = False
+            i += 1
+        rendered.append(''.join(parts))
     return '\n'.join(rendered)
 
 

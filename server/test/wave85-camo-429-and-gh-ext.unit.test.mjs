@@ -140,7 +140,7 @@ const SHARED_ROUTES = Object.freeze([
   ['valun.tech', '/github.user.js'], ['valun.tech', '/gitbills/github.user.js'], ['valun.tech', '/gitbills/report'], ['valun.tech', '/gitbills/docs'],
 ]);
 // The pages that draw their own refusal (an HTML page, the feed's Atom): Retry-After and no-store all the same.
-const OWN_ROUTES = Object.freeze([['gitbills.com', '/audit'], ['gitbills.com', '/scan'], ['gitbills.com', '/topup'], ['gitbills.com', '/feed.xml']]);
+const OWN_ROUTES = Object.freeze([['valun.tech', '/gitbills/audit'], ['valun.tech', '/gitbills/scan'], ['valun.tech', '/gitbills/topup'], ['valun.tech', '/gitbills/feed.xml']]);
 
 test('W85E over the read budget (pilotIpReadLimitPerMinute: 1): /study, /app, /radar, /contributors/alice, /policy, /github.user.js, /report and the rest answer 429 with Retry-After, no-store and CORS', async () => {
   const net = await network();
@@ -402,7 +402,7 @@ test('W85E the gh extension\'s names: fitzss/gh-bills and its install command, t
 });
 
 test('W85E /docs#gh-extension under the gh alias and /docs#editor-extension under the CLI, each command copyable, in the JSON too, on both hosts', () => {
-  const commands = ['gh bills', 'gh bills 123', 'gh bills preflight', 'gh bills standing LOGIN'];
+  const commands = ['gh bills', 'gh bills 123', 'gh bills prove -- pytest', 'gh bills preflight', 'gh bills standing LOGIN'];
   for (const h of HOSTS) {
     const r = createGitBillsDocsResponse('', {origin: h.origin, isGitBillsHost: h.isGitBillsHost});
     const html = unwrapped(r.body);
@@ -430,6 +430,7 @@ test('W85E /docs#gh-extension under the gh alias and /docs#editor-extension unde
         {command: 'gh bills', does: 'The current repository\'s open pull requests, triaged (gh bills owner/repo for another).'},
         {command: 'gh bills 123', does: 'Pull request 123: its security grade, AGENTS.md check and its author\'s cross-repo record.'},
         {command: 'gh bills preflight', does: 'The offline security, slop and AGENTS.md checks on your branch, before you open a pull request.'},
+        {command: 'gh bills prove -- pytest', does: 'Detached-worktree execution proof: test must fail on base and pass on HEAD.'},
         {command: 'gh bills standing LOGIN', does: 'A contributor\'s public record across repositories.'}],
       after_alias: {command: 'gh alias delete bills', why: 'gh will not install an extension over an alias of the same name.'}});
     assert.deepEqual(j.payload.cli.editor_extension, {editors: ['VS Code', 'Cursor', 'Windsurf'], repository: 'fitzss/gitbills', path: 'integrations/vscode',

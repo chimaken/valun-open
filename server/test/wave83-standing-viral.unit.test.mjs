@@ -61,7 +61,8 @@ const ascending = list => list.every((v, i) => v > 0 && (i === 0 || v > list[i -
 // As Wave 80's pages: valun.tech's own product nav names its network; everything else holds no forbidden word.
 function assertCleanPage(html, h) {
   assert.ok(html.startsWith('<!doctype html>'));
-  assert.doesNotMatch(html, /<script\b|<style\b|\sstyle\s*=|\son[a-z]+\s*=|javascript:|<iframe|<object|<embed|<img\b/i);
+  const withoutBadgePreview = html.replace(/<img class="badge-preview" src="\/badge\/standing\/[^"]+\.svg" alt="[^"]+">/, '');
+  assert.doesNotMatch(withoutBadgePreview, /<script\b|<style\b|\sstyle\s*=|\son[a-z]+\s*=|javascript:|<iframe|<object|<embed|<img\b/i);
   const nav = h.isGitBillsHost ? gitBillsNav(CONTRIBUTORS_PATH) : productNav(CONTRIBUTORS_PATH);
   assert.ok(html.includes(nav), `${h.name}: the host's own nav`);
   assert.doesNotMatch(h.isGitBillsHost ? html : html.split(nav).join(''), FORBIDDEN_RE);
@@ -108,7 +109,10 @@ test('W83 day 0: with nothing on GitBills yet, a passport leads with the public 
     const html = r.body;
     assert.deepEqual([r.status, r.payload.known, r.payload.stats.merged_prs, r.headers['X-Robots-Tag']], [200, false, 0, 'noindex'], h.name);
     assertCleanPage(html, h);
-    const order = ['github-head', 'badge-head', 'counts-head', 'receipts-head', 'avals-head', 'bills-head', 'care-head'].map(id => at(html, id));
+    const sectionIds = h.isGitBillsHost
+      ? ['github-head', 'badge-head', 'counts-head', 'receipts-head', 'avals-head', 'care-head']
+      : ['github-head', 'badge-head', 'counts-head', 'receipts-head', 'avals-head', 'bills-head', 'care-head'];
+    const order = sectionIds.map(id => at(html, id));
     assert.ok(ascending(order), `${h.name}: ${order.join(' ')}`);
     assert.ok(html.includes('</header>\n<section class="section" aria-labelledby="github-head">'), `${h.name}: the record first, right under the header`);
     const recordEnd = html.indexOf('</section>', at(html, 'github-head'));
@@ -123,8 +127,11 @@ test('W83 day 0: with nothing on GitBills yet, a passport leads with the public 
       '<span class="label">Verified merges</span><span class="index-amount">0</span>',
       '<span class="label">Co-sign capacity</span><span class="index-amount">not yet</span>',
       '0.0% adverse over 0 reviewed co-signs &middot; trips above 22% at 3 or more',
-      '<span class="label">Reviewer Share earned</span><span class="index-amount">$0.00</span><span class="small">10% Reviewer Share on funded merges &middot; bookkeeping</span>',
-      'No merge receipt yet.', 'No co-signed pull request yet.', 'No open Review Credit.',
+      ...(h.isGitBillsHost ? [] : [
+        '<span class="label">Reviewer Share earned</span><span class="index-amount">$0.00</span><span class="small">10% Reviewer Share on funded merges &middot; bookkeeping</span>',
+        'No open Review Credit.',
+      ]),
+      'No merge receipt yet.', 'No co-signed pull request yet.',
       'they open no co-sign capacity and move nothing', 'No GitBills receipts yet. GitHub&#39;s public search shows 4 merged pull requests by this login'])
       assert.ok(html.includes(s), `${h.name}: ${s}`);
     assert.equal(html.includes('class="sr-only">Counts</h2>'), false, `${h.name}: the zero counts have a visible heading on day 0`);
@@ -202,21 +209,29 @@ test('W83 plain GitHub English: no protocol code and no bill-of-exchange word in
     }
     const dir = pages.directory, dirText = seen(dir);
     for (const s of ['<p class="eyebrow">Contributor Standing &middot; Verified merges &amp; co-signs &middot; no score, no rank</p>',
-      '<p class="eyebrow">How it works</p>', '<h2 id="how-head">How Co-signing &amp; Reviewer Share Work</h2>',
-      '<strong>Co-sign capacity.</strong>', '<strong>Reviewer Share.</strong>', '<strong>Review Credits.</strong>',
-      '<p class="eyebrow">Work for review</p>', '<h2 id="bills-head">Open Review Credits</h2>', '<caption>Open Review Credits &middot; newest first</caption>',
-      '<td>a co-sign</td>', '<th scope="col">Co-sign capacity</th><th scope="col">Circuit breaker</th>', '<th scope="col" class="num">Co-signs left</th>',
-      '<h2 id="lines-head">Sponsor-backed newcomer lines</h2>', 'A tripped circuit breaker stays tripped either way.'])
+      '<p class="eyebrow">How it works</p>',
+      h.isGitBillsHost ? '<h2 id="how-head">How Commit-Pinned Co-signing Works</h2>' : '<h2 id="how-head">How Co-signing &amp; Reviewer Share Work</h2>',
+      '<strong>Co-sign capacity.</strong>',
+      ...(h.isGitBillsHost ? [] : [
+        '<strong>Reviewer Share.</strong>', '<strong>Review Credits.</strong>',
+        '<p class="eyebrow">Work for review</p>', '<h2 id="bills-head">Open Review Credits</h2>', '<caption>Open Review Credits &middot; newest first</caption>',
+        '<td>a co-sign</td>',
+      ]),
+      '<th scope="col">Co-sign capacity</th><th scope="col">Circuit breaker</th>', '<th scope="col" class="num">Co-signs left</th>',
+      '<h2 id="lines-head">Sponsor-backed newcomer lines</h2>',
+      h.isGitBillsHost ? 'A tripped 22% circuit breaker stays tripped either way, across login renames.' : 'A tripped circuit breaker stays tripped either way.'])
       assert.ok(dir.includes(s), `${h.name}: ${s}`);
-    for (const s of ['85% to the builder, 10% Reviewer Share to you, 5% to the platform', '/gitbills vouch <40-hex head SHA> --scout', '/gitbills reject-slop',
-      '/gitbills work-bill <gbw_ id>', 'Each Review Credit was confirmed by its proposer'])
+    for (const s of ['/gitbills vouch <40-hex head SHA> --scout', '/gitbills reject-slop',
+      ...(h.isGitBillsHost ? [] : ['85% to the builder, 10% Reviewer Share to you, 5% to the platform', '/gitbills work-bill <gbw_ id>', 'Each Review Credit was confirmed by its proposer'])])
       assert.ok(dirText.includes(s), `${h.name}: ${s}`);
     const known = pages.known;
     for (const s of ['<h2 id="avals-head">Co-signed Pull Requests</h2>', '<caption>Co-signed pull requests &middot; newest first</caption>',
-      '<th scope="col">Reviewer Share</th>', 'Split (builder &middot; Reviewer Share &middot; platform)', '<caption>Open Review Credits by this contributor</caption>',
+      ...(h.isGitBillsHost ? [] : [
+        '<th scope="col">Reviewer Share</th>', 'Split (builder &middot; Reviewer Share &middot; platform)', '<caption>Open Review Credits by this contributor</caption>',
+        '<span class="label">Reviewer Share earned</span><span class="index-amount">$5.00</span>',
+      ]),
       '<span class="label">Co-sign capacity</span><span class="index-amount">0 of 3</span>', 'one more per co-signed merge, up to 10',
-      '<span class="label">Reviewer Share earned</span><span class="index-amount">$5.00</span>',
-      `<a href="${CONTRIBUTORS_PATH}#how-head">How Co-signing &amp; Reviewer Share Work</a>`])
+      `<a href="${CONTRIBUTORS_PATH}#how-head">${h.isGitBillsHost ? 'How Commit-Pinned Co-signing Works' : 'How Co-signing &amp; Reviewer Share Work'}</a>`])
       assert.ok(known.includes(s), `${h.name}: ${s}`);
   }
   // The JSON is as it was: the protocols, the keys, the policy, the how-it-works ids and commands.
@@ -249,13 +264,13 @@ test('W83 plain GitHub English: no protocol code and no bill-of-exchange word in
 test('W83 the directory\'s lookup form: under the lede in the header, a GET of user= to this host\'s own /contributors, no script and no inline style', () => {
   const store = createStandingStore();
   const form = action => [`<form class="lookup-form" method="get" action="${action}">`, '<label for="standing-user-input">Look up any GitHub contributor</label>',
-    '<input id="standing-user-input" name="user" type="text" maxlength="40" placeholder="github-username" autocomplete="off" spellcheck="false" required>',
+    '<input id="standing-user-input" name="user" type="text" maxlength="120" placeholder="username or github.com/username" autocomplete="off" spellcheck="false" required>',
     '<button class="btn primary" type="submit">View Track Record &rarr;</button>', '</form>'].join('\n');
   for (const h of HOSTS) {
     const r = createStandingResponse({store, origin: h.origin, isGitBillsHost: h.isGitBillsHost, now: T0});
     assertCleanPage(r.body, h);
     const action = `${h.prefix}${CONTRIBUTORS_PATH}`;
-    const examples = `<p class="small">Live examples: <a href="${action}/thomass-dev">@thomass-dev</a> &middot; <a href="${action}/jabrailkhalil">@jabrailkhalil</a> &middot; <a href="${action}/fitzss">@fitzss</a></p>`;
+    const examples = `<p class="small">Live examples: <a href="${action}/thomass-dev">@thomass-dev</a> &middot; <a href="${action}/JSap0914">@JSap0914</a> &middot; <a href="${action}/charliermarsh">@charliermarsh</a></p>`;
     assert.ok(r.body.includes(`that merges.</p>\n${form(action)}\n${examples}\n</header>`), `${h.name}: the form and live examples under the lede`);
     assert.ok(!r.body.includes('0 contributors on record'), `${h.name}: no 0 contributors greeting`);
     assert.equal(r.body.split('<form').length, 2, `${h.name}: one form`);

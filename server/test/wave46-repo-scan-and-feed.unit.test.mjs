@@ -20,7 +20,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const T0 = Date.parse('2026-12-02T22:00:00Z'), DAY = 864e5, CREDIT = 1_000_000;
 const API = '/pilot/v1/gitbills/repo-scan', FEED = '/pilot/v1/gitbills/feed';
 const REF = {owner: 'acme', repo: 'acme/demo', repo_url: 'https://github.com/acme/demo'};
-const HUNT = 'npx --yes @fitzdoud/valun@0.9.28 bills --state open --include-operator';
+const HUNT = 'npx --yes @fitzdoud/valun@0.9.29 bills --state open --include-operator';
 const CHAIN = /Ergo|tERG|nanoERG|test coins/i;
 const SECRET = 'ghp_' + 'x'.repeat(36), AWS = 'AKIA' + 'A'.repeat(16);
 const dirs = [], iso = t => new Date(t).toISOString(), json = res => JSON.parse(res.text);
@@ -68,7 +68,7 @@ function world({fetchImpl, config = {}, unavailable = false} = {}) {
     githubFetch: async (url, options) => { calls.push({url, options}); return fetchImpl ? fetchImpl(url, options) : response(); }};
   const routes = unavailable ? null : createPilotRoutes({pilot, cfg});
   const handler = createHandler({service: {}, mcp: {handle: async () => null}, cfg, publicDir: path.join(ROOT, 'public'), pilotRoutes: routes});
-  const call = async (method, url, {host = 'gitbills.com', ip = '192.0.2.46', headers = {}} = {}) => {
+  const call = async (method, url, {host = 'valun.tech', ip = '192.0.2.46', headers = {}} = {}) => {
     const req = Readable.from([]);
     Object.assign(req, {method, url, headers: {host, ...headers}, socket: {remoteAddress: ip}});
     const res = {status: 0, headers: {}, text: '', writeHead(status, headers = {}) { this.status = status; this.headers = headers; },
@@ -235,7 +235,7 @@ test('Wave 46 feed: all open operator bills, newest 50, accurate uncapped totals
   const w = world(), issuer = w.person('operator-issuer', {operator: 'Fitz lab'}), opened = [];
   for (let i = 0; i < 55; i++) opened.push(w.bill(issuer, {created: T0 - 55 + i, amount: CREDIT + i}));
   w.bill(issuer, {expires: T0}); w.bill(issuer, {state: 'withdrawn'}); w.bill(issuer, {state: 'awarded'});
-  const feed = S.buildBountyFeed(w.pilot, {isGitBillsHost: true, client: 'valun==0.9.28'});
+  const feed = S.buildBountyFeed(w.pilot, {isGitBillsHost: true, client: 'valun==0.9.29'});
   assert.equal(feed.protocol, 'gitbills-feed/1'); assert.equal(feed.total_open, 55); assert.equal(feed.items.length, 50);
   assert.equal(feed.updated_at, iso(T0)); assert.equal(feed.origin, 'https://gitbills.com');
   assert.equal(feed.feed_xml_url, 'https://gitbills.com/feed.xml'); assert.equal(feed.feed_json_url, 'https://gitbills.com' + FEED);
@@ -314,7 +314,7 @@ test('Wave 46 repo badges: open, historical, ready and error states use safe lab
 
 test('Wave 46 scan cache: normalized browser/JSON/HEAD requests share 60 seconds independently of saves', async () => {
   const w = world();
-  const [page, api] = await Promise.all([w.call('GET', '/scan?repo=Acme%2FDEMO'), w.call('GET', API + '?repo=' + encodeURIComponent(REF.repo_url))]);
+  const [page, api] = await Promise.all([w.call('GET', '/gitbills/scan?repo=Acme%2FDEMO'), w.call('GET', API + '?repo=' + encodeURIComponent(REF.repo_url))]);
   cleanPage(page); assert.equal(api.status, 200, api.text); assert.equal(w.calls.length, 1);
   assert.equal(json(api).protocol, 'gitbills-repo-scan/1'); assert.equal(api.headers['Access-Control-Allow-Origin'], '*');
   const issuer = w.person(); w.bill(issuer, {amount: 2 * CREDIT}); w.pilot.save(); w.clock.t += 59999;
@@ -328,14 +328,14 @@ test('Wave 46 scan cache: normalized browser/JSON/HEAD requests share 60 seconds
 
 test('Wave 46 scanner limit: shared 12/minute/IP includes cache hits and invalid attempts, failures retry', async () => {
   const w = world();
-  for (let i = 0; i < 12; i++) assert.equal((await w.call('GET', i % 2 ? '/scan?repo=acme%2Fdemo' : API + '?repo=acme%2Fdemo')).status, 200);
+  for (let i = 0; i < 12; i++) assert.equal((await w.call('GET', i % 2 ? '/gitbills/scan?repo=acme%2Fdemo' : API + '?repo=acme%2Fdemo')).status, 200);
   const limited = await w.call('GET', API + '?repo=acme%2Fdemo');
   assert.equal(limited.status, 429); assert.equal(json(limited).error, 'rate_limited'); assert.ok(json(limited).retry_after_ms > 0);
-  assert.equal(limited.headers['Access-Control-Allow-Origin'], '*'); cleanPage(await w.call('GET', '/scan?repo=acme%2Fdemo'), 429);
+  assert.equal(limited.headers['Access-Control-Allow-Origin'], '*'); cleanPage(await w.call('GET', '/gitbills/scan?repo=acme%2Fdemo'), 429);
   assert.equal((await w.call('GET', API + '?repo=acme%2Fdemo', {ip: '192.0.2.47'})).status, 200); assert.equal(w.calls.length, 1);
-  w.clock.t += 60000; assert.equal((await w.call('GET', '/scan?repo=acme%2Fdemo')).status, 200);
+  w.clock.t += 60000; assert.equal((await w.call('GET', '/gitbills/scan?repo=acme%2Fdemo')).status, 200);
   const invalid = world();
-  for (let i = 0; i < 12; i++) assert.equal((await invalid.call('GET', i % 2 ? '/scan?repo=bad' : API + '?repo=bad')).status, 400);
+  for (let i = 0; i < 12; i++) assert.equal((await invalid.call('GET', i % 2 ? '/gitbills/scan?repo=bad' : API + '?repo=bad')).status, 400);
   assert.equal((await invalid.call('GET', API + '?repo=bad')).status, 429); assert.equal(invalid.calls.length, 0);
   let count = 0; const failed = world({fetchImpl: async () => ++count === 1 ? new Response('', {status: 500}) : response()});
   assert.equal((await failed.call('GET', API + '?repo=acme%2Fdemo')).status, 502);
@@ -345,7 +345,7 @@ test('Wave 46 scanner limit: shared 12/minute/IP includes cache hits and invalid
 test('Wave 46 scanner failures: in-flight HTML and JSON coalesce and failed metadata is evicted', async () => {
   let release;
   const w = world({fetchImpl: () => w.calls.length === 1 ? new Promise(resolve => { release = resolve; }) : response()});
-  const pending = Promise.all([w.call('GET', '/scan?repo=Acme%2FDEMO'), w.call('GET', API + '?repo=acme%2Fdemo')]);
+  const pending = Promise.all([w.call('GET', '/gitbills/scan?repo=Acme%2FDEMO'), w.call('GET', API + '?repo=acme%2Fdemo')]);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(w.calls.length, 1); assert.equal(typeof release, 'function');
   release(new Response('private-message', {status: 500}));
@@ -367,25 +367,27 @@ test('Wave 46 scanner routes: strict query errors, mapped upstream errors, publi
     const api = await failed.call('GET', API + '?repo=acme%2Fdemo');
     assert.equal(api.status, mapped); assert.equal(json(api).error, expected); assert.equal(api.headers['Access-Control-Allow-Origin'], '*');
     assert.equal(api.text.includes('private-message'), false);
-    cleanPage(await failed.call('GET', '/scan?repo=acme%2Fdemo'), mapped);
+    cleanPage(await failed.call('GET', '/gitbills/scan?repo=acme%2Fdemo'), mapped);
   }
 });
 
 test('Wave 46 scanner pages: host aliases, empty form, GET/HEAD, navigation and no inline code', async () => {
   const w = world(), issuer = w.person(); w.bill(issuer, {amount: 2 * CREDIT});
-  for (const [host, base] of [['valun.tech', '/gitbills'], ['gitbills.com', ''], ['www.gitbills.com', '']]) {
+  for (const [host, base] of [['valun.tech', '/gitbills']]) {
     const empty = await w.call('GET', base + '/scan', {host}); cleanPage(empty);
     assert.match(empty.text, /name="repo"/); assert.match(empty.text, /maxlength="160"/);
     const get = await w.call('GET', base + '/scan?repo=acme%2Fdemo', {host}); cleanPage(get);
     assert.match(get.text, /acme\/demo/); assert.match(get.text, /\/badge\/repo\/acme\/demo\.svg/); assert.match(get.text, /2 Credits/);
     const head = await w.call('HEAD', base + '/scan?repo=acme%2Fdemo', {host}); cleanPage(head);
     assert.equal(head.text, ''); assert.equal(head.headers['Content-Length'], get.headers['Content-Length']);
-    // gitbills.com's bounty index is /bounties since Wave 78 made its / GitBills' own front door.
-    const landing = await w.call('GET', base || '/bounties', {host}); cleanPage(landing);
+    const landing = await w.call('GET', base, {host}); cleanPage(landing);
     assert.ok(decode(landing.text).includes(`href="${base}/scan"`)); assert.ok(decode(landing.text).includes(`href="${base}/feed.xml"`));
   }
   for (const host of ['valun.tech', 'localhost', 'gitbills.com.evil.test']) {
     assert.equal((await w.call('GET', '/scan', {host})).status, 404); cleanPage(await w.call('GET', '/gitbills/scan', {host}));
+  }
+  for (const host of ['gitbills.com', 'www.gitbills.com']) {
+    for (const url of ['/scan', '/gitbills/scan']) assert.equal((await w.call('GET', url, {host})).status, 404);
   }
 });
 
@@ -395,8 +397,8 @@ test('Wave 46 renderer: empty/history/active records, both adoption clients, saf
     const scan = S.buildRepoScan(w.pilot, REF.repo), html = D.renderGitBillsScanPage({scan, isGitBillsHost});
     assert.match(html, /0 open GitBills/); assert.match(html, /ready to adopt/); assert.match(html, /metadata is currently unavailable/i);
     assert.ok(decode(html).includes(`[![GitBills](${origin}/badge/repo/acme/demo.svg)](${origin}${base}/scan?repo=acme%2Fdemo)`));
-    assert.ok(decode(html).includes('npx --yes @fitzdoud/valun@0.9.28 gh init --repo acme/demo --payee YOUR-HANDLE'));
-    assert.ok(decode(html).includes('uvx --from valun==0.9.28 valun gh init --repo acme/demo --payee YOUR-HANDLE'));
+    assert.ok(decode(html).includes('npx --yes @fitzdoud/valun@0.9.29 gh init --repo acme/demo --payee YOUR-HANDLE'));
+    assert.ok(decode(html).includes('uvx --from valun==0.9.29 valun gh init --repo acme/demo --payee YOUR-HANDLE'));
     assert.ok(decode(html).includes(`href="${base}/launch"`));
   }
   w.bill(issuer, {state: 'awarded'}); w.bill(issuer, {amount: 2 * CREDIT, body: {title: '<script>evil()</script> Ergo ' + SECRET}});
@@ -438,8 +440,7 @@ test('Wave 46 repo badge cache: normalized cache hits precede read budget and pi
 
 test('Wave 46 feed routes: JSON and Atom host origins, GET/HEAD, CORS and public reads without GitHub', async () => {
   const w = world({fetchImpl: () => assert.fail('feeds must remain local')}), issuer = w.person(); w.bill(issuer);
-  for (const [host, origin, atomPath] of [['valun.tech', 'https://valun.tech', '/gitbills/feed.xml'],
-    ['gitbills.com', 'https://gitbills.com', '/feed.xml'], ['www.gitbills.com', 'https://gitbills.com', '/feed.xml']]) {
+  for (const [host, origin, atomPath] of [['valun.tech', 'https://valun.tech', '/gitbills/feed.xml']]) {
     const api = await w.call('GET', FEED, {host, headers: {authorization: 'Bearer ignored'}});
     assert.equal(api.status, 200, api.text); assert.equal(api.headers['Access-Control-Allow-Origin'], '*'); assert.equal(json(api).origin, origin);
     assert.equal(json(api).feed_xml_url, origin + atomPath); assert.doesNotMatch(api.text, CHAIN);
@@ -453,14 +454,15 @@ test('Wave 46 feed routes: JSON and Atom host origins, GET/HEAD, CORS and public
       assert.equal(head.headers['Access-Control-Allow-Origin'], '*');
     }
   }
-  for (const host of ['valun.tech', 'localhost', 'gitbills.com.evil.test']) assert.equal((await w.call('GET', '/feed.xml', {host})).status, 404);
-  assert.equal((await w.call('GET', '/gitbills/feed.xml', {host: 'gitbills.com'})).status, 200); assert.equal(w.calls.length, 0);
+  for (const host of ['valun.tech', 'localhost', 'gitbills.com.evil.test', 'gitbills.com', 'www.gitbills.com']) assert.equal((await w.call('GET', '/feed.xml', {host})).status, 404);
+  assert.equal((await w.call('GET', '/gitbills/feed.xml', {host: 'gitbills.com'})).status, 404);
+  assert.equal((await w.call('GET', FEED, {host: 'gitbills.com'})).status, 404);
+  assert.equal(w.calls.length, 0);
 });
 
 test('Wave 46 feed cache: pilot saves invalidate host-specific JSON and Atom records, including expiry', async () => {
   const w = world({config: {publicCacheMs: 60_000}}), issuer = w.person();
-  const routes = [[FEED, 'gitbills.com', 'json'], [FEED, 'valun.tech', 'json'],
-    ['/feed.xml', 'gitbills.com', 'xml'], ['/gitbills/feed.xml', 'valun.tech', 'xml']];
+  const routes = [[FEED, 'valun.tech', 'json'], ['/gitbills/feed.xml', 'valun.tech', 'xml']];
   const read = async expected => {
     for (const [url, host, format] of routes) {
       const res = await w.call('GET', url, {host}); assert.equal(res.status, 200, res.text);
@@ -484,20 +486,20 @@ test('Wave 46 public references: forbidden substrings disappear from wire text w
   const api = await w.call('GET', API + query); assert.equal(api.status, 200, api.text);
   assert.doesNotMatch(api.text, CHAIN); assert.equal(json(api).repo, 'ergobot/terg-demo');
   assert.equal(json(api).repo_url, 'https://github.com/ergobot/terg-demo'); assert.equal(api.text.includes(SECRET), false);
-  const page = await w.call('GET', '/scan' + query); cleanPage(page);
+  const page = await w.call('GET', '/gitbills/scan' + query); cleanPage(page);
   assert.equal(page.text.includes(SECRET), false); assert.ok(decode(page.text).includes('ergobot/terg-demo'));
   const src = /<img\b[^>]*src="([^"]*\/badge\/repo\/[^\"]+)"/.exec(page.text)?.[1];
   assert.ok(src); assert.equal(decodeURIComponent(decode(src)), '/badge/repo/ergobot/terg-demo.svg');
   badgeHeaders(await w.call('GET', decode(src)));
-  for (const url of [FEED, '/feed.xml']) { const feed = await w.call('GET', url); assert.equal(feed.status, 200); assert.doesNotMatch(feed.text, CHAIN); assert.equal(feed.text.includes(SECRET), false); }
+  for (const url of [FEED, '/gitbills/feed.xml']) { const feed = await w.call('GET', url); assert.equal(feed.status, 200); assert.doesNotMatch(feed.text, CHAIN); assert.equal(feed.text.includes(SECRET), false); }
 });
 
 test('Wave 46 unavailable pilot: public scanner and feeds use 503 responses with CORS', async () => {
   const w = world({unavailable: true});
-  for (const url of [API + '?repo=acme%2Fdemo', FEED, '/feed.xml', '/gitbills/feed.xml']) {
+  for (const url of [API + '?repo=acme%2Fdemo', FEED, '/gitbills/feed.xml']) {
     const res = await w.call('GET', url); assert.equal(res.status, 503, url + ': ' + res.text);
     assert.equal(res.headers['Access-Control-Allow-Origin'], '*'); assert.doesNotMatch(res.text, CHAIN);
     const head = await w.call('HEAD', url); assert.equal(head.status, 503); assert.equal(head.text, '');
   }
-  cleanPage(await w.call('GET', '/scan'), 503); cleanPage(await w.call('GET', '/gitbills/scan?repo=acme%2Fdemo'), 503);
+  cleanPage(await w.call('GET', '/gitbills/scan'), 503); cleanPage(await w.call('GET', '/gitbills/scan?repo=acme%2Fdemo'), 503);
 });

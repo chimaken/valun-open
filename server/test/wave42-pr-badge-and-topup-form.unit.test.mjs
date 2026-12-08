@@ -84,7 +84,7 @@ function world({fetchImpl, config = {}, unavailable = false} = {}) {
     pilotRateLimitPerMinute: 1e6, pilotReadLimitPerMinute: 1e6, pilotIpReadLimitPerMinute: 1e6, ...config};
   const routes = unavailable ? null : createPilotRoutes({pilot, cfg});
   const handler = createHandler({service: {}, mcp: {handle: async () => null}, cfg, publicDir: path.join(ROOT, 'public'), pilotRoutes: routes});
-  const call = async (method, url, {body, raw, chunks, host = 'gitbills.com', ip = '192.0.2.10', headers = {}} = {}) => {
+  const call = async (method, url, {body, raw, chunks, host = 'valun.tech', ip = '192.0.2.10', headers = {}} = {}) => {
     const input = chunks ?? (raw !== undefined ? [Buffer.from(raw)] : body === undefined ? [] : [Buffer.from(JSON.stringify(body))]);
     const req = Readable.from(input);
     Object.assign(req, {method, url, headers: {host, ...(body === undefined ? {} : {'content-type': 'application/json'}), ...headers}, socket: {remoteAddress: ip}});
@@ -92,7 +92,7 @@ function world({fetchImpl, config = {}, unavailable = false} = {}) {
     await handler(req, res);
     return res;
   };
-  const form = (raw = 'pack=starter_20', {host = 'gitbills.com', url = '/topup', headers = {}, ...rest} = {}) =>
+  const form = (raw = 'pack=starter_20', {host = 'valun.tech', url = '/gitbills/topup', headers = {}, ...rest} = {}) =>
     call('POST', url, {raw, host, headers: {'content-type': 'application/x-www-form-urlencoded', origin: `https://${host}`, ...headers}, ...rest});
   return {pilot, clock, call, form, upstream, dir, basis, routes};
 }
@@ -153,7 +153,7 @@ test('Wave 42 badge routes: GET and HEAD serve strict SVG headers and share norm
   assert.equal(head.text, '');
   assert.equal(head.headers['Content-Length'], get.headers['Content-Length']);
   assert.equal((await w.call('GET', API)).status, 200);
-  cleanPage(await w.call('GET', '/audit?pr=' + encodeURIComponent('https://github.com/Acme/DEMO/pull/42')));
+  cleanPage(await w.call('GET', '/gitbills/audit?pr=' + encodeURIComponent('https://github.com/Acme/DEMO/pull/42')));
   assert.equal(w.upstream.calls.length, 2);
 });
 
@@ -180,9 +180,9 @@ test('Wave 42 cached badges bypass both budgets while API and page cache hits re
   const w = world();
   assert.equal((await w.call('GET', API)).status, 200);
   for (let i = 0; i < 30; i++) badgeHeaders(await w.call(i % 2 ? 'HEAD' : 'GET', i % 3 ? BADGE : '/badge/pr/ACME/DEMO/42.svg'));
-  for (let i = 0; i < 11; i++) assert.equal((await w.call('GET', i % 2 ? API : '/audit?pr=acme%2Fdemo%2342')).status, 200);
+  for (let i = 0; i < 11; i++) assert.equal((await w.call('GET', i % 2 ? API : '/gitbills/audit?pr=acme%2Fdemo%2342')).status, 200);
   assert.equal((await w.call('GET', API)).status, 429);
-  assert.equal((await w.call('GET', '/audit?pr=acme%2Fdemo%2342')).status, 429);
+  assert.equal((await w.call('GET', '/gitbills/audit?pr=acme%2Fdemo%2342')).status, 429);
   badgeHeaders(await w.call('GET', BADGE));
   const missed = await w.call('GET', '/badge/pr/acme/demo/43.svg');
   badgeHeaders(missed, 429, {uncached: true}); retry(missed);
@@ -191,7 +191,7 @@ test('Wave 42 cached badges bypass both budgets while API and page cache hits re
   assert.equal((await tight.call('GET', API)).status, 200);
   for (let i = 0; i < 20; i++) badgeHeaders(await tight.call('GET', BADGE));
   assert.equal((await tight.call('GET', API)).status, 429, 'API cache hits still charge the general read budget');
-  assert.equal((await tight.call('GET', '/audit?pr=acme%2Fdemo%2342')).status, 429, 'page cache hits still charge the general read budget');
+  assert.equal((await tight.call('GET', '/gitbills/audit?pr=acme%2Fdemo%2342')).status, 429, 'page cache hits still charge the general read budget');
   tight.clock.t += 60_000;
   badgeHeaders(await tight.call('GET', BADGE), 429, {uncached: true});
 });
@@ -242,7 +242,7 @@ test('Wave 42 failed audit cache entries fall back through ordinary read budgets
 test('Wave 42 page navigation: host-aware audit forms, sample links, badge preview and Markdown embed', async () => {
   const w = world({config: {publicCacheMs: 60_000}});
   // gitbills.com's bounty index (with its audit form) is /bounties since Wave 78 made its / GitBills' own front door.
-  for (const [host, base, landing] of [['valun.tech', '/gitbills', '/gitbills'], ['gitbills.com', '', '/bounties'], ['www.gitbills.com', '', '/bounties']]) {
+  for (const [host, base, landing] of [['valun.tech', '/gitbills', '/gitbills']]) {
     for (const url of new Set([landing, '/gitbills', `${base}/audit`])) {
       const page = await w.call('GET', url, {host}); cleanPage(page);
       assert.match(page.text, new RegExp(`<form\\b[^>]*action="${base}/audit"`));
@@ -262,6 +262,9 @@ test('Wave 42 page navigation: host-aware audit forms, sample links, badge previ
     assert.match(topup.text, new RegExp(`<form\\b[^>]*action="${base}/topup"`));
     assert.match(topup.text, /<form\b[^>]*method="post"/i);
     for (const field of ['pack', 'handle', 'repo_issue']) assert.match(topup.text, new RegExp(`name="${field}"`));
+  }
+  for (const host of ['gitbills.com', 'www.gitbills.com']) {
+    for (const url of ['/bounties', '/gitbills', '/audit', '/topup']) assert.equal((await w.call('GET', url, {host})).status, 404);
   }
 });
 
@@ -328,7 +331,7 @@ test('Wave 42 browser topup: host-aware 303, complete durable receipt, optional 
   for (const checkout of [null, 'https://checkout.example/pay?pack=starter&source=form']) await checkoutEnv(
     checkout ? {GITBILLS_STRIPE_STARTER_URL: checkout} : {}, async () => {
       const w = world();
-      for (const [host, base] of [['valun.tech', '/gitbills'], ['gitbills.com', ''], ['www.gitbills.com', '']]) {
+      for (const [host, base] of [['valun.tech', '/gitbills']]) {
         const result = await w.form('pack=starter_20&handle=alice-dev&repo_issue=Acme%2FDEMO%2342', {host, url: `${base}/topup`});
         assert.equal(result.status, 303, result.text);
         assert.match(result.headers.Location, new RegExp(`^${base}/topup\\?quote=vq_[0-9a-f]{16}$`));
@@ -360,7 +363,7 @@ test('Wave 42 browser topup: blanks are optional and allowed fetch-site values s
   for (const site of [undefined, 'same-origin', 'none']) {
     const result = await w.form('pack=maintainer_50&handle=+++&repo_issue=', {headers: site ? {'sec-fetch-site': site} : {}});
     assert.equal(result.status, 303, result.text);
-    const quote = getTopupQuote(w.pilot, new URL(result.headers.Location, 'https://gitbills.com').searchParams.get('quote'));
+    const quote = getTopupQuote(w.pilot, new URL(result.headers.Location, 'https://valun.tech').searchParams.get('quote'));
     assert.equal(quote.handle, null); assert.equal(quote.repo_issue, null); assert.equal(quote.credits, 50);
   }
 });
@@ -370,7 +373,7 @@ test('Wave 42 quote receipts refuse unsafe checkout links in persisted records',
   const quote = createTopupQuote(w.pilot, {pack: 'starter_20'});
   for (const checkout of ['javascript:alert(1)', 'http://checkout.example/pay', 'https://user:secret@checkout.example/pay', 'malformed-link']) {
     quote.checkout_url = checkout;
-    const page = await w.call('GET', '/topup?quote=' + quote.quote_id); cleanPage(page);
+    const page = await w.call('GET', '/gitbills/topup?quote=' + quote.quote_id); cleanPage(page);
     assert.doesNotMatch(page.text, /Continue to checkout/);
     assert.equal(decode(page.text).includes(`href="${checkout}"`), false);
   }
@@ -404,6 +407,7 @@ test('Wave 42 browser topup: exact Origin host, safe fetch-site and form content
   assert.equal(w.pilot.s.gitbills_quotes?.length ?? 0, 0);
   assert.equal((await w.form('pack=starter_20', {headers: {'content-type': 'application/x-www-form-urlencoded; charset=UTF-8'}})).status, 303);
   assert.equal((await w.form('pack=starter_20', {host: 'valun.tech', url: '/topup'})).status, 404, 'short alias stays host scoped');
+  assert.equal((await w.form('pack=starter_20', {host: 'gitbills.com', url: '/topup'})).status, 404, 'topup is sealed on gitbills.com');
 });
 
 test('Wave 42 browser topup: byte bounds cover declared, streamed and multibyte bodies', async () => {
@@ -425,7 +429,7 @@ test('Wave 42 browser topup: shared write budgets return Retry-After, and quote 
   const limited = await w.form(); retry(limited); cleanPage(limited, 429);
   assert.equal((await w.call('POST', QUOTES, {body: {pack: 'starter_20'}})).status, 429, 'JSON and form share the address write budget');
   for (const value of ['', 'vq_0000000000000000', '<script>missing-quote-marker</script>', 'vq_ABCDEF0000000000']) {
-    const missing = await w.call('GET', '/topup?quote=' + encodeURIComponent(value)); cleanPage(missing, 404);
+    const missing = await w.call('GET', '/gitbills/topup?quote=' + encodeURIComponent(value)); cleanPage(missing, 404);
     assert.match(missing.text, /Quote not found/);
     assert.doesNotMatch(missing.text, /missing-quote-marker/);
   }

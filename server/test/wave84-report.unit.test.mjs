@@ -89,7 +89,7 @@ test('W84B /report on both hosts: GitBills header and footer, the home styleshee
     assert.ok(html.includes(renderGitBillsFooter({isGitBillsHost: h.isGitBillsHost})), `${h.name}: the GitBills footer`);
     const canonical = `${h.origin}${h.path}`;
     for (const tag of [`<link rel="canonical" href="${canonical}">`, `<meta property="og:url" content="${canonical}">`,
-      `<meta property="og:image" content="${h.origin}/og/gitbills.png">`, `<meta name="twitter:image" content="${h.origin}/og/gitbills.png">`,
+      `<meta property="og:image" content="${h.origin}/og/report.png">`, `<meta name="twitter:image" content="${h.origin}/og/report.png">`,
       '<meta property="og:type" content="article">', '<meta name="twitter:card" content="summary_large_image">',
       '<meta property="og:title" content="Why Diff-Only Checks Missed 50 of 50 Rejected Pull Requests">',
       '<title>Why Diff-Only Checks Missed 50 of 50 Rejected Pull Requests &middot; GitBills</title>']) {
@@ -187,7 +187,7 @@ test('W84B ?format=json: the same content as data, for any origin, in plain ASCI
       const body = JSON.parse(r.body);
       assert.deepEqual(body, JSON.parse(JSON.stringify(r.payload)), h.name);
       assert.deepEqual([body.protocol, body.page, body.brand, body.origin, body.path, body.canonical_url, body.json_url, body.og_image_url, body.persisted],
-        [REPORT_PROTOCOL, 'report', 'GitBills', h.origin, h.path, `${h.origin}${h.path}`, `${h.origin}${h.path}?format=json`, `${h.origin}/og/gitbills.png`, false]);
+        [REPORT_PROTOCOL, 'report', 'GitBills', h.origin, h.path, `${h.origin}${h.path}`, `${h.origin}${h.path}?format=json`, `${h.origin}/og/report.png`, false]);
       assert.equal(REPORT_PROTOCOL, 'gitbills-report/1');
       assert.equal(body.headline, 'Why Diff-Only Checks Missed 50 of 50 Rejected Pull Requests');
       assert.deepEqual(body.sections.map(s => s.id), REPORT_SECTIONS.map(s => s.id));
@@ -442,7 +442,7 @@ test('W84B the two forms: plain GETs to the home page\'s q= and the directory\'s
     assert.deepEqual([contributor.attrs.method, contributor.attrs.action, contributor.attrs.role], ['get', h.contributors, 'search'], h.name);
     assert.deepEqual(inspect.inputs.map(i => [i.name, i.type, i.maxlength]), [['q', 'text', homeQ.maxlength]], h.name);
     assert.deepEqual(contributor.inputs.map(i => [i.name, i.type, i.maxlength]), [['user', 'text', directoryUser.maxlength]], h.name);
-    assert.deepEqual([homeQ.maxlength, directoryUser.maxlength], ['300', '40']);
+    assert.deepEqual([homeQ.maxlength, directoryUser.maxlength], ['300', '120']);
     for (const f of forms) assert.deepEqual(f.buttons.map(b => b.type), ['submit'], h.name);
     assert.deepEqual(r.payload.try_it.inspect, {method: 'GET', action: h.home, field: 'q', accepts: ['owner/repo', 'owner/repo#123', 'https://github.com/owner/repo/pull/123'],
       samples: [{label: 'fastapi/fastapi', path: `${h.prefix}/fastapi/fastapi`, url: `${h.origin}${h.prefix}/fastapi/fastapi`},

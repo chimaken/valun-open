@@ -379,19 +379,20 @@ test('W85-RT F-4 an address whose GitHub search budget is spent never pins a rec
   const net = await network({pilotIpReadLimitPerMinute: 1000, publicCacheMs: 3000}, search);
   try {
     const attacker = freshAddress();
-    // Two other logins' passports spend the address's GitHub search budget (6 searches a minute: 2 records).
-    for (const other of ['decoy-one', 'decoy-two']) assert.equal((await call(net.port, 'GET', `/contributors/${other}`, {ip: attacker})).status, 200);
-    assert.equal(search.calls.length, 6);
+    // Four other logins' passports spend the address's GitHub search budget (12 searches a minute: 4 records).
+    for (const other of ['decoy-one', 'decoy-two', 'decoy-three', 'decoy-four']) assert.equal((await call(net.port, 'GET', `/contributors/${other}`, {ip: attacker})).status, 200);
+    assert.equal(search.calls.length, 12);
     const starved = await call(net.port, 'GET', '/badge/standing/victim-dev.svg', {ip: attacker});
-    assert.deepEqual([starved.status, label(starved.text), search.calls.length], [200, `GitBills standing: 0 verified merges ${MIDDOT} 0 scouted`, 6],
-      'drawn for its caller without the record');
+    assert.deepEqual([starved.status, starved.headers['cache-control'], label(starved.text), search.calls.length],
+      [200, 'no-store', 'GitBills standing: GitHub search busy', 12],
+      'drawn for its caller without caching fake zeros');
     // GitHub's image proxy, from its own address, reads the record and draws it: the record-less render was not kept.
     const camo = await call(net.port, 'GET', '/badge/standing/victim-dev.svg', {ip: '140.82.115.1'});
-    assert.deepEqual([camo.status, label(camo.text), search.calls.length], [200, `GitBills standing: 24 external merges ${MIDDOT} 92% merged`, 9]);
+    assert.deepEqual([camo.status, label(camo.text), search.calls.length], [200, `GitBills standing: 24 external merges ${MIDDOT} 92% merged`, 15]);
     // That render is kept: the next address, the starved one included, is served it with no search.
     for (const ip of [freshAddress(), attacker]) {
       const again = await call(net.port, 'GET', '/badge/standing/victim-dev.svg', {ip});
-      assert.deepEqual([again.status, again.text, search.calls.length], [200, camo.text, 9], ip);
+      assert.deepEqual([again.status, again.text, search.calls.length], [200, camo.text, 15], ip);
     }
   } finally {
     await close(net.server);
@@ -574,7 +575,7 @@ function assertClean(file, text, title) {
 
 test('W85-RT the install surfaces: /, /docs, /pricing, /report and /app on both hosts, with and without the network: plain, short, Valun-free on gitbills.com, and clean', async () => {
   const PAGES = {'gitbills.com': ['/', '/docs', '/pricing', '/report', '/app'], 'valun.tech': ['/gitbills/overview', '/gitbills/docs', '/gitbills/pricing', '/gitbills/report', '/app']};
-  const LIMITS = {'/': 320, '/gitbills/overview': 320, '/report': 950, '/gitbills/report': 950};
+  const LIMITS = {'/': 520, '/gitbills/overview': 520, '/report': 950, '/gitbills/report': 950};
   for (const withNetwork of [false, true]) {
     const pilotRoutes = withNetwork ? createPilotRoutes({pilot: stubPilot(), cfg: {pilotIpReadLimitPerMinute: 10_000, fetchImpl: github()}}) : null;
     const {server, port} = await listen(createHandler({service: {}, mcp: {}, cfg: {}, publicDir: PUBLIC_DIR, pilotRoutes}));

@@ -1016,7 +1016,8 @@ test('GET /policy: the reader, with its form, the section to paste and the direc
   const c2 = EMPIRICAL_STUDY_DATA.cohort2_live_queues;
   assert.ok(r.body.includes(`${c2.repo_files.agents_md} of the ${c2.repos_profiled} busy open-source queues`));
   for (const key of AGENTS_POLICY_KEYS) assert.ok(r.body.includes(`<th scope="row"><code>${key}</code></th>`), key);
-  for (const status of AGENTS_POLICY_STATUSES) assert.ok(r.body.includes(`<dt><code>${status}</code></dt>`), status);
+  for (const status of AGENTS_POLICY_STATUSES.filter(s => s !== 'needs_bond')) assert.ok(r.body.includes(`<dt><code>${status}</code></dt>`), status);
+  assert.equal(r.body.includes('needs_bond'), false, 'needs_bond hidden on gitbills.com');
   assert.ok(r.body.includes('<link rel="canonical" href="https://gitbills.com/policy">'));
   assert.ok(r.body.includes('<title>AGENTS.md policy: robots.txt for pull requests &middot; GitBills</title>'));
   const j = await respond({cache, fetchImpl: gh.fetchImpl, format: 'json'});

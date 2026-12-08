@@ -511,7 +511,7 @@ test('W82 fetchPublicGitHubStanding: three public searches, samples by the login
   }
   const byKind = kind => urls.find(u => u.searchParams.get('q').includes(kind));
   const merged = byKind('is:merged'), closed = byKind('is:unmerged'), recent = byKind('created:>=');
-  assert.deepEqual([merged.searchParams.get('per_page'), merged.searchParams.get('sort'), merged.searchParams.get('order')], ['10', 'updated', 'desc']);
+  assert.deepEqual([merged.searchParams.get('per_page'), merged.searchParams.get('sort'), merged.searchParams.get('order')], ['50', 'updated', 'desc']);
   assert.ok(closed.searchParams.get('q').split(' ').includes('is:closed'));
   assert.deepEqual([closed.searchParams.get('per_page'), recent.searchParams.get('per_page')], ['1', '1']);
   assert.ok(recent.searchParams.get('q').split(' ').includes('created:>=2026-11-29'), 'the day 7 days back');
@@ -535,11 +535,11 @@ test('W82 fetchPublicGitHubStanding: three public searches, samples by the login
   assert.equal((await fetchPublicGitHubStanding('OCTO-DEV', {fetchImpl: cased, now: T0})).login, 'Octo-Dev');
 });
 
-test('W82 the record reader: 10 minutes fresh, one read in flight per login, 6 searches a minute per address and 15 for everyone', async () => {
+test('W82 the record reader: 60 minutes fresh, one read in flight per login, 12 searches a minute per address and 27 for everyone', async () => {
   assert.deepEqual([GITHUB_RECORD_FRESH_MS, GITHUB_SEARCH_PER_CLIENT_PER_MINUTE, GITHUB_SEARCH_PER_MINUTE, GITHUB_SEARCHES_PER_READ, GITHUB_RECORD_WAIT_MS],
-    [600_000, 6, 15, 3, 2500]);
+    [3_600_000, 12, 27, 3, 4500]);
   const logins = {};
-  for (let i = 1; i <= 9; i++) logins[`dev-${i}`] = {merged: i, closed: 0, recent: 0, items: []};
+  for (let i = 1; i <= 15; i++) logins[`dev-${i}`] = {merged: i, closed: 0, recent: 0, items: []};
   const gh = searchGitHub(logins);
   let t = T0;
   const reader = createGitHubStandingReader({fetchImpl: gh, clock: () => t});
@@ -550,25 +550,26 @@ test('W82 the record reader: 10 minutes fresh, one read in flight per login, 6 s
   const [x, y] = await Promise.all([reader.read('dev-2', {clientKey: 'ip-2'}), reader.read('dev-2', {clientKey: 'ip-3'})]);
   assert.deepEqual([x.external_merged_prs, y.external_merged_prs, gh.calls.length], [2, 2, 6], 'one read in flight, shared');
   assert.ok(await reader.read('dev-3', {clientKey: 'ip-1'}));
-  assert.equal(gh.calls.length, 9);
-  assert.equal(await reader.read('dev-4', {clientKey: 'ip-1'}), null, 'ip-1 spent its 6 searches this minute');
-  assert.equal(gh.calls.length, 9);
-  assert.ok(await reader.read('dev-5', {clientKey: 'ip-5'}));
-  assert.ok(await reader.read('dev-6', {clientKey: 'ip-6'}));
+  assert.ok(await reader.read('dev-4', {clientKey: 'ip-1'}));
+  assert.ok(await reader.read('dev-5', {clientKey: 'ip-1'}));
   assert.equal(gh.calls.length, 15);
-  assert.equal(await reader.read('dev-7', {clientKey: 'ip-7'}), null, 'everyone spent the 15 searches this minute');
+  assert.equal(await reader.read('dev-6', {clientKey: 'ip-1'}), null, 'ip-1 spent its 12 searches this minute');
   assert.equal(gh.calls.length, 15);
-  assert.equal((await reader.read('dev-1', {clientKey: 'ip-7'})).stale, false, 'a kept record is still answered');
+  for (const idx of [7, 8, 9, 10]) assert.ok(await reader.read(`dev-${idx}`, {clientKey: `ip-${idx}`}));
+  assert.equal(gh.calls.length, 27);
+  assert.equal(await reader.read('dev-11', {clientKey: 'ip-11'}), null, 'everyone spent the 27 searches this minute');
+  assert.equal(gh.calls.length, 27);
+  assert.equal((await reader.read('dev-1', {clientKey: 'ip-11'})).stale, false, 'a kept record is still answered');
   t += 60_000;
-  assert.equal((await reader.read('dev-7', {clientKey: 'ip-7'})).external_merged_prs, 7, 'a minute later the budgets are back');
-  // Past 10 minutes, with the budget spent: the kept record, stale.
+  assert.equal((await reader.read('dev-11', {clientKey: 'ip-11'})).external_merged_prs, 11, 'a minute later the budgets are back');
+  // Past 60 minutes, with the budget spent: the kept record, stale.
   t += GITHUB_RECORD_FRESH_MS;
-  for (const l of ['dev-8', 'dev-9', 'dev-5', 'dev-6', 'dev-7']) await reader.read(l, {clientKey: `ip-${l}`});
+  for (const l of ['dev-12', 'dev-13', 'dev-14', 'dev-15', 'dev-7', 'dev-8', 'dev-9', 'dev-10', 'dev-11']) await reader.read(l, {clientKey: `ip-${l}`});
   const kept = await reader.read('dev-1', {clientKey: 'ip-other'});
   assert.deepEqual([kept.stale, kept.external_merged_prs, kept.checked_at], [true, 1, new Date(T0).toISOString()]);
   assert.equal(reader.peek('dev-1').stale, true);
   assert.equal(reader.peek('never-read'), null);
-  assert.equal(reader.size, 8, 'a record for each login searched; none for dev-4, refused');
+  assert.equal(reader.size, 14, 'a record for each login searched; none for dev-6, refused');
   assert.equal(githubStandingReaderFor(gh), githubStandingReaderFor(gh), 'one shared reader per fetch');
   assert.notEqual(githubStandingReaderFor(gh), githubStandingReaderFor(searchGitHub()));
 });

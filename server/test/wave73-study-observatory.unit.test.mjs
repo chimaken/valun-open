@@ -18,7 +18,7 @@ import {
 
 const FORBIDDEN_RE = /nanoerg|terg|ergo|test\s*coins|blockchain|on-chain|bitcoin|lightning|crypto|wallet|gas fees|tokens?|mainnet|testnet|satoshis?|\bsats\b|zcash|zatoshi|shielded/i;
 const HOSTS = Object.freeze([
-  {name: 'gitbills.com', opts: {origin: 'https://gitbills.com', isGitBillsHost: true}, brand: 'GitBills', og: 'https://gitbills.com/gitbills-gate-og.png',
+  {name: 'gitbills.com', opts: {origin: 'https://gitbills.com', isGitBillsHost: true}, brand: 'GitBills', og: 'https://gitbills.com/og/gitbills.png',
     nav: `<nav aria-label="Main">${gitBillsNav('/study')}</nav>`},
   {name: 'valun.tech', opts: {origin: 'https://valun.tech', isGitBillsHost: false}, brand: 'Valun', og: 'https://valun.tech/og.png',
     nav: `<nav aria-label="Main">${productNav('/study')}</nav>`},
@@ -129,15 +129,22 @@ test('HTML on gitbills.com and valun.tech: strict CSP, no script, no inline styl
     }
 
     const forms = [...html.matchAll(/<form\b[^>]*>/g)].map(m => m[0]);
-    assert.deepEqual(forms, ['<form method="get" action="/gate" class="pr-form">', '<form method="get" action="/study" class="pr-form measure">'],
-      'every form is a same-origin GET');
+    if (h.opts.isGitBillsHost) {
+      assert.deepEqual(forms, ['<form method="get" action="/triage" class="pr-form">'], 'gitbills.com routes scanner to /triage with no Valun payee form');
+    } else {
+      assert.deepEqual(forms, ['<form method="get" action="/gate" class="pr-form">', '<form method="get" action="/study" class="pr-form measure">'],
+        'every form is a same-origin GET');
+    }
 
     // Built for a phone: inline code never splits a handle or a flag at a line's end (the page is a fixed point of
     // lib/code-words.mjs keepCodeWhole); no table is wider than three columns; the exhibits stack as list entries.
     assert.equal(keepCodeWhole(html), html);
-    for (const c of ['valun-auditor', 'astral-sh/uv#23505', 'pull-requests:', 'valun-slop-gate/2']) assert.ok(html.includes(`<span class="nw">${c}</span>`), c);
+    const expectedCodeWords = h.opts.isGitBillsHost
+      ? ['astral-sh/uv#23505', 'pull-requests:', 'gitbills-slop-gate/2']
+      : ['valun-auditor', 'astral-sh/uv#23505', 'pull-requests:', 'valun-slop-gate/2'];
+    for (const c of expectedCodeWords) assert.ok(html.includes(`<span class="nw">${c}</span>`), c);
     const tables = [...html.matchAll(/<table\b[\s\S]*?<\/table>/g)].map(m => m[0]);
-    assert.equal(tables.length, 11, 'scope, diff structure, Layer 1, Layer 2, calibration and holdout, live queues, blind holdout, Layer 1 in and out of sample, determinism, model, honesty');
+    assert.equal(tables.length, h.opts.isGitBillsHost ? 10 : 11, 'gitbills.com omits the Valun cash-bond/houses simulation table');
     for (const t of tables) {
       for (const row of t.matchAll(/<tr>([\s\S]*?)<\/tr>/g)) assert.ok([...row[1].matchAll(/<t[hd]\b/g)].length <= 3, row[1].slice(0, 80));
     }
@@ -151,43 +158,45 @@ test('HTML on gitbills.com and valun.tech: strict CSP, no script, no inline styl
 });
 
 test('the queue scanner sits above the fold; exhibits and next steps link live', () => {
-  for (const h of HOSTS) {
+  for (const h of HOSTS.filter(x => !x.opts.isGitBillsHost)) {
     const html = createStudyResponse('', h.opts).body;
     assert.ok(html.includes(`<h1 id="study-title">${HEADLINE}</h1>`), h.name);
-    const scanAt = html.indexOf('action="/gate"');
+    const scanAction = h.opts.isGitBillsHost ? 'action="/triage"' : 'action="/gate"';
+    const scanAt = html.indexOf(scanAction);
     assert.ok(scanAt > html.indexOf('<h1') && scanAt < html.indexOf('id="findings-head"'), 'the scanner comes right after the headline');
-    const form = /<form method="get" action="\/gate" class="pr-form">([\s\S]*?)<\/form>/.exec(html)?.[1] ?? '';
-    assert.match(form, /<input name="scan" placeholder="owner\/repo" [^>]*\brequired\b/);
-    for (const href of ['/gate?pr=crewAIInc%2FcrewAI%235951', '/gate?pr=astral-sh%2Fuv%2323505', '/gate?scan=fitzss%2Fvalun-open',
-      'https://github.com/crewAIInc/crewAI/pull/5951', 'https://github.com/astral-sh/uv/pull/23505',
-      '/gate?pr=vitejs%2Fvite%2324292', 'https://github.com/vitejs/vite/pull/24292',
-      '/gate?pr=modelcontextprotocol%2Fservers%235795', 'https://github.com/modelcontextprotocol/servers/pull/5795',
-      '/gate', '/study?format=json']) assert.ok(html.includes(`href="${href}"`), `${h.name}: ${href}`);
     if (h.opts.isGitBillsHost) {
-      for (const href of ['/houses', '/circulate', '/tab']) assert.ok(!html.includes(`href="${href}"`), `${h.name}: omits ${href}`);
+      for (const href of ['/crewAIInc/crewAI/pull/5951', '/astral-sh/uv/pull/23505', '/fitzss/gitbills',
+        'https://github.com/crewAIInc/crewAI/pull/5951', 'https://github.com/astral-sh/uv/pull/23505',
+        '/vitejs/vite/pull/24292', 'https://github.com/vitejs/vite/pull/24292',
+        '/modelcontextprotocol/servers/pull/5795', 'https://github.com/modelcontextprotocol/servers/pull/5795',
+        '/triage', '/study?format=json']) assert.ok(html.includes(`href="${href}"`), `${h.name}: ${href}`);
+      for (const href of ['/houses', '/circulate', '/tab', '/gate']) assert.ok(!html.includes(`href="${href}"`), `${h.name}: omits ${href}`);
       for (const href of ['/report', '/contributors', '/app', '/triage']) assert.ok(html.includes(`href="${href}"`), `${h.name}: ${href}`);
     } else {
+      const form = /<form method="get" action="\/gate" class="pr-form">([\s\S]*?)<\/form>/.exec(html)?.[1] ?? '';
+      assert.match(form, /<input name="scan" placeholder="owner\/repo" [^>]*\brequired\b/);
+      for (const href of ['/gate?pr=crewAIInc%2FcrewAI%235951', '/gate?pr=astral-sh%2Fuv%2323505', '/gate?scan=fitzss%2Fvalun-open',
+        'https://github.com/crewAIInc/crewAI/pull/5951', 'https://github.com/astral-sh/uv/pull/23505',
+        '/gate?pr=vitejs%2Fvite%2324292', 'https://github.com/vitejs/vite/pull/24292',
+        '/gate?pr=modelcontextprotocol%2Fservers%235795', 'https://github.com/modelcontextprotocol/servers/pull/5795',
+        '/gate', '/study?format=json']) assert.ok(html.includes(`href="${href}"`), `${h.name}: ${href}`);
       for (const href of ['/houses', '/circulate', '/tab']) assert.ok(html.includes(`href="${href}"`), `${h.name}: ${href}`);
-    }
-    // Under the scanner: three exhibits re-run live, each named for what it shows, then the example scan.
-    const samples = /<p class="pr-samples">([\s\S]*?)<\/p>/.exec(html)?.[1] ?? '';
-    assert.deepEqual([...samples.matchAll(/<a href="([^"]+)">([^<]+)<\/a>/g)].map(m => [m[1], m[2]]), [
-      ['/gate?pr=crewAIInc%2FcrewAI%235951', 'crewAIInc/crewAI#5951 (caught by Layer 1)'],
-      ['/gate?pr=astral-sh%2Fuv%2323505', 'astral-sh/uv#23505 (clean diff, decided by standing)'],
-      ['/gate?pr=vitejs%2Fvite%2324292', 'vitejs/vite#24292 (a false flag, fixed in v0.9.17)'],
-      ['/gate?scan=fitzss%2Fvalun-open', 'Scan fitzss/valun-open'],
-    ]);
-    // Each input's pattern compiles as a browser compiles it (the v flag, anchored) and agrees with the server on what it
-    // accepts (/gate's ?scan= uses the same owner/repo rule as /study's ?repo=). A pattern cannot see the server's ban on
-    // "." and ".." segments; the refusal test covers those.
-    const patterns = [...html.matchAll(/ pattern="([^"]+)"/g)].map(m => new RegExp(`^(?:${attr(m[1])})$`, 'v'));
-    assert.equal(patterns.length, 3);
-    for (const re of [patterns[0], patterns[1]]) {
-      for (const repo of ['fitzss/valun-open', 'astral-sh/uv', 'a.b/c_d-e', 'fitzss', 'fitzss/valun open', 'https://github.com/a/b',
-        'a/b/c', `${'a'.repeat(40)}/b`, 'owner/repo#1']) assert.equal(re.test(repo), serverAccepts({repo}), repo);
-    }
-    for (const payee of ['alice-dev', 'vp_0123456789ab', 'vp_xyz', 'Alice', 'ab', '9lives', 'alice!', `a${'b'.repeat(23)}`, `a${'b'.repeat(24)}`]) {
-      assert.equal(patterns[2].test(payee), serverAccepts({payee}), payee);
+      const samples = /<p class="pr-samples">([\s\S]*?)<\/p>/.exec(html)?.[1] ?? '';
+      assert.deepEqual([...samples.matchAll(/<a href="([^"]+)">([^<]+)<\/a>/g)].map(m => [m[1], m[2]]), [
+        ['/gate?pr=crewAIInc%2FcrewAI%235951', 'crewAIInc/crewAI#5951 (caught by Layer 1)'],
+        ['/gate?pr=astral-sh%2Fuv%2323505', 'astral-sh/uv#23505 (clean diff, decided by standing)'],
+        ['/gate?pr=vitejs%2Fvite%2324292', 'vitejs/vite#24292 (a false flag, fixed in v0.9.17)'],
+        ['/gate?scan=fitzss%2Fvalun-open', 'Scan fitzss/valun-open'],
+      ]);
+      const patterns = [...html.matchAll(/ pattern="([^"]+)"/g)].map(m => new RegExp(`^(?:${attr(m[1])})$`, 'v'));
+      assert.equal(patterns.length, 3);
+      for (const re of [patterns[0], patterns[1]]) {
+        for (const repo of ['fitzss/valun-open', 'astral-sh/uv', 'a.b/c_d-e', 'fitzss', 'fitzss/valun open', 'https://github.com/a/b',
+          'a/b/c', `${'a'.repeat(40)}/b`, 'owner/repo#1']) assert.equal(re.test(repo), serverAccepts({repo}), repo);
+      }
+      for (const payee of ['alice-dev', 'vp_0123456789ab', 'vp_xyz', 'Alice', 'ab', '9lives', 'alice!', `a${'b'.repeat(23)}`, `a${'b'.repeat(24)}`]) {
+        assert.equal(patterns[2].test(payee), serverAccepts({payee}), payee);
+      }
     }
   }
 });
@@ -197,7 +206,7 @@ function serverAccepts(query) {
 }
 
 test('the page states every exact figure: the first edition\'s 60 PRs (15, 0, 7 and 23 of 30, 0.41 ms, 160/160) as the calibration cohort, the headline figures, the model, first_light', () => {
-  for (const h of HOSTS) {
+  for (const h of HOSTS.filter(x => !x.opts.isGitBillsHost)) {
     const html = createStudyResponse('', h.opts).body;
     const text = words(html);
     for (const s of [
@@ -229,10 +238,10 @@ test('the page states every exact figure: the first edition\'s 60 PRs (15, 0, 7 
   }
 });
 
-test('the install pins the client release, publishes /gate\'s own workflow, and ?repo=&payee= tailor it', () => {
-  const r = createStudyResponse('', {client: 'valun==0.9.28'});
-  const gate = buildGatePayload({query: {}, client: 'valun==0.9.28'});
-  assert.equal(r.payload.client_version, '0.9.28');
+test('the install pins the client release, publishes /gate\'s own workflow on valun.tech and standalone gitbills on gitbills.com, and ?repo=&payee= tailor it', () => {
+  const r = createStudyResponse('', {client: 'valun==0.9.29', isGitBillsHost: false, origin: 'https://valun.tech'});
+  const gate = buildGatePayload({query: {}, client: 'valun==0.9.29'});
+  assert.equal(r.payload.client_version, '0.9.29');
   assert.equal(r.payload.install.workflow_yaml, gate.workflow_yaml, 'the same YAML /gate publishes');
   assert.equal(r.payload.install.init_command, gate.init_command);
   assert.equal(r.payload.install.workflow_path, '.github/workflows/valun-gate.yml');
@@ -240,40 +249,40 @@ test('the install pins the client release, publishes /gate\'s own workflow, and 
   assert.equal(r.payload.install.action_ref, `fitzss/valun-open@${ACTION_COMMIT_SHA}`);
   assert.equal(r.payload.install.customized, false);
   const text = words(r.body);
-  assert.ok(text.includes(`uses: fitzss/valun-open@${ACTION_COMMIT_SHA} # v0.9.28`));
-  assert.ok(text.includes('pinned to fitzss/valun-open v0.9.28 by its full commit SHA'));
+  assert.ok(text.includes(`uses: fitzss/valun-open@${ACTION_COMMIT_SHA} # v0.9.29`));
+  assert.ok(text.includes('pinned to fitzss/valun-open v0.9.29 by its full commit SHA'));
   assert.ok(text.includes("policy-mode: 'advisory'"));
   // W74-RT-03: no placeholder --repo; the CLI reads the repository's own git origin.
-  assert.ok(text.includes('npx --yes @fitzdoud/valun@0.9.28 gate init --maintainer valun-auditor --write'));
+  assert.ok(text.includes('npx --yes @fitzdoud/valun@0.9.29 gate init --maintainer valun-auditor --write'));
   assert.ok(!text.includes('gate init --repo example-org/example-repo'));
   assert.ok(text.includes('The snippet uses example values'));
 
-  const v = createStudyResponse('', {client: 'valun==1.2.3'});
+  const v = createStudyResponse('', {client: 'valun==1.2.3', isGitBillsHost: false, origin: 'https://valun.tech'});
   assert.ok(v.body.includes(`fitzss/valun-open@${ACTION_COMMIT_SHA} # v1.2.3`) && v.body.includes('@fitzdoud/valun@1.2.3'));
-  for (const client of ['valun==0.9', 'valun==01.2.3', 'valun==0.9.28\n', 'pip install valun', 'valun==0.9.28"><b>x</b>', '', null, 42]) {
-    const f = createStudyResponse('', {client});
-    assert.equal(f.payload.client_version, '0.9.28', String(client));
-    assert.ok(f.body.includes(`fitzss/valun-open@${ACTION_COMMIT_SHA} # v0.9.28`), String(client));
+  for (const client of ['valun==0.9', 'valun==01.2.3', 'valun==0.9.29\n', 'pip install valun', 'valun==0.9.29"><b>x</b>', '', null, 42]) {
+    const f = createStudyResponse('', {client, isGitBillsHost: false, origin: 'https://valun.tech'});
+    assert.equal(f.payload.client_version, '0.9.29', String(client));
+    assert.ok(f.body.includes(`fitzss/valun-open@${ACTION_COMMIT_SHA} # v0.9.29`), String(client));
     assert.doesNotMatch(f.body, /<b>/);
   }
 
-  for (const h of HOSTS) {
+  for (const h of HOSTS.filter(x => !x.opts.isGitBillsHost)) {
     const t = createStudyResponse('repo=acme/widgets&payee=alice-dev', h.opts);
     assert.equal(t.payload.install.customized, true);
     assert.equal(t.payload.install.repo, 'acme/widgets');
     assert.equal(t.payload.install.payee, 'alice-dev');
-    assert.equal(t.payload.install.workflow_yaml, buildGatePayload({query: {repo: 'acme/widgets', payee: 'alice-dev'}, client: 'valun==0.9.28'}).workflow_yaml);
+    assert.equal(t.payload.install.workflow_yaml, buildGatePayload({query: {repo: 'acme/widgets', payee: 'alice-dev'}, client: 'valun==0.9.29'}).workflow_yaml);
     const tt = words(t.body);
     assert.ok(tt.includes("payee: 'alice-dev'") && tt.includes('(acme/widgets)'));
     assert.ok(tt.includes('gate init --repo acme/widgets --maintainer alice-dev --write'));
     assert.ok(tt.includes('Tailored for acme/widgets with payee alice-dev'));
     assert.ok(t.body.includes('value="acme/widgets"') && t.body.includes('value="alice-dev"'));
   }
-  const p = createStudyResponse({payee: 'vp_0123456789ab'});
+  const p = createStudyResponse({payee: 'vp_0123456789ab'}, {isGitBillsHost: false, origin: 'https://valun.tech'});
   assert.equal(p.payload.install.payee, 'vp_0123456789ab');
   assert.equal(p.payload.install.repo, 'example-org/example-repo');
   // An empty value is no value; surrounding whitespace is trimmed.
-  assert.equal(createStudyResponse('repo=&payee=&format=').payload.install.customized, false);
+  assert.equal(createStudyResponse('repo=&payee=&format=', {isGitBillsHost: false}).payload.install.customized, false);
   assert.equal(createStudyResponse('repo=+acme%2Fwidgets+').payload.install.repo, 'acme/widgets');
 });
 
@@ -296,24 +305,31 @@ test('JSON mode (option or ?format=json): exact data, XSS-safe escaping, CORS, s
       assert.doesNotMatch(r.body, /[<>&]/, 'no raw <, > or &');
       assert.ok(!r.body.includes(LINE_SEP) && !r.body.includes(PARA_SEP), 'no raw U+2028 or U+2029');
       assert.ok(r.body.includes('in \\u003c1ms'), 'the exhibit\'s < is escaped');
-      assert.ok(r.body.includes('\\u0026\\u0026'), 'the workflow\'s && is escaped');
+      if (!h.opts.isGitBillsHost) assert.ok(r.body.includes('\\u0026\\u0026'), 'the workflow\'s && is escaped');
       const j = JSON.parse(r.body);
       assert.deepEqual(j, JSON.parse(JSON.stringify(r.payload)));
       assert.equal(j.protocol, STUDY_PROTOCOL);
-      assert.deepEqual(j.study, JSON.parse(JSON.stringify(EMPIRICAL_STUDY_DATA)));
-      assert.equal(r.payload.study, EMPIRICAL_STUDY_DATA);
       assert.equal(j.canonical_url, `${h.opts.origin}/study`);
       assert.equal(j.json_url, `${h.opts.origin}/study?format=json`);
-      // The first edition's derived figures keep their names and values (the second edition's: the wave75 test).
-      const {rejected_valid_syntax_pct, houses_zero_capital_merged_pct, houses_slop_reduction_vs_unfiltered_pct} = j.derived;
-      assert.deepEqual({rejected_valid_syntax_pct, houses_zero_capital_merged_pct, houses_slop_reduction_vs_unfiltered_pct},
-        {rejected_valid_syntax_pct: 50, houses_zero_capital_merged_pct: 96.82, houses_slop_reduction_vs_unfiltered_pct: 97.3});
-      assert.equal(j.study.simulation_comparison.simulated, true);
-      assert.equal(j.study.simulation_comparison.separate_from_live_study, true);
-      assert.deepEqual(j.study.honesty, {usd_value: 0, first_light: 0, executes_untrusted_pr_code: false, fork_safe: true});
-      assert.deepEqual(j.links.exhibits, [`${h.opts.origin}/gate?pr=crewAIInc%2FcrewAI%235951`, `${h.opts.origin}/gate?pr=astral-sh%2Fuv%2323505`,
-        `${h.opts.origin}/gate?pr=vitejs%2Fvite%2324292`, `${h.opts.origin}/gate?pr=modelcontextprotocol%2Fservers%235795`]);
-      assert.equal(j.links.houses, `${h.opts.origin}/houses`);
+      if (h.opts.isGitBillsHost) {
+        assert.equal(j.derived.rejected_valid_syntax_pct, 50);
+        assert.equal(j.study.simulation_comparison, undefined);
+        assert.deepEqual(j.study.honesty, {executes_untrusted_pr_code: false, fork_safe: true});
+        assert.deepEqual(j.links.exhibits, [`${h.opts.origin}/crewAIInc/crewAI/pull/5951`, `${h.opts.origin}/astral-sh/uv/pull/23505`,
+          `${h.opts.origin}/vitejs/vite/pull/24292`, `${h.opts.origin}/modelcontextprotocol/servers/pull/5795`]);
+      } else {
+        assert.deepEqual(j.study, JSON.parse(JSON.stringify(EMPIRICAL_STUDY_DATA)));
+        assert.equal(r.payload.study, EMPIRICAL_STUDY_DATA);
+        const {rejected_valid_syntax_pct, houses_zero_capital_merged_pct, houses_slop_reduction_vs_unfiltered_pct} = j.derived;
+        assert.deepEqual({rejected_valid_syntax_pct, houses_zero_capital_merged_pct, houses_slop_reduction_vs_unfiltered_pct},
+          {rejected_valid_syntax_pct: 50, houses_zero_capital_merged_pct: 96.82, houses_slop_reduction_vs_unfiltered_pct: 97.3});
+        assert.equal(j.study.simulation_comparison.simulated, true);
+        assert.equal(j.study.simulation_comparison.separate_from_live_study, true);
+        assert.deepEqual(j.study.honesty, {usd_value: 0, first_light: 0, executes_untrusted_pr_code: false, fork_safe: true});
+        assert.deepEqual(j.links.exhibits, [`${h.opts.origin}/gate?pr=crewAIInc%2FcrewAI%235951`, `${h.opts.origin}/gate?pr=astral-sh%2Fuv%2323505`,
+          `${h.opts.origin}/gate?pr=vitejs%2Fvite%2324292`, `${h.opts.origin}/gate?pr=modelcontextprotocol%2Fservers%235795`]);
+        assert.equal(j.links.houses, `${h.opts.origin}/houses`);
+      }
     }
   }
   // The query's format decides over the option; html and json carry the same payload.
@@ -356,7 +372,7 @@ test('an origin that is not a bare https origin (or http on a loopback name) is 
 test('no forbidden word reaches any page or JSON: both hosts, both formats, example and tailored snippets, any client pin', () => {
   for (const h of HOSTS) {
     for (const q of ['', 'repo=acme/widgets&payee=alice-dev', 'payee=vp_0123456789ab', 'format=json', 'format=json&repo=acme/widgets&payee=alice-dev']) {
-      for (const client of ['valun==0.9.28', 'valun==0.9.19', 'valun==10.20.300', 'nonsense']) {
+      for (const client of ['valun==0.9.29', 'valun==0.9.19', 'valun==10.20.300', 'nonsense']) {
         const r = createStudyResponse(q, {...h.opts, client});
         const body = checkedText(r.body, h);
         const hit = FORBIDDEN_RE.exec(body);

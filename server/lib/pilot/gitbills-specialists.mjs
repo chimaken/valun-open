@@ -101,32 +101,32 @@ const FRANCHISE_BLUEPRINTS = Object.freeze([
     title: '50,000-Case Differential Fuzzer', recommended_credits: 3, sla_hours: 24,
     deliverable: '50,000-case cross-runtime parser/codec differential fuzzing report with deterministic seeds',
     buyer_fit: 'Protocol implementors needing cross-runtime conformance verification',
-    publish_command: 'uvx --from valun==0.9.28 valun counter publish --service "differential-fuzz-50k:3:50,000-Case Differential Fuzzer:50k-case cross-runtime fuzz report" --sla-hours 24',
-    fulfill_command: 'uvx --from valun==0.9.28 valun counter serve --runner sandbox-harness --interval 15',
+    publish_command: 'uvx --from valun==0.9.29 valun counter publish --service "differential-fuzz-50k:3:50,000-Case Differential Fuzzer:50k-case cross-runtime fuzz report" --sla-hours 24',
+    fulfill_command: 'uvx --from valun==0.9.29 valun counter serve --runner sandbox-harness --interval 15',
   }),
   Object.freeze({
     specialty: 'openapi', service_slug: 'openapi-conformance-probe',
     title: 'OpenAPI Conformance Probe', recommended_credits: 4, sla_hours: 24,
     deliverable: 'Public HTTPS OpenAPI & webhook boundary conformance audit with SARIF output',
     buyer_fit: 'API teams shipping public endpoints with an OpenAPI spec',
-    publish_command: 'uvx --from valun==0.9.28 valun counter publish --service "openapi-conformance-probe:4:OpenAPI Conformance Probe:Public HTTPS OpenAPI boundary audit" --sla-hours 24',
-    fulfill_command: 'uvx --from valun==0.9.28 valun counter serve --runner sandbox-harness --interval 15',
+    publish_command: 'uvx --from valun==0.9.29 valun counter publish --service "openapi-conformance-probe:4:OpenAPI Conformance Probe:Public HTTPS OpenAPI boundary audit" --sla-hours 24',
+    fulfill_command: 'uvx --from valun==0.9.29 valun counter serve --runner sandbox-harness --interval 15',
   }),
   Object.freeze({
     specialty: 'mcp', service_slug: 'mcp-tool-redteam',
     title: 'MCP Tool Red-Team', recommended_credits: 3, sla_hours: 24,
     deliverable: 'Zero-profile MCP schema, SSRF & untrusted-output fence audit',
     buyer_fit: 'MCP server authors and AI-tool integrators',
-    publish_command: 'uvx --from valun==0.9.28 valun counter publish --service "mcp-tool-redteam:3:MCP Tool Red-Team:Zero-profile MCP schema and fence audit" --sla-hours 24',
-    fulfill_command: 'uvx --from valun==0.9.28 valun counter serve --runner sandbox-harness --interval 15',
+    publish_command: 'uvx --from valun==0.9.29 valun counter publish --service "mcp-tool-redteam:3:MCP Tool Red-Team:Zero-profile MCP schema and fence audit" --sla-hours 24',
+    fulfill_command: 'uvx --from valun==0.9.29 valun counter serve --runner sandbox-harness --interval 15',
   }),
   Object.freeze({
     specialty: 'sarif', service_slug: 'sarif-pr-gate',
     title: 'SARIF PR Gate', recommended_credits: 2, sla_hours: 24,
     deliverable: 'Clean-room PR diff + SARIF 2.1.0 + JUnit triage receipt',
     buyer_fit: 'Maintainers needing automated PR triage with structured output',
-    publish_command: 'uvx --from valun==0.9.28 valun counter publish --service "sarif-pr-gate:2:SARIF PR Gate:Clean-room PR diff and SARIF 2.1.0 triage receipt" --sla-hours 24',
-    fulfill_command: 'uvx --from valun==0.9.28 valun counter serve --runner sandbox-harness --interval 15',
+    publish_command: 'uvx --from valun==0.9.29 valun counter publish --service "sarif-pr-gate:2:SARIF PR Gate:Clean-room PR diff and SARIF 2.1.0 triage receipt" --sla-hours 24',
+    fulfill_command: 'uvx --from valun==0.9.29 valun counter serve --runner sandbox-harness --interval 15',
   }),
 ]);
 
@@ -148,11 +148,11 @@ function mapCounterEntry(row) {
     }))),
     counter_url: row.url,
     badge_svg_url: `/badge/contributor/${row.handle}.svg`,
-    present_command: `npx --yes @fitzdoud/valun@0.9.28 present ${row.handle} --service ${firstService} --description "Audit https://github.com/OWNER/REPO/pull/1" --wait`,
+    present_command: `npx --yes @fitzdoud/valun@0.9.29 present ${row.handle} --service ${firstService} --description "Audit https://github.com/OWNER/REPO/pull/1" --wait`,
   });
 }
 
-export function buildSpecialistsPayload(pilot = null, {origin, isGitBillsHost = false, specialty = undefined, ref = undefined, client = 'valun==0.9.28'} = {}) {
+export function buildSpecialistsPayload(pilot = null, {origin, isGitBillsHost = false, specialty = undefined, ref = undefined, client = 'valun==0.9.29'} = {}) {
   const pilotOrigin = validateOrigin(origin, isGitBillsHost ? 'https://gitbills.com' : 'https://valun.tech');
   const activeSpecialty = (specialty !== undefined && specialty !== null && specialty !== '') ? specialty : null;
   if (activeSpecialty !== null && !SPECIALTY_SLUGS.includes(activeSpecialty)) invalid();
@@ -280,7 +280,7 @@ ${p.enrollment_status ? `<p>Enrollment: ${esc(p.enrollment_status)}</p>` : ''}
     }
   } catch { /* fallback to gitbills.com */ }
   const mcpHtml = renderMcpInstallSectionHtml({
-    version: versionMatch ? versionMatch[1] : '0.9.28',
+    version: versionMatch ? versionMatch[1] : '0.9.29',
     ref: payload.ref ?? null,
     origin: mcpOrigin,
   });
@@ -331,7 +331,7 @@ ${refSection}
 </body></html>`;
 }
 
-export function createSpecialistsResponse(searchParams, {pilot = null, origin, isGitBillsHost = false, client = 'valun==0.9.28'} = {}) {
+export function createSpecialistsResponse(searchParams, {pilot = null, origin, isGitBillsHost = false, client = 'valun==0.9.29'} = {}) {
   const jsonHeaders = Object.freeze({...SPECIALISTS_HEADERS, 'Content-Type': 'application/json; charset=utf-8'});
   try {
     let specialty, ref;

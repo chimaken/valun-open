@@ -52,14 +52,14 @@ function world({fetchImpl, config = {}, unavailable = false} = {}) {
     githubFetch: async (url, options) => { calls.push({url, options}); return fetchImpl ? fetchImpl(url, options) : response(); }};
   const handler = createHandler({service: {}, mcp: {}, cfg, publicDir: path.join(ROOT, 'public'),
     pilotRoutes: unavailable ? null : createPilotRoutes({pilot, cfg, adminTokenHash: sha256(ADMIN)})});
-  const call = async (method, url, {body, raw, chunks, host = 'gitbills.com', ip = '192.0.2.45', headers = {}} = {}) => {
+  const call = async (method, url, {body, raw, chunks, host = 'valun.tech', ip = '192.0.2.45', headers = {}} = {}) => {
     const req = Readable.from(chunks ?? (raw !== undefined ? [Buffer.from(raw)] : body === undefined ? [] : [Buffer.from(JSON.stringify(body))]));
     Object.assign(req, {method, url, headers: {host, ...(body === undefined ? {} : {'content-type': 'application/json'}), ...headers}, socket: {remoteAddress: ip}});
     const res = {status: 0, headers: {}, text: '', writeHead(status, headers = {}) { this.status = status; this.headers = headers; },
       end(body = '') { this.text = method === 'HEAD' ? '' : Buffer.from(body).toString('utf8'); }};
     await handler(req, res); return res;
   };
-  const form = (raw = new URLSearchParams(BODY).toString(), {host = 'gitbills.com', url = '/launch', headers = {}, ...rest} = {}) => call('POST', url,
+  const form = (raw = new URLSearchParams(BODY).toString(), {host = 'valun.tech', url = '/gitbills/launch', headers = {}, ...rest} = {}) => call('POST', url,
     {raw, host, ...rest, headers: {origin: `https://${host}`, 'content-type': 'application/x-www-form-urlencoded', ...headers}});
   const activate = (id, body = {bill_id: BILL}, {headers = {}, ...rest} = {}) => call('POST', `/pilot/v1/admin/gitbills/launch-request/${id}/activate`,
     {body, ip: '127.0.0.1', ...rest, headers: {'x-valun-admin': ADMIN, ...headers}});
@@ -129,7 +129,7 @@ test('Wave 45 preview: caps bytes including streams and UTF-8, cancels oversized
 
 test('Wave 45 preview cache: HTML, HEAD and JSON share normalized in-flight results for 60s, independent of saves', async () => {
   const w = world();
-  const pages = await Promise.all([w.call('GET', '/launch?issue=Acme%2FDEMO%2342'), w.call('GET', `${PREVIEW}?issue=${encodeURIComponent(REF.issue_url)}`)]);
+  const pages = await Promise.all([w.call('GET', '/gitbills/launch?issue=Acme%2FDEMO%2342'), w.call('GET', `${PREVIEW}?issue=${encodeURIComponent(REF.issue_url)}`)]);
   cleanPage(pages[0]); assert.equal(pages[1].status, 200); assert.equal(w.calls.length, 1);
   createLaunchRequest(w.pilot, BODY);
   w.clock.t += 59999;
@@ -144,14 +144,14 @@ test('Wave 45 preview cache: HTML, HEAD and JSON share normalized in-flight resu
 
 test('Wave 45 previews: shared 12/minute/IP limit includes hits and invalid attempts, failures are not cached', async () => {
   const w = world();
-  for (let i = 0; i < 12; i++) assert.equal((await w.call('GET', i % 2 ? '/launch?issue=acme%2Fdemo%2342' : `${PREVIEW}?issue=acme%2Fdemo%2342`)).status, 200);
+  for (let i = 0; i < 12; i++) assert.equal((await w.call('GET', i % 2 ? '/gitbills/launch?issue=acme%2Fdemo%2342' : `${PREVIEW}?issue=acme%2Fdemo%2342`)).status, 200);
   const limited = await w.call('GET', `${PREVIEW}?issue=acme%2Fdemo%2342`, {headers: {authorization: 'Bearer ignored'}});
   assert.equal(limited.status, 429); assert.equal(json(limited).error, 'rate_limited');
   assert.equal(limited.headers['Access-Control-Allow-Origin'], '*'); assert.ok(json(limited).retry_after_ms > 0);
-  cleanPage(await w.call('GET', '/launch?issue=acme%2Fdemo%2342'), 429);
+  cleanPage(await w.call('GET', '/gitbills/launch?issue=acme%2Fdemo%2342'), 429);
   assert.equal((await w.call('GET', `${PREVIEW}?issue=acme%2Fdemo%2342`, {ip: '192.0.2.46'})).status, 200);
   assert.equal(w.calls.length, 1);
-  w.clock.t += 60000; assert.equal((await w.call('GET', '/launch?issue=acme%2Fdemo%2342')).status, 200);
+  w.clock.t += 60000; assert.equal((await w.call('GET', '/gitbills/launch?issue=acme%2Fdemo%2342')).status, 200);
   const invalid = world();
   for (let i = 0; i < 12; i++) assert.equal((await invalid.call('GET', `${PREVIEW}?issue=bad`)).status, 400);
   assert.equal((await invalid.call('GET', `${PREVIEW}?issue=bad`)).status, 429); assert.equal(invalid.calls.length, 0);
@@ -232,16 +232,16 @@ test('Wave 45 persistence: latest 500, shallow lookup copies and create/activate
 
 test('Wave 45 browser: all host paths redirect to durable receipts and preview prefills both CLI clients', async () => {
   const w = world();
-  for (const [host, base] of [['valun.tech', '/gitbills/launch'], ['gitbills.com', '/launch'], ['www.gitbills.com', '/launch'], ['gitbills.com', '/gitbills/launch']]) {
+  for (const [host, base] of [['valun.tech', '/gitbills/launch']]) {
     const form = await w.call('GET', `${base}?issue=Acme%2FDEMO%2342`, {host}); cleanPage(form);
     assert.ok(form.text.includes('value="acme/demo#42"'));
     const text = decode(form.text);
     for (const phrase of ['$0 Self-Issued Maintainer Counter', '1-Click Sponsored Launch Form', 'counter publish --service "maintainer-review:2:',
-      '--sla-hours 24', 'gh bounty --repo acme/demo --issue 42', '--post-comment', 'npx --yes @fitzdoud/valun@0.9.28', 'uvx --from valun==0.9.28',
+      '--sla-hours 24', 'gh bounty --repo acme/demo --issue 42', '--post-comment', 'npx --yes @fitzdoud/valun@0.9.29', 'uvx --from valun==0.9.29',
       'self-issued and unreserved', 'fitzss/valun-open#15', 'fitzss/valun-open#21']) assert.ok(text.includes(phrase), phrase);
     const submitted = await w.form(new URLSearchParams({...BODY, handle: 'alice-45', deliverable: 'Merged tests'}).toString(), {host, url: base});
     assert.equal(submitted.status, 303, submitted.text);
-    const canonical = host === 'valun.tech' ? '/gitbills/launch' : '/launch';
+    const canonical = '/gitbills/launch';
     assert.ok(submitted.headers.Location.startsWith(canonical + '?id=vl_'));
     const page = await w.call('GET', submitted.headers.Location, {host}); cleanPage(page);
     for (const text of ['Launch Request Receipt', 'Requested', 'acme/demo#42', 'alice-45', 'Merged tests', 'reserves no funds', 'publishes no GitBill'])
@@ -249,14 +249,17 @@ test('Wave 45 browser: all host paths redirect to durable receipts and preview p
     assert.doesNotMatch(page.text, /<img class="badge-preview"/);
   }
   assert.equal((await w.call('GET', '/launch', {host: 'valun.tech'})).status, 404);
-  assert.equal((await w.form(undefined, {host: 'valun.tech'})).status, 404);
-  assert.equal((await w.call('HEAD', '/launch')).text, '');
+  assert.equal((await w.form(undefined, {host: 'valun.tech', url: '/launch'})).status, 404);
+  for (const [host, route] of [['gitbills.com', '/launch'], ['www.gitbills.com', '/launch'], ['gitbills.com', '/gitbills/launch']]) {
+    assert.equal((await w.call('GET', route, {host})).status, 404);
+  }
+  assert.equal((await w.call('HEAD', '/gitbills/launch')).text, '');
 });
 
 test('Wave 45 browser: hostile titles, refs, deliverables and error messages preserve CSP and chain invisibility', async () => {
   const secret = 'ghp_' + 'x'.repeat(36), marker = '<script>raw-input-marker</script>';
   const w = world({fetchImpl: async () => response({title: `${marker} ${secret} Ergo tERG nanoERG test coins`, state: 'open'})});
-  const preview = await w.call('GET', '/launch?issue=acme%2Fdemo%2342'); cleanPage(preview);
+  const preview = await w.call('GET', '/gitbills/launch?issue=acme%2Fdemo%2342'); cleanPage(preview);
   assert.ok(preview.text.includes('&lt;script&gt;')); assert.equal(preview.text.includes(secret), false);
   for (const raw of ['', 'pack=micro_2', `repo_issue=${encodeURIComponent(marker)}&pack=micro_2`,
     `repo_issue=acme%2Fdemo%2342&pack=${secret}`, 'repo_issue=acme%2Fdemo%2342&pack=micro_2&extra=raw-input-marker',
@@ -264,10 +267,10 @@ test('Wave 45 browser: hostile titles, refs, deliverables and error messages pre
     const bad = await w.form(raw); cleanPage(bad, 400); assert.doesNotMatch(bad.text, /raw-input-marker/); assert.equal(bad.text.includes(secret), false);
   }
   for (const query of ['id', 'issue']) {
-    const bad = await w.call('GET', `/launch?${query}=${encodeURIComponent(marker + secret)}`); cleanPage(bad, query === 'id' ? 404 : 400);
+    const bad = await w.call('GET', `/gitbills/launch?${query}=${encodeURIComponent(marker + secret)}`); cleanPage(bad, query === 'id' ? 404 : 400);
     assert.doesNotMatch(bad.text, /raw-input-marker/); assert.equal(bad.text.includes(secret), false);
   }
-  const chain = await w.call('GET', '/launch?issue=Ergo%2Fnanoergo%2342', {ip: '192.0.2.46'}); cleanPage(chain);
+  const chain = await w.call('GET', '/gitbills/launch?issue=Ergo%2Fnanoergo%2342', {ip: '192.0.2.46'}); cleanPage(chain);
   assert.ok(decode(chain.text).includes('gh bounty --repo ergo/nanoergo --issue 42'), 'copyable repository stays exact');
   const standalone = renderGitBillsLaunchPage({error: {code: 'invalid_field', message: marker + secret}});
   assert.doesNotMatch(standalone, /raw-input-marker/); assert.equal(standalone.includes(secret), false);
@@ -284,7 +287,7 @@ test('Wave 45 browser CSRF: exact Origin and form media type; fetch-site, duplic
   for (const site of [undefined, 'same-origin', 'none']) {
     const result = await w.form(new URLSearchParams({...BODY, handle: ' ', deliverable: ''}).toString(), {headers: {'sec-fetch-site': site, 'content-type': 'application/x-www-form-urlencoded; charset=UTF-8'}});
     assert.equal(result.status, 303, result.text);
-    const launch = getLaunchRequest(w.pilot, new URL(result.headers.Location, 'https://gitbills.com').searchParams.get('id'));
+    const launch = getLaunchRequest(w.pilot, new URL(result.headers.Location, 'https://valun.tech').searchParams.get('id'));
     assert.equal(launch.handle, null); assert.equal(launch.deliverable, 'Merged pull request passing tests');
   }
   const prefix = new URLSearchParams(BODY).toString() + '&handle=', exact = prefix + '+'.repeat(4096 - Buffer.byteLength(prefix));
@@ -302,7 +305,7 @@ test('Wave 45 browser and JSON writes share budgets, with Retry-After; unavailab
   const limited = await w.form(); cleanPage(limited, 429); assert.ok(Number(limited.headers['Retry-After']) > 0);
   assert.equal((await w.call('POST', API, {body: BODY})).status, 429);
   const unavailable = world({unavailable: true});
-  cleanPage(await unavailable.call('GET', '/launch'), 503); cleanPage(await unavailable.form(), 503);
+  cleanPage(await unavailable.call('GET', '/gitbills/launch'), 503); cleanPage(await unavailable.form(), 503);
 });
 
 test('Wave 45 activation: loopback and token gate, repo/issue binding, idempotence, conflicts, durable live badge receipt', async () => {
@@ -325,7 +328,7 @@ test('Wave 45 activation: loopback and token gate, repo/issue binding, idempoten
   w.clock.t += 1000;
   assert.deepEqual(json(await w.activate(launch.launch_id)), live);
   const conflict = await w.activate(launch.launch_id, {bill_id: OTHER}); assert.equal(conflict.status, 409); assert.equal(json(conflict).error, 'already_paid');
-  const page = await w.call('GET', `/launch?id=${launch.launch_id}&issue=acme%2Fdemo%2342`); cleanPage(page);
+  const page = await w.call('GET', `/gitbills/launch?id=${launch.launch_id}&issue=acme%2Fdemo%2342`); cleanPage(page);
   assert.ok(page.text.includes(`<img class="badge-preview" src="/badge/bill/${BILL}.svg"`));
   assert.ok(decode(page.text).includes(`[![GitBill](https://gitbills.com/badge/bill/${BILL}.svg)](https://gitbills.com/bill/${BILL})`));
   assert.equal(getLaunchRequest(new Pilot({store: new PilotStore(w.dir), basis: w.basis}), launch.launch_id).bill_id, BILL);
@@ -336,13 +339,11 @@ test('Wave 45 receipt checkout links are validated again; discovery links use th
   const w = world(), launch = createLaunchRequest(w.pilot, BODY), record = w.pilot.s.gitbills_launches[0];
   for (const url of ['javascript:alert(1)', 'http://bad', 'https://user:secret@checkout.example', 'malformed']) {
     record.checkout_url = url;
-    const page = await w.call('GET', `/launch?id=${launch.launch_id}`); cleanPage(page); assert.doesNotMatch(page.text, /Continue to checkout/);
+    const page = await w.call('GET', `/gitbills/launch?id=${launch.launch_id}`); cleanPage(page); assert.doesNotMatch(page.text, /Continue to checkout/);
   }
   record.checkout_url = 'https://checkout.example/ergo';
-  cleanPage(await w.call('GET', `/launch?id=${launch.launch_id}`));
-  // gitbills.com's bounty index is /bounties since Wave 78 made its / GitBills' own front door.
-  for (const [host, landing, llms, launchPath] of [['gitbills.com', '/bounties', '/llms.txt', '/launch'], ['gitbills.com', '/gitbills', '/llms.txt', '/launch'],
-    ['valun.tech', '/gitbills', '/gitbills/llms.txt', '/gitbills/launch']]) {
+  cleanPage(await w.call('GET', `/gitbills/launch?id=${launch.launch_id}`));
+  for (const [host, landing, llms, launchPath] of [['valun.tech', '/gitbills', '/gitbills/llms.txt', '/gitbills/launch']]) {
     const page = await w.call('GET', landing, {host}); cleanPage(page); assert.ok(page.text.includes(`href="${launchPath}">Post a GitBill`));
     const text = await w.call('GET', llms, {host}); assert.equal(text.status, 200);
     assert.ok(text.text.includes(`https://${host}${launchPath}`)); assert.doesNotMatch(text.text, /Ergo|tERG|nanoERG|test coins/i);

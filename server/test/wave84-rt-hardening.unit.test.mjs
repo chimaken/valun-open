@@ -63,7 +63,7 @@ function githubApi() {
     const u = String(url);
     calls.push(u);
     const pull = /^https:\/\/api\.github\.com\/repos\/acme\/widgets\/pulls\/([0-9]+)$/.exec(u);
-    if (pull && Number(pull[1]) >= 1 && Number(pull[1]) <= 60) {
+    if (pull && Number(pull[1]) >= 1 && Number(pull[1]) <= 130) {
       return new Response(JSON.stringify(prMeta(Number(pull[1]))), {status: 200, headers: {'content-type': 'application/json; charset=utf-8'}});
     }
     if (u.startsWith(`https://api.github.com/repos/acme/widgets/compare/${BASE_SHA}...`)) return new Response(CODE_DIFF, {status: 200});
@@ -243,8 +243,12 @@ test('W84-RT reserved: report and github.user.js as a first segment never reach 
       for (const p of RESERVED_PATHS) {
         for (const method of ['GET', 'HEAD']) {
           const r = await call(s.port, method, p, {host, ip: freshAddress()});
-          assert.deepEqual([r.status, r.headers['content-type']], [404, 'application/json; charset=utf-8'], `${s.name} ${host} ${method} ${p}`);
-          if (method === 'GET') assert.deepEqual(r.json, {error: 'not found'}, `${s.name} ${host} ${p}: the plain 404, not a receipt or a queue`);
+          const expectedType = host === 'gitbills.com' ? 'text/html; charset=utf-8' : 'application/json; charset=utf-8';
+          assert.deepEqual([r.status, r.headers['content-type']], [404, expectedType], `${s.name} ${host} ${method} ${p}`);
+          if (method === 'GET') {
+            if (host === 'gitbills.com') assert.ok(r.text.includes('Page not found'), `${s.name} ${host} ${p}: GitBills HTML 404`);
+            else assert.deepEqual(r.json, {error: 'not found'}, `${s.name} ${host} ${p}: the plain 404, not a receipt or a queue`);
+          }
         }
       }
     }
@@ -373,27 +377,28 @@ test('W84-RT F-1 over the per-address read budget: the userscript, the report an
 // ======================================================================================================================
 // W84-RT F-2: the receipt bursts under the hourly ceiling
 // ======================================================================================================================
-test('W84-RT F-2 receipt bursts: 10 a minute for one address and 30 for everyone, and the hourly GitHub ceiling still bounds them', async () => {
-  // The arithmetic: the minute budget alone would pass GitHub's 5,000 an hour; the default hourly cap (2,400 reads) does not.
-  assert.deepEqual([PR_RECEIPT_PER_MINUTE, PR_RECEIPT_IP_PER_MINUTE, PR_RECEIPT_MAX_GITHUB_REQUESTS], [30, 10, 4]);
+test('W84-RT F-2 receipt bursts: 12 a minute for one address and 120 for everyone, and the hourly GitHub ceiling still bounds them', async () => {
+  // The arithmetic: the minute budget alone would pass GitHub's 5,000 an hour; the default hourly cap (4,200 reads) does not.
+  assert.deepEqual([PR_RECEIPT_PER_MINUTE, PR_RECEIPT_IP_PER_MINUTE, PR_RECEIPT_MAX_GITHUB_REQUESTS], [120, 12, 4]);
   assert.ok(PR_RECEIPT_PER_MINUTE * 60 * PR_RECEIPT_MAX_GITHUB_REQUESTS > 5000);
-  assert.ok(Math.floor(2400 / PR_RECEIPT_MAX_GITHUB_REQUESTS) * PR_RECEIPT_MAX_GITHUB_REQUESTS <= 2400);
+  assert.ok(Math.floor(4200 / PR_RECEIPT_MAX_GITHUB_REQUESTS) * PR_RECEIPT_MAX_GITHUB_REQUESTS <= 4200);
   const defaults = {pilotPrReceiptLimitPerMinute: undefined, pilotPrReceiptIpLimitPerMinute: undefined, pilotAnonGithubReadsPerHour: undefined};
   const receipt = (port, n, ip) => call(port, 'GET', `/acme/widgets/pull/${n}?format=json`, {ip});
-  // The defaults: one address gets 10 receipts a minute; three addresses use up everyone's 30; a fourth gets none.
+  // The defaults: one address gets 12 receipts a minute; 10 addresses use up everyone's 120; an 11th gets none.
   const net = await network({cfg: defaults});
   try {
-    const [a, b, c, d] = [freshAddress(), freshAddress(), freshAddress(), freshAddress()];
-    for (let n = 1; n <= 10; n++) assert.equal((await receipt(net.port, n, a)).status, 200, `a ${n}`);
-    const tooMany = await receipt(net.port, 11, a);
+    const addrs = Array.from({length: 11}, () => freshAddress());
+    for (let n = 1; n <= 12; n++) assert.equal((await receipt(net.port, n, addrs[0])).status, 200, `a ${n}`);
+    const tooMany = await receipt(net.port, 13, addrs[0]);
     assert.deepEqual([tooMany.status, tooMany.headers['cache-control'], tooMany.headers['access-control-allow-origin'], tooMany.json.error],
       [429, 'no-store', '*', 'rate_limited']);
     assert.match(tooMany.headers['retry-after'], /^[1-9][0-9]*$/);
-    for (let n = 11; n <= 20; n++) assert.equal((await receipt(net.port, n, b)).status, 200, `b ${n}`);
-    for (let n = 21; n <= 30; n++) assert.equal((await receipt(net.port, n, c)).status, 200, `c ${n}`);
-    assert.equal((await receipt(net.port, 31, d)).status, 429, 'everyone\'s 30 a minute are spent');
-    assert.equal((await receipt(net.port, 5, d)).status, 200, 'a cached receipt costs no budget');
-    assert.equal(net.api.calls.length, 30 * PR_RECEIPT_MAX_GITHUB_REQUESTS, 'each receipt read at most PR_RECEIPT_MAX_GITHUB_REQUESTS times');
+    for (let k = 1; k < 10; k++) {
+      for (let n = k * 12 + 1; n <= (k + 1) * 12; n++) assert.equal((await receipt(net.port, n, addrs[k])).status, 200, `addr ${k} ${n}`);
+    }
+    assert.equal((await receipt(net.port, 121, addrs[10])).status, 429, 'everyone\'s 120 a minute are spent');
+    assert.equal((await receipt(net.port, 5, addrs[10])).status, 200, 'a cached receipt costs no budget');
+    assert.equal(net.api.calls.length, 120 * PR_RECEIPT_MAX_GITHUB_REQUESTS, 'each receipt read at most PR_RECEIPT_MAX_GITHUB_REQUESTS times');
   } finally {
     await close(net.server);
   }
@@ -421,11 +426,11 @@ test('W84-RT F-2 receipt bursts: 10 a minute for one address and 30 for everyone
 // @version 0.2.1 is pinned beside them: a userscript manager installs an update only for a higher @version, so a change
 // to the overlay ships as a new USERSCRIPT_DEFAULT_VERSION and a new extension release, and then these pins move.
 const SHIPPED_V021 = Object.freeze({
-  release: 'v0.3.1',
-  commit: ['627472c4c573a6f1', 'f093bc640abc2db4', '3a84f1d4'].join(''),
+  release: 'v0.3.2',
+  commit: ['8fd3a9d4e8373475', '1de2eb3374edc9e4', '4a8a5595'].join(''),
   contentScript: {bytes: 17909, sha256: ['23995594862682c4', '7b4654f37a581bad', '59be1c0f3d924d14', '81447309f7ea74fe'].join('')},
   styles: {bytes: 1901, sha256: ['f262a2ffcd6a2af8', 'c5cb37352302d2b9', 'd94bc03daff6167a', '66a46d995d075ade'].join('')},
-  userscript: {bytes: 20065, sha256: ['e333296b067e6df9', '9cd7c8a8803fafd6', 'e50f8a4a61d43c99', '7780d504db058f97'].join('')},
+  userscript: {bytes: 20065, sha256: ['c98006802b1d4fa0', '157267ae6e4c9f63', '0b3555dad55b4eb1', 'd45f03674bbcd02a'].join('')},
 });
 
 test('W84-RT parity: the extension files and the served userscript are the bytes v0.2.1 ships, one overlay; /docs and /report link exactly them', () => {

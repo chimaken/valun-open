@@ -1343,8 +1343,10 @@ const brandOf = gitBills => (gitBills ? 'GitBills' : 'Valun');
 const nav = gitBills => (gitBills ? gitBillsNav(AGENTS_POLICY_PAGE_PATH) : productNav(AGENTS_POLICY_PAGE_PATH));
 const minutes = ms => plural(Math.max(1, Math.round(ms / 60_000)), 'minute');
 
-function pageShell({title, description = null, canonical = null, noindex = false, gitBills, main}) {
+function pageShell({title, description = null, canonical = null, origin = null, noindex = false, gitBills, main}) {
   const brand = brandOf(gitBills);
+  const site = origin ?? (gitBills ? GITBILLS_SITE : VALUN_SITE);
+  const ogImage = `${site}/og/gitbills.png`;
   const head = [
     noindex ? '<meta name="robots" content="noindex">' : null,
     `<title>${esc(title)} &middot; ${brand}</title>`,
@@ -1354,8 +1356,10 @@ function pageShell({title, description = null, canonical = null, noindex = false
     canonical ? `<meta property="og:type" content="website">\n<meta property="og:site_name" content="${brand}">\n<meta property="og:url" content="${esc(canonical)}">` : null,
     canonical ? `<meta property="og:title" content="${esc(title)}">` : null,
     canonical && description ? `<meta property="og:description" content="${esc(description)}">` : null,
-    canonical ? `<meta name="twitter:card" content="summary">\n<meta name="twitter:title" content="${esc(title)}">` : null,
+    canonical ? `<meta property="og:image" content="${esc(ogImage)}">\n<meta property="og:image:type" content="image/png">\n<meta property="og:image:width" content="1200">\n<meta property="og:image:height" content="630">` : null,
+    canonical ? `<meta name="twitter:card" content="summary_large_image">\n<meta name="twitter:title" content="${esc(title)}">${description ? `\n<meta name="twitter:description" content="${esc(description)}">` : ''}\n<meta name="twitter:image" content="${esc(ogImage)}">` : null,
   ].filter(Boolean).join('\n');
+  const gateLink = gitBills ? '' : `${DOT}<a href="/gate">PR Gate</a>`;
   return keepCodeWhole(`<!doctype html>
 <html lang="en">
 <head>
@@ -1374,7 +1378,7 @@ ${head}
 <main id="main" class="bill">
 ${main}
 </main>
-<footer class="foot"><p>${AGENTS_POLICY_PROTOCOL}${DOT}<a href="${AGENTS_POLICY_PAGE_PATH}">Policy reader</a>${DOT}<a href="${AGENTS_POLICY_PAGE_PATH}?format=json">The reader as JSON</a>${DOT}<a href="/radar">Radar</a>${DOT}<a href="/triage">Triage</a>${DOT}<a href="/gate">PR Gate</a></p></footer>
+<footer class="foot"><p>${AGENTS_POLICY_PROTOCOL}${DOT}<a href="${AGENTS_POLICY_PAGE_PATH}">Policy reader</a>${DOT}<a href="${AGENTS_POLICY_PAGE_PATH}?format=json">The reader as JSON</a>${DOT}<a href="/radar">Radar</a>${DOT}<a href="/triage">Triage</a>${gateLink}</p></footer>
 </body>
 </html>`);
 }
@@ -1400,16 +1404,25 @@ function snippetSection(text, note) {
 </section>`;
 }
 
-const valuesWords = d => (d.type === 'choice' ? d.values.map(code).join(' | ')
-  : d.type === 'boolean' ? `${code('true')} | ${code('false')} (or ${code('yes')} | ${code('no')}, ${code('required')} | ${code('optional')})`
-    : `${code(`${d.range.min}..${d.range.max}`)} or ${code('null')}`);
+const valuesWords = (d, gitBills = false) => {
+  if (d.type === 'choice') {
+    const vals = gitBills && d.key === 'commercial_vendor_prs' ? d.values.filter(v => v !== 'require_bond') : d.values;
+    return vals.map(code).join(' | ');
+  }
+  return d.type === 'boolean'
+    ? `${code('true')} | ${code('false')} (or ${code('yes')} | ${code('no')}, ${code('required')} | ${code('optional')})`
+    : `${code(`${d.range.min}..${d.range.max}`)} or ${code('null')}`;
+};
+const directiveDesc = (d, gitBills = false) => (gitBills && d.key === 'commercial_vendor_prs'
+  ? 'Pull requests that promote a commercial product, vendor SDK or provider listing: allow them, or require a maintainer vouch.'
+  : d.description);
 
-function directivesTable(rows) {
+function directivesTable(rows, gitBills = false) {
   return `<div class="table-wrap"><table class="plain">
 <caption>${AGENTS_POLICY_PROTOCOL}: the ${rows.length} directives</caption>
 <thead><tr><th scope="col">Directive</th><th scope="col">Values</th><th scope="col">Default</th><th scope="col">What it does</th></tr></thead>
 <tbody>
-${rows.map(d => `<tr><th scope="row">${code(d.key)}</th><td>${valuesWords(d)}</td><td>${code(formatValue(d.default))}</td><td>${esc(d.description)}</td></tr>`).join('\n')}
+${rows.map(d => `<tr><th scope="row">${code(d.key)}</th><td>${valuesWords(d, gitBills)}</td><td>${code(formatValue(gitBills && d.key === 'commercial_vendor_prs' && d.default === 'require_bond' ? 'require_vouch' : d.default))}</td><td>${esc(directiveDesc(d, gitBills))}</td></tr>`).join('\n')}
 </tbody>
 </table></div>`;
 }
@@ -1429,11 +1442,12 @@ function howSection() {
 </section>`;
 }
 
-function statusesSection() {
+function statusesSection(gitBills = false) {
+  const shown = gitBills ? AGENTS_POLICY_STATUSES.filter(s => s !== 'needs_bond') : AGENTS_POLICY_STATUSES;
   return `<section aria-labelledby="policy-status-head">
 <h2 id="policy-status-head">What a check answers</h2>
 <dl class="facts">
-${AGENTS_POLICY_STATUSES.map(s => `<div><dt>${code(s)}</dt><dd>${esc(STATUS_INFO[s])}</dd></div>`).join('\n')}
+${shown.map(s => `<div><dt>${code(s)}</dt><dd>${esc(STATUS_INFO[s])}</dd></div>`).join('\n')}
 </dl>
 </section>`;
 }
@@ -1450,15 +1464,16 @@ ${inspectorSection(store, false)}
 ${snippetSection(p.snippet.text, 'GitBills&#39; suggested starting point, six lines for the end of your AGENTS.md. Change any value; every directive and its range is below.')}
 <section aria-labelledby="policy-directives-head">
 <h2 id="policy-directives-head">The ${p.directives.length} directives</h2>
-${directivesTable(p.directives)}
+${directivesTable(p.directives, gitBills)}
 </section>
 ${howSection()}
-${statusesSection()}
+${statusesSection(gitBills)}
 </article>`;
   return pageShell({
     title: 'AGENTS.md policy: robots.txt for pull requests',
     description: 'Add one short section to AGENTS.md and GitBills reads it as policy for pull requests from agents: who may send them, how many at once, how large, and what each one must carry.',
     canonical: p.canonical_url,
+    origin: p.origin,
     gitBills,
     main,
   });
@@ -1500,16 +1515,22 @@ ${rows}
 </section>`;
 }
 
-function sampleSection(check) {
+function sampleSection(check, gitBills = false) {
   const pr = check.pr;
   const result = check.result;
+  const shownStatus = gitBills && result.status === 'needs_bond' ? 'needs_vouch' : result.status;
   const list = result.violations.length
-    ? `<ul class="list">\n${result.violations.map(v => `<li><span class="tag">${esc(v.severity)}</span> ${code(v.code)} (${code(v.status)}): ${esc(v.message)}</li>`).join('\n')}\n</ul>`
+    ? `<ul class="list">\n${result.violations.map(v => {
+      const st = gitBills && v.status === 'needs_bond' ? 'needs_vouch' : v.status;
+      const msg = gitBills ? v.message.replace(/review bond/gi, 'maintainer vouch') : v.message;
+      return `<li><span class="tag">${esc(v.severity)}</span> ${code(v.code)} (${code(st)}): ${esc(msg)}</li>`;
+    }).join('\n')}\n</ul>`
     : '<p>It meets every rule of this policy.</p>';
+  const noVouchTail = gitBills ? 'and has no vouch' : 'and has no vouch and no bond';
   return `<section aria-labelledby="policy-sample-head">
 <h2 id="policy-sample-head">A drive-by pull request from an agent, checked</h2>
-<p class="measure">An agent account (GitHub association ${code(pr.authorAssociation)}) with ${pr.openPrsByAuthor} open pull requests here sends ${commas(pr.diffLines)} changed lines of code without tests, names no issue, says nothing of agent work, and has no vouch and no bond. Against this policy:</p>
-<p class="receipt-verdict ${STATUS_TONES[result.status]}"><strong>${esc(result.status)}</strong> <span>${esc(STATUS_INFO[result.status])}</span></p>
+<p class="measure">An agent account (GitHub association ${code(pr.authorAssociation)}) with ${pr.openPrsByAuthor} open pull requests here sends ${commas(pr.diffLines)} changed lines of code without tests, names no issue, says nothing of agent work, ${noVouchTail}. Against this policy:</p>
+<p class="receipt-verdict ${STATUS_TONES[shownStatus]}"><strong>${esc(shownStatus)}</strong> <span>${esc(STATUS_INFO[shownStatus])}</span></p>
 ${list}
 </section>`;
 }
@@ -1524,8 +1545,12 @@ const SNIPPET_NOTES = deepFreeze({
 function renderRepoPage(p, {gitBills, store}) {
   const policy = p.policy;
   const verdict = VERDICTS[policy.source];
-  const ruleRows = AGENTS_POLICY_KEYS.map(k => `<tr><th scope="row">${code(k)}</th><td>${code(formatValue(policy.rules[k]))}</td>`
-    + `<td>${policy.explicit_keys.includes(k) ? code(policy.path) : 'default'}</td><td>${esc(DIRECTIVE_SUMMARY[k])}</td></tr>`).join('\n');
+  const ruleRows = AGENTS_POLICY_KEYS.map(k => {
+    const rawVal = policy.rules[k];
+    const shownVal = gitBills && k === 'commercial_vendor_prs' && rawVal === 'require_bond' ? 'require_vouch' : rawVal;
+    return `<tr><th scope="row">${code(k)}</th><td>${code(formatValue(shownVal))}</td>`
+      + `<td>${policy.explicit_keys.includes(k) ? code(policy.path) : 'default'}</td><td>${esc(DIRECTIVE_SUMMARY[k])}</td></tr>`;
+  }).join('\n');
   const file = p.file.present
     ? `<a href="${esc(p.file.url)}" rel="noopener noreferrer">${code(p.file.path)}</a> on the default branch${p.file.truncated ? `${DOT}only its first ${AGENTS_POLICY_MAX_BYTES / 1024} KiB read` : ''}`
     : `none on the default branch (${code('AGENTS.md')} and ${code('.github/AGENTS.md')} tried)`;
@@ -1555,18 +1580,19 @@ ${ruleRows}
 </tbody>
 </table></div>
 </section>
-${hintsSection(policy)}${warningsSection(policy)}${sampleSection(p.sample_check)}
+${hintsSection(policy)}${warningsSection(policy)}${sampleSection(p.sample_check, gitBills)}
 ${snippetSection(p.snippet.text, SNIPPET_NOTES[policy.source])}
 ${inspectorSection(store, true)}
 <details>
 <summary>The ${AGENTS_POLICY_KEYS.length} directives</summary>
-${directivesTable(directiveRows())}
+${directivesTable(directiveRows(), gitBills)}
 </details>
 </article>`;
   return pageShell({
     title: `${p.repo}: agent policy`,
     description: `${p.verdict.label}: ${p.verdict.sentence}`,
     canonical: p.canonical_url,
+    origin: p.origin,
     noindex: true,
     gitBills,
     main,

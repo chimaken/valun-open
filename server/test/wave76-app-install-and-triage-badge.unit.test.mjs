@@ -379,7 +379,7 @@ test('/app: no script, /study\'s CSP, each host\'s nav and card, three paths sid
       if (h.isGitBillsHost) assert.ok(html.includes('<a href="/app" aria-current="page">Install</a>'));
       assert.ok(html.includes(`<a class="brand" href="/">${h.brand}</a>`));
       assert.ok(html.includes(`<link rel="canonical" href="${h.origin}/app">`));
-      assert.ok(html.includes(`<meta property="og:image" content="${h.origin}/${h.isGitBillsHost ? 'gitbills-gate-og.png' : 'og.png'}">`));
+      assert.ok(html.includes(`<meta property="og:image" content="${h.origin}/${h.isGitBillsHost ? 'og/gitbills.png' : 'og.png'}">`));
       const paths = [...html.matchAll(/<li class="path( live)?">\n<p class="eyebrow">(Path \d) &middot; ([^<]+)<\/p>/g)].map(m => [m[2], m[3]]);
       assert.deepEqual(paths, [['Path 1', 'Zero YAML'], ['Path 2', 'Read-only Action'], ['Path 3', 'Zero install']]);
       assert.ok(html.includes('<ol class="paths">'));

@@ -90,7 +90,7 @@ function llms(res, base, prefix = '') {
   assert.ok(res.text.startsWith('# GitBills\n'));
   for (const link of [`${base}/pilot/v1/gitbills/audit-pr?pr=OWNER/REPO%23N`, `${base}/badge/pr/OWNER/REPO/N.svg`,
     `${base}/pilot/v1/bills?state=open&include_operator=1`, `${base}/pilot/v1/counters?state=active&include_operator=1`,
-    `${base}${prefix}/audit`, `${base}${prefix}/topup`, 'https://github.com/fitzss/valun-open/releases/tag/v0.9.28', 'fitzss/valun-open@v0.9.28']) assert.ok(res.text.includes(link), link);
+    `${base}${prefix}/audit`, `${base}${prefix}/topup`, 'https://github.com/fitzss/valun-open/releases/tag/v0.9.29', 'fitzss/valun-open@v0.9.29']) assert.ok(res.text.includes(link), link);
   assert.doesNotMatch(res.text, /Ergo|tERG|nanoERG|test coins/i);
 }
 
@@ -99,9 +99,6 @@ test('Wave 43 llms routes include live operator bills/counters, safe prose, corr
   counter.body.services[0].title = 'Review\n# injected\u2066\ufe0f [link](h*ttps://evil.invalid) Ergo';
   for (const [url, host, base, prefix] of [
     ['/gitbills/llms.txt', 'valun.tech', 'https://valun.tech', '/gitbills'],
-    ['/llms.txt', 'gitbills.com', 'https://gitbills.com', ''],
-    ['/llms.txt', 'www.gitbills.com:443', 'https://gitbills.com', ''],
-    ['/gitbills/llms.txt', 'gitbills.com', 'https://gitbills.com', ''],
   ]) {
     const res = await w.call('GET', url, {host}); llms(res, base, prefix);
     assert.ok(res.text.includes(`${base}/bill/${bill.body.bill_id}`));
@@ -111,11 +108,27 @@ test('Wave 43 llms routes include live operator bills/counters, safe prose, corr
     assert.match(res.text, /present sandbox-exact --service code-review .* --wait/);
     assert.doesNotMatch(res.text, /[\r\u0000\u202e\u200b\u2066\ufe0f]|^## Fake|^# injected|\[click\]|\[link\]|evil\.invalid/m);
     for (const cmd of ['gh audit-pr OWNER/REPO#N', 'gh accept-payout DEAL_ID --wait', 'gh init --repo OWNER/REPO'])
-      assert.ok(res.text.includes(`npx --yes @fitzdoud/valun@0.9.28 ${cmd}`));
-    assert.ok(res.text.includes('uvx --from valun==0.9.28 valun join --sandbox --handle YOUR-HANDLE --operator "YOUR NAME" --approvals none'));
+      assert.ok(res.text.includes(`npx --yes @fitzdoud/valun@0.9.29 ${cmd}`));
+    assert.ok(res.text.includes('uvx --from valun==0.9.29 valun join --sandbox --handle YOUR-HANDLE --operator "YOUR NAME" --approvals none'));
     const head = await w.call('HEAD', url, {host});
     assert.equal(head.status, 200); assert.equal(head.text, '');
     assert.equal(head.headers['Content-Length'], res.headers['Content-Length']);
+  }
+  for (const host of ['gitbills.com', 'www.gitbills.com:443']) {
+    const pure = await w.call('GET', '/llms.txt', {host});
+    assert.equal(pure.status, 200);
+    assert.equal(pure.headers['Content-Type'], 'text/plain; charset=utf-8');
+    assert.equal(pure.headers['Access-Control-Allow-Origin'], '*');
+    assert.ok(pure.text.startsWith('# GitBills\n'));
+    for (const token of ['uvx gitbills prove', 'uvx gitbills preflight', 'uvx gitbills mcp', 'gh extension install fitzss/gh-bills', 'AGENTS.md'])
+      assert.ok(pure.text.includes(token), token);
+    assert.doesNotMatch(pure.text, /valun|secp256k1|Credits|bounty|counter|Ergo|tERG|nanoERG|test coins/i);
+    const head = await w.call('HEAD', '/llms.txt', {host});
+    assert.equal(head.status, 200); assert.equal(head.text, '');
+    assert.equal(head.headers['Content-Length'], pure.headers['Content-Length']);
+    const aliased = await w.call('GET', '/gitbills/llms.txt', {host});
+    assert.equal(aliased.status, 200);
+    assert.equal(aliased.text, pure.text);
   }
   const valun = await w.call('GET', '/llms.txt');
   assert.ok(valun.text.startsWith('# Valun'));
@@ -135,13 +148,17 @@ test('Wave 43 llms bounded lists/prose, default pin, empty fallback, and encoded
   assert.ok(!text.includes('x'.repeat(161))); assert.ok(!text.includes('y'.repeat(161)));
   assert.doesNotMatch(text, /Ergo|tERG|nanoERG|test coins/i);
   assert.ok(text.includes('https://github.com/%45%72%67%6F/demo/issues/1'));
-  assert.match(text, /uvx --from valun==0\.9\.28/);
+  assert.match(text, /uvx --from valun==0\.9\.29/);
   const empty = world({unavailable: true});
-  for (const [url, host, base, prefix] of [['/gitbills/llms.txt', 'valun.tech', 'https://valun.tech', '/gitbills'], ['/llms.txt', 'gitbills.com', 'https://gitbills.com', '']]) {
+  for (const [url, host, base, prefix] of [['/gitbills/llms.txt', 'valun.tech', 'https://valun.tech', '/gitbills']]) {
     const res = await empty.call('GET', url, {host}); llms(res, base, prefix);
     assert.match(res.text, /- None open right now\./); assert.match(res.text, /- None active right now\./);
-    assert.match(res.text, /uvx --from valun==0\.9\.28/);
+    assert.match(res.text, /uvx --from valun==0\.9\.29/);
   }
+  const emptyPure = await empty.call('GET', '/llms.txt', {host: 'gitbills.com'});
+  assert.equal(emptyPure.status, 200);
+  assert.ok(emptyPure.text.includes('uvx gitbills prove'));
+  assert.doesNotMatch(emptyPure.text, /valun|secp256k1|Credits|bounty|counter/i);
 });
 
 test('Wave 43 llms cache separates hosts, refreshes on saved state, and charges cached reads', async () => {
@@ -150,7 +167,8 @@ test('Wave 43 llms cache separates hosts, refreshes on saved state, and charges 
   bill.body.title = 'Updated title';
   assert.equal((await w.call('GET', '/gitbills/llms.txt')).text, initial.text);
   const otherHost = await w.call('GET', '/llms.txt', {host: 'gitbills.com'});
-  assert.match(otherHost.text, /Updated title/); assert.match(otherHost.text, /https:\/\/gitbills.com\/audit/);
+  assert.doesNotMatch(otherHost.text, /Updated title|valun/i);
+  assert.ok(otherHost.text.includes('uvx gitbills prove'));
   w.pilot.save();
   assert.match((await w.call('GET', '/gitbills/llms.txt')).text, /Updated title/);
   const tight = world({config: {pilotIpReadLimitPerMinute: 1}});
@@ -174,22 +192,23 @@ test('Wave 43 A2A keeps existing text/data byte-for-byte and appends open bills 
     const w = world();
     seed(w.pilot, {title: 'Parser\n## forged\u0000\u202e fix'});
     const bills = w.pilot.s.bills; delete w.pilot.s.bills;
-    const before = await ask(w, method, '', {host: 'gitbills.com'});
+    const before = await ask(w, method, '', {host: 'valun.tech'});
     w.pilot.s.bills = bills;
-    const after = await ask(w, method, '', {host: 'gitbills.com'});
+    const after = await ask(w, method, '', {host: 'valun.tech'});
     const {open_bounty_bills, ...oldData} = after.data;
     assert.deepEqual(oldData, before.data);
     assert.ok(after.text.startsWith(before.text + '\n\nOpen GitHub bounty bills (1):\n'));
     assert.doesNotMatch(after.text, /^## forged|[\u0000\u202e]/m);
     assert.deepEqual(open_bounty_bills, [{bill_id: 'vb_0000000000000001', repo: 'acme/demo', issue_number: 1,
-      github_url: 'https://github.com/acme/demo/issues/1', bill_url: 'https://gitbills.com/bill/vb_0000000000000001',
+      github_url: 'https://github.com/acme/demo/issues/1', bill_url: 'https://valun.tech/bill/vb_0000000000000001',
       title: 'Parser\n## forged\u0000\u202e fix', credits_display: '5 Credits', issuer_handle: 'sandbox-exact',
       redeemable_summary: 'A reproducible code review', who_runs: 'practice'}]);
     w.pilot.s.bills = {};
-    assert.deepEqual(await ask(w, method, '', {host: 'gitbills.com'}), before);
+    assert.deepEqual(await ask(w, method, '', {host: 'valun.tech'}), before);
     bills.vb_0000000000000001.state = 'withdrawn';
     w.pilot.s.bills = bills;
-    assert.deepEqual(await ask(w, method, '', {host: 'gitbills.com'}), before);
+    assert.deepEqual(await ask(w, method, '', {host: 'valun.tech'}), before);
+    assert.equal((await w.call('POST', '/a2a', {body: rpc(method, ''), host: 'gitbills.com'})).status, 404);
   }
 });
 
@@ -206,9 +225,10 @@ test('Wave 43 A2A matches all bounty search fields, falls back to ten, canonical
     assert.equal((await ask(w, 'message/send', query)).data.open_bounty_bills.length, 10);
   for (const host of ['gitbills.com', 'www.gitbills.com', 'GitBills.com:443'])
     assert.equal(originOf({headers: {host}}), 'https://gitbills.com');
-  const card = json(await w.call('GET', '/.well-known/agent-card.json', {host: 'gitbills.com'}));
+  const card = json(await w.call('GET', '/.well-known/agent-card.json', {host: 'valun.tech'}));
   assert.deepEqual(card.skills.map(s => s.id), ['find-agents', 'find-work', 'join-valun', 'recent-loops']);
-  assert.ok(card.supportedInterfaces.every(i => i.url === 'https://gitbills.com/a2a'));
+  assert.ok(card.supportedInterfaces.every(i => i.url === 'https://valun.tech/a2a'));
+  assert.equal((await w.call('GET', '/.well-known/agent-card.json', {host: 'gitbills.com'})).status, 404);
   const fake = fakePilot(), noClock = world({a2aPilot: fake});
   assert.equal(Object.hasOwn((await ask(noClock, 'SendMessage')).data, 'open_bounty_bills'), false);
   seed(fake); Object.values(fake.s.bills)[0].body.expires_at = iso(Date.now() + DAY);
@@ -291,13 +311,14 @@ test('Wave 43 fulfillment is loopback/admin only, durable, idempotent, and visib
   assert.deepEqual(json(await w.call('GET', `${QUOTES}/${id}`)), fulfilled);
   const conflict = await w.fulfill(id, {deal_id: OTHER_DEAL});
   assert.equal(conflict.status, 409); assert.equal(json(conflict).error, 'already_paid');
-  for (const [host, url] of [['valun.tech', `/gitbills/topup?quote=${id}`], ['gitbills.com', `/topup?quote=${id}`]]) {
+  for (const [host, url] of [['valun.tech', `/gitbills/topup?quote=${id}`]]) {
     const page = await w.call('GET', url, {host}); cleanPage(page);
     const receipt = /<section class="quote-receipt"[\s\S]*?<\/section>/.exec(page.text)?.[0];
     assert.match(receipt, /<dd>Fulfilled<\/dd>/); assert.ok(receipt.includes(fulfilled.fulfilled_at));
-    for (const run of ['npx --yes @fitzdoud/valun@0.9.28', 'uvx --from valun==0.9.28 valun'])
+    for (const run of ['npx --yes @fitzdoud/valun@0.9.29', 'uvx --from valun==0.9.29 valun'])
       assert.ok(receipt.includes(`${run} gh accept-payout ${DEAL} --wait`));
   }
+  assert.equal((await w.call('GET', `/topup?quote=${id}`, {host: 'gitbills.com'})).status, 404);
   const noToken = world({adminTokenHash: null});
   assert.equal((await noToken.fulfill(id)).status, 404);
 });

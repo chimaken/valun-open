@@ -157,7 +157,7 @@ test('Wave 44 impulse checkout: dedicated Stripe link wins, safe Lightning falls
 test('Wave 44 impulse browser form: both host paths offer the pack and redirect to the exact quote receipt', async () => {
   await checkoutEnv({GITBILLS_STRIPE_MICRO_URL: 'https://buy.stripe.com/impulse'}, async () => {
     const w = world();
-    for (const [host, base] of [['valun.tech', '/gitbills'], ['gitbills.com', ''], ['www.gitbills.com', '']]) {
+    for (const [host, base] of [['valun.tech', '/gitbills']]) {
       const page = await w.call('GET', `${base}/topup`, {host}); cleanPage(page);
       assert.match(page.text, /Impulse Pack/); assert.match(page.text, /value="micro_2"/);
       assert.match(page.text, new RegExp(`<form\\b[^>]*action="${base}/topup"`));
@@ -176,6 +176,9 @@ test('Wave 44 impulse browser form: both host paths offer the pack and redirect 
       assert.match(receipt.text, /does not issue Credits/);
       assert.match(receipt.text, /operator confirmation/);
       assert.ok(decode(receipt.text).includes('href="https://buy.stripe.com/impulse"'));
+    }
+    for (const host of ['gitbills.com', 'www.gitbills.com']) {
+      assert.equal((await w.call('GET', '/topup', {host})).status, 404);
     }
   });
 });
@@ -326,7 +329,7 @@ test('Wave 44 leaderboard API: GET and HEAD agree, strict query failures are 400
 
 test('Wave 44 leaderboard pages: host-scoped aliases, GET and HEAD, safe navigation, and no chain wording', async () => {
   const w = world(), issuer = w.person('review-counter'), alice = w.person('alice-dev'); w.counter(issuer); w.deal(issuer, alice);
-  for (const [host, base] of [['valun.tech', '/gitbills'], ['gitbills.com', ''], ['www.gitbills.com', '']]) {
+  for (const [host, base] of [['valun.tech', '/gitbills']]) {
     const get = await w.call('GET', `${base}/leaderboard`, {host}); cleanPage(get);
     assert.match(get.text, /alice-dev/); assert.match(get.text, /Leaderboard/i);
     assert.match(get.text, /\/badge\/contributor\/alice-dev\.svg/);
@@ -339,9 +342,10 @@ test('Wave 44 leaderboard pages: host-scoped aliases, GET and HEAD, safe navigat
     cleanPage(await w.call('GET', `${base}/leaderboard?include_operator=1`, {host}));
     cleanPage(await w.call('GET', `${base}/leaderboard?include_operator=bad`, {host}), 400);
   }
-  for (const host of ['valun.tech', 'localhost', 'gitbills.com.evil.test']) {
+  for (const host of ['valun.tech', 'localhost', 'gitbills.com.evil.test', 'gitbills.com', 'www.gitbills.com']) {
     assert.equal((await w.call('GET', '/leaderboard', {host})).status, 404, host);
-    cleanPage(await w.call('GET', '/gitbills/leaderboard', {host}));
+    if (!host.endsWith('gitbills.com')) cleanPage(await w.call('GET', '/gitbills/leaderboard', {host}));
+    else assert.equal((await w.call('GET', '/gitbills/leaderboard', {host})).status, 404, host);
   }
 });
 

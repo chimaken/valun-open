@@ -23,7 +23,7 @@ async function withServer(fn, {fetchImpl = null} = {}) {
   const server = http.createServer(handler);
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const port = server.address().port;
-  const req = (method, route, {host = 'gitbills.com', body = null, contentType = 'application/json', headers = {}} = {}) =>
+  const req = (method, route, {host = 'valun.tech', body = null, contentType = 'application/json', headers = {}} = {}) =>
     new Promise((resolve, reject) => {
       const payload = body === null ? null : (typeof body === 'string' ? Buffer.from(body) : Buffer.from(JSON.stringify(body)));
       const r = http.request({
@@ -68,7 +68,7 @@ test('Wave56 live HTTP routes serve /xray, /network, /pioneer/<handle>, and dyna
   };
 
   await withServer(async req => {
-    for (const [host, prefix] of [['gitbills.com', ''], ['valun.tech', '/gitbills']]) {
+    for (const [host, prefix] of [['valun.tech', '/gitbills']]) {
       const xrayHtml = await req('GET', `${prefix}/xray?preset=mcp_agent_stack&ref=thanhthiencoder`, {host});
       assert.equal(xrayHtml.status, 200, `${host} ${prefix}/xray`);
       assert.doesNotMatch(xrayHtml.text, FORBIDDEN_RE);
@@ -109,6 +109,11 @@ test('Wave56 live HTTP routes serve /xray, /network, /pioneer/<handle>, and dyna
       assert.doesNotMatch(pioneerHtml.text, FORBIDDEN_RE);
       assert.match(pioneerHtml.text, /@thanhthiencoder/);
       assert.match(pioneerHtml.text, /100 bps/);
+    }
+    for (const sealed of ['/xray?preset=mcp_agent_stack', '/network?credits=10&merged_prs=3', '/pioneer/thanhthiencoder']) {
+      const r = await req('GET', sealed, {host: 'gitbills.com'});
+      assert.equal(r.status, 404, `gitbills.com${sealed}`);
+      assert.doesNotMatch(r.text, FORBIDDEN_RE);
     }
 
     const xrayApiPost = await req('POST', '/pilot/v1/gitbills/xray', {
@@ -159,10 +164,13 @@ test('Wave56 live HTTP routes serve /xray, /network, /pioneer/<handle>, and dyna
       assert.match(svgRes.text, /<svg\b/);
     }
 
-    const llmsRes = await req('GET', '/llms.txt', {host: 'gitbills.com'});
+    const llmsRes = await req('GET', '/gitbills/llms.txt', {host: 'valun.tech'});
     assert.equal(llmsRes.status, 200);
     for (const token of ['/xray', '/network', '/pioneer/HANDLE', 'gitbills/xray']) {
-      assert.ok(llmsRes.text.includes(token), `missing ${token} in /llms.txt`);
+      assert.ok(llmsRes.text.includes(token), `missing ${token} in /gitbills/llms.txt`);
     }
+    const pureLlms = await req('GET', '/llms.txt', {host: 'gitbills.com'});
+    assert.equal(pureLlms.status, 200);
+    assert.doesNotMatch(pureLlms.text, /pioneer|valun/i);
   }, {fetchImpl: mockFetch});
 });

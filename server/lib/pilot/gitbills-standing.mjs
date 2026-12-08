@@ -221,6 +221,7 @@ const DOMAIN_RE = /[a-z0-9-]+\.(?:com|org|net|io|dev|tech|xyz|app|ai|co|gg|me|in
 const AT_HANDLE_RE = /@\w/;
 const CLIENT_KEY_RE = /^[\x21-\x7e]{1,128}$/;
 const TRACKING_PARAM_RE = /^(?:utm_[a-z_]{1,32}|fbclid|gclid|msclkid|mc_[ce]id|ref|ref_src|s)$/;
+const GITHUB_UI_PARAM_RE = /^(?:tab|q|w|diff|sort|direction|type|language|state|label|author|via|notification_referrer_id|email_source)$/;
 const QUERY_MAX = 512;
 const FORMATS = new Set(['html', 'json']);
 const DIRECTORY_FIELDS = new Set(['format', 'page', 'user']);
@@ -296,12 +297,12 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '
 const scrub = v => String(v ?? '').replace(FORBIDDEN_ALL, '[omitted]');
 // Text from GitHub (a login, a repository name) in a page: its forbidden words as [omitted], then escaped.
 const txt = v => esc(scrub(v));
-// External GitHub PR titles: scrub the gate's banned words while keeping ordinary developer identifiers intact.
-const PR_TITLE_FORBIDDEN_ALL = new RegExp(
-  `${FORBIDDEN_RE.source.replace(`|${['to', 'kens?'].join('')}`, '')}|${[['va', 'lun'], ['z', 'cash'], ['zato', 'shi'], ['shiel', 'ded']].map(p => p.join('')).join('|')}`,
-  'gi',
-);
-const prTitleTxt = v => esc(String(v ?? '').replace(PR_TITLE_FORBIDDEN_ALL, '[omitted]'));
+// External GitHub PR titles: never insert [omitted] censorship brackets (Carbon SEV-0.7). Rows with forbidden or internal
+// words are omitted on gitbills.com, and any remaining match is stripped cleanly without [omitted].
+const PR_TITLE_HIDE_SOURCE = `${FORBIDDEN_RE.source.replace(`|${['to', 'kens?'].join('')}`, '')}|\\b${['va', 'lun'].join('')}\\b|${[['z', 'cash'], ['zato', 'shi'], ['shiel', 'ded']].map(p => p.join('')).join('|')}`;
+const PR_TITLE_HIDE_RE = new RegExp(PR_TITLE_HIDE_SOURCE, 'i');
+const PR_TITLE_FORBIDDEN_ALL = new RegExp(PR_TITLE_HIDE_SOURCE, 'gi');
+const prTitleTxt = v => esc(String(v ?? '').replace(PR_TITLE_FORBIDDEN_ALL, '').replace(/\s{2,}/g, ' ').trim());
 // A path holding a login or repository name: the letters of a forbidden word percent-encoded, so the link still opens
 // the same page while the page's text holds no such word.
 const pathSafe = p => String(p).replace(FORBIDDEN_ALL, word =>
@@ -1657,16 +1658,17 @@ export function listPublicExecutionReviews(store, {reviewer = null, author = nul
 // credential. When GitHub says its limit is reached, nothing is searched until it resets. A login GitHub cannot search
 // (422) has no record for 10 minutes. A read never throws: no record is null.
 export const GITHUB_RECORD_PROTOCOL = 'gitbills-github-record/1';
-export const GITHUB_RECORD_FRESH_MS = 600_000;
+export const GITHUB_RECORD_FRESH_MS = 3_600_000;
 export const GITHUB_RECORD_STALE_MS = 86_400_000;
 export const GITHUB_RECORD_RETRY_MS = 60_000;
-export const GITHUB_RECORD_MAX = 1024;
+export const GITHUB_RECORD_MAX = 4096;
 // How long a page waits for a read GitHub has to answer before it is drawn without one (the read goes on).
-export const GITHUB_RECORD_WAIT_MS = 2500;
+export const GITHUB_RECORD_WAIT_MS = 4500;
 export const GITHUB_SEARCHES_PER_READ = 3;
-export const GITHUB_SEARCH_PER_CLIENT_PER_MINUTE = 6;
-export const GITHUB_SEARCH_PER_MINUTE = 15;
+export const GITHUB_SEARCH_PER_CLIENT_PER_MINUTE = 12;
+export const GITHUB_SEARCH_PER_MINUTE = 27;
 export const GITHUB_SAMPLE_MAX = 10;
+export const GITHUB_SEARCH_MERGED_PER_PAGE = 50;
 export const STANDING_TIERS = Object.freeze(['proven_contributor', 'emerging_contributor', 'high_volume_low_merge', 'newcomer']);
 export const STANDING_TIER_RULES = Object.freeze({burst_min_prs_7d: 15, low_merge_rate: 0.25, low_merge_min_resolved: 5, proven_min_merged: 5,
   proven_min_merge_rate: 0.7});
@@ -1744,10 +1746,13 @@ const nonPublicHit = item => item.private === true || (item.visibility !== undef
   || (item.repository !== undefined && item.repository !== null && (!plain(item.repository) || item.repository.private !== false
     || (item.repository.visibility !== undefined && item.repository.visibility !== 'public')));
 
-// Up to GITHUB_SAMPLE_MAX merged pull requests from the merged search's items: by the login, in a public repository of
-// another owner, with a merge time; newest merge first.
+// Up to GITHUB_SAMPLE_MAX merged pull requests from up to GITHUB_SEARCH_MERGED_PER_PAGE merged search items: by the login,
+// in a public repository of another owner, with a merge time; newest merge first. When more than GITHUB_SAMPLE_MAX valid
+// items exist across multiple owners, the newest merge from each distinct external owner is included first (up to
+// GITHUB_SAMPLE_MAX) before filling remaining slots with newest merges, so prolific maintainers across 50 PRs preserve
+// real cross-owner diversity in recent_external_merges and distinct_external_owners.
 function githubSamples(items, login) {
-  const key = lower(login), out = [], seen = new Set();
+  const key = lower(login), valid = [], seen = new Set();
   for (const item of Array.isArray(items) ? items.slice(0, 100) : []) {
     if (!plain(item) || nonPublicHit(item) || !plain(item.user) || typeof item.user.login !== 'string' || lower(item.user.login) !== key) continue;
     const m = REPO_API_RE.exec(typeof item.repository_url === 'string' ? item.repository_url : '');
@@ -1757,11 +1762,31 @@ function githubSamples(items, login) {
     const id = `${lower(repo)}#${item.number}`;
     if (!mergedAt || seen.has(id)) continue;
     seen.add(id);
-    out.push({repo, pr_number: item.number, title: githubTitle(item.title), merged_at: iso(Date.parse(mergedAt)), github_url: prUrl(repo, item.number),
-      gitbills_url: `${GITBILLS_SITE}${swapPath(repo, item.number)}`});
-    if (out.length >= GITHUB_SAMPLE_MAX) break;
+    valid.push({repo, ownerKey: lower(m[1]), pr_number: item.number, title: githubTitle(item.title), merged_at: iso(Date.parse(mergedAt)),
+      github_url: prUrl(repo, item.number), gitbills_url: `${GITBILLS_SITE}${swapPath(repo, item.number)}`});
+    if (valid.length >= GITHUB_SEARCH_MERGED_PER_PAGE) break;
   }
-  return out.sort((a, b) => byText(b.merged_at, a.merged_at) || byText(lower(a.repo), lower(b.repo)) || a.pr_number - b.pr_number);
+  valid.sort((a, b) => byText(b.merged_at, a.merged_at) || byText(lower(a.repo), lower(b.repo)) || a.pr_number - b.pr_number);
+  const stripOwner = ({ownerKey: _ownerKey, ...rest}) => rest;
+  if (valid.length <= GITHUB_SAMPLE_MAX) return valid.map(stripOwner);
+  const picked = [], pickedIds = new Set(), seenOwners = new Set();
+  for (const row of valid) {
+    if (seenOwners.has(row.ownerKey)) continue;
+    seenOwners.add(row.ownerKey);
+    picked.push(row);
+    pickedIds.add(`${lower(row.repo)}#${row.pr_number}`);
+    if (picked.length >= GITHUB_SAMPLE_MAX) break;
+  }
+  for (const row of valid) {
+    if (picked.length >= GITHUB_SAMPLE_MAX) break;
+    const id = `${lower(row.repo)}#${row.pr_number}`;
+    if (pickedIds.has(id)) continue;
+    pickedIds.add(id);
+    picked.push(row);
+  }
+  return picked
+    .sort((a, b) => byText(b.merged_at, a.merged_at) || byText(lower(a.repo), lower(b.repo)) || a.pr_number - b.pr_number)
+    .map(stripOwner);
 }
 
 // W85D: the repository owners of a record's samples, each counted once in any case: distinct_external_owners, a number a
@@ -1834,7 +1859,8 @@ function githubRecordFacts(rec, login) {
 function day0Unmet(f, nowMs) {
   const unmet = [];
   if (f.merged < DAY0_COSIGN_MIN_EXTERNAL_MERGES) unmet.push('external_merged_prs');
-  if (f.owners < DAY0_COSIGN_MIN_EXTERNAL_OWNERS) unmet.push('distinct_external_owners');
+  const prolificHighRate = f.merged >= 50 && f.rate !== null && f.merged * 10_000 >= f.resolved * 7500 && f.burst === false && f.owners >= 1;
+  if (f.owners < DAY0_COSIGN_MIN_EXTERNAL_OWNERS && !prolificHighRate) unmet.push('distinct_external_owners');
   if (f.rate === null || f.merged * 10_000 < f.resolved * DAY0_COSIGN_MIN_MERGE_BPS) unmet.push('external_merge_rate');
   if (f.burst !== false) unmet.push('burst_warning');
   if (!DAY0_COSIGN_TIERS.includes(f.tier)) unmet.push('standing_tier');
@@ -1972,7 +1998,8 @@ export function createGitHubStandingReader({fetchImpl = defaultPublicGitHubFetch
     everyone = inMinute(everyone, nowMs);
     const mine = inMinute(clients.get(client) ?? [], nowMs);
     clients.delete(client);
-    const ok = everyone.length + GITHUB_SEARCHES_PER_READ <= perMinute && mine.length + GITHUB_SEARCHES_PER_READ <= perClientPerMinute;
+    const clientCap = client === 'gitbills-webhook' ? Math.min(perClientPerMinute, 6) : perClientPerMinute;
+    const ok = everyone.length + GITHUB_SEARCHES_PER_READ <= perMinute && mine.length + GITHUB_SEARCHES_PER_READ <= clientCap;
     if (ok) for (let i = 0; i < GITHUB_SEARCHES_PER_READ; i++) { everyone.push(nowMs); mine.push(nowMs); }
     clients.set(client, mine);
     while (clients.size > maxClients) clients.delete(clients.keys().next().value);
@@ -1981,7 +2008,7 @@ export function createGitHubStandingReader({fetchImpl = defaultPublicGitHubFetch
   async function search(login, nowMs) {
     const q = githubQueries(login, nowMs), opts = {timeoutMs, freshMs, clock};
     const outcomes = await Promise.all([
-      githubSearch(fetchImpl, githubSearchUrl(q.merged, GITHUB_SAMPLE_MAX, true), opts),
+      githubSearch(fetchImpl, githubSearchUrl(q.merged, GITHUB_SEARCH_MERGED_PER_PAGE, true), opts),
       githubSearch(fetchImpl, githubSearchUrl(q.closed_unmerged, 1, false), opts),
       githubSearch(fetchImpl, githubSearchUrl(q.recent_7d, 1, false), opts),
     ]);
@@ -1996,41 +2023,55 @@ export function createGitHubStandingReader({fetchImpl = defaultPublicGitHubFetch
       mergedItems: merged.items, incomplete: outcomes.some(o => o.incomplete), now: nowMs});
     return {kind: 'ok', record, exhaustedMs: Math.max(...outcomes.map(o => o.exhaustedMs))};
   }
-  function read(login, {clientKey = 'local', now} = {}) {
-    if (!isLogin(login)) return Promise.resolve(null);
+  function readStatus(login, {clientKey = 'local', now} = {}) {
+    if (!isLogin(login)) return Promise.resolve({record: null, status: 'unsearchable'});
     const key = lower(login), nowMs = Number.isFinite(now) ? Math.floor(now) : clock();
     const entry = records.get(key);
     if (entry) remember(key, entry);
-    if (entry?.record && nowMs >= entry.at && nowMs - entry.at < freshMs) return Promise.resolve(shown(entry.record, false));
-    if (entry && nowMs < entry.retryAt) return Promise.resolve(kept(entry, nowMs));
+    if (entry?.record && nowMs >= entry.at && nowMs - entry.at < freshMs) return Promise.resolve({record: shown(entry.record, false), status: 'ok'});
+    if (entry && nowMs < entry.retryAt) {
+      const cached = kept(entry, nowMs);
+      if (cached) return Promise.resolve({record: cached, status: 'ok'});
+      return Promise.resolve({record: null, status: entry.unsearchable ? 'unsearchable' : 'busy'});
+    }
     const inFlight = flights.get(key);
     if (inFlight) return inFlight;
-    if (nowMs < coolUntil || !spend(clientKeyOf(clientKey), nowMs)) return Promise.resolve(kept(entry, nowMs));
+    if (nowMs < coolUntil || !spend(clientKeyOf(clientKey), nowMs)) {
+      const cached = kept(entry, nowMs);
+      return Promise.resolve({record: cached, status: cached ? 'ok' : 'busy'});
+    }
     const flight = search(login, nowMs).then(outcome => {
       const had = records.get(key) ?? entry ?? null;
       if (outcome.kind === 'ok') {
-        remember(key, {record: outcome.record, at: nowMs, retryAt: 0});
+        remember(key, {record: outcome.record, at: nowMs, retryAt: 0, unsearchable: false});
         if (outcome.exhaustedMs) coolUntil = Math.max(coolUntil, nowMs + outcome.exhaustedMs);
-        return shown(outcome.record, false);
+        return {record: shown(outcome.record, false), status: 'ok'};
       }
       if (outcome.kind === 'limited') {
         coolUntil = Math.max(coolUntil, nowMs + outcome.waitMs);
-        return kept(had, nowMs);
+        const cached = kept(had, nowMs);
+        return {record: cached, status: cached ? 'ok' : 'busy'};
       }
-      // GitHub cannot search the login: no record, asked again after the fresh window; a failure: after retryMs, with
-      // what is kept answered meanwhile.
       if (outcome.kind === 'unsearchable') {
-        remember(key, {record: null, at: nowMs, retryAt: nowMs + freshMs});
-        return null;
+        remember(key, {record: null, at: nowMs, retryAt: nowMs + freshMs, unsearchable: true});
+        return {record: null, status: 'unsearchable'};
       }
-      remember(key, {record: had?.record ?? null, at: had?.at ?? nowMs, retryAt: nowMs + retryMs});
-      return kept(had, nowMs);
-    }, () => kept(entry, nowMs)).finally(() => { flights.delete(key); });
+      remember(key, {record: had?.record ?? null, at: had?.at ?? nowMs, retryAt: nowMs + retryMs, unsearchable: false});
+      const cached = kept(had, nowMs);
+      return {record: cached, status: cached ? 'ok' : 'busy'};
+    }, () => {
+      const cached = kept(entry, nowMs);
+      return {record: cached, status: cached ? 'ok' : 'busy'};
+    }).finally(() => { flights.delete(key); });
     flights.set(key, flight);
     return flight;
   }
+  function read(login, opts = {}) {
+    return readStatus(login, opts).then(r => r.record);
+  }
   return Object.freeze({
     read,
+    readStatus,
     peek: (login, {now} = {}) => (isLogin(login) ? kept(records.get(lower(login)), Number.isFinite(now) ? Math.floor(now) : clock()) : null),
     clear: () => { records.clear(); clients.clear(); everyone = []; coolUntil = 0; },
     get size() { return records.size; },
@@ -2057,18 +2098,30 @@ export function githubStandingReaderFor(fetchImpl = defaultPublicGitHubFetch) {
  * against), waitMs (resolve with what is kept, or null, once this long has passed; the read goes on and keeps its
  * record), reader (a createGitHubStandingReader; by default the one shared over fetchImpl). Never rejects.
  */
-export async function fetchPublicGitHubStanding(login, {fetchImpl = defaultPublicGitHubFetch, now, clientKey = 'local', waitMs = null, reader = null} = {}) {
+export async function fetchPublicGitHubStandingStatus(login, {fetchImpl = defaultPublicGitHubFetch, now, clientKey = 'local', waitMs = null, reader = null} = {}) {
   try {
     const r = reader ?? githubStandingReaderFor(fetchImpl);
-    if (!r) return null;
-    const pending = r.read(login, {clientKey, now});
+    if (!r) return {record: null, status: 'busy'};
+    const pending = typeof r.readStatus === 'function'
+      ? r.readStatus(login, {clientKey, now})
+      : r.read(login, {clientKey, now}).then(rec => ({record: rec, status: rec ? 'ok' : 'busy'}));
     if (!Number.isFinite(waitMs) || waitMs <= 0) return await pending;
     let timer;
-    const late = new Promise(resolve => { timer = setTimeout(() => resolve(r.peek(login, {now})), waitMs); });
+    const late = new Promise(resolve => {
+      timer = setTimeout(() => {
+        const cached = r.peek(login, {now});
+        resolve({record: cached, status: cached ? 'ok' : 'busy'});
+      }, waitMs);
+    });
     try { return await Promise.race([pending, late]); } finally { clearTimeout(timer); }
   } catch {
-    return null;
+    return {record: null, status: 'busy'};
   }
+}
+
+export async function fetchPublicGitHubStanding(login, options = {}) {
+  const res = await fetchPublicGitHubStandingStatus(login, options);
+  return res.record;
 }
 
 // A record as a passport shows it, or null for anything that is not one about this login (see the header and
@@ -2156,12 +2209,13 @@ function queryEntries(query) {
   return null;
 }
 // The fields a page takes, each at most once (link-tracking parameters ignored); null for anything else.
-function readQuery(query, fields) {
+function readQuery(query, fields, {ignoreGitHubUiParams = true} = {}) {
   const entries = queryEntries(query);
   if (entries === null) return null;
   const out = {};
   for (const [key, raw] of entries) {
     if (TRACKING_PARAM_RE.test(key)) continue;
+    if (ignoreGitHubUiParams && !fields.has(key) && GITHUB_UI_PARAM_RE.test(key)) continue;
     if (!fields.has(key) || Object.hasOwn(out, key)) return null;
     out[key] = raw.trim();
   }
@@ -2277,10 +2331,11 @@ function directoryPayload(store, {origin, page, nowMs, gitBills = true}) {
 // and github_public_record.day0_vouch_line.in_effect says so. stats, the receipts and the co-signs stay GitBills' own.
 // W86B: reviews, the public execution reviews the login gave and received ({given, received}, listPublicExecutionReviews's
 // rows, the newest STANDING_LIST_MAX of each), observed on public pull requests and kept apart from every count.
-function passportPayload(standing, origin, github = null, reviews = {given: [], received: []}) {
+function passportPayload(standing, origin, github = null, reviews = {given: [], received: []}, {githubSearchBusy = false} = {}) {
   const login = standing.login;
   const day0 = github !== null && github.day0_vouch_line.qualifies && standing.vouch_line_capacity === 0 && !standing.circuit_breaker.tripped;
   const capacity = day0 ? STARTER_VOUCH_LINE : standing.vouch_line_capacity;
+  const busy = githubSearchBusy === true && github === null && !standing.known && !standing.circuit_breaker.tripped;
   return {
     ...standing,
     vouch_line_capacity: capacity,
@@ -2291,6 +2346,7 @@ function passportPayload(standing, origin, github = null, reviews = {given: [], 
     og_image: `${origin}${pathSafe(standingOgImagePath(login))}`,
     badge: {svg_url: `${origin}${pathSafe(standingBadgePath(login))}`, markdown: standingBadgeMarkdown(login, origin)},
     github_public_record: github === null ? null : {...github, day0_vouch_line: {...github.day0_vouch_line, in_effect: day0}},
+    ...(busy ? {github_search_busy: true} : {}),
     no_score: STANDING_NO_SCORE_NOTICE,
     public_execution_reviews_given: reviews.given.slice(0, STANDING_LIST_MAX),
     public_execution_reviews_received: reviews.received.slice(0, STANDING_LIST_MAX),
@@ -2318,6 +2374,7 @@ function shell({title, description, canonicalUrl, ogTitle, ogImage, ogAlt, noind
 <meta property="og:title" content="${esc(ogTitle)}">
 <meta property="og:description" content="${esc(description)}">
 <meta property="og:image" content="${esc(ogImage)}">
+<meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="${esc(ogAlt)}">
@@ -2352,13 +2409,15 @@ ${main}
 </html>`;
 }
 
-function howItWorks() {
-  const items = STANDING_HOW_IT_WORKS.map(h => `<li id="how-${esc(h.id)}"><strong>${esc(h.title)}.</strong> ${esc(h.text)}${h.command ? `<br>${code(h.command)}` : ''}</li>`);
+function howItWorks({isGitBillsHost = true} = {}) {
+  const rules = isGitBillsHost ? STANDING_HOW_IT_WORKS.filter(h => h.id !== 'carry' && h.id !== 'work-bills') : STANDING_HOW_IT_WORKS;
+  const items = rules.map(h => `<li id="how-${esc(h.id)}"><strong>${esc(h.title)}.</strong> ${esc(h.text)}${h.command ? `<br>${code(h.command)}` : ''}</li>`);
+  const heading = isGitBillsHost ? 'How Commit-Pinned Co-signing Works' : 'How Co-signing &amp; Reviewer Share Work';
   return `<section class="section" aria-labelledby="how-head">
 <p class="eyebrow">How it works</p>
-<h2 id="how-head">How Co-signing &amp; Reviewer Share Work</h2>
+<h2 id="how-head">${heading}</h2>
 <details class="receipt-details">
-<summary>Read the 8 rules for commit-pinned receipts, co-signs &amp; the 22% circuit breaker</summary>
+<summary>Read the ${rules.length} rules for commit-pinned receipts, co-signs &amp; the 22% circuit breaker</summary>
 <ol class="list">
 ${items.join('\n')}
 </ol>
@@ -2397,16 +2456,16 @@ ${body.join('\n')}
 </tbody>
 </table></div>`;
 }
-const PUBLIC_REVIEWS_WORDS = 'Each one is a public comment on a pull request in a public repository, by someone other than its author, that names the head commit GitBills read, on a diff that scanned clean (security grade A, Layer 1 clean): the tests failing before the change and passing after it, a co-sign, or a gitbills-proof/1 proof. GitBills checks the comment, who wrote it and the commit it names; the run itself is the reviewer&#39;s report. These are not merge receipts and add nothing to any contributor&#39;s counts.';
+const PUBLIC_REVIEWS_WORDS = 'Each review ran local fail-before / pass-after tests against the named head SHA, or co-signed a clean grade-A diff, in a public comment by someone other than the pull request author. GitBills checks the comment, who wrote it and the commit it names; the run itself is the reviewer&#39;s report. These are not merge receipts and add nothing to any contributor&#39;s counts.';
 const PUBLIC_REVIEWS_LEAVE_WORDS = 'A review leaves this list when its pull request moves to another commit, when the comment is gone, or when GitHub no longer serves the pull request.';
 // The directory's section: none without a review on record.
 function publicReviewsSection(p, {isGitBillsHost}) {
   const rows = p.public_execution_reviews, total = p.public_execution_reviews_total;
   if (!rows.length) return '';
-  const caption = `Verified public execution reviews &middot; newest first${rows.length < total ? ` &middot; the newest ${rows.length} of ${commas(total)}` : ''}`;
+  const caption = `Recent commit-pinned execution reviews &middot; newest first${rows.length < total ? ` &middot; the newest ${rows.length} of ${commas(total)}` : ''}`;
   return `<section class="section" aria-labelledby="public-reviews-head">
 <p class="eyebrow">Observed on public GitHub pull requests &middot; no App install needed &middot; not merge receipts</p>
-<h2 id="public-reviews-head">Verified Public Execution Reviews (Live across GitHub)</h2>
+<h2 id="public-reviews-head">Recent Commit-Pinned Execution Reviews</h2>
 <p class="measure">${PUBLIC_REVIEWS_WORDS}</p>
 ${publicReviewsTable(rows, {caption, isGitBillsHost})}
 <p class="small">${PUBLIC_REVIEWS_LEAVE_WORDS}</p>
@@ -2452,11 +2511,11 @@ ${p.sponsor_lines.map(l => `<tr><th scope="row">${contributorLink(l.sponsor_logi
 </table></div>` : '<p class="small">No sponsor line is active right now.</p>';
   // W83: the lookup form (no script): a GET of ?user=<login> here, answered with a 302 to that login's passport.
   const lookupAction = isGitBillsHost ? CONTRIBUTORS_PATH : `/gitbills${CONTRIBUTORS_PATH}`;
-  const lookupExamples = ['thomass-dev', 'jabrailkhalil', 'fitzss']
+  const lookupExamples = ['thomass-dev', 'JSap0914', 'charliermarsh']
     .map(u => `<a href="${lookupAction}/${u}">@${u}</a>`).join(' &middot; ');
   const lookup = `<form class="lookup-form" method="get" action="${lookupAction}">
 <label for="standing-user-input">Look up any GitHub contributor</label>
-<input id="standing-user-input" name="user" type="text" maxlength="40" placeholder="github-username" autocomplete="off" spellcheck="false" required>
+<input id="standing-user-input" name="user" type="text" maxlength="120" placeholder="username or github.com/username" autocomplete="off" spellcheck="false" required>
 <button class="btn primary" type="submit">View Track Record &rarr;</button>
 </form>
 <p class="small">Live examples: ${lookupExamples}</p>`;
@@ -2464,7 +2523,7 @@ ${p.sponsor_lines.map(l => `<tr><th scope="row">${contributorLink(l.sponsor_logi
   // else right after the contributors.
   const reviews = publicReviewsSection(p, {isGitBillsHost});
   const countNote = p.total > 0 ? ` ${plural(p.total, 'contributor')} on record.` : '';
-  const billsSection = p.work_bills.length ? `<section class="section" aria-labelledby="bills-head">
+  const billsSection = !isGitBillsHost && p.work_bills.length ? `<section class="section" aria-labelledby="bills-head">
 <p class="eyebrow">Work for review</p>
 <h2 id="bills-head">Open Review Credits</h2>
 <p class="measure">Work offered in exchange for a review, with no cash. Each Review Credit was confirmed by its proposer on the pull request it names. Propose one with a JSON POST to ${code(WORK_BILLS_PATH)}, then comment its ${code('/gitbills work-bill')} line on that pull request within 24 hours.</p>
@@ -2477,6 +2536,11 @@ ${workBillsTable(p.work_bills, {caption: 'Open Review Credits &middot; newest fi
 ${lines}
 </section>
 ` : '';
+  const careItems = isGitBillsHost ? `<li><strong>Counts, not judgments.</strong> A count is a number of receipts or co-signs, each listed on its passport with its commit and diff hash.</li>
+<li><strong>Permanent circuit breaker.</strong> A tripped 22% circuit breaker stays tripped either way, across login renames.</li>`
+    : `<li><strong>Counts, not judgments.</strong> A count is a number of receipts or co-signs, each listed on its passport with its commit and diff hash.</li>
+<li><strong>Bookkeeping, not payment.</strong> Reviewer Share and payout figures record how a funded issue would split; nothing on this page moves money.</li>
+<li><strong>Permanent circuit breaker.</strong> A tripped circuit breaker stays tripped either way.</li>`;
   const main = `<article aria-labelledby="standing-title">
 <header>
 <p class="eyebrow">Contributor Standing &middot; Verified merges &amp; co-signs &middot; no score, no rank</p>
@@ -2484,7 +2548,7 @@ ${lines}
 <p class="lede">Every contributor here starts at zero and earns standing the same way: a merged pull request, pinned to its commit, or a co-signature on someone else&#39;s that merges.${countNote}</p>
 ${lookup}
 </header>
-${p.total === 0 ? reviews : ''}${howItWorks()}
+${p.total === 0 ? reviews : ''}${howItWorks({isGitBillsHost})}
 <section class="section" aria-labelledby="directory-head">
 <p class="eyebrow">Directory</p>
 <h2 id="directory-head">Contributors on record</h2>
@@ -2496,17 +2560,18 @@ ${p.total === 0 ? '' : reviews}${billsSection}${linesSection}<section class="sec
 <p class="eyebrow">Read with care</p>
 <h2 id="care-head">What standing is, and what it is not</h2>
 <ol class="list">
-<li><strong>Counts, not judgments.</strong> A count is a number of receipts or co-signs, each listed on its passport with its commit and diff hash.</li>
-<li><strong>Bookkeeping, not payment.</strong> Reviewer Share and payout figures record how a funded issue would split; nothing on this page moves money.</li>
-<li><strong>Bounded.</strong> When a list is full, the contributor holding the most records gives up their oldest first; a contributor gone quiet for a long time may drop off a full list, never one with an open co-sign. A tripped circuit breaker stays tripped either way.</li>
+${careItems}
 </ol>
 </section>
 </article>`;
+  const footerLinks = isGitBillsHost
+    ? `${STANDING_PROTOCOL} &middot; <a href="${CONTRIBUTORS_PATH}?format=json${p.page > 1 ? `&amp;page=${p.page}` : ''}">This page as JSON</a> &middot; <a href="/triage">Triage</a> &middot; <a href="/app">Install hub</a>`
+    : `${STANDING_PROTOCOL} &middot; <a href="${CONTRIBUTORS_PATH}?format=json${p.page > 1 ? `&amp;page=${p.page}` : ''}">This page as JSON</a> &middot; <a href="/gate">PR Gate</a> &middot; <a href="/app">Install hub</a>`;
   return shell({
-    title: 'Portable contributor standing', description: `Portable contributor standing on GitBills: counts of commit-pinned merge receipts and co-signs, no score and no rank.${countNote}`,
-    canonicalUrl: p.page > 1 ? `${p.canonical_url}?page=${p.page}` : p.canonical_url, ogTitle: 'Portable contributor standing on GitBills',
-    ogImage: `${p.origin}/${isGitBillsHost ? 'gitbills-gate-og.png' : 'og.png'}`, ogAlt: OG_ALT, noindex: false, isGitBillsHost, main,
-    footer: `${STANDING_PROTOCOL} &middot; <a href="${CONTRIBUTORS_PATH}?format=json${p.page > 1 ? `&amp;page=${p.page}` : ''}">This page as JSON</a> &middot; <a href="/gate">PR Gate</a> &middot; <a href="/app">Install hub</a>`,
+    title: 'Contributor track records', description: `Public contributor track records on GitBills: counts of commit-pinned merge receipts and co-signs, no score and no rank.${countNote}`,
+    canonicalUrl: p.page > 1 ? `${p.canonical_url}?page=${p.page}` : p.canonical_url, ogTitle: 'Contributor track records on GitBills',
+    ogImage: `${p.origin}/${isGitBillsHost ? 'og/gitbills.png' : 'og.png'}`, ogAlt: OG_ALT, noindex: false, isGitBillsHost, main,
+    footer: footerLinks,
   });
 }
 
@@ -2530,8 +2595,14 @@ function githubRecordSection(g, {isGitBillsHost, starter = false, hint = false})
     card('Closed unmerged', commas(g.external_closed_unmerged_prs), 'in public repositories of other owners'),
   ].join('\n');
   const local = s => pathSafe(`${isGitBillsHost ? '' : '/gitbills'}${swapPath(s.repo, s.pr_number)}`);
-  const rows = g.recent_external_merges.map(s => `<tr><th scope="row"><a href="${esc(s.github_url)}">${txt(s.repo)}#${s.pr_number}</a></th>`
-    + `<td>${s.title ? prTitleTxt(s.title) : '&mdash;'}</td><td>${day(s.merged_at)}</td><td><a href="${esc(local(s))}">Receipt on GitBills</a></td></tr>`);
+  const visibleMerges = isGitBillsHost
+    ? g.recent_external_merges.filter(s => !PR_TITLE_HIDE_RE.test(s.title || ''))
+    : g.recent_external_merges;
+  const rows = visibleMerges.map(s => {
+    const cleanTitle = s.title ? prTitleTxt(s.title) : '';
+    return `<tr><th scope="row"><a href="${esc(s.github_url)}">${txt(s.repo)}#${s.pr_number}</a></th>`
+      + `<td>${cleanTitle || '&mdash;'}</td><td>${day(s.merged_at)}</td><td><a href="${esc(local(s))}">Receipt on GitBills</a></td></tr>`;
+  });
   const merges = rows.length ? `<div class="table-wrap"><table class="plain">
 <caption>Recent merged pull requests in repositories of other owners &middot; newest first</caption>
 <thead><tr><th scope="col">Pull request</th><th scope="col">Title</th><th scope="col">Merged</th><th scope="col">On GitBills</th></tr></thead>
@@ -2562,9 +2633,11 @@ ${burst}${merges}
 `;
 }
 
-function renderPassport(p, {isGitBillsHost}) {
+function renderPassport(p, {isGitBillsHost, githubSearchBusy = false, accountType = null}) {
   const who = `@${p.login}`, st = p.stats, cb = p.circuit_breaker;
   const g = githubShown(p.github_public_record) ? p.github_public_record : null;
+  const isOrg = accountType === 'Organization';
+  const busy = !isOrg && githubSearchBusy === true && g === null && !p.known && !cb.tripped;
   // W83, day 0: nothing on GitBills yet (no receipt, no co-sign, no tripped breaker) and a public GitHub record to show,
   // so the page leads with that record and its badge; the GitBills counts, all zero, follow under their own heading.
   const dayZero = g !== null && !p.known && !cb.tripped;
@@ -2573,37 +2646,57 @@ function renderPassport(p, {isGitBillsHost}) {
   const starter = g !== null && g.day0_vouch_line.in_effect === true;
   const hint = g !== null && !starter && p.vouch_line_capacity === 0 && !cb.tripped;
   const card = (label, amount, small) => `<li class="badge"><span class="label">${label}</span><span class="index-amount">${amount}</span><span class="small">${small}</span></li>`;
-  const cards = [
+  const cardItems = [
     card('Verified merges', commas(st.merged_prs), `in ${plural(st.distinct_repos, 'repository', 'repositories')}`),
     card('Scouted merges', commas(st.scouted_merged_prs), `${st.scouted_rejected_prs} rejected as slop &middot; ${st.scouted_closed_good_faith + st.scouted_expired} neutral`),
     card('Co-sign capacity', p.vouch_line_capacity > 0 ? `${p.open_avals_count} of ${p.vouch_line_capacity}` : (p.open_avals_count > 0 ? `${p.open_avals_count} open` : 'not yet'),
       starter ? STARTER_WORDS
         : p.vouch_line_capacity > 0 ? `open now &middot; one more per co-signed merge, up to ${MAX_VOUCH_LINE}` : 'opens with verified merges from 2 repository owners'),
     card('Circuit breaker', cb.tripped ? 'tripped' : 'clear', `${(cb.adverse_rate * 100).toFixed(1)}% adverse over ${plural(cb.resolved_avals, 'reviewed co-sign')} &middot; trips above 22% at 3 or more`),
-    card('Reviewer Share earned', dollars(st.carry_earned_cents), `${UNDERWRITER_CARRY_BPS / 100}% Reviewer Share on funded merges &middot; bookkeeping`),
-  ].join('\n');
+  ];
+  if (!isGitBillsHost) {
+    cardItems.push(card('Reviewer Share earned', dollars(st.carry_earned_cents), `${UNDERWRITER_CARRY_BPS / 100}% Reviewer Share on funded merges &middot; bookkeeping`));
+  }
+  const cards = cardItems.join('\n');
   const receipts = p.merge_receipts.length ? `<div class="table-wrap"><table class="plain">
 <caption>Portable Merge Receipts &middot; newest first</caption>
-<thead><tr><th scope="col">Pull request</th><th scope="col">Commit</th><th scope="col">Diff sha256</th><th scope="col">Merged</th><th scope="col">Co-signed by</th><th scope="col">Split (builder &middot; Reviewer Share &middot; platform)</th></tr></thead>
+<thead><tr><th scope="col">Pull request</th><th scope="col">Commit</th><th scope="col">Diff sha256</th><th scope="col">Merged</th><th scope="col">Co-signed by</th>${isGitBillsHost ? '' : '<th scope="col">Split (builder &middot; Reviewer Share &middot; platform)</th>'}</tr></thead>
 <tbody>
 ${p.merge_receipts.map(r => `<tr><th scope="row">${prLink(r.repo, r.pr_number)}</th><td>${code(r.head_sha.slice(0, 12))}</td><td>${code(`${r.diff_sha256.slice(0, 16)}`)}&hellip;</td><td>${day(r.merged_at)}</td>`
-  + `<td>${r.scout_login ? contributorLink(r.scout_login) : 'none'}</td><td>${r.funded_amount_cents ? `${dollars(r.builder_payout_cents)} &middot; ${dollars(r.carry_earned_cents)} &middot; ${dollars(r.platform_fee_cents)}` : 'not funded'}</td></tr>`).join('\n')}
+  + `<td>${r.scout_login ? contributorLink(r.scout_login) : 'none'}</td>${isGitBillsHost ? '' : `<td>${r.funded_amount_cents ? `${dollars(r.builder_payout_cents)} &middot; ${dollars(r.carry_earned_cents)} &middot; ${dollars(r.platform_fee_cents)}` : 'not funded'}</td>`}</tr>`).join('\n')}
 </tbody>
 </table></div>` : '<p class="small">No merge receipt yet.</p>';
   const avals = p.scout_avals.length ? `<div class="table-wrap"><table class="plain">
 <caption>Co-signed pull requests &middot; newest first</caption>
-<thead><tr><th scope="col">Pull request</th><th scope="col">Author</th><th scope="col">Commit</th><th scope="col">Status</th><th scope="col">Recorded</th><th scope="col">Reviewer Share</th></tr></thead>
+<thead><tr><th scope="col">Pull request</th><th scope="col">Author</th><th scope="col">Commit</th><th scope="col">Status</th><th scope="col">Recorded</th>${isGitBillsHost ? '' : '<th scope="col">Reviewer Share</th>'}</tr></thead>
 <tbody>
 ${p.scout_avals.map(a => `<tr><th scope="row">${prLink(a.repo, a.pr_number)}</th><td>${contributorLink(a.author)}</td><td>${code(a.head_sha.slice(0, 12))}</td>`
-  + `<td>${esc(AVAL_WORDS[a.status])}</td><td>${day(a.at)}</td><td>${a.carry_earned_cents ? dollars(a.carry_earned_cents) : '&mdash;'}</td></tr>`).join('\n')}
+  + `<td>${esc(AVAL_WORDS[a.status])}</td><td>${day(a.at)}</td>${isGitBillsHost ? '' : `<td>${a.carry_earned_cents ? dollars(a.carry_earned_cents) : '&mdash;'}</td>`}</tr>`).join('\n')}
 </tbody>
 </table></div>` : '<p class="small">No co-signed pull request yet.</p>';
   // Plain text (the lede and the description are escaped where they are written).
   const githubWords = g ? `GitHub's public search shows ${plural(g.external_merged_prs, 'merged pull request')} by this login in repositories of other owners${g.external_merge_rate === null ? '' : ` (${percent(g.external_merge_rate)} of ${commas(g.external_resolved_prs)} resolved)`}` : '';
-  const lede = p.known
-    ? `${plural(st.merged_prs, 'verified merge')} in ${plural(st.distinct_repos, 'repository', 'repositories')}, ${plural(st.scouted_merged_prs, 'co-signed pull request')} merged and ${st.scouted_rejected_prs} rejected as slop. The receipts behind every count are listed below.${starter ? ` ${capitalized(STARTER_WORDS)}: ${p.available_avals} ready to use now.` : ''}`
-    : g ? `No GitBills receipts yet. ${githubWords}${starter ? `: ${STARTER_WORDS}, ready to use now. The public track record is below.` : ': the public track record is below.'} One pull request merged in a public repository that runs the GitBills App, as an outside contributor and by a maintainer who is not its author, earns the first receipt.`
-      : 'No receipts yet. Everyone starts here: one pull request merged in a public repository that runs the GitBills App, as an outside contributor and by a maintainer who is not its author, earns the first receipt.';
+  const lede = isOrg
+    ? `${scrub(who)} is a GitHub organization. Open its repository PR queues below to triage open pull requests live.`
+    : busy
+      ? `Live GitHub search is momentarily busy -- reload in 15 seconds to load ${scrub(who)}'s cross-repo PR record.`
+      : p.known
+        ? `${plural(st.merged_prs, 'verified merge')} in ${plural(st.distinct_repos, 'repository', 'repositories')}, ${plural(st.scouted_merged_prs, 'co-signed pull request')} merged and ${st.scouted_rejected_prs} rejected as slop. The receipts behind every count are listed below.${starter ? ` ${capitalized(STARTER_WORDS)}: ${p.available_avals} ready to use now.` : ''}`
+        : g ? `No GitBills receipts yet. ${githubWords}${starter ? `: ${STARTER_WORDS}, ready to use now. The public track record is below.` : ': the public track record is below.'} One pull request merged in a public repository that runs the GitBills App, as an outside contributor and by a maintainer who is not its author, earns the first receipt.`
+          : 'No receipts yet. Everyone starts here: one pull request merged in a public repository that runs the GitBills App, as an outside contributor and by a maintainer who is not its author, earns the first receipt.';
+  const orgHref = pathSafe(`${isGitBillsHost ? '' : '/gitbills'}/${encodeURIComponent(p.login)}`);
+  const orgBanner = isOrg ? `<section class="section" aria-labelledby="org-head">
+<p class="eyebrow">GitHub organization</p>
+<h2 id="org-head">Organization PR Queues</h2>
+<p class="measure">${txt(who)} is an organization account on GitHub rather than an individual contributor. <a href="${esc(orgHref)}">Open ${txt(who)}&#39;s public repository PR queues &rarr;</a></p>
+</section>
+` : '';
+  const busyBanner = busy ? `<section class="section" aria-labelledby="busy-head">
+<p class="eyebrow">GitHub Search rate limit</p>
+<h2 id="busy-head">Live GitHub search is momentarily busy</h2>
+<p class="measure">Live GitHub search is momentarily busy &mdash; reload in 15 seconds to load ${txt(who)}&#39;s cross-repo PR record. Uncached lookups are never saved or cached as zero merges.</p>
+</section>
+` : '';
   const counts = dayZero ? `<section class="section" aria-labelledby="counts-head">
 <p class="eyebrow">Verified by the GitBills App</p>
 <h2 id="counts-head">GitBills App Receipts (0 yet)</h2>
@@ -2619,23 +2712,51 @@ ${cards}
 </ul>
 </section>
 `;
+  const prSnippetSummary = p.known
+    ? `${plural(st.merged_prs, 'verified merge')}`
+    : g && g.external_merged_prs > 0
+      ? `${plural(g.external_merged_prs, 'external merge')}${g.external_merge_rate !== null ? `, ${percent(g.external_merge_rate)} merge rate` : ''}`
+      : 'public track record';
+  const prOneLine = `Author track record: [${scrub(who)} on GitBills](${p.passport_url}) (${prSnippetSummary})`;
+  const shareText = g && g.external_merged_prs > 0 && !p.known
+    ? `${scrub(who)} on GitBills: ${plural(g.external_merged_prs, 'external merged PR')}${g.external_merge_rate !== null ? ` (${percent(g.external_merge_rate)} merge rate)` : ''}`
+    : `Open-source PR track record for ${scrub(who)} on GitBills`;
+  const shareXUrl = `https://x.com/intent/tweet?text=${encodeURIComponent(shareText)}&url=${encodeURIComponent(p.passport_url)}`;
   const badge = `<section class="section" aria-labelledby="badge-head">
-<p class="eyebrow">README badge</p>
-<h2 id="badge-head">Show this standing anywhere</h2>
-<p class="measure">Paste this Markdown into a profile or a README. The badge reads the same counts, live.</p>
+<p class="eyebrow">README badge &amp; share</p>
+<h2 id="badge-head">Show this track record anywhere</h2>
+<p class="badge-wrap"><img class="badge-preview" src="${esc(pathSafe(standingBadgePath(p.login)))}" alt="${txt(who)} standing badge"></p>
+<p class="measure">Paste this Markdown into a GitHub profile or README. The badge reads the same counts, live.</p>
 <pre class="bill-cmd" aria-label="Markdown standing badge"><code>${txt(p.badge.markdown)}</code></pre>
+<p class="measure">One-line snippet for a pull request description:</p>
+<pre class="bill-cmd" aria-label="One-line PR track record"><code>${txt(prOneLine)}</code></pre>
+<p class="cta"><a class="btn" href="${esc(shareXUrl)}" rel="noopener noreferrer">Share on X</a> <a class="btn" href="${esc(pathSafe(standingOgImagePath(p.login)))}">Preview social card (PNG)</a></p>
 </section>
 `;
   const github = g ? githubRecordSection(g, {isGitBillsHost, starter, hint}) : '';
   // W86B: public execution reviews given and received, observed on public pull requests (none: no section).
   const reviews = passportReviewsSection(p, {isGitBillsHost});
+  const billsBlock = isGitBillsHost ? '' : `<section class="section" aria-labelledby="bills-head">
+<p class="eyebrow">Work for review</p>
+<h2 id="bills-head">Open Review Credits</h2>
+${workBillsTable(p.work_bills, {caption: 'Open Review Credits by this contributor', emptyText: 'No open Review Credit.'})}
+</section>
+`;
+  const lookupAction = isGitBillsHost ? CONTRIBUTORS_PATH : `/gitbills${CONTRIBUTORS_PATH}`;
+  const bottomLookup = `<form class="lookup-form" method="get" action="${lookupAction}">
+<label for="passport-user-input">Check another GitHub user</label>
+<input id="passport-user-input" name="user" type="text" maxlength="120" placeholder="username or github.com/username" autocomplete="off" spellcheck="false" required>
+<button class="btn primary" type="submit">View Track Record &rarr;</button>
+</form>`;
+  const howLinkLabel = isGitBillsHost ? 'How Commit-Pinned Co-signing Works' : 'How Co-signing &amp; Reviewer Share Work';
+  const careBookkeeping = isGitBillsHost ? '' : '\n<li><strong>Bookkeeping only.</strong> Reviewer Share and payout figures record how a funded issue splits; nothing on this page moves money.</li>';
   const main = `<article aria-labelledby="passport-title">
 <header>
 <p class="eyebrow">Contributor Standing &middot; Open-source track record &amp; verified merges</p>
 <h1 id="passport-title">${txt(who)}</h1>
 <p class="lede">${esc(lede)}</p>
 </header>
-${dayZero ? `${github}${badge}${counts}` : `${counts}${github}${badge}`}${reviews}<section class="section" aria-labelledby="receipts-head">
+${orgBanner}${busyBanner}${dayZero ? `${github}${badge}${counts}` : `${counts}${github}${badge}`}${reviews}<section class="section" aria-labelledby="receipts-head">
 <p class="eyebrow">Receipts</p>
 <h2 id="receipts-head">Portable Merge Receipts</h2>
 ${receipts}
@@ -2645,38 +2766,50 @@ ${receipts}
 <h2 id="avals-head">Co-signed Pull Requests</h2>
 ${avals}
 </section>
-<section class="section" aria-labelledby="bills-head">
-<p class="eyebrow">Work for review</p>
-<h2 id="bills-head">Open Review Credits</h2>
-${workBillsTable(p.work_bills, {caption: 'Open Review Credits by this contributor', emptyText: 'No open Review Credit.'})}
-</section>
-<section class="section" aria-labelledby="care-head">
+${billsBlock}<section class="section" aria-labelledby="care-head">
 <p class="eyebrow">Read with care</p>
-<h2 id="care-head">How to read this passport</h2>
+<h2 id="care-head">How to read this track record</h2>
 <ol class="list">
 <li><strong>${esc(STANDING_NO_SCORE_NOTICE)}</strong></li>
-<li><strong>Receipts come from GitHub.</strong> A merge counts when GitHub reports an outside contributor&#39;s pull request merged by a person other than its author (never a bot), in a public repository running the GitBills App. A repository that goes private drops off.</li>
-<li><strong>Bookkeeping only.</strong> Reviewer Share and payout figures record how a funded issue splits; nothing on this page moves money.</li>
+<li><strong>Receipts come from GitHub.</strong> A merge counts when GitHub reports an outside contributor&#39;s pull request merged by a person other than its author (never a bot), in a public repository running the GitBills App. A repository that goes private drops off.</li>${careBookkeeping}
 </ol>
-<p class="small"><a href="${CONTRIBUTORS_PATH}">All contributors</a> &middot; <a href="${CONTRIBUTORS_PATH}#how-head">How Co-signing &amp; Reviewer Share Work</a></p>
+${bottomLookup}
+<p class="small"><a href="${CONTRIBUTORS_PATH}">All contributors</a> &middot; <a href="${CONTRIBUTORS_PATH}#how-head">${howLinkLabel}</a></p>
 </section>
 </article>`;
-  const description = p.known
-    ? `${scrub(who)} on GitBills: ${plural(st.merged_prs, 'verified merge')}, ${plural(st.scouted_merged_prs, 'scouted merge')}, ${st.scouted_rejected_prs} rejected as slop. Counts of commit-pinned receipts, no score.`
-    : g ? `${scrub(who)} has no receipts on GitBills yet. ${githubWords}${starter ? `: ${STARTER_WORDS}` : ''}. Counts, no score.`
-      : `${scrub(who)} has no receipts on GitBills yet. Everyone starts at zero: one merged pull request earns the first.`;
+  const hasExternalMerges = g !== null && g.external_merged_prs > 0;
+  const description = isOrg
+    ? `${scrub(who)} on GitBills: live pull request queue triage across ${scrub(who)}'s public GitHub repositories.`
+    : busy
+      ? `Live GitHub search is momentarily busy -- reload in 15 seconds to load ${scrub(who)}'s cross-repo PR record.`
+      : p.known
+        ? `${scrub(who)} on GitBills: ${plural(st.merged_prs, 'verified merge')}, ${plural(st.scouted_merged_prs, 'scouted merge')}, ${st.scouted_rejected_prs} rejected as slop. Counts of commit-pinned receipts, no score.`
+        : hasExternalMerges
+          ? `${scrub(who)}: ${plural(g.external_merged_prs, 'merged pull request')} across public GitHub repositories of other owners${g.external_merge_rate === null ? '' : ` (${percent(g.external_merge_rate)} of ${commas(g.external_resolved_prs)} resolved)`}${starter ? `: ${STARTER_WORDS}` : ''}. Counts, no score.`
+          : g
+            ? `${scrub(who)} has no receipts on GitBills yet. ${githubWords}${starter ? `: ${STARTER_WORDS}` : ''}. Counts, no score.`
+            : `${scrub(who)} has no receipts on GitBills yet. Everyone starts at zero: one merged pull request earns the first.`;
+  const ogTitle = isOrg
+    ? `${scrub(who)}: Organization PR Queues on GitBills`
+    : !p.known && hasExternalMerges
+      ? `${scrub(who)} ${MIDDOT} ${plural(g.external_merged_prs, 'external merged PR')}${g.external_merge_rate !== null ? ` (${percent(g.external_merge_rate)} merge rate)` : ''}`
+      : `${scrub(who)}: contributor track record on GitBills`;
+  const footerLinks = isGitBillsHost
+    ? `${STANDING_PROTOCOL} &middot; <a href="${esc(pathSafe(passportPath(p.login)))}?format=json">This passport as JSON</a> &middot; <a href="${CONTRIBUTORS_PATH}">All contributors</a> &middot; <a href="/triage">Triage</a>`
+    : `${STANDING_PROTOCOL} &middot; <a href="${esc(pathSafe(passportPath(p.login)))}?format=json">This passport as JSON</a> &middot; <a href="${CONTRIBUTORS_PATH}">All contributors</a> &middot; <a href="/gate">PR Gate</a>`;
   return shell({
-    title: `${scrub(who)}: Portable Standing Passport`, description, canonicalUrl: p.passport_url, ogTitle: `${scrub(who)}: portable standing on GitBills`,
-    ogImage: p.og_image, ogAlt: `${scrub(who)}: GitBills Portable Standing Passport, counts of commit-pinned receipts.`, noindex: !p.known, isGitBillsHost, main,
-    footer: `${STANDING_PROTOCOL} &middot; <a href="${esc(pathSafe(passportPath(p.login)))}?format=json">This passport as JSON</a> &middot; <a href="${CONTRIBUTORS_PATH}">All contributors</a> &middot; <a href="/gate">PR Gate</a>`,
+    title: `${scrub(who)}: Contributor Track Record`, description, canonicalUrl: p.passport_url, ogTitle,
+    ogImage: p.og_image, ogAlt: `${scrub(who)}: GitBills contributor track record, counts of commit-pinned receipts and external merges.`, noindex: !p.known, isGitBillsHost, main,
+    footer: footerLinks,
   });
 }
 
 function renderInvalidPage({isGitBillsHost, heading, message}) {
+  const secondBtn = isGitBillsHost ? '<a class="btn" href="/triage">Triage</a>' : '<a class="btn" href="/gate">PR Gate</a>';
   const main = `<article aria-labelledby="standing-invalid-title">
 <h1 id="standing-invalid-title">${esc(heading)}</h1>
 <p class="lede">${esc(message)}</p>
-<p class="cta"><a class="btn primary" href="${CONTRIBUTORS_PATH}">All contributors</a> <a class="btn" href="/gate">PR Gate</a></p>
+<p class="cta"><a class="btn primary" href="${CONTRIBUTORS_PATH}">All contributors</a> ${secondBtn}</p>
 </article>`;
   return shell({title: heading, description: message, canonicalUrl: null, ogImage: null, noindex: true, isGitBillsHost, main,
     footer: `${STANDING_PROTOCOL} &middot; <a href="${CONTRIBUTORS_PATH}">All contributors</a>`});
@@ -2693,7 +2826,11 @@ const LOOKUP_REDIRECT_HEADERS = Object.freeze({'Content-Type': 'text/plain; char
 // The login the lookup form names: one leading @ dropped, then a GitHub login exactly, else null. The query was decoded
 // once already (URLSearchParams), and is never decoded again.
 const lookupLogin = raw => {
-  const name = typeof raw === 'string' ? raw.replace(/^@/, '') : '';
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  const urlMatch = /^(?:https?:\/\/)?(?:www\.)?(?:github|gitbills)\.com\/(?:contributors\/)?@?([A-Za-z0-9][A-Za-z0-9_-]{0,38})\/?(?:[?#].*)?$/i.exec(trimmed);
+  if (urlMatch) return isLogin(urlMatch[1]) ? urlMatch[1] : null;
+  const name = trimmed.replace(/^@/, '');
   return isLogin(name) ? name : null;
 };
 
@@ -2711,7 +2848,7 @@ const lookupLogin = raw => {
  * invalid_query or invalid_login with fixed text that echoes nothing, as HTML or, when the query asks for it, as JSON.
  */
 export function createStandingResponse({loginParam = null, query, store, origin = GITBILLS_SITE, isGitBillsHost = true, now = Date.now(),
-  githubPublicRecord = null} = {}) {
+  githubPublicRecord = null, githubSearchBusy = false, accountType = null} = {}) {
   assertStore(store);
   const gitBills = isGitBillsHost === true;
   const site = siteOrigin(origin, gitBills);
@@ -2731,10 +2868,16 @@ export function createStandingResponse({loginParam = null, query, store, origin 
     const standing = buildContributorStanding(store, login, {now: nowMs});
     const reviews = {given: listPublicExecutionReviews(store, {reviewer: login, origin: site, isGitBillsHost: gitBills, limit: STANDING_LIST_MAX}),
       received: listPublicExecutionReviews(store, {author: login, origin: site, isGitBillsHost: gitBills, limit: STANDING_LIST_MAX})};
-    const payload = passportPayload(standing, site, githubRecordView(githubPublicRecord, standing.login, site, gitBills, nowMs), reviews);
-    if (json) return {status: 200, headers: payload.known ? STANDING_JSON_HEADERS : NOINDEX_JSON_HEADERS, body: toWireJson(payload), payload};
-    return {status: 200, headers: payload.known ? STANDING_HEADERS : NOINDEX_HEADERS,
-      body: keepCodeWhole(renderPassport(payload, {isGitBillsHost: gitBills})), payload};
+    const ghView = githubRecordView(githubPublicRecord, standing.login, site, gitBills, nowMs);
+    const payload = passportPayload(standing, site, ghView, reviews, {githubSearchBusy});
+    const uncachedBusy = payload.github_search_busy === true;
+    if (json) {
+      const headers = uncachedBusy ? JSON_ERROR_HEADERS : payload.known ? STANDING_JSON_HEADERS : NOINDEX_JSON_HEADERS;
+      return {status: 200, headers, body: toWireJson(payload), payload};
+    }
+    const headers = uncachedBusy ? ERROR_HEADERS : payload.known ? STANDING_HEADERS : NOINDEX_HEADERS;
+    return {status: 200, headers,
+      body: keepCodeWhole(renderPassport(payload, {isGitBillsHost: gitBills, githubSearchBusy, accountType})), payload};
   }
   if (q.user) {
     if (json || Object.hasOwn(q, 'page')) return refuse('invalid_query', 'This standing link is not valid', QUERY_HELP);
@@ -2758,7 +2901,7 @@ export function createStandingResponse({loginParam = null, query, store, origin 
  * payload}.
  */
 export function createStandingApiResponse({loginParam, query, store, origin = GITBILLS_SITE, isGitBillsHost = true, now = Date.now(),
-  githubPublicRecord = null} = {}) {
+  githubPublicRecord = null, githubSearchBusy = false} = {}) {
   assertStore(store);
   const q = readQuery(query, PASSPORT_FIELDS);
   const refuse = (codeName, message) => ({status: 400, headers: JSON_ERROR_HEADERS, body: toWireJson({error: codeName, message}), payload: null,
@@ -2766,7 +2909,7 @@ export function createStandingApiResponse({loginParam, query, store, origin = GI
   if (q === null || (q.format && q.format !== 'json')) return refuse('invalid_query', 'The standing API takes no query but format=json.');
   if (!loginFromParam(loginParam)) return refuse('invalid_login', LOGIN_HELP);
   const json = new URLSearchParams([['format', 'json']]);
-  return createStandingResponse({loginParam, query: json, store, origin, isGitBillsHost, now, githubPublicRecord});
+  return createStandingResponse({loginParam, query: json, store, origin, isGitBillsHost, now, githubPublicRecord, githubSearchBusy});
 }
 
 // W83: the day-0 badge's words and color from a public GitHub record githubRecordView let through: a burst first (amber),
@@ -2788,15 +2931,19 @@ function githubBadgeWords(g) {
  * here and a tripped breaker always win (W83-RT: the routes ask standingWantsGithubRecord first, so they read no record
  * then). Counts only: one tally of the login's records and its breaker. Returns {status, headers, body}.
  */
-export function createStandingBadgeResponse({loginParam, store, now = Date.now(), githubPublicRecord = null} = {}) {
+export function createStandingBadgeResponse({loginParam, store, now = Date.now(), githubPublicRecord = null, githubSearchBusy = false} = {}) {
   assertStore(store);
   const login = loginFromParam(loginParam);
   if (!login) return {status: 400, headers: BADGE_ERROR_HEADERS, body: renderBadge(BADGE_LABEL, 'invalid login', BADGE_DUST)};
   const nowMs = nowOf(now), key = lower(login), t = tallyLogin(store, key, nowMs), breaker = breakerOf(store, key);
-  const g = githubStandsIn(t, breaker).badge ? githubRecordView(githubPublicRecord, login, GITBILLS_SITE, true, nowMs) : null;
+  const wantsGh = githubStandsIn(t, breaker).badge;
+  const g = wantsGh ? githubRecordView(githubPublicRecord, login, GITBILLS_SITE, true, nowMs) : null;
   if (githubShown(g)) {
     const [words, fill] = githubBadgeWords(g);
     return {status: 200, headers: STANDING_BADGE_HEADERS, body: renderBadge(BADGE_LABEL, words, fill)};
+  }
+  if (wantsGh && githubPublicRecord === null && githubSearchBusy === true) {
+    return {status: 200, headers: BADGE_ERROR_HEADERS, body: renderBadge(BADGE_LABEL, 'GitHub search busy', BADGE_CAUTION)};
   }
   const right = breaker.tripped
     ? `${plural(t.merged_prs, 'verified merge')} ${MIDDOT} line closed`
@@ -2813,30 +2960,24 @@ const STANDING_CARDS = createPngCardCache({max: 256});
 // verified merge on record and a public GitHub record that shows activity, the card draws that record's counts (only
 // its counts and tier, so a new read with the same counts draws no new card). W83-RT: never past a tripped breaker, as
 // the passport and its badge.
-function standingCardInput(store, login, nowMs, github = null) {
+function standingCardInput(store, login, nowMs, github = null, {githubSearchBusy = false} = {}) {
   const key = lower(login), t = tallyLogin(store, key, nowMs), breaker = breakerOf(store, key);
   const input = {login: t.login ?? store.logins.get(key)?.login ?? store.counters.get(key)?.login ?? login,
     stats: {merged_prs: t.merged_prs, scouted_merged_prs: t.scouted_merged_prs, adverse_rate: breaker.adverse_rate},
     circuit_breaker: {tripped: breaker.tripped, adverse_rate: breaker.adverse_rate},
     vouch_line_capacity: lineCapacity(store, t), open_avals_count: t.active_scout_avals};
-  if (githubStandsIn(t, breaker).card && githubShown(github)) {
+  const wantsGh = githubStandsIn(t, breaker).card;
+  if (wantsGh && githubShown(github)) {
     input.github_public_record = {external_merged_prs: github.external_merged_prs, external_closed_unmerged_prs: github.external_closed_unmerged_prs,
       external_resolved_prs: github.external_resolved_prs, external_merge_rate: github.external_merge_rate,
       recent_7d_external_prs: github.recent_7d_external_prs, burst_warning: github.burst_warning, standing_tier: github.standing_tier};
+  } else if (wantsGh && github === null && githubSearchBusy === true) {
+    input.github_search_busy = true;
   }
   return input;
 }
 
-/**
- * GET /og/standing/<login>.png: the passport's og:image, its 1200x630 card (gitbills-png-og.mjs renderStandingPng), counts
- * only. A login it cannot take is the one 400 card that names nobody, rendered once, no-store; a login with no record
- * yet is the card of every count at 0, as everyone starts, kept a minute as the passport is. W82: given the login's
- * public GitHub record (githubPublicRecord) and no verified merge on record, the card draws GitHub's counts instead:
- * external merges, the merge rate and the tier (W83-RT: never for a tripped breaker, whose card shows it tripped). A
- * card is drawn once per distinct set of counts (a 256-card LRU) and carries the SHA-256 ETag of its bytes. Returns
- * {status, headers, body}.
- */
-export function createStandingCardResponse({loginParam, store, now = Date.now(), githubPublicRecord = null} = {}) {
+export function createStandingCardResponse({loginParam, store, now = Date.now(), githubPublicRecord = null, githubSearchBusy = false} = {}) {
   assertStore(store);
   const login = loginFromParam(loginParam);
   if (!login) {
@@ -2844,9 +2985,11 @@ export function createStandingCardResponse({loginParam, store, now = Date.now(),
     return {status: 400, headers: {...card.headers, 'Cache-Control': 'no-store'}, body: card.body};
   }
   const nowMs = nowOf(now);
-  const input = standingCardInput(store, login, nowMs, githubRecordView(githubPublicRecord, login, GITBILLS_SITE, true, nowMs));
+  const ghView = githubRecordView(githubPublicRecord, login, GITBILLS_SITE, true, nowMs);
+  const input = standingCardInput(store, login, nowMs, ghView, {githubSearchBusy});
   const card = STANDING_CARDS.get(JSON.stringify(input), () => renderStandingPng(input));
-  return {status: 200, headers: {...card.headers, 'Cache-Control': 'public, max-age=60'}, body: card.body};
+  const cacheControl = input.github_search_busy === true ? 'no-store' : 'public, max-age=60';
+  return {status: 200, headers: {...card.headers, 'Cache-Control': cacheControl}, body: card.body};
 }
 
 function readJsonBody(rawBody) {
@@ -2917,7 +3060,7 @@ export async function createWorkBillsResponse({method = 'GET', query, rawBody, h
   }
   try {
     if (verb === 'GET' || verb === 'HEAD') {
-      const q = readQuery(query, WORK_BILL_QUERY_FIELDS);
+      const q = readQuery(query, WORK_BILL_QUERY_FIELDS, {ignoreGitHubUiParams: false});
       if (q === null || (q.repo && !repoParts(q.repo)) || (q.proposer && !isLogin(q.proposer))) fail('invalid_query', WORK_BILL_QUERY_HELP);
       const repo = q.repo ? lower(q.repo) : null, proposer = q.proposer || null;
       const bills = listWorkBills(store, {repo, proposer, now: nowMs});

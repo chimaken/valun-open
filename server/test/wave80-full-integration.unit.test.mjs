@@ -255,14 +255,13 @@ test('W78 front door: /, /docs, /pricing, the script and the stylesheet on gitbi
     assert.equal(css.status, 200);
     assert.match(css.headers['content-type'], /^text\/css/);
     assert.equal(css.text, fs.readFileSync(path.join(PUBLIC_DIR, 'gitbills-home.css'), 'utf8'));
-    // The bounty index moved to /bounties on gitbills.com, and stays /gitbills on both hosts.
-    for (const [p, host, canonical] of [['/bounties', 'gitbills.com', 'https://gitbills.com/bounties'], ['/gitbills', 'gitbills.com', 'https://gitbills.com/bounties']]) {
-      const page = await req(w.port, 'GET', p, {host});
-      assert.equal(page.status, 200, p);
-      assert.ok(page.text.includes(`rel="canonical" href="${canonical}"`), p);
-      assert.ok(page.text.includes('<nav aria-label="Main"><a href="/">Home</a>'), `${p}: GITBILLS_NAV on gitbills.com`);
-      assert.ok(page.text.includes('<nav class="gb-sub" aria-label="Bounties"><ul><li><a href="/gate">PR Gate</a></li>'), `${p}: the bounty tools beneath it`);
+    // Wave 88: /bounties and exact /gitbills are sealed (404) on gitbills.com, while /gitbills on valun.tech serves the bounty index.
+    for (const p of ['/bounties', '/gitbills']) {
+      assert.equal((await req(w.port, 'GET', p, {host: 'gitbills.com'})).status, 404, p);
     }
+    const valunBounties = await req(w.port, 'GET', '/gitbills', {host: 'valun.tech'});
+    assert.equal(valunBounties.status, 200);
+    assert.ok(valunBounties.text.includes('rel="canonical" href="https://valun.tech/gitbills"'));
     // GitBills' own routes are never read as a repository by the URL swap.
     for (const p of ['/docs/x', '/pricing/x', '/policy/x', '/overview/x', '/bounties/x']) assert.equal((await req(w.port, 'GET', p)).status, 404, p);
   } finally {

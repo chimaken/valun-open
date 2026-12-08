@@ -641,7 +641,12 @@ test('W86B no VOUCHED.td: a clean grade-A diff is READY with a public review of 
       if (want.verdict === 'ready_for_review') {
         assert.deepEqual([j.verdict_label, j.attention_reasons], ['READY FOR REVIEW', []], name);
         assert.deepEqual(j.standing, {decision: want.decision, passes: true, label: want.label, vouched_td: NO_TD, repo_decision: 'needs_endorsement_or_bond'}, name);
-        const fixed = want.decision === 'pass_public_execution_review' ? 'Public execution review' : 'Public GitHub track record';
+        const rec = j.author_github_record;
+        const fixed = want.decision === 'pass_public_execution_review'
+          ? 'Public execution review'
+          : rec && rec.external_merged_prs > 0
+            ? `${rec.external_merged_prs} external merge${rec.external_merged_prs === 1 ? '' : 's'}${typeof rec.external_merge_rate === 'number' ? ` (${Math.round(rec.external_merge_rate * 100)}%)` : ''}`
+            : 'Public GitHub track record';
         assert.equal(j.contributor_markdown, `**GitBills PR Receipt:** ${bt('READY FOR REVIEW')} at commit ${bt(SHA.slice(0, 12))} | Security ${bt('A')} | Standing ${bt(fixed)}`
           + ` -- [Inspect PR & Repo Queue](https://gitbills.com/acme/widgets/pull/7)`, name);
       } else if (want.verdict === 'attention_required') {
@@ -888,14 +893,15 @@ test('W86B /contributors: the reviews in their own table, first while no merge r
     const main = mainOf(page);
     assert.match(main, ASCII_RE, h.name);
     assert.doesNotMatch(main, FORBIDDEN_RE, h.name);
-    const at = main.indexOf('<h2 id="public-reviews-head">Verified Public Execution Reviews (Live across GitHub)</h2>');
+    const at = main.indexOf('<h2 id="public-reviews-head">Recent Commit-Pinned Execution Reviews</h2>');
     assert.ok(at > 0 && at < main.indexOf('id="how-head"') && at > main.indexOf('</header>'), `${h.name}: first, right under the header`);
     for (const s of ['<p class="eyebrow">Observed on public GitHub pull requests &middot; no App install needed &middot; not merge receipts</p>',
-      'These are not merge receipts and add nothing to any contributor&#39;s counts.', 'GitBills checks the comment, who wrote it and the commit it names',
+      'These are not merge receipts and add nothing to any contributor&#39;s counts.',
+      'Each review ran local fail-before / pass-after tests against the named head SHA',
       `<tr><th scope="row"><a href="${h.prefix}/Acme/Widgets/pull/7">Acme/Widgets#7</a> by <a href="/contributors/newbie">@newbie</a></th>`
         + '<td><a href="/contributors/reviewer-one">@reviewer-one</a></td><td>Fail-before / pass-after execution review</td>'
         + `<td><code>${HEAD7}</code></td><td>open</td><td><a href="https://github.com/Acme/Widgets/pull/7#issuecomment-801" rel="noopener noreferrer">GitHub comment</a></td></tr>`,
-      '<caption>Verified public execution reviews &middot; newest first</caption>', 'No receipts are on record yet'])
+      '<caption>Recent commit-pinned execution reviews &middot; newest first</caption>', 'No receipts are on record yet'])
       assert.ok(unwrapped(main).includes(s), `${h.name}: ${s.slice(0, 70)}`);
     if (h.isGitBillsHost) assert.doesNotMatch(page, /valun/i);
   }
@@ -1115,7 +1121,7 @@ test('W86B over HTTP: a receipt reads its pull request\'s comments once, shows t
     assert.deepEqual(dir.public_execution_reviews.map(r => `${r.repo}#${r.pr_number}:${r.reviewer}`).sort(),
       ['acme/vouched#3:reviewer-one', 'acme/widgets#10:reviewer-one', 'acme/widgets#7:reviewer-one', 'acme/widgets#9:reviewer-two']);
     const html = await call(net.port, 'GET', '/contributors');
-    assert.ok(html.text.indexOf('Verified Public Execution Reviews (Live across GitHub)') > 0 && html.text.indexOf('public-reviews-head') < html.text.indexOf('how-head'));
+    assert.ok(html.text.indexOf('Recent Commit-Pinned Execution Reviews') > 0 && html.text.indexOf('public-reviews-head') < html.text.indexOf('how-head'));
     const given = (await call(net.port, 'GET', '/contributors/reviewer-one?format=json')).json;
     assert.deepEqual([given.public_execution_reviews_given.length, given.public_execution_reviews_received.length, given.known, given.stats.merged_prs], [3, 0, false, 0]);
     const received = (await call(net.port, 'GET', '/api/v1/standing/newbie')).json;

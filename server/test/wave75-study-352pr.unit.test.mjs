@@ -277,7 +277,7 @@ test('the cohorts add up: 200 + 152 = 352 evaluations of 349 PRs, 51 + 20 - 8 = 
 });
 
 test('derived rates and 95% Wilson intervals come from the counts, and an independent formula agrees', () => {
-  const r = createStudyResponse('format=json');
+  const r = createStudyResponse('format=json', {isGitBillsHost: false});
   // The second edition's derived figures keep their names and values; Cohort 3's (cohort3_*) follow them and are held by
   // test/wave76-study-blind-holdout.unit.test.mjs.
   const secondEdition = Object.fromEntries(Object.entries(r.payload.derived).filter(([k]) => !k.startsWith('cohort3_')));
@@ -358,7 +358,7 @@ test('the page states the second edition\'s figures on both hosts, in the order 
       '22 rejected PRs came from returning contributors and would pass', 'The installed Action keeps both fast tracks off.',
       `Merged PRs flagged by Layer 1 0 of 30 1 of 70 (v0.9.16) ${MID} 0 of 70 (v0.9.17)`,
       `Rejected PRs caught by Layer 1 7 of 30 2 of 70 (v0.9.16) ${MID} 1 of 70 (v0.9.17)`,
-      `Rejected PRs paused by Layer 2 (needs_endorsement_or_bond) 23 of 30 64 of 70 (v0.9.16) ${MID} 65 of 70 (v0.9.17)`,
+      `Rejected PRs paused by Layer 2 (${h.opts.isGitBillsHost ? 'needs_maintainer_vouch' : 'needs_endorsement_or_bond'}) 23 of 30 64 of 70 (v0.9.16) ${MID} 65 of 70 (v0.9.17)`,
       'Rejected PRs passed as team PRs 0 of 30 4 of 70', 'Median time per PR, as first measured 0.41 ms 0.35 ms over all 200 (v0.9.16)',
       '7 accounts turned up in two different repos of Cohort 1, 5 of them in two languages',
       'With default settings the gate blocked 2 and paused 9 of their 11 rejected PRs.',
@@ -380,18 +380,25 @@ test('the page states the second edition\'s figures on both hosts, in the order 
       'queue-level triage (/triage) batches multi-PR bursts across the open queue.',
       // Section 4 . exhibits and parity
       'Four public PRs: a Layer 1 catch, a Layer 2 decision, and two merged PRs an earlier release got wrong.',
-      'live gitbills.com server, npm @fitzdoud/valun@0.9.16 and PyPI valun==0.9.16: 200/200 matching',
+      h.opts.isGitBillsHost
+        ? 'live gitbills.com server, npm gitbills (PyPI / Node)@0.9.16 and PyPI gitbills==0.9.16: 200/200 matching'
+        : 'live gitbills.com server, npm @fitzdoud/valun@0.9.16 and PyPI valun==0.9.16: 200/200 matching',
       'agree on all 200 again (200/200), with the live scan\'s fast tracks off and on',
       `Cohort 1 ${MID} v0.9.17 server JS ${MID} JS client at the v0.9.17 tag ${MID} Python client at the v0.9.17 tag 200/200`,
     ]) assert.ok(text.includes(s), `${h.name}: ${s}`);
     for (const ex of D.exhibits) {
       assert.ok(text.includes(ex.summary), ex.pr);
-      assert.ok(text.includes(`In the study: ${ex.outcome}. Today, on the v0.9.17 live check: ${ex.live_outcome_v0917}. ${ex.live_note}`), ex.pr);
+      const shownOutcome = h.opts.isGitBillsHost && ex.outcome === 'needs_endorsement_or_bond' ? 'needs_maintainer_vouch' : ex.outcome;
+      const shownLive = h.opts.isGitBillsHost && ex.live_outcome_v0917 === 'needs_endorsement_or_bond' ? 'needs_maintainer_vouch' : ex.live_outcome_v0917;
+      assert.ok(text.includes(`In the study: ${shownOutcome}. Today, on the v0.9.17 live check: ${shownLive}. ${ex.live_note}`), ex.pr);
     }
     // Sections in reading order: findings, the cohorts (the blind holdout after the two it was kept apart from),
-    // exhibits, then the model, the install and the limits.
+    // exhibits, then (on valun.tech) the model, the install and the limits.
     const at = id => html.indexOf(`id="${id}"`);
-    const order = ['findings-head', 'cohort1-head', 'cohort2-head', 'holdout-head', 'exhibits-head', 'sim-head', 'install-head', 'honesty-head'].map(at);
+    const ids = h.opts.isGitBillsHost
+      ? ['findings-head', 'cohort1-head', 'cohort2-head', 'holdout-head', 'exhibits-head', 'install-head', 'honesty-head']
+      : ['findings-head', 'cohort1-head', 'cohort2-head', 'holdout-head', 'exhibits-head', 'sim-head', 'install-head', 'honesty-head'];
+    const order = ids.map(at);
     assert.ok(order.every((v, i) => v > 0 && (i === 0 || v > order[i - 1])), `${h.name}: ${order}`);
   }
 });
@@ -416,7 +423,7 @@ test('the page says what the evidence cannot show: in-sample tuning, read-after-
       '0 of 100 false flags still allows a true rate up to 3.7%, and 8 of 8 right flags a precision as low as 67.6%.',
       '3 merged PRs (one in continue, two in bun) and 8 repos are in both Cohorts 1 and 2, and Cohort 3 shares none with them: '
         + 'the 452 evaluations cover 449 distinct PRs in 88 repos.',
-      'is a note on the PR\'s scorecard that asks for a vouch, not a failed check; only Layer 1 slop or a VOUCHED.td denouncement fails it.',
+      'is a note on the PR\'s scorecard that asks for a vouch, not a failed check; only Layer 1 slop or a VOUCHED.td policy block fails it.',
       'In advisory mode a pause is a note on the PR, not a failed check, and one vouch clears it.',
       'We do not name these accounts: the pattern matters, not the people.',
     ]) assert.ok(text.includes(s), `${h.name}: ${s}`);
@@ -428,8 +435,9 @@ test('the page says what the evidence cannot show: in-sample tuning, read-after-
   }
 });
 
-test('the seeded model stays a labelled simulation, after the study and apart from it', () => {
-  for (const h of HOSTS) {
+test('the seeded model stays a labelled simulation on valun.tech, omitted on gitbills.com', () => {
+  assert.ok(!page(HOSTS[0]).includes('id="sim-head"'), 'gitbills.com omits the Valun cash-bond/houses simulation');
+  for (const h of HOSTS.filter(x => !x.opts.isGitBillsHost)) {
     const html = page(h);
     const sim = html.indexOf('id="sim-head"');
     assert.ok(html.includes(`<p><span class="tag example">SIMULATED MODEL ${MID} SEED 2026120469 ${MID} NOT LIVE ACTIVITY</span></p>`), h.name);
@@ -546,8 +554,8 @@ test('Layer 2 (v0.9.17) behaves as the page says: fast tracks off by default, on
   assert.equal(gate({author_association: 'MEMBER', vouched_td: '-carol\n'}).decision, 'reject_denounced_author');
 
   // The installed Action: pinned by full SHA, advisory, and no fast-track input (its Layer 2 is the default).
-  const yaml = createStudyResponse('format=json').payload.install.workflow_yaml;
-  assert.ok(yaml.includes(`uses: fitzss/valun-open@${ACTION_COMMIT_SHA} # v0.9.28`));
+  const yaml = createStudyResponse('format=json', {isGitBillsHost: false}).payload.install.workflow_yaml;
+  assert.ok(yaml.includes(`uses: fitzss/valun-open@${ACTION_COMMIT_SHA} # v0.9.29`));
   const withBlock = yaml.slice(yaml.indexOf('with:') + 'with:'.length).split('\n').map(l => l.trim()).filter(Boolean).map(l => l.split(':')[0]);
   assert.deepEqual(withBlock, ['mode', 'payee', 'policy-mode', 'fail-on-slop', 'post-comment']);
   assert.match(yaml, /policy-mode: 'advisory'/);

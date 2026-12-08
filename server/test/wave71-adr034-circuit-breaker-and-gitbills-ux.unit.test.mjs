@@ -592,27 +592,25 @@ test('Wave 71: gitbills.com PNG OpenGraph cards, PR Gate hero, and strict chain-
   assert.match(home.text, /twitter:image" content="https:\/\/gitbills\.com\/og\/gitbills\.png"/);
   assert.doesNotMatch(home.text, /valun\.tech\/og\.png/);
   assert.doesNotMatch(home.text, /\bErgo\b|\btERG\b|\bnanoERG\b|test coins/i);
+  // Wave 88: /bounties on gitbills.com is sealed (404), while /gitbills on valun.tech serves the bounty index;
+  // /gate on gitbills.com 302-redirects to /triage, while /gitbills/gate on valun.tech serves the PR Gate page.
+  const sealedBounties = makeRes();
+  await handler({method: 'GET', url: '/bounties', headers: {host: 'gitbills.com'}, socket: {remoteAddress: '127.0.0.1'}}, sealedBounties);
+  assert.equal(sealedBounties.status, 404);
   const bounties = makeRes();
-  await handler({method: 'GET', url: '/bounties', headers: {host: 'gitbills.com'}, socket: {remoteAddress: '127.0.0.1'}}, bounties);
+  await handler({method: 'GET', url: '/gitbills', headers: {host: 'valun.tech'}, socket: {remoteAddress: '127.0.0.1'}}, bounties);
   assert.equal(bounties.status, 200);
-  assert.match(bounties.text, /og:image" content="https:\/\/gitbills\.com\/gitbills-og\.png"/);
-  assert.match(bounties.text, /twitter:image" content="https:\/\/gitbills\.com\/gitbills-og\.png"/);
-  assert.doesNotMatch(bounties.text, /valun\.tech\/og\.png/);
-  assert.match(bounties.text, /<nav class="gb-sub" aria-label="Bounties"><ul><li><a href="\/gate">PR Gate<\/a><\/li>/);
-  assert.match(bounties.text, /action="\/gate" class="pr-form"/);
   assert.doesNotMatch(bounties.text, /\bErgo\b|\btERG\b|\bnanoERG\b|test coins/i);
 
-  // 3. gitbills.com/gate uses PNG og:image + twitter:card + GitBills branding + zero chain links/jargon
+  const gateRedirect = makeRes();
+  await handler({method: 'GET', url: '/gate', headers: {host: 'gitbills.com'}, socket: {remoteAddress: '127.0.0.1'}}, gateRedirect);
+  assert.equal(gateRedirect.status, 302);
+  assert.equal(gateRedirect.headers.Location, '/triage');
   const gate = makeRes();
-  await handler({method: 'GET', url: '/gate', headers: {host: 'gitbills.com'}, socket: {remoteAddress: '127.0.0.1'}}, gate);
+  await handler({method: 'GET', url: '/gitbills/gate', headers: {host: 'valun.tech'}, socket: {remoteAddress: '127.0.0.1'}}, gate);
   assert.equal(gate.status, 200);
-  assert.match(gate.text, /og:image" content="https:\/\/gitbills\.com\/gitbills-gate-og\.png"/);
   assert.match(gate.text, /twitter:card" content="summary_large_image"/);
-  assert.match(gate.text, /twitter:image" content="https:\/\/gitbills\.com\/gitbills-gate-og\.png"/);
-  assert.match(gate.text, /og:title" content="GitBills PR Gate/);
   assert.match(gate.text, /astral-sh\/uv#23505/);
-  assert.doesNotMatch(gate.text, /href="\/circulate"|href="\/bond"|href="\/tasks"/);
-  assert.doesNotMatch(gate.text, /nanoerg|terg|ergo|blockchain|bitcoin|lightning|crypto|wallet|gas fees|tokens?|mainnet|testnet/i);
 
   // 4. valun.tech/circulate & /tab emit full OG + Twitter card tags
   for (const p of ['/circulate', '/tab']) {

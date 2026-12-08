@@ -3,6 +3,14 @@
 Release notes for the two packages in this repository: `valun` (Python, PyPI) and `@fitzdoud/valun` (JavaScript, npm).
 The Hermes plugin keeps its own changelog in [hermes-plugin-valun](https://github.com/fitzss/hermes-plugin-valun).
 
+## 0.9.29 (2026-12-07)
+
+### Added & Hardened
+- **Wave 88 — Universal 3-Way `hub -> bills` Routing (`/<username>`, Org PR Queues, `/pull/N/files`), Quote-Preserving `alphaSkeleton()`, Standing Capacity & `no-store` Busy Guard, 1200x630 PNG Social Cards (`/og/report.png`), Chris Voss Skeptic's FAQ, & Hermetic `gitbills.com` Seal (`server/` sync `5449ac8`, `skill_pin` `3a693f8c66ba`, `fitzss/gitbills` `v0.3.2`):**
+  - **Universal 3-Way URL Swap & Viral Standing UX (`server/lib/pilot/gitbills-url-swap.mjs`, `gitbills-home.mjs`, `gitbills-standing.mjs`, `gitbills-png-og.mjs`):** Routes `/<login>` and `/@<login>` on `gitbills.com` (and homepage omnibox `@username` / `github.com/<login>`) to cached Core API account resolution (`Organization` -> live Organization PR Queues directory; `User`/`Bot` -> Contributor Track Record), normalizes trailing slashes, `/pull/<N>/(files|changes|commits|checks)`, `/issues/<N>`, repo subpaths, and GitHub UI query params, raises standing search capacity (`27/min`, `1h` TTL, `per_page=50`, prolific `>=50` merge Day-0 waiver) with strict `Cache-Control: no-store` busy guards across HTML/JSON/SVG/PNG, adds `/og/report.png`, live SVG shield preview, and Carbon's *"A clean bill of health for pull requests"* hero + `uvx gitbills prove` + 167-word *"What GitBills isn't"* FAQ.
+  - **Quote-Preserving `alphaSkeleton()` & Hermetic `gitbills.com` Isolation (`js/src/slop_gate.js`, `python/src/valun/slop_gate.py`, `server/lib/pilot/slop-gate.mjs`, `server/lib/http.mjs`):** Preserves `"..."`, `'...'`, and `` `...` `` string literals during identifier skeletonization so 1-line attribute/selector bugfixes (`className="hidden"` -> `"flex"`) are never misclassified as cosmetic variable renames, seals all legacy Valun/bounty/crypto routes on `Host: gitbills.com` (serving pure GitBills `/llms.txt`, `/robots.txt`, emerald `G` `/favicon.svg`, and 2-tier `$0 / $49` `/pricing`), and pins `fitzss/gitbills` `v0.3.2` (`8fd3a9d4e83734751de2eb3374edc9e44a8a5595`).
+  - **Action Release Pin (`0.9.28` -> `ed5e6f91367b2517675ce1da6b2e6c2dd6181537`):** Records `v0.9.28`'s commit SHA in `GATE_ACTION_RELEASE_COMMITS` across `js/src/gate.js` and `python/src/valun/gate.py`.
+
 ## 0.9.28 (2026-12-07)
 
 ### Added & Hardened

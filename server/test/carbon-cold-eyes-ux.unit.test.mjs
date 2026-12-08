@@ -42,11 +42,11 @@ test('front door (/): 5-second URL-swap lede to /report, uvx above npx, PR recei
   const r = createGitBillsHomeResponse('', {origin: 'https://gitbills.com', isGitBillsHost: true});
   assert.equal(r.status, 200);
   const html = r.body;
-  assert.ok(html.includes('Swap <code>hub</code> for <code>bills</code> on any GitHub PR'));
-  assert.ok(html.includes('<a href="/report">100-PR blind holdout</a>'));
-  assert.ok(html.includes('<a class="gb-pill" href="/astral-sh/uv/pull/23505">astral-sh/uv#23505</a>'));
-  assert.ok(html.includes('<a class="gb-pill" href="/report">Field report</a>'));
-  assert.ok(html.indexOf('uvx gitbills preflight') < html.indexOf('github:fitzss/'));
+  assert.ok(html.includes('A clean bill of health for pull requests.'));
+  assert.ok(html.includes('Swap <code>hub</code> for <code>bills</code> on any GitHub <strong>PR</strong>, <strong>repo</strong>, or <strong>@username</strong>'));
+  assert.ok(html.includes('<a class="gb-pill" href="/mitmproxy/mitmproxy/pull/8284">mitmproxy#8284</a>'));
+  assert.ok(html.includes('<a class="gb-pill" href="/report">100-PR blind holdout</a>'));
+  assert.ok(html.indexOf('uvx gitbills prove') < html.indexOf('uvx gitbills preflight'));
   assert.ok(html.includes('href="https://gitbills.com/github.user.js"'));
   assert.ok(!html.includes('Reviewer Share'));
   assert.doesNotMatch(html, FORBIDDEN_RE);
@@ -138,7 +138,7 @@ test('Phase B.2 /contributors polish and unmangled developer PR titles on /contr
   assert.equal(dir.status, 200);
   assert.ok(!dir.body.includes('0 contributors on record'));
   assert.ok(dir.body.includes('<details class="receipt-details">'));
-  for (const ex of ['thomass-dev', 'jabrailkhalil', 'fitzss']) {
+  for (const ex of ['thomass-dev', 'JSap0914', 'charliermarsh']) {
     assert.ok(dir.body.includes(`<a href="/contributors/${ex}">@${ex}</a>`), ex);
   }
   assert.ok(!dir.body.includes('id="bills-head"') && !dir.body.includes('id="lines-head"'), 'empty credits and sponsor lines hidden in HTML');
@@ -161,7 +161,8 @@ test('Phase B.2 /contributors polish and unmangled developer PR titles on /contr
   assert.equal(passport.status, 200);
   assert.ok(passport.body.includes(`<td>fix max_${toks} default handling</td>`));
   assert.ok(passport.body.includes(`<td>${toks} only to the configured server</td>`));
-  assert.ok(passport.body.includes('<td>add [omitted] and [omitted] bridge</td>'));
+  assert.equal(passport.body.includes('[omitted]'), false);
+  assert.doesNotMatch(passport.body, /wallet|bitcoin/i);
 });
 
 test('Phase B.3 HTTP trapdoor seal on gitbills.com (404 vs 200 on valun.tech), clean nav/footer links, and pure /triage', async () => {

@@ -1,7 +1,8 @@
 // GitBills' social cards as PNG (Wave 78): 1200x630 images that X, Slack, Discord, Telegram and LinkedIn all draw (none of
 // them draws an SVG og:image). Node's own zlib and hashing only, nothing read from disk, the clock, the environment or the
 // network: the same input gives the same bytes.
-//   renderBrandOgPng()            GET /og/gitbills.png       the flagship card: Standing for pull requests
+//   renderBrandOgPng()            GET /og/gitbills.png       the flagship card: A clean bill of health for pull requests
+//   renderReportOgPng()           GET /og/report.png         the 100-PR blind holdout card
 //   renderPrReceiptPng(receipt)   GET /og/pr/<o>/<r>/<n>.png a pull request's receipt (the URL swap's receipt JSON)
 //   renderRepoQueuePng(summary)   a repository's queue: ready, needs a vouch, attention, and a stacked bar
 //   renderStandingPng(standing)   a contributor's standing: verified merges, scouted merges, circuit breaker; with no
@@ -668,16 +669,16 @@ function tile(cv, x, y, w, h, label, value, valueColor, {valueScale = 6, note = 
 }
 
 // ------------------------------------------------------------------------------------------------ the cards
-/** GET /og/gitbills.png: the flagship card, GitBills, standing for pull requests. Always the same bytes. */
+/** GET /og/gitbills.png: the flagship card, GitBills, a clean bill of health for pull requests. Always the same bytes. */
 export function renderBrandOgPng() {
-  const cv = frame({kind: 'Standing for pull requests'});
+  const cv = frame({kind: 'Zero-checkout PR receipts'});
   const c = cv.c;
-  const lines = ['Code is free now.', "Maintainer review isn't."];
+  const lines = ['A clean bill of health', 'for pull requests.'];
   const h1 = fitScale(lines, CONTENT, {max: 7, min: 4, bold: true});
   const h1Top = 146, line2 = h1Top + h1 * 13, ledeTop = line2 + h1 * 9 + 34;
   cv.text(lines[0], M, h1Top, c.ink, {scale: h1, bold: true});
   cv.text(lines[1], M, line2, c.ink, {scale: h1, bold: true});
-  cv.text(fitWidth('Sort pull requests by verifiable standing.', CONTENT, {scale: 3}), M, ledeTop, c.muted, {scale: 3});
+  cv.text(fitWidth('Diff security, AGENTS.md policy & cross-repo merge history.', CONTENT, {scale: 3}), M, ledeTop, c.muted, {scale: 3});
   // The URL swap as a diff: hub out, bills in.
   const top = ledeTop + 27 + 45;
   cv.panel(M, top, CONTENT, 112, 16, c.card, c.border);
@@ -698,8 +699,27 @@ export function renderBrandOgPng() {
   return cv.png();
 }
 
+/** GET /og/report.png: the 100-PR blind holdout report social card. Always the same bytes. */
+export function renderReportOgPng() {
+  const cv = frame({kind: '100-PR blind holdout', accent: 'emerald'});
+  const c = cv.c;
+  const lines = ['50 of 50 Rejected PRs', 'Passed a Diff-Only Check'];
+  const h1 = fitScale(lines, CONTENT, {max: 6, min: 4, bold: true});
+  const h1Top = 140, line2 = h1Top + h1 * 12, subTop = line2 + h1 * 9 + 22;
+  cv.text(lines[0], M, h1Top, c.ink, {scale: h1, bold: true});
+  cv.text(lines[1], M, line2, c.ink, {scale: h1, bold: true});
+  cv.text(fitWidth(`Blind holdout across 25 unseen OSS repos ${MIDDOT} diff-only checks vs real merge history`, CONTENT, {scale: 3}), M, subTop, c.muted, {scale: 3});
+  const top = 352, th = 166, gap = 20, tw = Math.floor((CONTENT - gap) / 2);
+  tile(cv, M, top, tw, th, 'Author A (merged PR)', `18 merges ${MIDDOT} 90%`, c.emerald,
+    {valueScale: 4, note: `9 external repos ${MIDDOT} clean diff`});
+  tile(cv, M + tw + gap, top, CONTENT - tw - gap, th, 'Author B (rejected PR)', `1 merge ${MIDDOT} 3%`, c.crimson,
+    {valueScale: 4, note: `40 PRs in 7 days ${MIDDOT} clean diff`});
+  footer(cv, 'gitbills.com/report', 'Reproducible study');
+  return cv.png();
+}
+
 const VERDICTS = Object.freeze({
-  fast_tracked: {label: 'FAST-TRACKED', color: 'emerald'},
+  fast_tracked: {label: 'READY FOR REVIEW', color: 'emerald'},
   needs_vouch: {label: `CLEAN ${MIDDOT} NEEDS VOUCH`, color: 'amber'},
   blocked: {label: 'BLOCKED', color: 'crimson'},
   unknown: {label: 'NOT EVALUATED', color: 'muted'},
@@ -748,7 +768,20 @@ export function renderPrReceiptPng(receipt) {
   const grade = typeof gradeRaw === 'string' && /^[A-F]$/.test(gradeRaw) ? gradeRaw : null;
   const gradeColor = grade === 'A' || grade === 'B' ? c.emerald : grade === 'C' ? c.amber : grade ? c.crimson : c.muted;
   const top = Math.max(y + 80, 388), th = 140, gap = 16, tw = (CONTENT - 3 * gap) / 4;
-  tile(cv, M, top, tw, th, 'Author', author, author === 'Not shown' ? c.muted : c.ink, {valueScale: 3, regular: true});
+  const rawAuthorGh = !policyBlocked && author !== 'Not shown'
+    ? record(r.author_github_record ?? record(r.standing).github_public_record)
+    : null;
+  const authorGh = rawAuthorGh ? githubCountsOf(rawAuthorGh) : null;
+  const fallbackMerged = rawAuthorGh && !authorGh ? wholeCount(rawAuthorGh.external_merged_prs) : null;
+  const fallbackRate = rawAuthorGh && !authorGh && typeof rawAuthorGh.external_merge_rate === 'number'
+    && Number.isFinite(rawAuthorGh.external_merge_rate) && rawAuthorGh.external_merge_rate >= 0 && rawAuthorGh.external_merge_rate <= 1
+    ? rawAuthorGh.external_merge_rate : null;
+  const noteMerged = authorGh ? authorGh.merged : fallbackMerged;
+  const noteRate = authorGh ? authorGh.rate : fallbackRate;
+  const authorNote = noteMerged && noteMerged > 0
+    ? `${commas(noteMerged)} merge${noteMerged === 1 ? '' : 's'}${noteRate !== null ? ` ${MIDDOT} ${Math.round(noteRate * 100)}%` : ''}`
+    : null;
+  tile(cv, M, top, tw, th, 'Author', author, author === 'Not shown' ? c.muted : c.ink, {valueScale: 3, regular: true, note: authorNote});
   tile(cv, M + (tw + gap), top, tw, th, 'Head commit', sha, sha === 'unknown' ? c.muted : c.ink, {valueScale: 3, mono: true});
   // the diff: + in emerald, - in crimson
   const dx = M + 2 * (tw + gap);
@@ -784,9 +817,19 @@ export function renderRepoQueuePng(summary) {
   cv.text(fitWidth(name, CONTENT, {scale: hs, bold: true}), M, 146, c.ink, {scale: hs, bold: true});
   const known = [ready, needs, attention].filter(n => n !== null);
   const total = known.reduce((a, n) => a + n, 0);
-  const sub = known.length ? `${commas(total)} open pull request${total === 1 ? '' : 's'}, sorted by standing` : 'Open pull requests, sorted by standing';
-  cv.text(sub, M, 146 + hs * 9 + 24, c.muted, {scale: 3});
   const top = 280, th = 150, gap = 16, tw = Math.floor((CONTENT - 2 * gap) / 3);
+  if (known.length === 0) {
+    cv.text('Live PR Queue Triage', M, 146 + hs * 9 + 24, c.muted, {scale: 3});
+    tile(cv, M, top, tw, 165, 'Engine 1', 'Diff X-Ray', c.emerald, {valueScale: 4, note: '14 security & slop rules'});
+    tile(cv, M + tw + gap, top, tw, 165, 'Engine 2', 'AGENTS.md', c.ink, {valueScale: 4, note: 'Executable repo policy'});
+    tile(cv, M + 2 * (tw + gap), top, CONTENT - 2 * (tw + gap), 165, 'Engine 3', 'Merge Record', c.emerald,
+      {valueScale: 4, note: 'Cross-repo GitHub history'});
+    cv.text(fitWidth(`Zero checkout ${MIDDOT} deterministic <1ms checks ${MIDDOT} live GitHub API`, CONTENT, {scale: 3}), M, 478, c.muted, {scale: 3});
+    footer(cv, repo ? safeAddress(`gitbills.com/${repo}`, 'gitbills.com') : 'gitbills.com', 'Replace hub with bills');
+    return cv.png();
+  }
+  const sub = `${commas(total)} open pull request${total === 1 ? '' : 's'}, sorted by standing`;
+  cv.text(sub, M, 146 + hs * 9 + 24, c.muted, {scale: 3});
   tile(cv, M, top, tw, th, 'Ready for review', shown(ready), ready === null ? c.muted : c.emerald, {valueScale: 6});
   tile(cv, M + tw + gap, top, tw, th, 'Needs a vouch', shown(needs), needs === null ? c.muted : c.amber, {valueScale: 6});
   tile(cv, M + 2 * (tw + gap), top, CONTENT - 2 * (tw + gap), th, 'Attention', shown(attention), attention === null ? c.muted : c.crimson, {valueScale: 6});
@@ -825,12 +868,12 @@ function githubCountsOf(value) {
 }
 // The standing card of a login with no verified merge, from its public GitHub record: GitHub's counts, said to be so.
 function renderGitHubStandingPng(login, g) {
-  const cv = frame({kind: 'Contributor standing', accent: g.burst || g.tier === 'high_volume_low_merge' ? 'amber' : 'emerald'});
+  const cv = frame({kind: 'Contributor track record', accent: g.burst || g.tier === 'high_volume_low_merge' ? 'amber' : 'emerald'});
   const c = cv.c;
   const name = login && !FORBIDDEN_RE.test(login) ? `@${login}` : 'Contributor unknown';
   const hs = fitScale([name], CONTENT, {max: 6, min: 3, bold: true});
   cv.text(fitWidth(name, CONTENT, {scale: hs, bold: true}), M, 146, c.ink, {scale: hs, bold: true});
-  cv.text(fitWidth("From GitHub's public search. Counts, no score.", CONTENT, {scale: 3}), M, 146 + hs * 9 + 24, c.muted, {scale: 3});
+  cv.text(fitWidth('Public cross-repo pull request history on GitHub.', CONTENT, {scale: 3}), M, 146 + hs * 9 + 24, c.muted, {scale: 3});
   const top = 280, th = 170, gap = 16, tw = Math.floor((CONTENT - 2 * gap) / 3);
   tile(cv, M, top, tw, th, 'External merges', shown(g.merged), g.merged ? c.emerald : c.muted, {valueScale: 6, note: `${shown(g.resolved)} resolved`});
   const rateColor = g.rate >= 0.7 ? c.emerald : g.rate >= 0.25 ? c.amber : c.crimson;
@@ -838,8 +881,22 @@ function renderGitHubStandingPng(login, g) {
   const tier = TIER_CARD[g.tier];
   tile(cv, M + 2 * (tw + gap), top, CONTENT - 2 * (tw + gap), th, 'Standing tier', tier.value, c[tier.color],
     {valueScale: 5, note: g.burst ? `Burst: ${shown(g.recent)} PRs in 7 days` : tier.note});
-  cv.text(fitWidth(`GitBills receipts: none yet ${MIDDOT} the counts are GitHub's`, CONTENT, {scale: 3}), M, 482, c.muted, {scale: 3});
-  footer(cv, login ? safeAddress(`gitbills.com/contributors/${login}`, 'gitbills.com') : 'gitbills.com', 'Portable standing');
+  cv.text(fitWidth(`Public GitHub search ${MIDDOT} Replace hub with bills`, CONTENT, {scale: 3}), M, 482, c.muted, {scale: 3});
+  footer(cv, login ? safeAddress(`gitbills.com/contributors/${login}`, 'gitbills.com') : 'gitbills.com', 'Public merge record');
+  return cv.png();
+}
+
+function renderBusyStandingPng(login) {
+  const cv = frame({kind: 'Contributor track record', accent: 'amber'});
+  const c = cv.c;
+  const name = login && !FORBIDDEN_RE.test(login) ? `@${login}` : 'Contributor';
+  const hs = fitScale([name], CONTENT, {max: 6, min: 3, bold: true});
+  cv.text(fitWidth(name, CONTENT, {scale: hs, bold: true}), M, 146, c.ink, {scale: hs, bold: true});
+  cv.text(fitWidth('Live GitHub search is momentarily busy.', CONTENT, {scale: 3}), M, 146 + hs * 9 + 24, c.amber, {scale: 3});
+  cv.panel(M, 290, CONTENT, 150, 16, c.card, c.border);
+  cv.text('Reload in 15 seconds to load cross-repo PR history.', M + 32, 330, c.ink, {scale: 3, bold: true});
+  cv.text('Uncached cards are never saved as zero merges while GitHub search cools down.', M + 32, 382, c.muted, {scale: 2});
+  footer(cv, login ? safeAddress(`gitbills.com/contributors/${login}`, 'gitbills.com') : 'gitbills.com', 'Cache-Control: no-store');
   return cv.png();
 }
 
@@ -856,6 +913,7 @@ export function renderStandingPng(standing) {
   const verified = firstCount(stats.merged_prs, s.merged_prs, s.verified_merges);
   const github = verified === null || verified === 0 ? githubCountsOf(s.github_public_record) : null;
   if (github) return renderGitHubStandingPng(login, github);
+  if ((verified === null || verified === 0) && s.github_search_busy === true) return renderBusyStandingPng(login);
   const cv = frame({kind: 'Contributor standing'});
   const c = cv.c;
   const name = login && !FORBIDDEN_RE.test(login) ? `@${login}` : 'Contributor unknown';

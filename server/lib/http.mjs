@@ -24,17 +24,17 @@ import {createCheckResponse, renderCheckClientScript, evaluateDiffPlayground, CH
 import {createTriageResponse, renderTriageClientScript, TRIAGE_SCRIPT_HEADERS, TRIAGE_REPO_PATH} from './pilot/gitbills-triage.mjs';
 import {GITHUB_WEBHOOK_PATH, githubWebhookOptionsFromEnv} from './pilot/gitbills-app-webhook.mjs';
 import {APP_INFO_PATH, createAppInfoResponse, createAppInstallResponse, githubAppOptionsFromEnv, githubAppStatus, triageBadgeOfflineResponse} from './pilot/gitbills-app-install.mjs';
-import {matchUrlSwapPath, matchPrReceiptOgPath, matchPrReceiptPngPath, matchRepoQueuePngPath, createUrlSwapRepoResponse, prReceiptOfflineResponse, repoQueueCardResponse} from './pilot/gitbills-url-swap.mjs';
+import {matchUrlSwapPath, matchPrReceiptOgPath, matchPrReceiptPngPath, matchRepoQueuePngPath, createUrlSwapRepoResponse, createUrlSwapAccountResponse, resolveGitHubAccount, prReceiptOfflineResponse, repoQueueCardResponse, RESERVED_FIRST_SEGMENTS, SWAP_REDIRECT_HEADERS} from './pilot/gitbills-url-swap.mjs';
 import {createStudyResponse} from './pilot/gitbills-study.mjs';
 import {RADAR_PAGE_PATH, createRadarResponse} from './pilot/gitbills-radar.mjs';
-import {createGitBillsHomeResponse, createGitBillsDocsResponse, createGitBillsPricingResponse, renderGitBillsHomeClientScript, HOME_SCRIPT_HEADERS, GITBILLS_HOME_SCRIPT_PATH, GITBILLS_OG_IMAGE_PATH} from './pilot/gitbills-home.mjs';
+import {createGitBillsHomeResponse, createGitBillsDocsResponse, createGitBillsPricingResponse, renderGitBillsHomeClientScript, renderPureGitBillsLlmsTxt, HOME_SCRIPT_HEADERS, GITBILLS_HOME_SCRIPT_PATH, GITBILLS_OG_IMAGE_PATH, GITBILLS_FAVICON_SVG} from './pilot/gitbills-home.mjs';
 import {gitBillsNav} from './pilot/product-nav.mjs';
-import {createGitBillsReportResponse} from './pilot/gitbills-report.mjs';
+import {createGitBillsReportResponse, GITBILLS_REPORT_OG_IMAGE_PATH} from './pilot/gitbills-report.mjs';
 import {createGitBillsUserscriptResponse, USERSCRIPT_PATH} from './pilot/gitbills-userscript.mjs';
-import {renderBrandOgPng, pngOgHeaders, pngOgNotModified} from './pilot/gitbills-png-og.mjs';
+import {renderBrandOgPng, renderReportOgPng, pngOgHeaders, pngOgNotModified} from './pilot/gitbills-png-og.mjs';
 import {createAgentsPolicyCache, createAgentsPolicyResponse, createAgentsPolicyBadgeResponse, fetchDefaultBranchAgentsMd, matchAgentsPolicyPath} from './pilot/gitbills-agents-policy.mjs';
 import {createStandingStore, createStandingResponse, createStandingBadgeResponse, createStandingCardResponse, createStandingApiResponse, standingPassportLogin, standingWantsGithubRecord,
-  fetchPublicGitHubStanding, GITHUB_RECORD_WAIT_MS} from './pilot/gitbills-standing.mjs';
+  fetchPublicGitHubStandingStatus, GITHUB_RECORD_WAIT_MS} from './pilot/gitbills-standing.mjs';
 import {defaultPublicGitHubFetch} from './pilot/github-public-fetch.mjs';
 import {createPortableCoverResponse} from './pilot/gitbills-cover.mjs';
 import {createProbePreviewResponse} from './pilot/gitbills-probe-preview.mjs';
@@ -163,7 +163,34 @@ export function byteRange(header, size) {
 // the landing too, on any host.
 const HOME_HOSTS = new Set(['valun.tech', 'www.valun.tech']);
 export const GITBILLS_HOSTS = new Set(['gitbills.com', 'www.gitbills.com']);
-const GITBILLS_SEALED_ROUTE_RE = /^\/(?:gitbills\/)?(?:circulate|endorse|houses|houses\.js|zcash|tab|coop|bond|tasks|network|start|home|trust|bills|counters)(?:\/|$)|^\/(?:bill|counter|agent|backer|loop)(?:\/|$)/;
+const GITBILLS_SEALED_UI_RE = /^\/gitbills\/?$|^\/(?:gitbills\/)?(?:circulate|endorse|houses|houses\.js|zcash|tab|coop|bond|tasks|network|start|home|trust|bills|counters|bounties|topup|audit|launch|leaderboard|demo|cases|specialists|claim|claim\.js|cover|probe|scan|pioneer|xray|install|maintainers|memory|verify|feed\.xml)(?:\/|$)|^\/(?:bill|counter|agent|backer|loop)(?:\/|$)|^\/(?:pilot(?:\.js|\.css|\/?$)|app\.js$|styles\.css$|home\.(?:js|css)$|loop\.css$|counter\.css$|houses\.css$|story\.(?:js|css)$|trust\.(?:js|css)$|start\.(?:js|css)$|memory\.(?:js|css)$|verify\.(?:js|css)$|evidence-attacks\.json$|who\.js$|og\.png$|media\/)|^\/(?:skill\.md|skill-testnet\.md|skill-local\.md|agents\.md|llms-testnet\.txt|llms-local\.txt|\.well-known\/(?:valun-release|agent-card)\.json|a2a)$/;
+const GITBILLS_SEALED_API_RE = /^\/pilot\/v1\/(?:info|clearing|chain|participants|loops?|deals|offers|notes|bills|counters|endorse|reserves|ledger|tabs|coop|zcash|bonds|microtasks|mainnet-proofs|join|me)(?:\/|$)|^\/pilot\/v1\/gitbills\/(?:cases|demo|specialists|claim-lookup|cover|probe-preview|probe-request|xray|network|pioneer|feed|repo-scan|bounties|topup-quote|audit-pr|launch-issue|launch-request|leaderboard)(?:\/|$)/;
+const GITBILLS_TRAILING_SLASH_RE = /^(\/(?:gitbills\/)?(?:docs|pricing|report|triage|policy(?:\/[^/]+\/[^/]+)?|contributors(?:\/[^/]+)?|app|radar|check|study))\/$/;
+const GITBILLS_ROBOTS_TXT = 'User-agent: *\nAllow: /\nDisallow: /pilot/\nDisallow: /api/\n';
+const RESERVED_SWAP_SET = new Set(RESERVED_FIRST_SEGMENTS);
+function validSwapOwnerRepo(owner, repoRaw) {
+  const repo = repoRaw.replace(/\.git$/i, '');
+  if (!owner || !repo || repo.length > 100) return null;
+  if (['.', '..'].includes(owner) || ['.', '..'].includes(repo) || owner.startsWith('-') || repo.startsWith('-')) return null;
+  if (RESERVED_SWAP_SET.has(owner.toLowerCase())) return null;
+  return {owner, repo};
+}
+function gitBillsGateRedirectLocation(url) {
+  const clean = s => String(s || '').trim().replace(/^https?:\/\/(?:www\.)?github\.com\//i, '').replace(/\/+$/, '');
+  const prRaw = clean(url.searchParams.get('pr'));
+  let m = /^([A-Za-z0-9_.-]{1,39})\/([A-Za-z0-9_.-]{1,104})(?:#|\/pulls?\/)([1-9][0-9]{0,6})$/.exec(prRaw);
+  if (m) {
+    const pair = validSwapOwnerRepo(m[1], m[2]);
+    if (pair) return `/${pair.owner}/${pair.repo}/pull/${m[3]}`;
+  }
+  const scanRaw = clean(url.searchParams.get('scan') ?? url.searchParams.get('repo'));
+  m = /^([A-Za-z0-9_.-]{1,39})\/([A-Za-z0-9_.-]{1,104})$/.exec(scanRaw);
+  if (m) {
+    const pair = validSwapOwnerRepo(m[1], m[2]);
+    if (pair) return `/${pair.owner}/${pair.repo}`;
+  }
+  return '/triage';
+}
 const GITBILLS_NOT_FOUND_HEADERS = Object.freeze({
   'Content-Security-Policy': "default-src 'none'; script-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
   'X-Content-Type-Options': 'nosniff',
@@ -190,7 +217,7 @@ function renderGitBillsNotFoundPage() {
 <main id="main" class="bill">
 <article class="bill-card" aria-labelledby="not-found-title">
 <h1 id="not-found-title">Page not found</h1>
-<p class="lede">This address does not exist on GitBills. Replace <code>hub</code> with <code>bills</code> in any public GitHub repository or pull request URL to inspect its queue or PR receipt.</p>
+<p class="lede">This address does not exist on GitBills. Replace <code>hub</code> with <code>bills</code> in any public GitHub repository, pull request, or profile URL to inspect its queue, PR receipt, or contributor track record.</p>
 <p class="cta"><a class="btn primary" href="/">GitBills Home</a> <a class="btn" href="/triage">PR Queue Triage</a> <a class="btn" href="/contributors">Contributor Standing</a></p>
 </article>
 </main>
@@ -308,21 +335,22 @@ function gitBillsHomePageOf(p, isGitBillsHost) {
   if (p === '/') return LOCAL ? null : 'home';
   return p === '/docs' ? 'docs' : p === '/pricing' ? 'pricing' : p === '/report' ? 'report' : null;
 }
-// The flagship social card (GET /og/gitbills.png): the same bytes every time, rendered once.
+// The flagship social cards (GET /og/gitbills.png and GET /og/report.png): the same bytes every time, rendered once.
 let brandOgPng = null;
+let reportOgPng = null;
 export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null, a2a = null, deskAvailable = null}) {
   // Waves 79 and 80 without the network: AGENTS.md policies read through this handler's own outcome cache and budgets,
   // and standing from an empty store (every count 0, as everyone starts). The network has its own (lib/pilot/http.mjs).
   const agentsPolicyCache = createAgentsPolicyCache();
   const offlineStanding = createStandingStore();
-  // W82: a passport's public GitHub record without the network too (gitbills-standing.mjs fetchPublicGitHubStanding, over
+  // W82: a passport's public GitHub record without the network too (gitbills-standing.mjs fetchPublicGitHubStandingStatus, over
   // lib/pilot/github-public-fetch.mjs unless cfg brings its own fetchImpl), read only for a passport this answers; the
   // page waits at most GITHUB_RECORD_WAIT_MS and is drawn without it otherwise. cfg.githubPublicStanding: false turns it off.
-  const offlineGithubRecord = async (req, loginParam, query, {api = false} = {}) => {
-    if (cfg.githubPublicStanding === false) return null;
+  const offlineGithubStatus = async (req, loginParam, query, {api = false} = {}) => {
+    if (cfg.githubPublicStanding === false) return {record: null, status: 'disabled'};
     const login = standingPassportLogin({loginParam, query, api});
-    if (!login) return null;
-    return fetchPublicGitHubStanding(login, {fetchImpl: cfg.githubStandingFetch ?? cfg.fetchImpl ?? defaultPublicGitHubFetch, clientKey: clientIp(req),
+    if (!login) return {record: null, status: 'none'};
+    return fetchPublicGitHubStandingStatus(login, {fetchImpl: cfg.githubStandingFetch ?? cfg.fetchImpl ?? defaultPublicGitHubFetch, clientKey: clientIp(req),
       waitMs: cfg.githubStandingWaitMs ?? GITHUB_RECORD_WAIT_MS});
   };
   const send = (res, status, body, type = 'application/json; charset=utf-8', extra = {}) => {
@@ -443,13 +471,30 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
     // and never authenticate it (lib/pilot/http.mjs). The legacy desk's /api answers GET only, as before.
     const GH = req.method === 'GET' || req.method === 'HEAD';
     const hostName = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '');
-    const isGitBillsHost = GITBILLS_HOSTS.has(hostName);
-    if (isGitBillsHost && GITBILLS_SEALED_ROUTE_RE.test(p)) {
-      if (url.searchParams.get('format') === 'json') {
+    const isGitBillsHost = !LOCAL && GITBILLS_HOSTS.has(hostName);
+    if (isGitBillsHost && (GITBILLS_SEALED_API_RE.test(p) || GITBILLS_SEALED_UI_RE.test(p))) {
+      const wantsJson = p.startsWith('/pilot/') || p.startsWith('/api/') || url.searchParams.get('format') === 'json' || p.endsWith('.json') || p === '/a2a' || p === '/mcp';
+      if (wantsJson) {
         return send(res, 404, {error: 'not_found', message: 'Not found on GitBills.'}, undefined,
-          {'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex'});
+          {'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex', ...(p.startsWith('/pilot/') ? {'Access-Control-Allow-Origin': '*'} : {})});
       }
       return send(res, 404, renderGitBillsNotFoundPage(), HTML, GITBILLS_NOT_FOUND_HEADERS);
+    }
+    if (GH && isGitBillsHost && (p === '/gate' || p === '/gate/' || p === '/gitbills/gate' || p === '/gitbills/gate/')) {
+      return send(res, 302, '', TYPES['.txt'], {...SWAP_REDIRECT_HEADERS, Location: gitBillsGateRedirectLocation(url)});
+    }
+    let slashMatch;
+    if (GH && isGitBillsHost && (slashMatch = GITBILLS_TRAILING_SLASH_RE.exec(p))) {
+      const location = `${slashMatch[1]}${url.search}`;
+      if (location.startsWith('/') && !location.startsWith('//')) {
+        return send(res, 302, '', TYPES['.txt'], {...SWAP_REDIRECT_HEADERS, Location: location});
+      }
+    }
+    if (GH && isGitBillsHost && p === '/robots.txt') {
+      return send(res, 200, GITBILLS_ROBOTS_TXT, TYPES['.txt'], {'Cache-Control': 'public, max-age=300'});
+    }
+    if (GH && isGitBillsHost && p === '/favicon.svg') {
+      return send(res, 200, GITBILLS_FAVICON_SVG, TYPES['.svg'], {'Cache-Control': 'public, max-age=3600'});
     }
     if (GH && (p === '/gitbills/cases' || (p === '/cases' && isGitBillsHost))) {
       if (pilotRoutes?.gitBillsCasesPage) return pilotRoutes.gitBillsCasesPage(req, res, url, send, clientIp);
@@ -647,29 +692,37 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
     if (GH && (sm = /^\/(?:gitbills\/)?contributors(?:\/([^/]{1,160}))?$/.exec(p))) {
       const loginParam = sm[1] ?? null;
       if (pilotRoutes?.contributorsPage) return pilotRoutes.contributorsPage(req, res, loginParam, url, send, clientIp, {isGitBillsHost});
-      const githubPublicRecord = loginParam === null ? null : await offlineGithubRecord(req, loginParam, url.searchParams);
+      const gh = loginParam === null ? {record: null, status: 'none'} : await offlineGithubStatus(req, loginParam, url.searchParams);
+      let accountType = null;
+      const checkLogin = standingPassportLogin({loginParam, query: url.searchParams, api: false});
+      if (checkLogin && cfg.githubPublicStanding !== false && gh.status === 'unsearchable') {
+        const acc = await resolveGitHubAccount(checkLogin, {fetchImpl: cfg.githubAccountFetch ?? cfg.fetchImpl ?? defaultPublicGitHubFetch, includeRepos: false});
+        if (acc?.type === 'Organization') accountType = 'Organization';
+      }
       const r = createStandingResponse({loginParam, query: url.searchParams, store: offlineStanding, origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost,
-        githubPublicRecord});
+        githubPublicRecord: gh.record, githubSearchBusy: gh.status === 'busy' && accountType !== 'Organization', accountType});
       return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
     }
     // W82: /api/v1/standing/{login}, a passport as JSON (CORS *), with the login's public GitHub record when one is read.
     if (GH && (sm = /^\/api\/v1\/standing\/([^/]{1,160})$/.exec(p))) {
       if (pilotRoutes?.standingApi) return pilotRoutes.standingApi(req, res, sm[1], url, send, clientIp, {isGitBillsHost});
+      const gh = await offlineGithubStatus(req, sm[1], url.searchParams, {api: true});
       const r = createStandingApiResponse({loginParam: sm[1], query: url.searchParams, store: offlineStanding, origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN,
-        isGitBillsHost, githubPublicRecord: await offlineGithubRecord(req, sm[1], url.searchParams, {api: true})});
+        isGitBillsHost, githubPublicRecord: gh.record, githubSearchBusy: gh.status === 'busy'});
       return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
     }
     if (GH && (sm = /^\/badge\/standing\/([^/]{1,160})\.svg$/.exec(p))) {
       if (pilotRoutes?.standingBadge) return pilotRoutes.standingBadge(req, res, sm[1], send, clientIp);
       // W83-RT: the record only where the badge draws it, and never for a HEAD (no body to draw it in), as on the network.
       const wanted = req.method !== 'HEAD' && standingWantsGithubRecord({loginParam: sm[1], store: offlineStanding});
-      const r = createStandingBadgeResponse({loginParam: sm[1], store: offlineStanding, githubPublicRecord: wanted ? await offlineGithubRecord(req, sm[1], null) : null});
+      const gh = wanted ? await offlineGithubStatus(req, sm[1], null) : {record: null, status: 'none'};
+      const r = createStandingBadgeResponse({loginParam: sm[1], store: offlineStanding, githubPublicRecord: gh.record, githubSearchBusy: gh.status === 'busy'});
       return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
     }
     // W78/W80: the 1200x630 PNG social cards (lib/pilot/gitbills-png-og.mjs), which X, Slack, Discord, Telegram and
-    // LinkedIn all draw: GitBills' own, a pull request's receipt, a repository's queue and a contributor's standing. Each
-    // is drawn once and kept (W80-RT F-3), and a request whose If-None-Match names its ETag is a 304 with no body. On the
-    // network, lib/pilot/http.mjs spends the per-address read budget before anything is drawn.
+    // LinkedIn all draw: GitBills' own, the 100-PR blind holdout report's, a pull request's receipt, a repository's queue
+    // and a contributor's standing. Each is drawn once and kept (W80-RT F-3), and a request whose If-None-Match names its
+    // ETag is a 304 with no body. On the network, lib/pilot/http.mjs spends the per-address read budget before anything is drawn.
     const sendPng = r => (r.status === 200 && pngOgNotModified(req.headers['if-none-match'], r.headers.ETag)
       ? send(res, 304, null, r.headers['Content-Type'], r.headers) : send(res, r.status, r.body, r.headers['Content-Type'], r.headers));
     if (GH && p === GITBILLS_OG_IMAGE_PATH) {
@@ -677,10 +730,16 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
       brandOgPng.headers ??= pngOgHeaders(brandOgPng.body);
       return sendPng({status: 200, body: brandOgPng.body, headers: brandOgPng.headers});
     }
+    if (GH && p === GITBILLS_REPORT_OG_IMAGE_PATH) {
+      reportOgPng ??= {body: renderReportOgPng(), headers: null};
+      reportOgPng.headers ??= pngOgHeaders(reportOgPng.body);
+      return sendPng({status: 200, body: reportOgPng.body, headers: reportOgPng.headers});
+    }
     if (GH && (sm = /^\/og\/standing\/([^/]{1,160})\.png$/.exec(p))) {
       if (pilotRoutes?.standingPng) return pilotRoutes.standingPng(req, res, sm[1], send, clientIp);
       const wanted = standingWantsGithubRecord({loginParam: sm[1], store: offlineStanding, kind: 'card'});
-      return sendPng(createStandingCardResponse({loginParam: sm[1], store: offlineStanding, githubPublicRecord: wanted ? await offlineGithubRecord(req, sm[1], null) : null}));
+      const gh = wanted ? await offlineGithubStatus(req, sm[1], null) : {record: null, status: 'none'};
+      return sendPng(createStandingCardResponse({loginParam: sm[1], store: offlineStanding, githubPublicRecord: gh.record, githubSearchBusy: gh.status === 'busy'}));
     }
     const prPng = GH ? matchPrReceiptPngPath(p) : null;
     if (prPng) {
@@ -711,6 +770,10 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
     }
     if (GH && (p === '/gitbills/llms.txt' || (p === '/llms.txt' && !LOCAL && GITBILLS_HOSTS.has(hostName)))) {
       if (pilotRoutes?.gitBillsLlmsTxt) return pilotRoutes.gitBillsLlmsTxt(req, res, send, clientIp, {isGitBillsHost});
+      if (isGitBillsHost) {
+        return send(res, 200, renderPureGitBillsLlmsTxt(GITBILLS_ORIGIN), TYPES['.txt'],
+          {'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=300'});
+      }
       return send(res, 200, renderGitBillsLlmsTxt({total: 0, bills: []}, {total: 0, counters: []}, {isGitBillsHost}), TYPES['.txt'], {'Access-Control-Allow-Origin': '*'});
     }
     if (GH && (p === '/gitbills/scan' || (p === '/scan' && isGitBillsHost))) {
@@ -1046,6 +1109,18 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
       return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
     }
     const swap = GH ? matchUrlSwapPath(p, {isGitBillsHost}) : null;
+    if (swap?.kind === 'redirect' && swap.location.startsWith('/') && !swap.location.startsWith('//')) {
+      const fmt = url.searchParams.get('format') === 'json' ? '?format=json' : '';
+      return send(res, 302, '', TYPES['.txt'], {...SWAP_REDIRECT_HEADERS, Location: `${swap.location}${fmt}`});
+    }
+    if (swap?.kind === 'account') {
+      if (pilotRoutes?.urlSwapAccountPage) return pilotRoutes.urlSwapAccountPage(req, res, swap, url, send, clientIp, {isGitBillsHost});
+      const account = cfg.githubPublicStanding === false
+        ? {kind: 'unavailable', login: swap.login}
+        : await resolveGitHubAccount(swap.login, {fetchImpl: cfg.githubAccountFetch ?? cfg.fetchImpl ?? defaultPublicGitHubFetch});
+      const r = createUrlSwapAccountResponse(swap, url.searchParams, {account, origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost});
+      return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+    }
     if (swap?.kind === 'repo') {
       if (pilotRoutes?.urlSwapRepoPage) return pilotRoutes.urlSwapRepoPage(req, res, swap, url, send, clientIp, {isGitBillsHost});
       const r = createUrlSwapRepoResponse(swap, url.searchParams, {origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, client: CLIENT,
@@ -1057,7 +1132,12 @@ export function createHandler({service, mcp, cfg, publicDir, pilotRoutes = null,
       const r = prReceiptOfflineResponse(swap, url.searchParams, {kind: 'page', isGitBillsHost});
       return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
     }
-    if (!p.startsWith('/api/')) return send(res, 404, {error: 'not found'});
+    if (!p.startsWith('/api/')) {
+      if (GH && isGitBillsHost && url.searchParams.get('format') !== 'json' && !p.startsWith('/pilot/')) {
+        return send(res, 404, renderGitBillsNotFoundPage(), HTML, GITBILLS_NOT_FOUND_HEADERS);
+      }
+      return send(res, 404, {error: 'not found'});
+    }
     if (deskAvailable && !(await deskAvailable())) return send(res, 503, DESK_UNAVAILABLE);
     if (req.method === 'POST') {
       if (writesClosed) return send(res, 403, {error: 'writes_closed', message: 'the synthetic demo desk is read-only on this hosted deployment (fix inbox #64); the Valun network is under /pilot/v1 (see /skill.md)'});

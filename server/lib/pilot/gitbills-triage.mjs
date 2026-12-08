@@ -113,7 +113,7 @@ const deepFreeze = o => {
 
 export const TRIAGE_BUCKETS = deepFreeze([
   {id: 'attention_required', label: 'Attention required', short: 'need attention', next_step: 'Read these first.',
-    hint: 'Read these first: AI slop, an author denounced in VOUCHED.td, a high-risk security signal or a leaked secret.'},
+    hint: 'Read these first: AI slop, an author blocked by the repository\'s VOUCHED.td policy, a high-risk security signal or a leaked secret.'},
   {id: 'ready_for_review', label: 'Ready for review', short: 'ready for review', next_step: 'Review as usual.',
     hint: 'Standing verified (a maintainer, a vouched or returning contributor, or a known bot) and no high-risk signal: review as usual.'},
   {id: 'batch_triage_bursts_and_vendors', label: 'Batch triage: bursts and vendor listings', short: 'to triage as a batch', next_step: 'Triage them together.',
@@ -140,12 +140,12 @@ export const TRIAGE_DECISION_LABELS = deepFreeze({
   pass_microtask_clean: 'Clean micro-task',
   needs_endorsement_or_bond: 'Awaiting a vouch',
   reject_slop: 'AI slop',
-  reject_denounced_author: 'Author denounced in VOUCHED.td',
+  reject_denounced_author: 'Blocked by the repository\'s VOUCHED.td policy',
   revision_required_microtask: 'Needs revision',
 });
 const REASON_LABELS = deepFreeze({
   slop_detected: 'AI slop (Layer 1)',
-  denounced_author: 'author denounced in VOUCHED.td',
+  denounced_author: 'blocked by the repository\'s VOUCHED.td policy',
   security_signal: 'high-risk security signal',
   secret_findings: 'leaked secret pattern',
   trojan_source_bidi: 'hidden bidi characters (Trojan Source)',
@@ -202,7 +202,7 @@ const MAX_SIGNALS_SHOWN = 12;
 const MAX_PATHS_SHOWN = 12;
 const MAX_LOGINS_SHOWN = 100;
 const DIFF_CONCURRENCY = 6;
-const DEFAULT_VERSION = '0.9.28';
+const DEFAULT_VERSION = '0.9.29';
 const CLIENT_RE = /^valun==((?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,3}))$/;
 const OWNER_SEG_RE = /^[A-Za-z0-9_.-]{1,39}$/;
 const REPO_SEG_RE = /^[A-Za-z0-9_.-]{1,100}$/;
@@ -243,8 +243,8 @@ const clientVersion = client => (typeof client === 'string' && CLIENT_RE.exec(cl
 const initCommand = version => `npx --yes @fitzdoud/valun@${version} gate init --write`;
 const WORKFLOW_PATH = '.github/workflows/valun-gate.yml';
 const GITBILLS_WORKFLOW_PATH = '.github/workflows/gitbills.yml';
-const STANDALONE_RELEASE = 'v0.3.1';
-const STANDALONE_RELEASE_COMMIT = '627472c4c573a6f1f093bc640abc2db43a84f1d4';
+const STANDALONE_RELEASE = 'v0.3.2';
+const STANDALONE_RELEASE_COMMIT = '8fd3a9d4e83734751de2eb3374edc9e44a8a5595';
 const STANDALONE_APP_INSTALL_URL = 'https://github.com/apps/gitbills-pr-gate/installations/new';
 const STANDALONE_GH_EXTENSION_INSTALL_COMMAND = 'gh extension install fitzss/gh-bills';
 const isGitBillsOrigin = origin => {
@@ -1011,7 +1011,7 @@ export async function triagePublicGithubRepo(pilot, body, {
   now,
   fetchImpl = defaultPublicGitHubFetch,
   githubToken,
-  client = 'valun==0.9.28',
+  client = 'valun==0.9.29',
   actionSha,
   cache = null,
   cacheTtlMs = 60_000,
@@ -1396,7 +1396,7 @@ function triageClient(config) {
     var actions = el('p', null, 'cta');
     if (repo && n >= 1 && n === Math.floor(n)) {
       actions.appendChild(link('Open on GitHub', 'https://github.com/' + repo + '/pull/' + n, true));
-      actions.appendChild(link('Inspect on PR Gate', '/gate?pr=' + encodeURIComponent(repo + '#' + n), false));
+      actions.appendChild(link(isGitBills ? 'Open PR receipt' : 'Inspect on PR Gate', isGitBills ? '/' + repo + '/pull/' + n : '/gate?pr=' + encodeURIComponent(repo + '#' + n), false));
     }
     if (bucketId === 'batch_triage_bursts_and_vendors' || bucketId === 'newcomers_awaiting_vouch') {
       actions.appendChild(copyButton(vouchLine, 'Copy ' + vouchLine));
@@ -1742,13 +1742,17 @@ function urlSwapView(display, path, origin, gitBills) {
 function renderTriagePage(p, {isGitBillsHost, swap = null}) {
   const brand = isGitBillsHost ? 'GitBills' : 'Valun';
   const jsonPath = `${swap ? swap.path : TRIAGE_PAGE_PATH}?format=json`;
-  const ogImage = swap ? swap.ogImage : `${p.origin}/${isGitBillsHost ? 'gitbills-gate-og.png' : 'og.png'}`;
+  const ogImage = swap ? swap.ogImage : `${p.origin}/${isGitBillsHost ? 'og/gitbills.png' : 'og.png'}`;
   const ogAlt = isGitBillsHost ? OG_ALT : VALUN_OG_ALT;
   const limits = [...new Set([6, TRIAGE_DEFAULT_LIMIT, TRIAGE_MAX_LIMIT, p.selected_limit])].sort((a, b) => a - b);
   const options = limits.map(n => `<option value="${n}"${n === p.selected_limit ? ' selected' : ''}>${n}${n === TRIAGE_DEFAULT_LIMIT ? ' (default)' : ''}</option>`).join('');
   const presetButtons = p.presets.map(r => `<button class="btn" type="submit" name="repo" value="${esc(r)}" data-triage-preset="${esc(r)}">${esc(r)}</button>`).join('\n');
   const bucketItems = TRIAGE_BUCKETS.map(b => `<li><strong>${esc(b.label)}.</strong> ${esc(b.hint)}</li>`).join('\n');
   const ruleList = DEEP_STATIC_RULE_IDS.map(r => `<code>${esc(r)}</code>`).join(' ');
+  const loadingNote = swap || p.selected_repo
+    ? '<p class="note">Reading newest open pull requests live from GitHub API (zero checkout)...</p>'
+    : '';
+  const resultBox = `<div id="triage-result" aria-live="polite">${loadingNote}</div>\n`;
   const apiExample = [
     `curl -s ${p.origin}${TRIAGE_REPO_PATH} \\`,
     "  -H 'Content-Type: application/json' \\",
@@ -1772,6 +1776,7 @@ function renderTriagePage(p, {isGitBillsHost, swap = null}) {
 <meta property="og:title" content="${esc(swap?.title ?? SHORT_TITLE)}">
 <meta property="og:description" content="${esc(swap?.description ?? DESCRIPTION)}">
 <meta property="og:image" content="${esc(ogImage)}">
+<meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="${esc(ogAlt)}">
@@ -1798,7 +1803,7 @@ function renderTriagePage(p, {isGitBillsHost, swap = null}) {
 ${swap ? `${swap.banner}\n` : `<p class="note" id="triage-privacy"><span class="label">Read-only</span><strong>Zero checkout · No code run · No LLM.</strong> Each diff is read through GitHub's API and checked in memory by deterministic rules. Your team is recognized from the repository itself: who merged its recent pull requests, its CODEOWNERS and its VOUCHED.td, always read from the default branch, never from a pull request. Nothing is written anywhere: a result is kept in memory for a minute at most, so a shared link opens fast.</p>\n`}</header>
 
 <section class="launch-cta" aria-labelledby="run-head">
-${swap ? '<div id="triage-result" aria-live="polite"></div>\n' : ''}<h2 id="run-head">${swap ? 'Switch repository or queue depth' : 'Triage a repository'}</h2>
+${swap ? resultBox : ''}<h2 id="run-head">${swap ? 'Switch repository or queue depth' : 'Triage a repository'}</h2>
 <form id="triage-form" class="pr-form" method="get" action="${TRIAGE_PAGE_PATH}"${swap ? ` data-triage-repo="${esc(swap.repo)}"` : ''}>
 <label for="triage-repo">Public GitHub repository (owner/repo or its github.com address)</label>
 <input id="triage-repo" class="pr-input" name="repo" type="text" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="owner/repo" value="${esc(p.selected_repo ?? '')}">
@@ -1812,7 +1817,7 @@ ${presetButtons}
 </form>
 <p class="small">Queues change by the hour: every run reads GitHub at that moment.</p>
 <noscript><p class="note">The live triage needs this page's own script (${TRIAGE_SCRIPT_PATH}). Without it, send {"repo": "owner/repo"} as JSON to <code>POST ${TRIAGE_REPO_PATH}</code> (see the API section below).</p></noscript>
-${swap ? '' : '<div id="triage-result" aria-live="polite"></div>\n'}</section>
+${swap ? '' : resultBox}</section>
 
 <section class="section" aria-labelledby="buckets-head">
 <p class="eyebrow">Four action buckets</p>
@@ -1849,7 +1854,7 @@ ${bucketItems}
 <h2 id="install-head">Gate your queue in one command</h2>
 ${isGitBillsHost
   ? `<p class="measure">Install the zero-YAML GitBills GitHub App on the repositories you choose, or triage any queue from your terminal with the <code>gh</code> extension and PyPI CLI (<code>${esc(p.install.action_ref)}</code>). A maintainer's <code>/gitbills vouch</code> comment fast-tracks a clean newcomer.</p>
-<p class="cta"><a class="btn primary" href="/app">Install GitHub App</a> <button class="btn" type="button" data-copy="${esc(p.install.init_command)}">Copy setup command</button> <a class="btn" href="/gate">Open the PR Gate</a> <a class="btn" href="/check">Open Diff X-Ray</a></p>
+<p class="cta"><a class="btn primary" href="/app">Install GitHub App</a> <button class="btn" type="button" data-copy="${esc(p.install.init_command)}">Copy setup command</button> <a class="btn" href="/check">Open Diff X-Ray</a></p>
 <pre class="bill-cmd"><code>${esc(p.install.init_command)}</code></pre>
 <pre class="bill-cmd"><code>${esc(p.install.cli_command)}${p.selected_repo ? ` ${esc(p.selected_repo)}` : ''}</code></pre>
 ${p.github_app ? `<p class="note" id="triage-app"><span class="label">Zero YAML</span><strong>Or skip the workflow file:</strong> install the GitBills GitHub App on the repositories you choose, and every new pull request gets the same gate as one sticky comment and a check. <a href="${esc(p.github_app.install_url)}">Install GitHub App</a> &middot; <a href="${esc(p.github_app.hub_path)}">All three install paths</a></p>\n` : ''}`
@@ -1867,7 +1872,7 @@ ${p.github_app ? `<p class="note" id="triage-app"><span class="label">Zero YAML<
 </section>
 </article>
 </main>
-<footer class="foot"><p>${TRIAGE_PROTOCOL} · Layer 1: ${isGitBillsHost ? 'diff tripwire' : SLOP_GATE_PROTOCOL} · audit: ${AUDIT_PROTOCOL} · ${DEEP_STATIC_RULE_IDS.length} security rules · <a href="${esc(jsonPath)}">Data as JSON</a> · <a href="/gate">PR Gate</a> · <a href="/check">Diff X-Ray</a> · <a href="/study">452-PR study</a></p></footer>
+<footer class="foot"><p>${TRIAGE_PROTOCOL} · Layer 1: ${isGitBillsHost ? 'diff tripwire' : SLOP_GATE_PROTOCOL} · audit: ${AUDIT_PROTOCOL} · ${DEEP_STATIC_RULE_IDS.length} security rules · <a href="${esc(jsonPath)}">Data as JSON</a>${isGitBillsHost ? '' : ' · <a href="/gate">PR Gate</a>'} · <a href="/check">Diff X-Ray</a> · <a href="/study">452-PR study</a></p></footer>
 </body>
 </html>`;
 }
@@ -1884,7 +1889,7 @@ ${p.github_app ? `<p class="note" id="triage-app"><span class="label">Zero YAML<
 // /gitbills/owner/repo, CANONICAL_PATH_RE; anything else is ignored) becomes canonical_url and json_url; with
 // urlSwapBanner true and a repo, the page takes urlSwapView's titles, headline, banner and form attribute, and the
 // descriptor a url_swap object. Left out, the page and its JSON are byte for byte as before.
-export function createTriageResponse(query, {origin, isGitBillsHost = true, format = 'html', client = 'valun==0.9.28', actionSha, githubApp = null,
+export function createTriageResponse(query, {origin, isGitBillsHost = true, format = 'html', client = 'valun==0.9.29', actionSha, githubApp = null,
   canonicalPath = null, urlSwapBanner = false} = {}) {
   const gitBills = isGitBillsHost === true;
   const fallbackFormat = FORMATS.has(format) ? format : 'html';

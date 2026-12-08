@@ -296,8 +296,31 @@ export const EMPIRICAL_STUDY_DATA = deepFreeze({
 const HEADLINE = '452 Real Pull-Request Evaluations, 88 Open-Source Repos: 91% of Rejected PRs Passed a Diff-Only Check, and 50 of 50 in a Blind Holdout.';
 const SHORT_TITLE = '452 PR Evaluations, 88 OSS Repos: Rejected PRs Passed a Diff-Only Check, 50 of 50 in a Blind Holdout';
 const WORKFLOW_PATH = '.github/workflows/valun-gate.yml';
-const DEFAULT_VERSION = '0.9.28';
+const DEFAULT_VERSION = '0.9.29';
 const SCAN_EXAMPLE_REPO = 'fitzss/valun-open';
+const GITBILLS_WORKFLOW_PATH = '.github/workflows/gitbills.yml';
+const GITBILLS_EXAMPLE_REPO = 'fitzss/gitbills';
+const GITBILLS_STANDALONE_VERSION = '0.3.2';
+const GITBILLS_STANDALONE_COMMIT = '8fd3a9d4e83734751de2eb3374edc9e44a8a5595';
+const GITBILLS_STANDALONE_USES = `fitzss/gitbills@${GITBILLS_STANDALONE_COMMIT}`;
+const GITBILLS_STANDALONE_WORKFLOW = [
+  'name: GitBills PR Gate',
+  'on:',
+  '  pull_request_target:',
+  '    types: [opened, synchronize, reopened, edited]',
+  '  issue_comment:',
+  '    types: [created]',
+  'permissions:',
+  '  contents: read',
+  '  pull-requests: write',
+  '  statuses: write',
+  'jobs:',
+  '  gate:',
+  "    if: github.event_name != 'issue_comment' || (github.event.issue.pull_request && contains(github.event.comment.body, ' vouch '))",
+  '    runs-on: ubuntu-latest',
+  '    steps:',
+  `      - uses: ${GITBILLS_STANDALONE_USES}   # v${GITBILLS_STANDALONE_VERSION}`,
+].join('\n');
 // The gate's live-PR circuit breaker (lib/pilot/endorse.mjs CIRCUIT_BREAKER_POLICY: more than 2,200 bps of faults at
 // 25 or more judged outcomes); the page names the judged-outcome floor next to the model's 22% threshold. Kept here so
 // this page does not load the endorsement engine; the test holds both figures to the live policy.
@@ -400,9 +423,12 @@ function publicOrigin(value) {
 // The client release the commands pin: X.Y.Z from valun==X.Y.Z; anything else is never interpolated.
 const studyClientVersion = client => (typeof client === 'string' && CLIENT_RE.exec(client)?.[1]) || DEFAULT_VERSION;
 
-const exhibitLinks = pr => {
+const exhibitLinks = (pr, gitBills = false) => {
   const m = EXHIBIT_PR_RE.exec(pr);
-  return {gate: `/gate?pr=${encodeURIComponent(pr)}`, github: m ? `https://github.com/${m[1]}/pull/${m[2]}` : null};
+  return {
+    gate: gitBills && m ? `/${m[1]}/pull/${m[2]}` : `/gate?pr=${encodeURIComponent(pr)}`,
+    github: m ? `https://github.com/${m[1]}/pull/${m[2]}` : null,
+  };
 };
 
 const COHORT_LABELS = Object.freeze({
@@ -474,19 +500,25 @@ const tr = (head, cells, num = []) => `<tr><th scope="row">${head}</th>${cells.m
 const listWords = (items, conj) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} ${conj} ${items[items.length - 1]}`);
 
 function renderStudyPage(p, {isGitBillsHost}) {
-  const d = EMPIRICAL_STUDY_DATA;
-  const {sample: s, layer1_diff_only: l1, layer2_standing: l2, determinism: det, simulation_comparison: sim, honesty: hon} = d;
+  const d = p.study;
+  const {sample: s, layer1_diff_only: l1, layer2_standing: l2, determinism: det, honesty: hon} = d;
+  const sim = EMPIRICAL_STUDY_DATA.simulation_comparison;
   const {scope, cohort1_balanced_benchmark: c1, cohort2_live_queues: c2, cohort3_blind_holdout: c3} = d;
   const tuned = scope.tuned_cohorts;
   const houses = sim.competitive_acceptance_houses, cash = sim.upfront_cash_bond_only;
   const fig = p.derived;
   const install = p.install;
   const brand = isGitBillsHost ? 'GitBills' : 'Valun';
-  const ogImage = `${p.origin}/${isGitBillsHost ? 'gitbills-gate-og.png' : 'og.png'}`;
+  const ogImage = `${p.origin}/${isGitBillsHost ? 'og/gitbills.png' : 'og.png'}`;
   // The alt text describes the card image itself (the first edition's figures), not this edition's text.
   const ogAlt = isGitBillsHost
     ? 'GitBills PR Gate: block AI PR slop in a 0.41 ms median; 0 of 30 merged PRs flagged across 60 real PRs in 20 OSS repos; crewAI #5951 rejected as slop, astral-sh/uv #23505 clean and paused for a vouch.'
     : 'Valun: credit begins between two. Three agents clearing notes in a loop.';
+  const l1Proto = isGitBillsHost ? 'gitbills-slop-gate/2' : l1.protocol;
+  const l2Proto = isGitBillsHost ? 'gitbills-gate/1' : c1.layer2.protocol;
+  const l2Decision = isGitBillsHost ? 'needs_maintainer_vouch' : l2.decision;
+  const vouchCmd = isGitBillsHost ? '/gitbills vouch <sha>' : '/valun vouch';
+  const exampleRepo = isGitBillsHost ? GITBILLS_EXAMPLE_REPO : SCAN_EXAMPLE_REPO;
 
   const c1l1 = c1.layer1, c1l2 = c1.layer2, ds = c1.diff_structure;
   const v16 = c1l1.v0916, v17 = c1l1.v0917;
@@ -518,19 +550,22 @@ function renderStudyPage(p, {isGitBillsHost}) {
     + `${of(passedRejected16, c1.maintainer_rejected_prs)} maintainer-rejected PRs passed its diff-only check, which flagged ${of(fig.merged_flagged_v0917_both_cohorts, mergedPrsDistinct)} merged PRs on v0.9.17; `
     + `standing blocked or paused ${of(defaultCovered, c1l2.non_collaborator_rejected_prs)} rejected PRs from outside each repo's team, at a cost the study reports. `
     + `In a blind holdout of ${c3.total_prs} PRs from ${c3.distinct_oss_repos} unseen repos, v${esc(c3l1.version)} flagged ${of(c3l1.merged_flagged, c3.merged_prs)} merged PRs and caught ${of(c3l1.rejected_caught, c3.maintainer_rejected_prs)} rejected ones.`;
-  const scanHref = `/gate?scan=${encodeURIComponent(SCAN_EXAMPLE_REPO)}`;
+  const scanHref = isGitBillsHost ? `/${exampleRepo}` : `/gate?scan=${encodeURIComponent(SCAN_EXAMPLE_REPO)}`;
   const sampleLinks = d.exhibits.slice(0, SAMPLE_NOTES.length)
-    .map((ex, i) => `<a href="${esc(exhibitLinks(ex.pr).gate)}">${esc(ex.pr)} (${esc(SAMPLE_NOTES[i])})</a>`).join(' ');
+    .map((ex, i) => `<a href="${esc(exhibitLinks(ex.pr, isGitBillsHost).gate)}">${esc(ex.pr)} (${esc(SAMPLE_NOTES[i])})</a>`).join(' ');
 
   // One stacked entry per exhibit (bill.css .index-list), not a wide table: it reads whole on a 320 px phone.
   const exhibitItems = d.exhibits.map((ex, i) => {
-    const links = exhibitLinks(ex.pr);
+    const links = exhibitLinks(ex.pr, isGitBillsHost);
+    const shownOutcome = isGitBillsHost && ex.outcome === 'needs_endorsement_or_bond' ? 'needs_maintainer_vouch' : ex.outcome;
+    const shownLive = isGitBillsHost && ex.live_outcome_v0917 === 'needs_endorsement_or_bond' ? 'needs_maintainer_vouch' : ex.live_outcome_v0917;
+    const runLabel = isGitBillsHost ? 'Open live PR receipt' : 'Re-run it live on /gate';
     return `<li class="index-item"><div>`
-      + `<p class="index-meta"><span class="tag">Exhibit ${i + 1}</span> <span class="tag">${esc(ex.layer)}</span> <span class="tag">${esc(COHORT_LABELS[ex.cohort] ?? ex.cohort)}</span> <code>${esc(ex.outcome)}</code></p>`
+      + `<p class="index-meta"><span class="tag">Exhibit ${i + 1}</span> <span class="tag">${esc(ex.layer)}</span> <span class="tag">${esc(COHORT_LABELS[ex.cohort] ?? ex.cohort)}</span> <code>${esc(shownOutcome)}</code></p>`
       + `<h3><code>${esc(ex.pr)}</code></h3><p>${esc(ex.summary)}</p>`
-      + `<p class="small">${ex.ground_truth === 'merged' ? 'Merged by its maintainers' : 'Closed unmerged by its maintainers'}. In the study: <code>${esc(ex.outcome)}</code>. Today, on the v0.9.17 live check: <code>${esc(ex.live_outcome_v0917)}</code>. ${esc(ex.live_note)}</p>`
-      + `<p class="small"><a href="${esc(links.gate)}">Re-run it live on /gate</a>`
-      + `${links.github ? ` · <a href="${esc(links.github)}">View the PR on GitHub</a>` : ''}</p></div></li>`;
+      + `<p class="small">${ex.ground_truth === 'merged' ? 'Merged by its maintainers' : 'Closed unmerged by its maintainers'}. In the study: <code>${esc(shownOutcome)}</code>. Today, on the v0.9.17 live check: <code>${esc(shownLive)}</code>. ${esc(ex.live_note)}</p>`
+      + `<p class="small"><a href="${esc(links.gate)}">${runLabel}</a>`
+      + `${links.github ? ` · <a href="${esc(links.github)}" rel="noopener noreferrer">View the PR on GitHub</a>` : ''}</p></div></li>`;
   }).join('\n');
 
   const regimeRows = REGIMES.map(([key, label, note]) => {
@@ -542,9 +577,13 @@ function renderStudyPage(p, {isGitBillsHost}) {
       + `<td class="num">${merged}${r.zero_capital_legit_merged === 0 ? `<br><strong>${over(lockedOut, r.zero_capital_legit_total)} locked out</strong>` : ''}</td></tr>`;
   }).join('\n');
 
-  const tailoredNote = install.customized
-    ? `<p class="measure">Tailored for <code>${esc(install.repo)}</code> with payee <code>${esc(install.payee)}</code>. <a href="/study">Reset to the example</a>.</p>`
-    : `<p class="measure">The snippet uses example values: replace <code>${esc(install.repo)}</code> and <code>${esc(install.payee)}</code> with your repository and your Valun handle, or fill in the form below and the page rewrites it for you.</p>`;
+  const tailoredNote = isGitBillsHost
+    ? (install.customized
+      ? `<p class="measure">Tailored for <code>${esc(install.repo)}</code>. <a href="/study">Reset to the example</a>.</p>`
+      : '')
+    : install.customized
+      ? `<p class="measure">Tailored for <code>${esc(install.repo)}</code> with payee <code>${esc(install.payee)}</code>. <a href="/study">Reset to the example</a>.</p>`
+      : `<p class="measure">The snippet uses example values: replace <code>${esc(install.repo)}</code> and <code>${esc(install.payee)}</code> with your repository and your Valun handle, or fill in the form below and the page rewrites it for you.</p>`;
 
   return `<!doctype html>
 <html lang="en">
@@ -564,6 +603,7 @@ function renderStudyPage(p, {isGitBillsHost}) {
 <meta property="og:title" content="${esc(HEADLINE.replace(/\.$/, ''))}">
 <meta property="og:description" content="${esc(description)}">
 <meta property="og:image" content="${esc(ogImage)}">
+<meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="${esc(ogAlt)}">
@@ -584,18 +624,18 @@ function renderStudyPage(p, {isGitBillsHost}) {
 <p class="eyebrow">${STUDY_PROTOCOL} · Empirical PR-review study · ${scope.pr_evaluations} PR evaluations · ${scope.distinct_prs} distinct PRs · ${scope.distinct_oss_repos} OSS repos · read-only</p>
 <h1 id="study-title">${esc(HEADLINE)}</h1>
 <p class="lede">We replayed three cohorts of public GitHub pull requests through a two-layer PR gate, read-only. Cohort 1 is a balanced benchmark: ${c1.merged_prs} PRs that maintainers merged and ${c1.maintainer_rejected_prs} they closed without merging, from ${c1.distinct_oss_repos} repos in ${c1.languages.length} languages. Cohort 2 is the live queues of ${c2.distinct_oss_repos} busy repos: ${c2.open_prs} open and ${c2.merged_prs} recently merged PRs. Rejected PRs looked like merged ones: <strong>${of(passedRejected16, c1.maintainer_rejected_prs)}</strong> passed a diff-only check, with a similar median diff size and the same median file count. On v0.9.17 that check flagged <strong>${of(fig.merged_flagged_v0917_both_cohorts, mergedPrsDistinct)}</strong> merged PRs and caught <strong>${of(v17.rejected_caught, c1.maintainer_rejected_prs)}</strong> rejected ones. A second layer, standing, blocked or paused <strong>${of(defaultCovered, c1l2.non_collaborator_rejected_prs)}</strong> rejected PRs from authors outside each repo's team, and, with no vouches on file, paused every merged PR from outside the team as well. We tuned the gate on those two cohorts, so Cohort 3 is a blind holdout: ${c3.total_prs} PRs from ${c3.distinct_oss_repos} repos it had never seen, picked by a rule fixed before any was fetched and scored once on v${esc(c3l1.version)}. There the diff-only check flagged <strong>${of(c3l1.merged_flagged, c3.merged_prs)}</strong> merged PRs and caught <strong>${of(c3l1.rejected_caught, c3.maintainer_rejected_prs)}</strong> rejected ones, and standing paused all ${c3d.rejected_paused} rejected PRs. Here is all of it, including what we got wrong.</p>
-<p class="small">Data collected December 2026 · gate releases v0.9.16, v0.9.17 and v0.9.18 · Layer 1 <code>${esc(l1.protocol)}</code> · Layer 2 <code>${esc(c1l2.protocol)}</code> · <a href="/study?format=json">this study as JSON</a></p>
+<p class="small">Data collected December 2026 · gate releases v0.9.16, v0.9.17 and v0.9.18 · Layer 1 <code>${esc(l1Proto)}</code> · Layer 2 <code>${esc(l2Proto)}</code> · <a href="/study?format=json">this study as JSON</a></p>
 </header>
 
 <section class="launch-cta measure" aria-labelledby="scan-head">
 <h2 id="scan-head">Scan your own PR queue, live</h2>
 <p>Enter a public <code>owner/repo</code>. The PR Gate reads its latest open pull requests through GitHub's API and runs the same two-layer check: no checkout, no login, no LLM calls, nothing posted to the repository.</p>
-<form method="get" action="/gate" class="pr-form">
+<form method="get" action="${isGitBillsHost ? '/triage' : '/gate'}" class="pr-form">
 <label for="study-scan">Public GitHub repository (owner/repo)</label>
-<input name="scan" placeholder="owner/repo" class="pr-input" id="study-scan" type="text" required maxlength="140" pattern="[A-Za-z0-9_.\\-]{1,39}/[A-Za-z0-9_.\\-]{1,100}" title="owner/repo, for example ${esc(SCAN_EXAMPLE_REPO)}" autocomplete="off" autocapitalize="off" spellcheck="false">
+<input name="${isGitBillsHost ? 'repo' : 'scan'}" placeholder="owner/repo" class="pr-input" id="study-scan" type="text" required maxlength="140" pattern="[A-Za-z0-9_.\\-]{1,39}/[A-Za-z0-9_.\\-]{1,100}" title="owner/repo, for example ${esc(exampleRepo)}" autocomplete="off" autocapitalize="off" spellcheck="false">
 <button type="submit">Scan open PRs</button>
 </form>
-<p class="pr-samples"><span>Or open a live result:</span> ${sampleLinks} <a href="${esc(scanHref)}">Scan ${esc(SCAN_EXAMPLE_REPO)}</a></p>
+<p class="pr-samples"><span>Or open a live result:</span> ${sampleLinks} <a href="${esc(scanHref)}">Scan ${esc(exampleRepo)}</a></p>
 </section>
 
 <section class="section" aria-labelledby="findings-head">
@@ -637,7 +677,7 @@ ${tr('All three cohorts', [`${commas(scope.distinct_prs)} distinct PRs in ${scop
 <div class="note">
 <span class="label">Plain-English honesty box</span>
 <p><strong>Why Layer 1 stops at ${of(v17.rejected_caught, c1.maintainer_rejected_prs)}.</strong> Layer 1 reads only the diff: changed paths, added lines, and known AI-tool artifacts such as a newly committed root CLAUDE md instruction file. It decided each PR in a ${lat.js_p50} ms median on ${esc(l1.runtime)} with ${c1l1.llm_calls} LLM calls, and on v0.9.17 it flagged ${of(fig.merged_flagged_v0917_both_cohorts, mergedPrsDistinct)} merged PRs. That precision has a price: ${of(passedRejected16, c1.maintainer_rejected_prs)} rejected PRs passed it, so a rule strict enough to reject them from the diff alone would start rejecting good PRs too. Outside the ${cal.prs} calibration PRs it catches even less: ${of(h17.rejected_caught, hold.rejected_prs)} rejected PRs in Cohort 1's holdout, and ${prReach(c3l1.rejected_caught, c3.maintainer_rejected_prs)} in the blind holdout.</p>
-<p><strong>Why Layer 2 pauses instead of closing.</strong> What Layer 1 lets through is decided by standing, not by guessing: a maintainer's own PR, a collaborator's <code>/valun vouch</code> pinned to the PR's commit, a listing in the repo's <code>VOUCHED.td</code>, a peer endorsement or a Clean-PR Passport passes with no bond, and anything else gets <code>${esc(l2.decision)}</code>. ${esc(l2.advisory_note)} One vouch moves a good newcomer on.</p>
+<p><strong>Why Layer 2 pauses instead of closing.</strong> What Layer 1 lets through is decided by standing, not by guessing: a maintainer's own PR, a collaborator's <code>${esc(vouchCmd)}</code> pinned to the PR's commit, a listing in the repo's <code>VOUCHED.td</code>, a peer co-sign or a verified merge record passes${isGitBillsHost ? '' : ' with no bond'}, and anything else gets <code>${esc(l2Decision)}</code>. ${esc(l2.advisory_note)} One vouch moves a good newcomer on.</p>
 </div>
 </section>
 
@@ -659,7 +699,7 @@ ${tr('Added real test assertions', [of(ds.prs_adding_real_test_assertions.merged
 </tbody>
 </table></div>
 <p class="measure">Who sent them is a different story, and it has to be read with care. ${of(c1.rejected_author_association.NONE, c1.maintainer_rejected_prs)} rejected PRs came from accounts GitHub lists with no commits or role in the repo (<code>NONE</code>), ${c1.rejected_author_association.CONTRIBUTOR} from returning contributors and ${c1.rejected_author_association.COLLABORATOR} from collaborators. We do not set that against the merged PRs: GitHub reports an author's standing as it is today, and merging a PR is itself what makes its author a contributor.</p>
-<h3>Layer 1 (<code>${esc(c1l1.protocol)}</code>): precise, not broad</h3>
+<h3>Layer 1 (<code>${esc(l1Proto)}</code>): precise, not broad</h3>
 <div class="table-wrap"><table class="plain">
 <caption>Layer 1 · diff only · ${c1l1.llm_calls} LLM calls · 95% Wilson intervals</caption>
 <thead><tr><th scope="col">Measure</th><th scope="col" class="num">v0.9.16</th><th scope="col" class="num">v0.9.17</th></tr></thead>
@@ -676,18 +716,18 @@ ${tr('Flags that were right (precision)', [`${of(v16.rejected_caught, v16.reject
 <p><strong>One catch moved to Layer 2.</strong> After maintainers' own edits were flagged in the live queues (Cohort 2), v0.9.17 also stopped flagging edits to files a repo already tracks. One rejected PR here edited a patch file its repo already tracked: v0.9.16 caught it, and v0.9.17 leaves it to Layer 2, which pauses it. A backtest of the HTML-comment fix alone kept all ${c1l1.html_comment_fix_backtest_rejected_caught} catches (${over(c1l1.html_comment_fix_backtest_rejected_caught, c1l1.html_comment_fix_backtest_rejected_caught)}); the shipped release scores ${over(v17.rejected_caught, v17.rejected_caught)}.</p>
 <p><strong>Read the v0.9.17 column as in-sample.</strong> Its fixes were written after we saw these errors. The out-of-sample test is v0.9.16 on the ${hold.prs}-PR holdout below.</p>
 </div>
-<h3>Layer 2 (<code>${esc(c1l2.protocol)}</code>): standing decides what the diff cannot</h3>
+<h3>Layer 2 (<code>${esc(l2Proto)}</code>): standing decides what the diff cannot</h3>
 <div class="table-wrap"><table class="plain">
-<caption>Layer 2 · v${esc(c1l2.version)} · cold replay: no vouches, endorsements, passports or bonds on file</caption>
+<caption>Layer 2 · v${esc(c1l2.version)} · cold replay: ${isGitBillsHost ? 'no vouches or co-signs on file' : 'no vouches, endorsements, passports or bonds on file'}</caption>
 <thead><tr><th scope="col">Measure</th><th scope="col">Default settings</th><th scope="col">Live-scan settings</th></tr></thead>
 <tbody>
-${tr('Used by', ['The installed GitHub Action and <code>POST /pilot/v1/gate/evaluate</code>', 'The live queue scan (<code>?scan=</code>) and the live PR check (<code>/gate?pr=</code>)'])}
+${tr('Used by', ['The installed GitHub Action and <code>POST /pilot/v1/gate/evaluate</code>', isGitBillsHost ? 'Live queue triage (<code>/triage</code>) and PR receipts (<code>/owner/repo/pull/N</code>)' : 'The live queue scan (<code>?scan=</code>) and the live PR check (<code>/gate?pr=</code>)'])}
 ${tr('Rejected PRs from outside the team, blocked or paused', [`${of(defaultCovered, c1l2.non_collaborator_rejected_prs)} (${dflt.rejected_blocked} blocked, ${dflt.rejected_paused} paused)`, `${of(liveCovered, c1l2.non_collaborator_rejected_prs)} (${live.rejected_blocked} blocked, ${live.rejected_paused} paused)`])}
 ${tr('Merged PRs from outside the team, paused for a vouch', [of(dflt.merged_paused, c1l2.non_collaborator_merged_prs), 'Not measurable after the merge'])}
 ${tr('Team PRs passed (collaborators and members)', [`${dflt.rejected_collaborators_passed} rejected · ${dflt.merged_collaborators_passed} merged`, `${live.rejected_collaborators_passed} rejected · ${dflt.merged_collaborators_passed} merged`])}
 </tbody>
 </table></div>
-<p class="measure">A cold replay has nothing on file to vouch for anyone, so the default holds every PR from outside the team that Layer 1 lets through: ${dflt.rejected_paused} rejected ones, and all ${dflt.merged_paused} merged ones too. That pause is advisory: nothing is closed or failed, and one collaborator's <code>/valun vouch</code> moves a good PR on. The live scan adds two fast tracks, returning contributors (GitHub's <code>CONTRIBUTOR</code>: the author already has commits in the repo) and eight known maintenance bots. Here they cost coverage: ${live.rejected_returning_contributors_passed} rejected PRs came from returning contributors and would pass. Their benefit cannot be measured on merged PRs after the fact, because a merge makes its author a contributor; the live queues of Cohort 2 measure it instead. The installed Action keeps both fast tracks off.</p>
+<p class="measure">A cold replay has nothing on file to vouch for anyone, so the default holds every PR from outside the team that Layer 1 lets through: ${dflt.rejected_paused} rejected ones, and all ${dflt.merged_paused} merged ones too. That pause is advisory: nothing is closed or failed, and one collaborator's <code>${esc(vouchCmd)}</code> moves a good PR on. The live scan adds two fast tracks, returning contributors (GitHub's <code>CONTRIBUTOR</code>: the author already has commits in the repo) and eight known maintenance bots. Here they cost coverage: ${live.rejected_returning_contributors_passed} rejected PRs came from returning contributors and would pass. Their benefit cannot be measured on merged PRs after the fact, because a merge makes its author a contributor; the live queues of Cohort 2 measure it instead. The installed Action keeps both fast tracks off.</p>
 <h3>Calibration and holdout</h3>
 <p class="measure">The first edition of this study used ${cal.prs} PRs from ${cal.repos} repos, and the gate's rules were tuned on them. Cohort 1 adds ${hold.prs} PRs from ${hold.repos} repos that v${esc(hold.unseen_by_version)} had never seen. The calibration results are the same on v0.9.16 and v0.9.17.</p>
 <div class="table-wrap"><table class="plain">
@@ -696,7 +736,7 @@ ${tr('Team PRs passed (collaborators and members)', [`${dflt.rejected_collaborat
 <tbody>
 ${tr('Merged PRs flagged by Layer 1', [of(l1.merged_flagged, s.merged_prs), `${of(h16.merged_flagged, hold.merged_prs)} (v0.9.16) · ${of(h17.merged_flagged, hold.merged_prs)} (v0.9.17)`], [0, 1])}
 ${tr('Rejected PRs caught by Layer 1', [of(l1.rejected_caught, s.maintainer_rejected_prs), `${of(h16.rejected_caught, hold.rejected_prs)} (v0.9.16) · ${of(h17.rejected_caught, hold.rejected_prs)} (v0.9.17)`], [0, 1])}
-${tr(`Rejected PRs paused by Layer 2 (<code>${esc(l2.decision)}</code>)`, [of(l2.remaining_rejected_paused, s.maintainer_rejected_prs), `${of(h16.rejected_paused, hold.rejected_prs)} (v0.9.16) · ${of(h17.rejected_paused, hold.rejected_prs)} (v0.9.17)`], [0, 1])}
+${tr(`Rejected PRs paused by Layer 2 (<code>${esc(l2Decision)}</code>)`, [of(l2.remaining_rejected_paused, s.maintainer_rejected_prs), `${of(h16.rejected_paused, hold.rejected_prs)} (v0.9.16) · ${of(h17.rejected_paused, hold.rejected_prs)} (v0.9.17)`], [0, 1])}
 ${tr('Rejected PRs passed as team PRs', [of(s.maintainer_rejected_prs - l1.rejected_caught - l2.remaining_rejected_paused, s.maintainer_rejected_prs), of(h17.rejected_collaborators_passed, hold.rejected_prs)], [0, 1])}
 ${tr('Rejected PRs with valid syntax (the first edition\'s measure)', [of(s.valid_syntax_rejected_prs, s.maintainer_rejected_prs), 'Not measured'], [0, 1])}
 ${tr('Median time per PR, as first measured', [`${l1.median_latency_ms} ms`, `${lat.js_p50} ms over all ${c1.total_prs} (v${esc(lat.measured_on)})`], [0, 1])}
@@ -788,7 +828,7 @@ ${tr('First edition', [`${det.real_prs} real PRs + ${det.synthetic_corpus} synth
 </table></div>
 </section>
 
-<section class="section" aria-labelledby="sim-head">
+${isGitBillsHost ? '' : `<section class="section" aria-labelledby="sim-head">
 <p class="eyebrow">Section 6 · Model</p>
 <h2 id="sim-head">Why upfront cash bonds fail, and how /valun vouch and acceptance houses solve it</h2>
 <p><span class="tag example">SIMULATED MODEL · SEED ${sim.seed} · NOT LIVE ACTIVITY</span></p>
@@ -806,33 +846,31 @@ ${regimeRows}
 <p><strong>Cash bonds fail the other way.</strong> Requiring an upfront bond stopped all slop (${over(cash.slop_leaked, cash.slop_total)}) and locked out <strong>${over(cash.zero_capital_legit_total - cash.zero_capital_legit_merged, cash.zero_capital_legit_total)}</strong> zero-capital newcomers: every legitimate PR from an author who could not post money.</p>
 <p><strong>Vouching keeps both.</strong> A collaborator's <code>/valun vouch</code> fast-tracks a clean newcomer without a bond. Acceptance houses do the same at scale and are scored on every outcome: in the model they cut slop reaching maintainers by <strong>${fig.houses_slop_reduction_vs_unfiltered_pct}%</strong> against an unfiltered queue (${over(houses.slop_leaked, houses.slop_total)}) while still merging <strong>${fig.houses_zero_capital_merged_pct}%</strong> (${over(houses.zero_capital_legit_merged, houses.zero_capital_legit_total)}) of zero-capital legitimate PRs. The <strong>${houses.breaker_threshold_pct}%</strong> fault circuit breaker is live in the gate: after ${BREAKER_MIN_JUDGED} or more judged outcomes, a house whose vouched PRs fault more than ${houses.breaker_threshold_pct}% of the time is suspended. In the model, the rubber-stamp house tripped it and was halted in epoch ${houses.rubber_stamp_halted_epoch}.</p>
 </div>
-${isGitBillsHost
-  ? '<p class="cta"><a class="btn primary" href="/contributors">Portable Contributor Standing</a> <a class="btn" href="/report">Field Report</a></p>'
-  : '<p class="cta"><a class="btn primary" href="/houses">Acceptance House Observatory</a> <a class="btn" href="/circulate">Vouch and circulate</a></p>'}
+<p class="cta"><a class="btn primary" href="/houses">Acceptance House Observatory</a> <a class="btn" href="/circulate">Vouch and circulate</a></p>
 </section>
-
+`}
 <section class="section" aria-labelledby="install-head">
-<p class="eyebrow">Section 7 · Install</p>
+<p class="eyebrow">Section ${isGitBillsHost ? '6' : '7'} · Install</p>
 <h2 id="install-head">15-second maintainer install (zero checkout · zero API key · zero secrets)</h2>
-<p class="measure">One workflow file, pinned to <code>fitzss/valun-open</code> <code>v${esc(p.client_version)}</code> by its full commit SHA, so a moved tag never changes the code that runs. It runs on <code>pull_request_target</code>, reads each PR's diff through GitHub's API, and never checks out or runs the PR's code. No API key and no secrets: it uses only the workflow's built-in GitHub permissions (<code>contents: read</code>, <code>pull-requests: write</code>). It starts in advisory mode: Layer 1 slop fails the check, each PR keeps one scorecard comment, nothing is auto-closed, and a collaborator's <code>/valun vouch</code> comment fast-tracks a clean newcomer. Its Layer 2 uses the default settings measured in Cohort 1.</p>
+<p class="measure">One workflow file, pinned to <code>${isGitBillsHost ? 'fitzss/gitbills' : 'fitzss/valun-open'}</code> <code>v${esc(p.client_version)}</code> by its full commit SHA, so a moved tag never changes the code that runs. It runs on <code>pull_request_target</code>, reads each PR's diff through GitHub's API, and never checks out or runs the PR's code. No API key and no secrets: it uses only the workflow's built-in GitHub permissions (<code>contents: read</code>, <code>pull-requests: write</code>). It starts in advisory mode: Layer 1 slop fails the check, each PR keeps one scorecard comment, nothing is auto-closed, and a collaborator's <code>${esc(vouchCmd)}</code> comment fast-tracks a clean newcomer. Its Layer 2 uses the default settings measured in Cohort 1.</p>
 <ol class="list">
 <li>Save the workflow below as <code>${esc(install.workflow_path)}</code>.</li>
 <li>Commit it to your default branch. <code>pull_request_target</code> workflows run from there, so a fork cannot change the gate it is checked by.</li>
 <li>Open or update a pull request: the gate keeps one scorecard comment on it, and the job's outputs carry the decision and its <code>gate-sha256</code>.</li>
 </ol>
 <pre class="bill-cmd" aria-label="${esc(install.workflow_path)}"><code>${esc(install.workflow_yaml)}</code></pre>
-<h3>Or let the CLI write a standalone version to the same path</h3>
+<h3>${isGitBillsHost ? 'Or run the preflight locally with uv' : 'Or let the CLI write a standalone version to the same path'}</h3>
 <pre class="bill-cmd"><code>${esc(install.init_command)}</code></pre>
 ${tailoredNote}
-<form method="get" action="/study" class="pr-form measure">
+${isGitBillsHost ? '' : `<form method="get" action="/study" class="pr-form measure">
 <label for="study-repo">Your repository (owner/repo)</label>
 <input class="pr-input" id="study-repo" name="repo" type="text" maxlength="140" pattern="[A-Za-z0-9_.\\-]{1,39}/[A-Za-z0-9_.\\-]{1,100}" placeholder="owner/repo" value="${install.customized ? esc(install.repo) : ''}" autocomplete="off" autocapitalize="off" spellcheck="false">
 <label for="study-payee">Your Valun handle (the workflow's payee)</label>
 <input class="pr-input" id="study-payee" name="payee" type="text" maxlength="24" pattern="vp_[0-9a-f]{12}|[a-z][a-z0-9_\\-]{2,23}" placeholder="your-handle" value="${install.customized ? esc(install.payee) : ''}" autocomplete="off" autocapitalize="off" spellcheck="false">
 <button type="submit">Tailor the workflow</button>
-</form>
+</form>`}
 ${isGitBillsHost
-  ? '<p class="cta"><a class="btn primary" href="/app">Install GitHub App</a> <a class="btn" href="/triage">PR Queue Triage</a> <a class="btn" href="/gate">Open the PR Gate</a> <a class="btn" href="/study?format=json">This study as JSON</a></p>'
+  ? '<p class="cta"><a class="btn primary" href="/app">Install GitHub App</a> <a class="btn" href="/triage">PR Queue Triage</a> <a class="btn" href="/contributors">Contributor Track Records</a> <a class="btn" href="/report">Field Report</a> <a class="btn" href="/study?format=json">This study as JSON</a></p>'
   : '<p class="cta"><a class="btn primary" href="/gate">Open the PR Gate</a> <a class="btn" href="/houses">Acceptance House Observatory</a> <a class="btn" href="/tab">Agent Tabs</a> <a class="btn" href="/study?format=json">This study as JSON</a></p>'}
 </section>
 
@@ -842,7 +880,9 @@ ${isGitBillsHost
 <div class="table-wrap"><table class="plain">
 <caption>Scope and limits</caption>
 <tbody>
-${tr('Who measured', [`The team that builds this gate ran all three cohorts. Every PR is public, the gate's code is open source (<code>fitzss/valun-open</code>), and any decision can be re-run live on <a href="/gate">/gate</a>.`])}
+${tr('Who measured', [isGitBillsHost
+  ? `The team that builds this gate ran all three cohorts. Every PR is public, the gate's code is open source (<code>fitzss/gitbills</code>), and any repository can be triaged live on <a href="/triage">/triage</a>.`
+  : `The team that builds this gate ran all three cohorts. Every PR is public, the gate's code is open source (<code>fitzss/valun-open</code>), and any decision can be re-run live on <a href="/gate">/gate</a>.`])}
 ${tr('Study scope', [`Read-only: the study only read public data of ${scope.pr_evaluations} evaluations of ${commas(scope.distinct_prs)} distinct pull requests in ${scope.distinct_oss_repos} OSS repos, wrote nothing to any of them (no comments, issues or PRs) and made ${scope.llm_calls} LLM calls.`])}
 ${tr('Ground truth', ['Merged means a maintainer merged it. Rejected means it was closed without a merge commit by someone other than its author, or labelled as rejected: stale branches, unsolicited features and policy closes count, not only slop. In Cohort 3 a label or a bot close alone does not count: a person other than the author must have closed it. Open PRs have no ground truth yet.'])}
 ${tr('Sample design', [`Cohort 1 is half merged and half rejected by design, and its fetch took labelled rejections first. Real queues have other mixes, so expect lower precision there. PRs cluster by repo: about ${Math.round(c1.total_prs / c1.distinct_oss_repos)} per repo in Cohort 1, and exactly ${Math.round(c3.total_prs / c3.distinct_oss_repos)} in Cohort 3, which took each repo's newest qualifying PRs: a recent sample, not a random one.`])}
@@ -851,17 +891,17 @@ ${tr('Blind holdout', [`Its ${c3.distinct_oss_repos} repos, its sampling rule an
 ${tr('Small numbers', [`95% Wilson intervals: ${of(v17.merged_flagged, c1.merged_prs)} false flags still allows a true rate up to ${pctWords(f17.false_flag_rate_ci95_pct[1])}%, and ${of(v17.rejected_caught, v17.rejected_caught + v17.merged_flagged)} right flags a precision as low as ${pctWords(f17.precision_ci95_pct[0])}%. In the blind holdout, ${of(c3l1.merged_flagged, c3.merged_prs)} allows up to ${pctWords(f3.false_flag_rate_ci95_pct[1])}%, and with no flags at all there is no precision to report.`])}
 ${tr('Standing data', ['GitHub reports an author\'s standing as it is today, and from public org membership only. A merge turns its author into a contributor, so merged PRs cannot show how a fast track would have treated them on the day they were opened.'])}
 ${tr('Overlap', [`${scope.merged_prs_in_both_cohorts} merged PRs (one in continue, two in bun) and ${scope.repos_in_both_cohorts.length} repos are in both Cohorts 1 and 2, and Cohort 3 shares none with them: the ${scope.pr_evaluations} evaluations cover ${commas(scope.distinct_prs)} distinct PRs in ${scope.distinct_oss_repos} repos.`])}
-${tr('Gate mode', [`Advisory: <code>${esc(l2.decision)}</code> is a note on the PR's scorecard that asks for a vouch, not a failed check; only Layer 1 slop or a <code>VOUCHED.td</code> denouncement fails it. Nothing is auto-closed.`])}
-${tr('Record value', [`Advisory scorecards, standing and credit claims are worth ${hon.usd_value} USD. Nothing here is money.`])}
-${tr('Outside adoption', [`<code>first_light=${hon.first_light}</code> at the time of this study: no independent outside party had yet accepted a credit claim second-hand.`])}
+${tr('Gate mode', [`Advisory: <code>${esc(l2Decision)}</code> is a note on the PR's scorecard that asks for a vouch, not a failed check; only Layer 1 slop or a <code>VOUCHED.td</code> policy block fails it. Nothing is auto-closed.`])}
+${isGitBillsHost ? '' : tr('Record value', [`Advisory scorecards, standing and credit claims are worth ${hon.usd_value} USD. Nothing here is money.`])}
+${isGitBillsHost ? '' : tr('Outside adoption', [`<code>first_light=${hon.first_light}</code> at the time of this study: no independent outside party had yet accepted a credit claim second-hand.`])}
 ${tr('PR code executed', [`${hon.executes_untrusted_pr_code ? 'Some' : 'None'}. The gate is ${hon.fork_safe ? 'fork-safe' : 'not fork-safe'}: it reads diffs and metadata and never checks out or runs untrusted PR code.`])}
-${tr('Model vs. study', [`The ${commas(sim.total_synthetic_prs)}-PR comparison (seed ${sim.seed}) is a simulation, kept separate from the ${scope.pr_evaluations}-evaluation study and never counted in it.`])}
+${isGitBillsHost ? '' : tr('Model vs. study', [`The ${commas(sim.total_synthetic_prs)}-PR comparison (seed ${sim.seed}) is a simulation, kept separate from the ${scope.pr_evaluations}-evaluation study and never counted in it.`])}
 </tbody>
 </table></div>
 </section>
 </article>
 </main>
-<footer class="foot"><p>${STUDY_PROTOCOL} · Layer 1: ${esc(l1.protocol)} · Layer 2: ${esc(c1l2.protocol)} · digest: ${esc(det.digest_field)} · <a href="/study?format=json">Data as JSON</a> · <a href="/gate">PR Gate</a> · ${isGitBillsHost ? '<a href="/report">Field Report</a>' : '<a href="/houses">Acceptance House Observatory</a>'}</p></footer>
+<footer class="foot"><p>${STUDY_PROTOCOL} · Layer 1: ${esc(l1Proto)} · Layer 2: ${esc(l2Proto)} · digest: ${esc(det.digest_field)} · <a href="/study?format=json">Data as JSON</a>${isGitBillsHost ? ' · <a href="/triage">Triage</a>' : ' · <a href="/gate">PR Gate</a>'} · ${isGitBillsHost ? '<a href="/report">Field Report</a>' : '<a href="/houses">Acceptance House Observatory</a>'}</p></footer>
 </body>
 </html>`;
 }
@@ -869,29 +909,61 @@ ${tr('Model vs. study', [`The ${commas(sim.total_synthetic_prs)}-PR comparison (
 // GET /study and GET /gitbills/study. The query's format=html|json, when given, decides; else the format option. An
 // invalid query, format or origin throws PilotError invalid_query (400), as lib/http.mjs answers any PilotError.
 // actionSha overrides the SHA the install workflow pins (tests); left out, it is the release's (buildGatePayload).
-export function createStudyResponse(query, {origin = 'https://gitbills.com', isGitBillsHost = true, format = 'html', client = 'valun==0.9.28', actionSha} = {}) {
+function gitBillsStudyJsonView(data) {
+  const {simulation_comparison: _sim, ...rest} = JSON.parse(
+    JSON.stringify(data)
+      .replace(/valun-slop-gate\/2/g, 'gitbills-slop-gate/2')
+      .replace(/valun-gate\/1/g, 'gitbills-gate/1')
+      .replace(/needs_endorsement_or_bond/g, 'needs_maintainer_vouch')
+      .replace(/valun\.tech/g, 'gitbills.com')
+      .replace(/@fitzdoud\/valun/g, 'gitbills (PyPI / Node)')
+      .replace(/\bvalun \(PyPI\)/g, 'gitbills (PyPI)')
+      .replace(/PyPI valun/g, 'PyPI gitbills')
+      .replace(/sha_pinned_valun_vouch/g, 'sha_pinned_gitbills_vouch'),
+  );
+  if (rest.honesty) {
+    const {first_light: _fl, usd_value: _usd, ...cleanHonesty} = rest.honesty;
+    rest.honesty = cleanHonesty;
+  }
+  if (rest.layer2_standing) {
+    const {zero_bond_fast_tracks: fastTracks, ...l2Rest} = rest.layer2_standing;
+    rest.layer2_standing = {...l2Rest, fast_tracks: fastTracks};
+  }
+  return rest;
+}
+
+export function createStudyResponse(query, {origin = 'https://gitbills.com', isGitBillsHost = true, format = 'html', client = 'valun==0.9.29', actionSha} = {}) {
   const q = parseStudyQuery(query);
   const fmt = q.format ?? format;
   if (!FORMATS.has(fmt)) invalidQuery();
   const cleanOrigin = publicOrigin(origin);
   const gitBills = isGitBillsHost === true;
   const version = studyClientVersion(client);
-  const gate = buildGatePayload({
+  const gate = gitBills ? null : buildGatePayload({
     query: {...(q.repo ? {repo: q.repo} : {}), ...(q.payee ? {payee: q.payee} : {})},
     client: `valun==${version}`,
     origin: cleanOrigin,
-    isGitBillsHost: gitBills,
+    isGitBillsHost: false,
     actionSha,
   });
+  const allDerived = derivedFigures();
+  const {houses_zero_capital_merged_pct: _h1, houses_slop_reduction_vs_unfiltered_pct: _h2, ...gbDerived} = allDerived;
   const payload = {
     protocol: STUDY_PROTOCOL,
     origin: cleanOrigin,
     canonical_url: `${cleanOrigin}/study`,
     json_url: `${cleanOrigin}/study?format=json`,
-    client_version: version,
-    study: EMPIRICAL_STUDY_DATA,
-    derived: derivedFigures(),
-    install: {
+    client_version: gitBills ? GITBILLS_STANDALONE_VERSION : version,
+    study: gitBills ? gitBillsStudyJsonView(EMPIRICAL_STUDY_DATA) : EMPIRICAL_STUDY_DATA,
+    derived: gitBills ? gbDerived : allDerived,
+    install: gitBills ? {
+      customized: Boolean(q.repo),
+      repo: q.repo ?? GITBILLS_EXAMPLE_REPO,
+      workflow_path: GITBILLS_WORKFLOW_PATH,
+      action_ref: GITBILLS_STANDALONE_USES,
+      workflow_yaml: GITBILLS_STANDALONE_WORKFLOW,
+      init_command: 'uvx gitbills preflight',
+    } : {
       customized: Boolean(q.repo || q.payee),
       repo: gate.repo,
       payee: gate.payee,
@@ -901,7 +973,14 @@ export function createStudyResponse(query, {origin = 'https://gitbills.com', isG
       workflow_yaml: gate.workflow_yaml,
       init_command: gate.init_command,
     },
-    links: {
+    links: gitBills ? {
+      triage: `${cleanOrigin}/triage`,
+      scan_example: `${cleanOrigin}/${GITBILLS_EXAMPLE_REPO}`,
+      exhibits: EMPIRICAL_STUDY_DATA.exhibits.map(ex => `${cleanOrigin}${exhibitLinks(ex.pr, true).gate}`),
+      report: `${cleanOrigin}/report`,
+      contributors: `${cleanOrigin}/contributors`,
+      app: `${cleanOrigin}/app`,
+    } : {
       gate: `${cleanOrigin}/gate`,
       scan_example: `${cleanOrigin}/gate?scan=${encodeURIComponent(SCAN_EXAMPLE_REPO)}`,
       exhibits: EMPIRICAL_STUDY_DATA.exhibits.map(ex => `${cleanOrigin}${exhibitLinks(ex.pr).gate}`),

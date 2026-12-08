@@ -670,7 +670,7 @@ export async function fetchDefaultBranchVouchedTd(owner, repoName, defaultBranch
   fetchImpl = defaultPublicGitHubFetch,
   githubToken,
   timeoutMs = 8000,
-  client = 'valun==0.9.28',
+  client = 'valun==0.9.29',
 } = {}) {
   if (typeof owner !== 'string' || !OWNER_SEG_RE.test(owner) || owner === '.' || owner === '..'
     || typeof repoName !== 'string' || !REPO_SEG_RE.test(repoName) || repoName === '.' || repoName === '..'
@@ -680,7 +680,7 @@ export async function fetchDefaultBranchVouchedTd(owner, repoName, defaultBranch
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
   const hasToken = typeof githubToken === 'string' && githubToken.trim().length > 0;
   const headers = {
-    'User-Agent': `valun-gate/${versionMatch ? versionMatch[1] : '0.9.28'}`,
+    'User-Agent': `valun-gate/${versionMatch ? versionMatch[1] : '0.9.29'}`,
     'X-GitHub-Api-Version': '2022-11-28',
     Accept: 'application/vnd.github.raw+json',
     ...(hasToken ? {Authorization: `Bearer ${githubToken.trim()}`} : {}),
@@ -723,10 +723,10 @@ export async function fetchPublicGithubPr(parsed, {
   maxDiffBytes = MAX_DIFF_BYTES,
   maxMetaBytes = MAX_PR_META_BYTES,
   timeoutMs = 8000,
-  client = 'valun==0.9.28',
+  client = 'valun==0.9.29',
 } = {}) {
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
-  const version = versionMatch ? versionMatch[1] : '0.9.28';
+  const version = versionMatch ? versionMatch[1] : '0.9.29';
   const apiUrl = `${GITHUB_API_ORIGIN}/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo_name)}/pulls/${parsed.pr_number}`;
   const hasToken = typeof githubToken === 'string' && githubToken.trim().length > 0;
   const baseHeaders = {
@@ -828,7 +828,7 @@ export async function evaluatePublicGithubPrUrl(pilot, input = {}, {
   now,
   fetchImpl = defaultPublicGitHubFetch,
   githubToken,
-  client = 'valun==0.9.28',
+  client = 'valun==0.9.29',
   cache = null,
   cacheTtlMs = 60_000,
   cacheMaxEntries = 256,
@@ -891,7 +891,7 @@ export async function evaluatePublicGithubPrUrl(pilot, input = {}, {
   }, {origin, now});
 
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
-  const version = versionMatch ? versionMatch[1] : '0.9.28';
+  const version = versionMatch ? versionMatch[1] : '0.9.29';
   const maint = typeof input.maintainer_handle === 'string' && HANDLE_RE.test(input.maintainer_handle.trim())
     ? input.maintainer_handle.trim()
     : 'valun-auditor';
@@ -953,7 +953,7 @@ export async function scanPublicGithubRepoQueue(pilot, input = {}, {
   now,
   fetchImpl = defaultPublicGitHubFetch,
   githubToken,
-  client = 'valun==0.9.28',
+  client = 'valun==0.9.29',
   timeoutMs = 8000,
   cache = null,
   cacheTtlMs = 60_000,
@@ -996,7 +996,7 @@ export async function scanPublicGithubRepoQueue(pilot, input = {}, {
     }
   }
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(String(client || ''));
-  const version = versionMatch ? versionMatch[1] : '0.9.28';
+  const version = versionMatch ? versionMatch[1] : '0.9.29';
   const hasToken = typeof githubToken === 'string' && githubToken.trim().length > 0;
   const baseHeaders = {
     'User-Agent': `valun-gate/${version}`,

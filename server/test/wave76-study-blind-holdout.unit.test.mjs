@@ -272,7 +272,7 @@ test('derived Cohort 3 rates come from the counts, an independent Wilson formula
   assert.equal(d.cohort3_layer1_v0918.precision_pct, null);
   assert.equal(d.cohort3_layer1_v0918.precision_ci95_pct, null);
   // The JSON carries Cohort 3 and the derived figures as they are.
-  const j = JSON.parse(createStudyResponse('format=json').body);
+  const j = JSON.parse(createStudyResponse('format=json', {isGitBillsHost: false}).body);
   assert.deepEqual(j.study.cohort3_blind_holdout, JSON.parse(JSON.stringify(C3)));
   assert.deepEqual(j.derived.cohort3_layer1_v0918, d.cohort3_layer1_v0918);
 });
@@ -342,14 +342,18 @@ test('the page states the third edition and its blind holdout on both hosts, in 
       `Section 5 ${MID} Exhibits and parity`,
       'On v0.9.18 they agree on all 100 blind-holdout PRs, for both gate_sha256 and slop_gate_sha256 (100/100).',
       `Cohort 3 ${MID} v0.9.18 server JS ${MID} JS client at the v0.9.18 tag ${MID} Python client at the v0.9.18 tag ${MID} also slop_gate_sha256 100/100`,
-      `Section 6 ${MID} Model`, `2,000 synthetic PRs ${MID} separate from the 452-evaluation study ${MID} never counted in it`,
-      `Section 7 ${MID} Install`,
+      ...(h.opts.isGitBillsHost
+        ? [`Section 6 ${MID} Install`]
+        : [`Section 6 ${MID} Model`, `2,000 synthetic PRs ${MID} separate from the 452-evaluation study ${MID} never counted in it`, `Section 7 ${MID} Install`]),
     ]) assert.ok(text.includes(s), `${h.name}: ${s}`);
     // The badge row: the in-sample figure, then the blind holdout's, each with its own value.
     assert.match(html, /<span class="label">Merged PRs flagged in the blind holdout<\/span><span class="index-amount">0 of 50<\/span>/);
     // Sections in reading order, the blind holdout after both cohorts it was kept apart from and before the exhibits.
     const at = id => html.indexOf(`id="${id}"`);
-    const order = ['findings-head', 'cohort1-head', 'cohort2-head', 'holdout-head', 'exhibits-head', 'sim-head', 'install-head', 'honesty-head'].map(at);
+    const ids = h.opts.isGitBillsHost
+      ? ['findings-head', 'cohort1-head', 'cohort2-head', 'holdout-head', 'exhibits-head', 'install-head', 'honesty-head']
+      : ['findings-head', 'cohort1-head', 'cohort2-head', 'holdout-head', 'exhibits-head', 'sim-head', 'install-head', 'honesty-head'];
+    const order = ids.map(at);
     assert.ok(order.every((v, i) => v > 0 && (i === 0 || v > order[i - 1])), `${h.name}: ${order}`);
     // The holdout section's two tables are plain three-column tables, as every table on the page.
     const section = html.slice(at('holdout-head'), at('exhibits-head'));

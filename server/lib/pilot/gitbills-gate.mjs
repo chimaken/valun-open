@@ -154,10 +154,10 @@ function parseGateQuery(query) {
   return {repo, payee, ref, pr, scan};
 }
 
-export function buildGatePayload({query, client = 'valun==0.9.28', origin, isGitBillsHost = false, actionSha = ACTION_COMMIT_SHA} = {}) {
+export function buildGatePayload({query, client = 'valun==0.9.29', origin, isGitBillsHost = false, actionSha = ACTION_COMMIT_SHA} = {}) {
   const {repo, payee, ref, pr, scan} = parseGateQuery(query);
   const versionMatch = /^valun==([0-9]+\.[0-9]+\.[0-9]+)$/.exec(client);
-  const version = versionMatch ? versionMatch[1] : '0.9.28';
+  const version = versionMatch ? versionMatch[1] : '0.9.29';
   const action = valunActionPin(version, actionSha);
   const effectiveRepo = repo ?? 'example-org/example-repo';
   const effectivePayee = payee ?? 'valun-auditor';
@@ -568,9 +568,9 @@ export function renderGatePage(payload, {isGitBillsHost = false, valunShell = fa
     ogParams.set('repo', payload.repo);
   }
   const ogImageUrl = isGitBillsHost
-    ? `${cleanOrigin}/gitbills-gate-og.png`
+    ? `${cleanOrigin}/og/gitbills.png`
     : `${cleanOrigin}/og/gate.svg${ogParams.toString() ? `?${ogParams.toString()}` : ''}`;
-  const twitterImageUrl = `${cleanOrigin}/gitbills-gate-og.png`;
+  const twitterImageUrl = `${cleanOrigin}/${isGitBillsHost ? 'og/gitbills.png' : 'gitbills-gate-og.png'}`;
   const brandName = valun ? 'Valun' : 'GitBills';
   const canonicalUrl = `${cleanOrigin}${pagePath}`;
   const ogTitle = `${brandName} PR Gate — Block AI PR Slop in 0.41ms Median (0 of 30 Merged PRs Flagged)`;
@@ -704,7 +704,7 @@ ${scorecardHtml}
 </html>`;
 }
 
-export function createGateResponse(query, {isGitBillsHost = false, valunShell = false, origin, format = 'html', client = 'valun==0.9.28', underwriterScorecard = null, actionSha = ACTION_COMMIT_SHA} = {}) {
+export function createGateResponse(query, {isGitBillsHost = false, valunShell = false, origin, format = 'html', client = 'valun==0.9.29', underwriterScorecard = null, actionSha = ACTION_COMMIT_SHA} = {}) {
   try {
     if (!['html', 'json'].includes(format)) invalidQuery();
     const payload = buildGatePayload({query, client, origin, isGitBillsHost, actionSha});

@@ -57,7 +57,7 @@ test('Wave 40 (Wave 78): gitbills.com\'s / is GitBills\' own front door; /bounti
     assert.equal(res.status, 200, host);
     assert.match(res.headers['Content-Type'] ?? '', /^text\/html/);
     assert.equal(res.headers['Content-Security-Policy'], HOME_CSP);
-    assert.match(res.text, /<h1 id="gb-title">Code is free now\. Maintainer review isn&rsquo;t\.<\/h1>/);
+    assert.match(res.text, /<h1 id="gb-title">A clean bill of health for pull requests\.<\/h1>/);
     assert.ok(res.text.includes('<link rel="canonical" href="https://gitbills.com">'), host);
     assert.deepEqual([...res.text.matchAll(/<script\b[^>]*>/g)].map(m => m[0]), ['<script src="/gitbills-home.js" defer>']);
     assert.equal(/<style\b/i.test(res.text), false, 'CSP forbids inline <style>');
@@ -74,32 +74,35 @@ test('Wave 40 (Wave 78): gitbills.com\'s / is GitBills\' own front door; /bounti
   await handler({method: 'GET', url: '/bounties', headers: {host: 'valun.tech'}, socket: {remoteAddress: '127.0.0.1'}}, valunBounties);
   assert.equal(valunBounties.status, 404);
 
-  for (const [reqUrl, host, expectedCanonical] of [
-    ['/bounties', 'gitbills.com', 'https://gitbills.com/bounties'],
-    ['/bounties', 'www.gitbills.com', 'https://gitbills.com/bounties'],
-    ['/bounties', 'gitbills.com:443', 'https://gitbills.com/bounties'],
-    ['/gitbills', 'gitbills.com', 'https://gitbills.com/bounties'],
-    ['/gitbills', 'valun.tech', `${PUBLIC_ORIGIN}/gitbills`],
-  ]) {
-    const res = makeRes();
-    await handler({method: 'GET', url: reqUrl, headers: {host}, socket: {remoteAddress: '127.0.0.1'}}, res);
-    assert.equal(res.status, 200, `${host} ${reqUrl}`);
-    assert.match(res.headers['Content-Type'] ?? '', /^text\/html/);
-    assert.match(res.text, /GitBills — Verified Pull Requests Paid in Compute-Backed Bearer Bills/);
-    assert.match(res.text, new RegExp(`rel="canonical" href="${expectedCanonical.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`));
-    assert.match(res.text, /valun==0\.9\.28/);
-    assert.match(res.text, /accept-payout DEAL_ID --wait/);
-    assert.match(res.text, /No crypto wallet, no gas fees, no tokens to buy\./);
-    assert.match(res.text, /Signed locally with secp256k1/);
-    assert.doesNotMatch(res.text, /\bErgo\b|\btERG\b|\bnanoERG\b|test coins/i, `${host} ${reqUrl} must remain chain-invisible`);
-    assert.equal(/<style\b/i.test(res.text), false, 'CSP forbids inline <style>');
-    assert.equal(/<script\b/i.test(res.text), false, 'CSP forbids inline <script>');
-  }
+  const res = makeRes();
+  await handler({method: 'GET', url: '/gitbills', headers: {host: 'valun.tech'}, socket: {remoteAddress: '127.0.0.1'}}, res);
+  assert.equal(res.status, 200, 'valun.tech /gitbills');
+  assert.match(res.headers['Content-Type'] ?? '', /^text\/html/);
+  assert.match(res.text, /GitBills — Verified Pull Requests Paid in Compute-Backed Bearer Bills/);
+  assert.match(res.text, new RegExp(`rel="canonical" href="${`${PUBLIC_ORIGIN}/gitbills`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`));
+  assert.match(res.text, /valun==0\.9\.29/);
+  assert.match(res.text, /accept-payout DEAL_ID --wait/);
+  assert.match(res.text, /No crypto wallet, no gas fees, no tokens to buy\./);
+  assert.match(res.text, /Signed locally with secp256k1/);
+  assert.doesNotMatch(res.text, /\bErgo\b|\btERG\b|\bnanoERG\b|test coins/i, 'valun.tech /gitbills must remain chain-invisible');
+  assert.equal(/<style\b/i.test(res.text), false, 'CSP forbids inline <style>');
+  assert.equal(/<script\b/i.test(res.text), false, 'CSP forbids inline <script>');
 
-  for (const subPath of ['/bills', '/counters', '/bill/vb_0000000000000000', '/counter/nobody']) {
+  // Wave 88: Valun/bounty/credits routes are sealed (404 HTML) on gitbills.com.
+  for (const [reqUrl, host] of [
+    ['/bounties', 'gitbills.com'],
+    ['/bounties', 'www.gitbills.com'],
+    ['/bounties', 'gitbills.com:443'],
+    ['/gitbills', 'gitbills.com'],
+    ['/bills', 'gitbills.com'],
+    ['/counters', 'gitbills.com'],
+    ['/bill/vb_0000000000000000', 'gitbills.com'],
+    ['/counter/nobody', 'gitbills.com'],
+  ]) {
     const subRes = makeRes();
-    await handler({method: 'GET', url: subPath, headers: {host: 'gitbills.com'}, socket: {remoteAddress: '127.0.0.1'}}, subRes);
-    assert.doesNotMatch(subRes.text, /\bErgo\b|\btERG\b|\bnanoERG\b|test coins/i, `gitbills.com${subPath} must remain chain-invisible`);
+    await handler({method: 'GET', url: reqUrl, headers: {host}, socket: {remoteAddress: '127.0.0.1'}}, subRes);
+    assert.equal(subRes.status, 404, `${host}${reqUrl}`);
+    assert.doesNotMatch(subRes.text, /\bErgo\b|\btERG\b|\bnanoERG\b|test coins|Valun|bounty|Credits/i, `${host}${reqUrl} must remain sealed`);
     assert.match(subRes.text, /GitBills/);
   }
 
@@ -110,7 +113,7 @@ test('Wave 40 (Wave 78): gitbills.com\'s / is GitBills\' own front door; /bounti
   assert.doesNotMatch(homeRes.text, /GitBills — Verified Pull Requests Paid in Compute-Backed Bearer Bills/);
 
   const headRes = makeRes();
-  await handler({method: 'HEAD', url: '/gitbills', headers: {host: 'gitbills.com'}, socket: {remoteAddress: '127.0.0.1'}}, headRes);
+  await handler({method: 'HEAD', url: '/gitbills', headers: {host: 'valun.tech'}, socket: {remoteAddress: '127.0.0.1'}}, headRes);
   assert.equal(headRes.status, 200);
   assert.ok(Number(headRes.headers['Content-Length']) > 1000);
 });

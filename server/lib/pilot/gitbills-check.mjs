@@ -648,9 +648,27 @@ const TRACKING_PARAM_RE = /^(?:utm_[a-z_]{1,32}|fbclid|gclid|msclkid|mc_[ce]id|r
 const FORMATS = new Set(['html', 'json']);
 const QUERY_MAX = 512;
 const QUERY_HELP = 'Use only format=html or format=json and preset=<one of the four preset names>, each at most once.';
-const DEFAULT_VERSION = '0.9.28';
+const DEFAULT_VERSION = '0.9.29';
 const CLIENT_RE = /^valun==((?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,3}))$/;
 const WORKFLOW_PATH = '.github/workflows/valun-gate.yml';
+const GITBILLS_WORKFLOW_PATH = '.github/workflows/gitbills.yml';
+const GITBILLS_STANDALONE_RELEASE = 'v0.3.2';
+const GITBILLS_STANDALONE_COMMIT = '8fd3a9d4e83734751de2eb3374edc9e44a8a5595';
+const GITBILLS_STANDALONE_USES = `fitzss/gitbills@${GITBILLS_STANDALONE_COMMIT}`;
+const GITBILLS_STANDALONE_YAML = [
+  'name: GitBills PR Gate',
+  'on:',
+  '  pull_request_target:',
+  '    types: [opened, synchronize, reopened, edited]',
+  'permissions:',
+  '  contents: read',
+  '  pull-requests: write',
+  'jobs:',
+  '  gate:',
+  '    runs-on: ubuntu-latest',
+  '    steps:',
+  `      - uses: ${GITBILLS_STANDALONE_USES}   # ${GITBILLS_STANDALONE_RELEASE}`,
+].join('\n');
 const invalidQuery = (message = QUERY_HELP) => { throw new PilotError('invalid_query', message, 400); };
 
 // The query of /check: format and preset, each at most once; nothing else but ignored link-tracking parameters
@@ -781,8 +799,9 @@ const checkNav = isGitBillsHost => (isGitBillsHost ? gitBillsNav('/check') : pro
 
 function renderCheckPage(p, {isGitBillsHost}) {
   const brand = isGitBillsHost ? 'GitBills' : 'Valun';
-  const ogImage = `${p.origin}/${isGitBillsHost ? 'gitbills-gate-og.png' : 'og.png'}`;
+  const ogImage = `${p.origin}/${isGitBillsHost ? 'og/gitbills.png' : 'og.png'}`;
   const ogAlt = isGitBillsHost ? OG_ALT : VALUN_OG_ALT;
+  const layer1Proto = isGitBillsHost ? 'gitbills-slop-gate/2' : SLOP_GATE_PROTOCOL;
   const preset = p.selected_preset ? PRESET_BY_ID.get(p.selected_preset) : null;
   const rules = p.security_rules.length;
   const presetButtons = CHECK_PRESETS.map(x => `<button class="${x === preset ? 'btn primary' : 'btn'}" type="submit" name="preset" `
@@ -812,6 +831,7 @@ function renderCheckPage(p, {isGitBillsHost}) {
 <meta property="og:title" content="${esc(SHORT_TITLE)}">
 <meta property="og:description" content="${esc(DESCRIPTION)}">
 <meta property="og:image" content="${esc(ogImage)}">
+<meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="${esc(ogAlt)}">
@@ -864,7 +884,7 @@ ${preset ? fieldText(preset.body) : ''}</textarea>
 <h2 id="engines-head">Three deterministic checks, one request</h2>
 <ol class="list">
 <li><strong>Security grade, A to F.</strong> ${rules} linear-time rules read every added line, from install-time scripts in <code>package.json</code> to instructions aimed at AI reviewers. Each signal names its rule, its file and line, and one sentence of remediation; A means no signal.</li>
-<li><strong>Layer 1 anti-slop score, 0 to 100.</strong> The PR Gate's diff-only check (<code>${SLOP_GATE_PROTOCOL}</code>): AI-tool artifacts such as a root <code>CLAUDE.md</code>, comment-only fixes, tautological tests, hidden bidi characters and more; 50 or more is slop. The answer carries the decision's <code>gate_sha256</code>.</li>
+<li><strong>Layer 1 anti-slop score, 0 to 100.</strong> The PR Gate's diff-only check (<code>${layer1Proto}</code>): AI-tool artifacts such as a root <code>CLAUDE.md</code>, comment-only fixes, tautological tests, hidden bidi characters and more; 50 or more is slop. The answer carries the decision's <code>gate_sha256</code>.</li>
 <li><strong>Diff audit.</strong> <code>${AUDIT_PROTOCOL}</code>: secret patterns, named by rule only; sensitive paths such as workflows, <code>package.json</code> and <code>.env</code>; Trojan Source characters and malformed hunks.</li>
 </ol>
 <p class="measure">The ${rules} security rules: ${ruleList}.</p>
@@ -875,9 +895,9 @@ ${preset ? fieldText(preset.body) : ''}</textarea>
 <h2 id="install-head">15-second GitHub Action install</h2>
 <p class="measure">Run Layer 1 on every pull request with the PR Gate. Save this as <code>${esc(install.workflow_path)}</code> on your default branch: it runs on <code>pull_request_target</code>, reads each PR's diff through GitHub's API, never checks out or runs the PR's code, and needs no API key and no secrets. It starts in advisory mode: slop fails the check, each PR keeps one scorecard comment, and nothing is auto-closed.</p>
 <pre class="bill-cmd" aria-label="${esc(install.workflow_path)}"><code>${esc(install.workflow_yaml)}</code></pre>
-<p class="measure">Or let the CLI write it for you:</p>
+<p class="measure">${isGitBillsHost ? 'Or run the preflight locally with uv:' : 'Or let the CLI write it for you:'}</p>
 <pre class="bill-cmd"><code>${esc(install.init_command)}</code></pre>
-<p class="cta"><a class="btn primary" href="/gate">Scan a live GitHub repo on /gate</a> <a class="btn" href="/study">Read the 452-PR study</a></p>
+<p class="cta">${isGitBillsHost ? '<a class="btn primary" href="/triage">Triage a live GitHub repo</a>' : '<a class="btn primary" href="/gate">Scan a live GitHub repo on /gate</a>'} <a class="btn" href="/study">Read the 452-PR study</a></p>
 </section>
 
 <section class="section" aria-labelledby="api-head">
@@ -889,7 +909,7 @@ ${preset ? fieldText(preset.body) : ''}</textarea>
 </section>
 </article>
 </main>
-<footer class="foot"><p>${CHECK_PROTOCOL} · Layer 1: ${SLOP_GATE_PROTOCOL} · audit: ${AUDIT_PROTOCOL} · ${rules} security rules · <a href="/check?format=json">Data as JSON</a> · <a href="/gate">PR Gate</a> · <a href="/study">452-PR study</a></p></footer>
+<footer class="foot"><p>${CHECK_PROTOCOL} · Layer 1: ${layer1Proto} · audit: ${AUDIT_PROTOCOL} · ${rules} security rules · <a href="/check?format=json">Data as JSON</a>${isGitBillsHost ? ' · <a href="/triage">Triage</a>' : ' · <a href="/gate">PR Gate</a>'} · <a href="/study">452-PR study</a></p></footer>
 </body>
 </html>`;
 }
@@ -900,7 +920,7 @@ ${preset ? fieldText(preset.body) : ''}</textarea>
 // page (W74-RT-11); when it asked for JSON (format=json in the query or the format option), it throws PilotError
 // invalid_query (400), as lib/http.mjs answers any PilotError. An invalid format or origin option throws the same.
 // actionSha overrides the SHA the install workflow pins (tests); left out, it is the release's (buildGatePayload).
-export function createCheckResponse(query, {origin = 'https://gitbills.com', isGitBillsHost = true, format = 'html', client = 'valun==0.9.28', actionSha} = {}) {
+export function createCheckResponse(query, {origin = 'https://gitbills.com', isGitBillsHost = true, format = 'html', client = 'valun==0.9.29', actionSha} = {}) {
   const gitBills = isGitBillsHost === true;
   let q;
   try {
@@ -914,7 +934,7 @@ export function createCheckResponse(query, {origin = 'https://gitbills.com', isG
   if (!FORMATS.has(fmt)) invalidQuery();
   const cleanOrigin = publicOrigin(origin);
   const version = clientVersion(client);
-  const gate = buildGatePayload({query: {}, client: `valun==${version}`, origin: cleanOrigin, isGitBillsHost: gitBills, actionSha});
+  const gate = gitBills ? null : buildGatePayload({query: {}, client: `valun==${version}`, origin: cleanOrigin, isGitBillsHost: false, actionSha});
   const payload = {
     protocol: CHECK_PROTOCOL,
     origin: cleanOrigin,
@@ -930,19 +950,24 @@ export function createCheckResponse(query, {origin = 'https://gitbills.com', isG
     verdicts: CHECK_VERDICTS,
     rules_checked: DEEP_STATIC_RULE_IDS.length,
     security_rules: DEEP_STATIC_RULE_IDS,
-    layer1_protocol: SLOP_GATE_PROTOCOL,
+    layer1_protocol: gitBills ? 'gitbills-slop-gate/2' : SLOP_GATE_PROTOCOL,
     audit_protocol: AUDIT_PROTOCOL,
     presets: CHECK_PRESETS,
     selected_preset: q.preset,
-    client_version: version,
-    install: {
+    client_version: gitBills ? GITBILLS_STANDALONE_RELEASE.slice(1) : version,
+    install: gitBills ? {
+      workflow_path: GITBILLS_WORKFLOW_PATH,
+      action_ref: GITBILLS_STANDALONE_USES,
+      workflow_yaml: GITBILLS_STANDALONE_YAML,
+      init_command: 'uvx gitbills preflight',
+    } : {
       workflow_path: WORKFLOW_PATH,
       // W74-RT-05: what the workflow's `uses:` names: the Action pinned to its release commit by full SHA.
       action_ref: gate.action_ref,
       workflow_yaml: gate.workflow_yaml,
       init_command: gate.init_command,
     },
-    links: {gate: `${cleanOrigin}/gate`, study: `${cleanOrigin}/study`},
+    links: gitBills ? {triage: `${cleanOrigin}/triage`, study: `${cleanOrigin}/study`} : {gate: `${cleanOrigin}/gate`, study: `${cleanOrigin}/study`},
     persisted: false,
     tracker_mutated: false,
   };

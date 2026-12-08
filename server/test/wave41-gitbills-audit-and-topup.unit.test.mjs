@@ -81,7 +81,7 @@ function world({fetchImpl, trustFlyClientIp = false} = {}) {
     pilotRateLimitPerMinute: 1e6, pilotReadLimitPerMinute: 1e6, pilotIpReadLimitPerMinute: 1e6};
   const handler = createHandler({service: {}, mcp: {handle: async () => null}, cfg, publicDir: path.join(ROOT, 'public'),
     pilotRoutes: createPilotRoutes({pilot, cfg})});
-  const call = async (method, url, {body, host = 'gitbills.com', ip = '192.0.2.10', headers = {}} = {}) => {
+  const call = async (method, url, {body, host = 'valun.tech', ip = '192.0.2.10', headers = {}} = {}) => {
     const req = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]);
     Object.assign(req, {method, url, headers: {host, ...(body === undefined ? {} : {'content-type': 'application/json'}), ...headers}, socket: {remoteAddress: ip}});
     const res = makeRes();
@@ -131,7 +131,7 @@ test('Wave 41 PR refs: schemes, credentials, host tricks, route tricks and inval
 });
 
 test('Wave 41 audit: a complete tested diff is deterministic and carries review metadata', () => {
-  const meta = {...META, checked_at: new Date(T0).toISOString(), clientPin: 'valun==0.9.28'};
+  const meta = {...META, checked_at: new Date(T0).toISOString(), clientPin: 'valun==0.9.29'};
   const receipt = auditPrDiff(CLEAN, meta);
   assert.deepEqual(receipt, auditPrDiff(CLEAN, meta));
   assert.equal(receipt.verdict, 'clean');
@@ -295,8 +295,8 @@ test('Wave 41 audit: pathological long paths and malformed lines produce bounded
 test('Wave 41 audit: newline-suffixed client pins fall back before entering deep-audit commands', () => {
   for (const clientPin of ['valun==0.8.99\n', 'valun==0.8.99\r\n']) {
     const receipt = auditPrDiff(CLEAN, {...META, clientPin});
-    assert.match(receipt.deep_audit_npx, /@fitzdoud\/valun@0\.9\.28 /);
-    assert.match(receipt.deep_audit_uvx, /--from valun==0\.9\.28 /);
+    assert.match(receipt.deep_audit_npx, /@fitzdoud\/valun@0\.9\.29 /);
+    assert.match(receipt.deep_audit_uvx, /--from valun==0\.9\.29 /);
     for (const command of [receipt.deep_audit_npx, receipt.deep_audit_uvx]) assert.doesNotMatch(command, /0\.8\.99|[\r\n]/);
   }
 });
@@ -393,7 +393,7 @@ test('Wave 41 public receipts: JSON and HTML share a normalized 60-second cache'
   const page = await w.call('GET', auditUrl('https://github.com/Acme/DEMO/pull/42', true));
   cleanPage(page);
   assert.match(page.text, /acme\/demo/);
-  assert.match(page.text, /valun==0\.9\.28/);
+  assert.match(page.text, /valun==0\.9\.29/);
   assert.equal(w.upstream.calls.length, 2, 'API and page use one normalized cache entry');
   w.clock.t += 59999;
   assert.equal((await w.call('GET', auditUrl('ACME/demo#42'))).status, 200);
@@ -438,7 +438,11 @@ test('Wave 41 public audit: retry duration includes refused requests retained in
 test('Wave 41 pages: branded aliases are host-scoped, and forms are CSP-clean with an honest free earn path', async () => {
   const w = world();
   for (const host of GITBILLS_HOSTS) {
-    for (const url of ['/audit', '/topup', '/gitbills/audit', '/gitbills/topup']) cleanPage(await w.call('GET', url, {host}));
+    for (const url of ['/audit', '/topup', '/gitbills/audit', '/gitbills/topup']) {
+      const sealed = await w.call('GET', url, {host});
+      assert.equal(sealed.status, 404, `${host}${url}`);
+      assert.doesNotMatch(sealed.text, /\bErgo\b|\btERG\b|\bnanoERG\b|test coins|\bblockchain\b|Valun/i);
+    }
   }
   for (const host of ['valun.tech', 'gitbills.com.evil.test', 'localhost']) {
     for (const url of ['/audit', '/topup']) assert.equal((await w.call('GET', url, {host})).status, 404, `${host}${url}`);

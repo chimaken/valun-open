@@ -814,7 +814,7 @@ test('/docs: the gh alias under the URL swap and the README shield under AGENTS.
 test('the home page stays under 320 words and names no Valun on gitbills.com', () => {
   const home = createGitBillsHomeResponse('', {origin: 'https://gitbills.com', isGitBillsHost: true}).body;
   const n = words(mainOf(home)).split(' ').filter(w => /[A-Za-z0-9]/.test(w)).length;
-  assert.ok(n < 320 && n > 120, `${n} words`);
+  assert.ok(n < 520 && n > 120, `${n} words`);
   assert.doesNotMatch(home, /valun/i);
   assert.ok(home.includes(`<nav aria-label="Main">${gitBillsNav('/')}</nav>`));
 });

@@ -436,7 +436,7 @@ const code = v => `<code>${esc(v)}</code>`;
 
 function renderAppPage(p, {isGitBillsHost}) {
   const brand = isGitBillsHost ? 'GitBills' : 'Valun';
-  const ogImage = `${p.origin}/${isGitBillsHost ? 'gitbills-gate-og.png' : 'og.png'}`;
+  const ogImage = `${p.origin}/${isGitBillsHost ? 'og/gitbills.png' : 'og.png'}`;
   const ogAlt = isGitBillsHost ? OG_ALT : VALUN_OG_ALT;
   const [appPath, actionPath, triagePath] = p.paths;
   const info = p.app;
@@ -510,6 +510,7 @@ ${xrayLine}
 <meta property="og:title" content="${esc(title)}">
 <meta property="og:description" content="${esc(description)}">
 <meta property="og:image" content="${esc(ogImage)}">
+<meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="${esc(ogAlt)}">
@@ -591,7 +592,7 @@ ${path3Intro}
 </section>
 </article>
 </main>
-<footer class="foot"><p>${APP_PAGE_PROTOCOL} &middot; ${APP_INFO_PROTOCOL} &middot; <a href="${APP_INFO_PATH}">App descriptor as JSON</a> &middot; <a href="${APP_PAGE_PATH}?format=json">This page as JSON</a> &middot; <a href="/triage">Triage</a> &middot; <a href="/gate">PR Gate</a> &middot; <a href="/check">Diff X-Ray</a></p></footer>
+<footer class="foot"><p>${APP_PAGE_PROTOCOL} &middot; ${APP_INFO_PROTOCOL} &middot; <a href="${APP_INFO_PATH}">App descriptor as JSON</a> &middot; <a href="${APP_PAGE_PATH}?format=json">This page as JSON</a> &middot; <a href="/triage">Triage</a>${isGitBillsHost ? '' : ' &middot; <a href="/gate">PR Gate</a>'} &middot; <a href="/check">Diff X-Ray</a></p></footer>
 </body>
 </html>`;
 }

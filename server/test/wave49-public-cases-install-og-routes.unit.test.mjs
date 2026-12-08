@@ -81,7 +81,7 @@ function world({noPilot = false, config = {}, fetchImpl} = {}) {
     }};
   const routes = noPilot ? null : createPilotRoutes({pilot, cfg});
   const handler = createHandler({service: {}, mcp: {}, cfg, publicDir: path.join(ROOT, 'public'), pilotRoutes: routes});
-  const call = async (method, url, {host = 'gitbills.com', ip = '192.0.2.49', headers = {}} = {}) => {
+  const call = async (method, url, {host = 'valun.tech', ip = '192.0.2.49', headers = {}} = {}) => {
     const req = Readable.from([]);
     Object.assign(req, {method, url, headers: {host, ...headers}, socket: {remoteAddress: ip}});
     const res = {status: 0, headers: {}, text: '', writeHead(status, values = {}) { this.status = status; this.headers = values; },
@@ -142,7 +142,7 @@ for (const noPilot of [false, true]) {
         const isBranded = /^(?:www\.)?gitbills\.com(?::443)?$/i.test(host);
         for (const route of [`/gitbills/${name}`, `/${name}`]) {
           const get = await w.call('GET', route, {host}), head = await w.call('HEAD', route, {host});
-          if (route === `/${name}` && !isBranded) {
+          if (isBranded || route === `/${name}`) {
             assert.equal(get.status, 404, host + route); headParity(get, head); continue;
           }
           html(get); headParity(get, head);
@@ -163,6 +163,9 @@ for (const noPilot of [false, true]) {
       for (const route of [CASES, MANIFEST]) {
         const options = {host, headers: {authorization: AUTH, origin: 'https://external.example'}};
         const get = await w.call('GET', route, options), head = await w.call('HEAD', route, options);
+        if (route === CASES && /^(?:www\.)?gitbills\.com$/.test(host)) {
+          assert.equal(get.status, 404, host + route); headParity(get, head); continue;
+        }
         const payload = publicJson(get); headParity(get, head);
         if (route === CASES) {
           assert.equal(payload.protocol, 'gitbills-cases/1');
@@ -222,7 +225,7 @@ for (const noPilot of [false, true]) {
 
   test(`Wave49 install ${mode}: optional state enters only the GitHub form and manifest remains exact JSON`, async () => {
     const w = world({noPilot});
-    for (const host of ['valun.tech', 'gitbills.com']) {
+    for (const host of ['valun.tech']) {
       const page = await w.call('GET', `/gitbills/install?state=${STATE}`, {host}); html(page);
       assert.ok(page.text.includes(`action="https://github.com/settings/apps/new?state=${STATE}"`));
       const field = /<input\b[^>]*name="manifest"[^>]*value="([^"]*)"/.exec(page.text);
@@ -234,6 +237,8 @@ for (const noPilot of [false, true]) {
       assert.ok(plain.text.includes('action="https://github.com/settings/apps/new"'));
       const head = await w.call('HEAD', `/gitbills/install?state=${STATE}`, {host}); headParity(page, head);
     }
+    assert.equal((await w.call('GET', `/gitbills/install?state=${STATE}`, {host: 'gitbills.com'})).status, 404);
+    assert.equal(publicJson(await w.call('GET', MANIFEST, {host: 'gitbills.com'})).url, 'https://gitbills.com');
     for (const state of ['a'.repeat(16), 'a'.repeat(128), '_-'.repeat(8)])
       html(await w.call('GET', `/gitbills/install?state=${state}`));
   });
@@ -407,7 +412,7 @@ test('Wave49 referral: the four existing page adapters forward the optional ref 
 async function withServer(w, run) {
   const server = http.createServer(w.handler);
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
-  const request = (route, {method = 'GET', host = 'gitbills.com', headers = {}} = {}) => new Promise((resolve, reject) => {
+  const request = (route, {method = 'GET', host = 'valun.tech', headers = {}} = {}) => new Promise((resolve, reject) => {
     const req = http.request({hostname: '127.0.0.1', port: server.address().port, path: route, method, agent: false,
       headers: {host, origin: 'https://external.example', authorization: AUTH, ...headers}}, response => {
       const chunks = [];
@@ -432,7 +437,7 @@ test('Wave49 HTTP referral: HTML scans accept ref while the repository JSON API 
       open_issues_count: 2, default_branch: 'main', license: {spdx_id: 'MIT'}}));
   }});
   await withServer(w, async request => {
-    for (const [host, route] of [['gitbills.com', '/scan'], ['gitbills.com', '/gitbills/scan'], ['valun.tech', '/gitbills/scan']]) {
+    for (const [host, route] of [['valun.tech', '/gitbills/scan']]) {
       const empty = await request(`${route}?ref=alice`, {host});
       assert.equal(empty.status, 200, `${host}${route}?ref=alice`);
       assert.match(empty.headers['content-type'], /^text\/html/);
@@ -456,7 +461,7 @@ test('Wave49 HTTP referral: HTML scans accept ref while the repository JSON API 
 test('Wave49 HTTP: GET/HEAD lengths, host aliases, CORS and SVG validators survive real transport', async () => {
   const w = world();
   await withServer(w, async request => {
-    for (const host of ['valun.tech', 'gitbills.com']) {
+    for (const host of ['valun.tech']) {
       for (const route of ['/gitbills/cases', '/gitbills/install', CASES, MANIFEST, ...OG_PATHS]) {
         const get = await request(route, {host}), head = await request(route, {host, method: 'HEAD'});
         assert.equal(get.status, 200, host + route); assert.equal(head.status, get.status);
@@ -475,10 +480,16 @@ test('Wave49 HTTP: GET/HEAD lengths, host aliases, CORS and SVG validators survi
           }
         }
       }
-      for (const route of ['/cases', '/install']) assert.equal((await request(route, {host})).status, host === 'gitbills.com' ? 200 : 404);
+      for (const route of ['/cases', '/install']) assert.equal((await request(route, {host})).status, 404);
+    }
+    for (const route of ['/cases', '/install', '/gitbills/cases', '/gitbills/install', CASES]) {
+      assert.equal((await request(route, {host: 'gitbills.com'})).status, 404, `gitbills.com${route}`);
+    }
+    for (const route of [MANIFEST, ...OG_PATHS]) {
+      assert.equal((await request(route, {host: 'gitbills.com'})).status, 200, `gitbills.com${route}`);
     }
     assert.equal((await request(`${CASES}?prs=1&prs=2`)).status, 400);
-    assert.equal((await request(`/install?state=${STATE}&state=${STATE}`)).status, 400);
+    assert.equal((await request(`/gitbills/install?state=${STATE}&state=${STATE}`)).status, 400);
     assert.equal((await request('/og/repo/acme/%E0%A4%A.svg')).status, 400);
   });
 });

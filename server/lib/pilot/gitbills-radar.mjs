@@ -142,6 +142,9 @@ function holdoutRepoLanguages() {
 // its data lists them, and the gate's own repository, which no cohort holds.
 const LEADING_REPOS = Object.freeze([['fastapi/fastapi', 'Python'], ['ghostty-org/ghostty', 'Zig'], ['mitchellh/vouch', null]]);
 const OWN_REPO = 'fitzss/valun-open';
+const GITBILLS_OWN_REPO = 'fitzss/gitbills';
+const GITBILLS_STANDALONE_VERSION = '0.3.2';
+const GITBILLS_STANDALONE_COMMIT = '8fd3a9d4e83734751de2eb3374edc9e44a8a5595';
 const COHORTS = Object.freeze([
   ['cohort1_balanced_benchmark', 'Cohort 1'], ['cohort2_live_queues', 'Cohort 2'], ['cohort3_blind_holdout', 'Cohort 3'],
 ].map(Object.freeze));
@@ -246,15 +249,17 @@ function buildRadarPayload({origin, gitBills, version, actionSha, language}) {
   const swapOrigin = gitBills ? origin : GITBILLS_SITE;
   const queuePrefix = gitBills ? '' : '/gitbills';
   const recorded = sum(RADAR_LANGUAGES, r => r.repos);
-  const preflight = preflightVersion(version);
-  const command = `npx --yes @fitzdoud/valun@${preflight} preflight`;
-  const entries = RADAR_DIRECTORY.filter(e => !language || e.language === language);
+  const preflight = gitBills ? GITBILLS_STANDALONE_VERSION : preflightVersion(version);
+  const command = gitBills ? 'uvx gitbills preflight' : `npx --yes @fitzdoud/valun@${preflight} preflight`;
+  const entries = RADAR_DIRECTORY
+    .map(e => (gitBills && e.repo === OWN_REPO ? {...e, repo: GITBILLS_OWN_REPO} : e))
+    .filter(e => !language || e.language === language);
   return {
     protocol: RADAR_PROTOCOL,
     origin,
     canonical_url: `${origin}${RADAR_PAGE_PATH}`,
     json_url: `${origin}${RADAR_PAGE_PATH}?format=json`,
-    client_version: version,
+    client_version: gitBills ? GITBILLS_STANDALONE_VERSION : version,
     selected_language: language ? {name: language, slug: slugOf(language)} : null,
     swap: {
       rule: 'Replace hub with bills: change github.com to gitbills.com in a public repository or pull request address.',
@@ -313,17 +318,21 @@ function buildRadarPayload({origin, gitBills, version, actionSha, language}) {
       })),
     },
     snippets: {
-      preflight: {command, version: preflight, min_version: PREFLIGHT_CLI_MIN_VERSION, needs: 'Node 18 or later'},
+      preflight: gitBills
+        ? {command, version: GITBILLS_STANDALONE_VERSION, min_version: '0.1.0', needs: 'uv or Node 18 or later'}
+        : {command, version: preflight, min_version: PREFLIGHT_CLI_MIN_VERSION, needs: 'Node 18 or later'},
       pull_request_template: {path: PR_TEMPLATE_PATH, text: templateSnippet(command)},
       agent_rule: {files: [...AGENT_RULE_FILES], text: agentRuleSnippet(command)},
     },
-    ci_option: {hub_path: '/app', hub_url: `${origin}/app`, action_ref: valunActionPin(version, actionSha).ref, client: `valun==${version}`},
+    ci_option: gitBills
+      ? {hub_path: '/app', hub_url: `${origin}/app`, action_ref: `${GITBILLS_OWN_REPO}@${GITBILLS_STANDALONE_COMMIT}`, client: `gitbills==${GITBILLS_STANDALONE_VERSION}`}
+      : {hub_path: '/app', hub_url: `${origin}/app`, action_ref: valunActionPin(version, actionSha).ref, client: `valun==${version}`},
     links: {
       study: `${origin}/study`,
       study_json: `${origin}/study?format=json`,
       triage: `${origin}${TRIAGE_PAGE_PATH}`,
       app: `${origin}/app`,
-      gate: `${origin}/gate`,
+      ...(gitBills ? {} : {gate: `${origin}/gate`}),
     },
     persisted: false,
     tracker_mutated: false,
@@ -385,7 +394,7 @@ const cohortShare = (c, name) => (c.repos === 0 ? `none in ${name}`
 
 function renderRadarPage(p, {isGitBillsHost}) {
   const brand = isGitBillsHost ? 'GitBills' : 'Valun';
-  const ogImage = `${p.origin}/${isGitBillsHost ? 'gitbills-gate-og.png' : 'og.png'}`;
+  const ogImage = `${p.origin}/${isGitBillsHost ? 'og/gitbills.png' : 'og.png'}`;
   const ogAlt = isGitBillsHost ? OG_ALT : VALUN_OG_ALT;
   const eco = p.ecosystem, scope = eco.scope, files = eco.repo_files, hold = eco.blind_holdout, rec = eco.languages_recorded;
   const tests = hold.prs_adding_real_test_assertions, assoc = hold.rejected_author_association;
@@ -450,6 +459,7 @@ function renderRadarPage(p, {isGitBillsHost}) {
 <meta property="og:title" content="${esc(OG_TITLE)}">
 <meta property="og:description" content="${esc(description)}">
 <meta property="og:image" content="${esc(ogImage)}">
+<meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="${esc(ogAlt)}">
@@ -525,7 +535,7 @@ ${directoryRows}
 <section class="section" aria-labelledby="snippets-head">
 <p class="eyebrow">Section 3 &middot; Zero CI</p>
 <h2 id="snippets-head">Two snippets: a preflight before every pull request</h2>
-<p class="measure">No workflow, no permissions, no keys. Two lines for the people who open pull requests and a rule for the coding agents that open them. Both run the client&#39;s ${code('preflight')} command, which needs ${code('@fitzdoud/valun')} ${code(pf.min_version)} or later, and ${code('npx')} needs ${esc(pf.needs)}.</p>
+<p class="measure">No workflow, no permissions, no keys. Two lines for the people who open pull requests and a rule for the coding agents that open them. ${isGitBillsHost ? `Both run PyPI&#39;s ${code('gitbills')} ${code('preflight')} command (${esc(pf.needs)}).` : `Both run the client&#39;s ${code('preflight')} command, which needs ${code('@fitzdoud/valun')} ${code(pf.min_version)} or later, and ${code('npx')} needs ${esc(pf.needs)}.`}</p>
 <h3 id="snippet-template">For people: ${code(p.snippets.pull_request_template.path)}</h3>
 <p class="measure">Paste these two lines into your pull request template. A contributor without Node can still read the PR receipt by swapping the address.</p>
 <pre class="bill-cmd" aria-label="${esc(p.snippets.pull_request_template.path)}"><code>${esc(p.snippets.pull_request_template.text)}</code></pre>
@@ -549,7 +559,7 @@ ${directoryRows}
 </section>
 </article>
 </main>
-<footer class="foot"><p>${RADAR_PROTOCOL} &middot; figures from ${STUDY_PROTOCOL} &middot; <a href="${RADAR_PAGE_PATH}?format=json">This page as JSON</a> &middot; <a href="/study">Study</a> &middot; <a href="${TRIAGE_PAGE_PATH}">Triage</a> &middot; <a href="/app">Install hub</a> &middot; <a href="/gate">PR Gate</a></p></footer>
+<footer class="foot"><p>${RADAR_PROTOCOL} &middot; figures from ${STUDY_PROTOCOL} &middot; <a href="${RADAR_PAGE_PATH}?format=json">This page as JSON</a> &middot; <a href="/study">Study</a> &middot; <a href="${TRIAGE_PAGE_PATH}">Triage</a> &middot; <a href="/app">Install hub</a>${isGitBillsHost ? '' : ' &middot; <a href="/gate">PR Gate</a>'}</p></footer>
 </body>
 </html>`;
 }

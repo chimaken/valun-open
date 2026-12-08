@@ -198,7 +198,8 @@ const CSP_META = `<meta http-equiv="Content-Security-Policy" content="${STANDING
 function assertCleanPage(html, {isGitBillsHost = true, path: page = CONTRIBUTORS_PATH} = {}) {
   assert.ok(html.startsWith('<!doctype html>'));
   assert.ok(html.includes(CSP_META), 'the page states its CSP');
-  assert.doesNotMatch(html, /<script\b|<style\b|\sstyle\s*=|\son[a-z]+\s*=|javascript:|<iframe|<object|<embed|<img\b/i);
+  const withoutBadgePreview = html.replace(/<img class="badge-preview" src="\/badge\/standing\/[^"]+\.svg" alt="[^"]+">/, '');
+  assert.doesNotMatch(withoutBadgePreview, /<script\b|<style\b|\sstyle\s*=|\son[a-z]+\s*=|javascript:|<iframe|<object|<embed|<img\b/i);
   const nav = isGitBillsHost ? gitBillsNav(page) : productNav(page);
   assert.ok(html.includes(nav), 'the host\'s own nav');
   const words = html.split(nav).join('');
@@ -846,12 +847,21 @@ test('Wave 80 /contributors and /contributors/<login>: no script, no inline styl
     assert.equal(dir.status, 200);
     assert.deepEqual([dir.headers['Content-Type'], dir.headers['Content-Security-Policy']], ['text/html; charset=utf-8', STANDING_CSP]);
     assertCleanPage(dir.body, h);
-    // W83: the page's headings and copy in plain GitHub English (co-sign, Reviewer Share, Review Credit).
-    for (const s of ['<h2 id="how-head">How Co-signing &amp; Reviewer Share Work</h2>', '<h2 id="bills-head">Open Review Credits</h2>',
-      '<h2 id="lines-head">Sponsor-backed newcomer lines</h2>', 'No score and no rank: every number is a count of commit-pinned receipts, sorted by login.',
-      '<a href="/contributors/scout-sam">@scout-sam</a>', '<a href="/contributors/%74%6F%6B%65%6Emaster">@[omitted]master</a>',
-      'Typed exports and a docs pass for the parser.', '<td>a co-sign</td>', '85% to the builder, 10% Reviewer Share to you, 5% to the platform'])
-      assert.ok(dir.body.includes(s), `${h.origin}: ${s}`);
+    // W83 / W88: plain GitHub English on both hosts; gitbills.com hides Reviewer Share & Review Credits.
+    const commonStrings = [
+      h.isGitBillsHost ? '<h2 id="how-head">How Commit-Pinned Co-signing Works</h2>' : '<h2 id="how-head">How Co-signing &amp; Reviewer Share Work</h2>',
+      '<h2 id="lines-head">Sponsor-backed newcomer lines</h2>',
+      'No score and no rank: every number is a count of commit-pinned receipts, sorted by login.',
+      '<a href="/contributors/scout-sam">@scout-sam</a>',
+      '<a href="/contributors/%74%6F%6B%65%6Emaster">@[omitted]master</a>',
+    ];
+    for (const s of commonStrings) assert.ok(dir.body.includes(s), `${h.origin}: ${s}`);
+    if (h.isGitBillsHost) {
+      assert.ok(!dir.body.includes('Reviewer Share') && !dir.body.includes('Open Review Credits'));
+    } else {
+      for (const s of ['<h2 id="bills-head">Open Review Credits</h2>', 'Typed exports and a docs pass for the parser.', '<td>a co-sign</td>',
+        '85% to the builder, 10% Reviewer Share to you, 5% to the platform']) assert.ok(dir.body.includes(s), `${h.origin}: ${s}`);
+    }
     assert.ok(dir.body.indexOf('@scout-sam') < dir.body.indexOf('@[omitted]master'), 'sorted by login, not by any score');
     const dirJson = createStandingResponse({store, query: 'format=json', origin: h.origin, isGitBillsHost: h.isGitBillsHost, now: T0});
     assert.equal(dirJson.headers['Content-Type'], 'application/json; charset=utf-8');

@@ -85,7 +85,7 @@ const snippetOf = (label, grade, standing, {repo = 'acme/widgets', n = 7, head =
   + ` -- [Inspect PR & Repo Queue](https://gitbills.com/${repo}/pull/${n})`;
 // Every line contributorMarkdown can write: fixed words, one link to gitbills.com, nothing else.
 const SNIPPET_RE = new RegExp('^\\*\\*GitBills PR Receipt:\\*\\* `(?:READY FOR REVIEW|AWAITING MAINTAINER VOUCH|ATTENTION REQUIRED|UNKNOWN)`'
-  + '(?: at commit `[0-9a-f]{12}`)? \\| Security `[A-F?]` \\| Standing `[A-Za-z0-9 ():.-]+`'
+  + '(?: at commit `[0-9a-f]{12}`)?(?: \\| Diff check clean)? \\| Security `[A-F?]` \\| (?:Needs maintainer vouch|Standing `[A-Za-z0-9 %():.-]+`)'
   + '(?: -- \\[Inspect PR & Repo Queue\\]\\(https://gitbills\\.com/[A-Za-z0-9_.-]{1,39}/[A-Za-z0-9_.-]{1,100}/pull/[1-9][0-9]{0,6}\\))?$');
 
 // ======================================================================================================================
@@ -94,7 +94,8 @@ const SNIPPET_RE = new RegExp('^\\*\\*GitBills PR Receipt:\\*\\* `(?:READY FOR R
 test('contributor_markdown: the verdict, commit, grade and standing, and a link to the receipt on gitbills.com, the same from both hosts', async () => {
   const cases = [
     [receiptOf(), snippetOf('READY FOR REVIEW', 'A', 'Maintainer (GitHub role)')],
-    [receiptOf({verdict: 'awaiting_maintainer_vouch', decision: 'needs_endorsement_or_bond', grade: 'B'}), snippetOf('AWAITING MAINTAINER VOUCH', 'B', 'No standing here yet')],
+    [receiptOf({verdict: 'awaiting_maintainer_vouch', decision: 'needs_endorsement_or_bond', grade: 'B'}),
+      `**GitBills PR Receipt:** \`AWAITING MAINTAINER VOUCH\` at commit \`${SHA.slice(0, 12)}\` | Diff check clean | Security \`B\` | Needs maintainer vouch -- [Inspect PR & Repo Queue](https://gitbills.com/acme/widgets/pull/7)`],
     [receiptOf({verdict: 'attention_required', decision: 'blocked_by_vouched_td_policy', grade: 'C', author: null}),
       snippetOf('ATTENTION REQUIRED', 'C', 'Blocked by repository VOUCHED.td policy')],
   ];
@@ -299,16 +300,12 @@ test('plain English on /, /docs and /pricing, on both hosts: co-sign, Reviewer S
   }
   const home = words(mainOf(createGitBillsHomeResponse('').body));
   assert.ok(home.includes('Experienced contributors co-sign clean newcomer commits, and an automatic circuit breaker permanently stops co-signing past 22% rejected co-signs.'));
-  assert.ok(!home.includes('Reviewer Share'), 'Reviewer Share stays on /docs and /pricing, off the front door');
-  assert.ok(home.split(' ').filter(w => /[A-Za-z0-9]/.test(w)).length < 320, 'the home page stays under 320 words');
+  assert.ok(!home.includes('Reviewer Share'), 'Reviewer Share removed from front door, docs, and pricing');
+  assert.ok(home.split(' ').filter(w => /[A-Za-z0-9]/.test(w)).length < 520, 'the home page stays under 520 words');
   const docs = createGitBillsDocsResponse('format=json').payload;
-  assert.deepEqual(docs.github_app.commands.at(-1), {command: '/gitbills work-bill gbw_<16-hex>',
-    who: 'The contributor who proposed the Review Credit, on their own pull request', does: 'Confirms the Review Credit, so it is listed.'});
-  assert.ok(docs.github_app.co_signs.startsWith('Co-signs (--scout): ') && docs.github_app.co_signs.includes('10% Reviewer Share'));
-  assert.ok(docs.github_app.review_credits.includes('confirms it with /gitbills work-bill on the pull request it names'));
+  assert.ok(docs.github_app.co_signs.startsWith('Co-signs (--scout): ') && !docs.github_app.co_signs.includes('Reviewer Share'));
   const pricing = createGitBillsPricingResponse('format=json').payload;
-  assert.deepEqual(pricing.tiers.map(t => t.id), ['open_source', 'team', 'commercial']);
-  assert.ok(pricing.tiers[2].features.includes('DevRel-funded newcomer issues: 85% to the builder, a 10% Reviewer Share to the co-signer, 5% platform'));
+  assert.deepEqual(pricing.tiers.map(t => t.id), ['open_source', 'team']);
 });
 
 test('uvx, MCP and Hermes: real gitbills subcommands only, the pinned npx form under Node, and the registry and plugin names', () => {
@@ -318,7 +315,7 @@ test('uvx, MCP and Hermes: real gitbills subcommands only, the pinned npx form u
     ['uvx gitbills', 'uvx gitbills preflight', 'uvx gitbills mcp', 'io.github.fitzss/gitbills', 'fitzss/hermes-plugin-gitbills',
       'hermes plugins install https://github.com/fitzss/hermes-plugin-gitbills']);
   // The subcommands PyPI's gitbills 0.1.2 has (cli.py _COMMANDS), and mcp, which its 0.2.0 adds.
-  const SUBCOMMANDS = new Set(['preflight', 'policy', 'triage', 'receipt', 'vouch', 'standing', 'mcp']);
+  const SUBCOMMANDS = new Set(['preflight', 'prove', 'policy', 'triage', 'receipt', 'vouch', 'standing', 'mcp']);
   const bodies = [];
   for (const h of HOSTS) {
     for (const [, make] of PAGES) for (const q of ['', 'format=json']) bodies.push(make(q, {origin: h.origin, isGitBillsHost: h.isGitBillsHost}).body);

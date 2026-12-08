@@ -99,6 +99,7 @@ import {parseVouchedTd} from './vouch-td.mjs';
 import {SLOP_GATE_PROTOCOL, cleanGateOrigin} from './slop-gate.mjs';
 import {createTriageResponse, parseTriageRepo, evaluateTriageRow, readTriagePrDiff, assignTriageBucket, TRIAGE_MAX_LIMIT} from './gitbills-triage.mjs';
 import {renderPrReceiptPng, renderRepoQueuePng, oncePngCard, createPngCardCache} from './gitbills-png-og.mjs';
+import {defaultPublicGitHubFetch} from './github-public-fetch.mjs';
 import {PUBLIC_REVIEWS_PROTOCOL, PUBLIC_REVIEWS_MAX, PUBLIC_REVIEW_KIND_LABELS, PUBLIC_REVIEWS_GHOST_LOGIN, publicReviewCommentUrl} from './gitbills-public-reviews.mjs';
 import {createHash} from 'node:crypto';
 import {keepCodeWhole} from '../code-words.mjs';
@@ -130,8 +131,8 @@ export const PR_RECEIPT_NEGATIVE_MAX = 512;
 // would allow 7,200 GitHub reads an hour; what keeps a GitHub credential below its 5,000/h ceiling (W77-RT F-3) is the
 // hourly cap checked after them, cfg.pilotAnonGithubReadsPerHour (2,400 reads: 600 receipts of
 // PR_RECEIPT_MAX_GITHUB_REQUESTS each; W84-RT F-2).
-export const PR_RECEIPT_PER_MINUTE = 30;
-export const PR_RECEIPT_IP_PER_MINUTE = 10;
+export const PR_RECEIPT_PER_MINUTE = 120;
+export const PR_RECEIPT_IP_PER_MINUTE = 12;
 // The metadata, the diff and VOUCHED.td (.github/VOUCHED.td, then VOUCHED.td).
 export const PR_RECEIPT_MAX_GITHUB_REQUESTS = 4;
 // /study's and /app's policy: no script, own styles, images from this origin only, forms back to it.
@@ -214,6 +215,11 @@ const SAFE_REF_RE = /^[A-Za-z0-9._/-]{1,100}$/;
 const UNSAFE_REF_RE = /^[./-]|[./]$|\.\.|\/\/|\/\.|\.lock$/;
 // W74-RT-11's rule: the link-tracking parameters sharing adds by itself are ignored, their values unread.
 const TRACKING_PARAM_RE = /^(?:utm_[a-z_]{1,32}|fbclid|gclid|msclkid|mc_[ce]id|ref|ref_src|s)$/;
+const GITHUB_UI_PARAM_RE = /^(?:tab|q|w|diff|sort|direction|type|language|state|label|author|via|notification_referrer_id|email_source)$/;
+const ACCOUNT_LOGIN_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,38}$/;
+const REPO_SUBPATH_SEGMENTS = new Set(['tree', 'blob', 'issues', 'commits', 'releases', 'actions', 'discussions', 'branches', 'tags', 'stargazers', 'security', 'wiki']);
+const FORBIDDEN_RE = /nanoerg|terg|ergo|test\s*coins|blockchain|on-chain|bitcoin|lightning|crypto|wallet|gas fees|tokens?|mainnet|testnet|satoshis?|\bsats\b|zcash|zatoshi|shielded/i;
+const FORBIDDEN_ALL = new RegExp(FORBIDDEN_RE.source, 'gi');
 const QUERY_MAX = 512;
 const MIDDOT = String.fromCharCode(0xb7);
 const DOT = ` ${MIDDOT} `;
@@ -241,24 +247,90 @@ const repoPath = (display, gitBills) => (gitBills ? `/${display}` : `/gitbills/$
 const prPath = (display, number, gitBills) => `${repoPath(display, gitBills)}/pull/${number}`;
 
 /**
- * The URL swap's routes for a request path (url.pathname, its dot segments already resolved): {kind: 'repo', owner,
- * repo, prefixed} or {kind: 'pr', owner, repo, number, prefixed}, each segment decoded on its own (a malformed one is
- * ''), or null. On gitbills.com (isGitBillsHost) the root forms and the /gitbills/ forms; elsewhere only the latter.
+ * The URL swap's routes for a request path (url.pathname, its dot segments already resolved):
+ *   {kind: 'repo', owner, repo, prefixed}
+ *   {kind: 'pr', owner, repo, number, prefixed}
+ *   {kind: 'account', login, prefixed}
+ *   {kind: 'redirect', location, prefixed}
+ * each segment decoded on its own (a malformed one is ''), or null. On gitbills.com (isGitBillsHost) the root forms and
+ * the /gitbills/ forms; elsewhere only the latter.
  */
 export function matchUrlSwapPath(pathname, {isGitBillsHost = false} = {}) {
-  if (typeof pathname !== 'string' || pathname.length > 600 || pathname[0] !== '/') return null;
-  let segs = pathname.slice(1).split('/');
+  if (typeof pathname !== 'string' || pathname.length > 600 || pathname[0] !== '/' || pathname.includes('//')) return null;
+  let trimmed = pathname;
+  let hadTrailingSlash = false;
+  if (trimmed.length > 1 && trimmed.endsWith('/')) {
+    trimmed = trimmed.slice(0, -1);
+    hadTrailingSlash = true;
+  }
+  let segs = trimmed.slice(1).split('/');
+  if (segs.some(s => s === '')) return null;
   const prefixed = segs[0] === 'gitbills';
   if (prefixed) segs = segs.slice(1);
   else if (isGitBillsHost !== true) return null;
-  if (segs.length < 2 || segs.length > 4 || segs.some(s => s === '')) return null;
-  const owner = decodeSegment(segs[0]);
-  if (RESERVED.has(owner.toLowerCase())) return null;
+  if (segs.length === 0) return null;
+  const prefix = prefixed ? '/gitbills' : '';
+  const first = decodeSegment(segs[0]);
+  if (segs.length === 1) {
+    if (prefixed || isGitBillsHost !== true) return null;
+    if (first.startsWith('@')) {
+      const login = first.slice(1);
+      if (ACCOUNT_LOGIN_RE.test(login) && !RESERVED.has(login.toLowerCase())) {
+        return {kind: 'redirect', location: `${prefix}/${login}`, prefixed};
+      }
+      return null;
+    }
+    if (ACCOUNT_LOGIN_RE.test(first) && !RESERVED.has(first.toLowerCase())) {
+      if (hadTrailingSlash) return {kind: 'redirect', location: `${prefix}/${first}`, prefixed};
+      return {kind: 'account', login: first, prefixed};
+    }
+    return null;
+  }
+  if (RESERVED.has(first.toLowerCase())) return null;
+  const owner = first;
   const repo = decodeSegment(segs[1]);
-  if (segs.length === 2) return {kind: 'repo', owner, repo, prefixed};
-  if (segs[2] !== 'pull' && segs[2] !== 'pulls') return null;
-  if (segs.length === 3) return segs[2] === 'pulls' ? {kind: 'repo', owner, repo, prefixed} : null;
-  return {kind: 'pr', owner, repo, number: decodeSegment(segs[3]), prefixed};
+  if (segs.length === 2) {
+    if (hadTrailingSlash) {
+      const ref = strictRef(owner, repo);
+      return ref ? {kind: 'redirect', location: `${prefix}/${ref.display}`, prefixed} : null;
+    }
+    return {kind: 'repo', owner, repo, prefixed};
+  }
+  if (segs[2] === 'pulls' && segs.length === 3) {
+    if (hadTrailingSlash) {
+      const ref = strictRef(owner, repo);
+      return ref ? {kind: 'redirect', location: `${prefix}/${ref.display}`, prefixed} : null;
+    }
+    return {kind: 'repo', owner, repo, prefixed};
+  }
+  if ((segs[2] === 'pull' || segs[2] === 'pulls') && segs.length === 4) {
+    const number = decodeSegment(segs[3]);
+    if (hadTrailingSlash) {
+      const ref = strictRef(owner, repo, number);
+      return ref ? {kind: 'redirect', location: `${prefix}/${ref.display}/pull/${ref.number}`, prefixed} : null;
+    }
+    return {kind: 'pr', owner, repo, number, prefixed};
+  }
+  if ((segs[2] === 'pull' || segs[2] === 'pulls') && (segs.length === 5 || segs.length === 6)) {
+    const sub = decodeSegment(segs[4]);
+    const subOk = (segs.length === 5 && (sub === 'files' || sub === 'changes' || sub === 'commits' || sub === 'checks'))
+      || (segs.length === 6 && sub === 'commits' && /^[0-9a-f]{7,40}$/i.test(decodeSegment(segs[5])));
+    const ref = subOk ? strictRef(owner, repo, decodeSegment(segs[3])) : null;
+    return ref ? {kind: 'redirect', location: `${prefix}/${ref.display}/pull/${ref.number}`, prefixed} : null;
+  }
+  if (segs[2] === 'issues' && segs.length === 4) {
+    const ref = strictRef(owner, repo, decodeSegment(segs[3]));
+    if (ref) return {kind: 'redirect', location: `${prefix}/${ref.display}/pull/${ref.number}`, prefixed};
+  }
+  if (REPO_SUBPATH_SEGMENTS.has(segs[2]) && segs.length <= 24) {
+    const tailClean = segs.slice(3).every(part => {
+      const dec = decodeSegment(part);
+      return dec !== '' && dec !== '.' && dec !== '..';
+    });
+    const ref = tailClean ? strictRef(owner, repo) : null;
+    return ref ? {kind: 'redirect', location: `${prefix}/${ref.display}`, prefixed} : null;
+  }
+  return null;
 }
 
 // /og/pr/<owner>/<repo>/<number><ext>: its three segments, each decoded on its own, or null.
@@ -314,6 +386,7 @@ function parseSwapQuery(query, {allowLimit}) {
   const seen = new Set();
   for (const [key, raw] of entries) {
     if (TRACKING_PARAM_RE.test(key)) continue;
+    if (key !== 'format' && key !== 'limit' && GITHUB_UI_PARAM_RE.test(key)) continue;
     if ((key !== 'format' && !(allowLimit && key === 'limit')) || seen.has(key)) return null;
     seen.add(key);
     const value = raw.trim();
@@ -347,7 +420,7 @@ const QUERY_HELP = {
 };
 // A refusal's fixed words, by code: nothing GitHub or the caller wrote is ever part of them.
 const REFUSALS = deepFreeze({
-  pr_not_found: {heading: 'Pull request not found', note: 'A private repository\'s pull requests answer the same way.'},
+  pr_not_found: {heading: 'Pull request not found', note: 'A private repository\'s pull requests answer the same way. If this number is a GitHub issue rather than a pull request, open the repository queue below.'},
   diff_too_large: {heading: 'Too large to scan', note: 'GitHub serves no diff for a pull request over 300 files: review it on GitHub.'},
   github_rate_limited: {heading: 'GitHub is busy', note: 'GitHub\'s API rate limit was reached. Retry in a minute.'},
   github_fetch_failed: {heading: 'GitHub could not be read', note: 'GitHub did not answer as expected. Retry in a minute.'},
@@ -381,13 +454,14 @@ ${main}
 }
 
 function invalidAnswer({isGitBillsHost, json, kind, code}) {
-  const message = `${INVALID_HELP}${QUERY_HELP[kind]}`;
+  const message = `${INVALID_HELP}${QUERY_HELP[kind] ?? QUERY_HELP.pr}`;
   if (json) return {status: 400, headers: {...PR_RECEIPT_JSON_HEADERS, 'Cache-Control': NO_STORE}, body: safeJson({error: code, message}), payload: null};
-  const heading = kind === 'pr' ? 'This PR receipt link is not valid' : 'This repository link is not valid';
+  const heading = kind === 'pr' ? 'This PR receipt link is not valid' : kind === 'account' ? 'This GitHub account link is not valid' : 'This repository link is not valid';
+  const secondary = isGitBillsHost ? '<a class="btn" href="/contributors">Contributor Track Records</a>' : '<a class="btn" href="/gate">Open the PR Gate</a>';
   const main = `<article class="bill-card" aria-labelledby="swap-invalid-title">
 <h1 id="swap-invalid-title">${esc(heading)}</h1>
 <p class="lede">${esc(message)}</p>
-<p class="cta"><a class="btn primary" href="/triage">Open PR Queue Triage</a> <a class="btn" href="/gate">Open the PR Gate</a></p>
+<p class="cta"><a class="btn primary" href="/triage">Open PR Queue Triage</a> ${secondary}</p>
 </article>`;
   return {status: 400, headers: {...PR_RECEIPT_HEADERS, 'Cache-Control': NO_STORE}, body: pageShell({title: `${heading} ${MIDDOT} ${brandOf(isGitBillsHost)}`, robots: true, isGitBillsHost, main}), payload: null};
 }
@@ -420,7 +494,7 @@ function refusalAnswer(status, code, ref, {isGitBillsHost, json, retryAfterMs = 
   const links = ref
     ? `<a class="btn primary" href="${esc(isGitBillsHost ? repoPath(ref.display, true) : `/triage?repo=${repoParam(ref.display)}`)}">Triage ${esc(ref.display)}</a> `
       + `<a class="btn" href="https://github.com/${esc(ref.display)}/pull/${ref.number}" rel="noopener noreferrer">Open on GitHub</a>`
-    : '<a class="btn primary" href="/triage">Open PR Queue Triage</a> <a class="btn" href="/gate">Open the PR Gate</a>';
+    : `<a class="btn primary" href="/triage">Open PR Queue Triage</a> ${isGitBillsHost ? '<a class="btn" href="/contributors">Contributor Track Records</a>' : '<a class="btn" href="/gate">Open the PR Gate</a>'}`;
   const main = `<article class="bill-card" aria-labelledby="receipt-title">
 <header class="bill-head">
 <p class="eyebrow">GitBills PR Receipt</p>
@@ -822,10 +896,22 @@ export function contributorMarkdown(receipt, ref) {
   const verdict = Object.hasOwn(PR_RECEIPT_VERDICTS, r.verdict) ? PR_RECEIPT_VERDICTS[r.verdict].label : 'UNKNOWN';
   const grade = typeof r.security?.risk_grade === 'string' && GRADE_RE.test(r.security.risk_grade) ? r.security.risk_grade : '?';
   const decision = r.standing?.decision;
-  const standing = typeof decision === 'string' && Object.hasOwn(STANDING_LABELS, decision) ? STANDING_LABELS[decision] : 'unknown';
   const commit = typeof r.head_sha === 'string' && HEX40_RE.test(r.head_sha) ? ` at commit \`${r.head_sha.slice(0, 12)}\`` : '';
   const where = plain(ref) ? strictRef(ref.owner, ref.name, String(ref.number)) : null;
   const link = where ? ` -- [Inspect PR & Repo Queue](${SHARE_ORIGIN}/${where.display}/pull/${where.number})` : '';
+  if (decision === 'needs_endorsement_or_bond' && plain(r.layer1) && r.layer1.flagged === false) {
+    return `**GitBills PR Receipt:** \`${verdict}\`${commit} | Diff check clean | Security \`${grade}\` | Needs maintainer vouch${link}`;
+  }
+  const ghRec = plain(r.author_github_record) ? r.author_github_record : null;
+  const ghMerged = ghRec ? ownOf(ghRec, 'external_merged_prs') : null;
+  const ghRate = ghRec ? ownOf(ghRec, 'external_merge_rate') : null;
+  let standing = typeof decision === 'string' && Object.hasOwn(STANDING_LABELS, decision)
+    ? (decision === 'needs_endorsement_or_bond' ? 'Needs maintainer vouch' : STANDING_LABELS[decision])
+    : 'unknown';
+  if (decision === 'pass_github_public_record' && wholeCount(ghMerged) && ghMerged > 0) {
+    const ratePart = typeof ghRate === 'number' && Number.isFinite(ghRate) && ghRate >= 0 && ghRate <= 1 ? ` (${Math.round(ghRate * 100)}%)` : '';
+    standing = `${ghMerged} external merge${ghMerged === 1 ? '' : 's'}${ratePart}`;
+  }
   return `**GitBills PR Receipt:** \`${verdict}\`${commit} | Security \`${grade}\` | Standing \`${standing}\`${link}`;
 }
 
@@ -1121,11 +1207,12 @@ function receiptView(receipt, ref, {origin, isGitBillsHost, version, additions =
     vouch_command: receipt.verdict === 'awaiting_maintainer_vouch' && open && receipt.head_sha ? `/gitbills vouch ${receipt.head_sha}` : null,
     preflight_command: gitBills ? gitBillsPreflight(receipt)
       : `npx --yes @fitzdoud/valun@${version} gate check --diff-file pr.diff --repo ${ref.display} --security`,
-    contributor_markdown: contributorMarkdown({...receipt, verdict: shown.verdict, standing: shown.standing}, ref),
+    contributor_markdown: contributorMarkdown({...receipt, verdict: shown.verdict, standing: shown.standing,
+      author_github_record: additions.authorGithubRecord ?? null}, ref),
     links: {
       repo_triage: gitBills ? `${origin}${repoPath(ref.display, true)}` : `${origin}/triage?repo=${repoParam(ref.display)}`,
       install: `${origin}/app?repo=${repoParam(ref.display)}`,
-      gate: `${origin}/gate?pr=${encodeURIComponent(`${ref.display}#${ref.number}`)}`,
+      ...(gitBills ? {} : {gate: `${origin}/gate?pr=${encodeURIComponent(`${ref.display}#${ref.number}`)}`}),
     },
     read_at: receipt.read_at,
     github_requests: receipt.github_requests,
@@ -1139,6 +1226,7 @@ const codes = list => list.map(c => `<code>${esc(c)}</code>`).join(', ');
 const stateText = v => (v.merged ? 'merged' : v.state === 'closed' ? 'closed' : v.state === 'open' ? (v.draft ? 'open (draft)' : 'open') : 'state unknown');
 // The AGENTS.md card's value and its line: the violations' codes, or why it passes; a rule not checked here is named.
 const POLICY_STATUS_WORDS = deepFreeze({pass: 'Passed', needs_vouch: 'Needs vouch', needs_bond: 'Needs bond', blocked_policy: 'Violated'});
+const policyStatusWord = (status, gitBills) => (gitBills && status === 'needs_bond' ? 'Needs vouch' : POLICY_STATUS_WORDS[status]);
 function policyNote(ap) {
   const file = `<code>${esc(ap.path)}</code>`;
   const said = ap.violation_codes.length ? `${ap.source === 'explicit_section' ? `Missed in ${file}` : 'Missed (default rules)'}: ${codes(ap.violation_codes)}`
@@ -1222,7 +1310,7 @@ ${esc(v.preflight_command)}</code></pre>`;
     + `${DOT}${rec.recent_7d_external_prs} opened in 7d${rec.burst_warning ? `${DOT}<strong class="verdict-flagged">burst warning</strong>` : ''}`
     + `${DOT}<a href="${esc(passportPath(rec.login, gitBills))}">standing</a></span>` : '';
   const ap = v.agents_policy;
-  const policyCard = ap ? `<li class="badge"><span class="label">AGENTS.md Policy</span><span class="value${ap.passes ? ' verdict-clean' : ap.status === 'blocked_policy' ? ' verdict-flagged' : ''}">${POLICY_STATUS_WORDS[ap.status]}</span>`
+  const policyCard = ap ? `<li class="badge"><span class="label">AGENTS.md Policy</span><span class="value${ap.passes ? ' verdict-clean' : ap.status === 'blocked_policy' ? ' verdict-flagged' : ''}">${policyStatusWord(ap.status, gitBills)}</span>`
     + `<span class="small">${policyNote(ap)}${DOT}<a href="${esc(policyPath(v.repo_display, gitBills))}">policy</a></span></li>\n` : '';
   // W86B: the commit-pinned public execution reviews, each reviewer linked to their standing page and to the comment
   // itself on GitHub; nothing a comment says is shown, only its kind and the commit it names.
@@ -1259,6 +1347,9 @@ ${preflight}
 <h3>Contributor local pre-flight</h3>
 ${preflight}
 </section>`;
+  const l1Value = gitBills && !l1.flagged
+    ? (l1.score === 0 ? 'Clean (0 flags)' : `Clean (${l1.score}/100)`)
+    : `${l1.score}/100${DOT}${l1.flagged ? 'flagged' : 'clean'}`;
   const main = `<article class="bill-card" aria-labelledby="receipt-title">
 <header class="bill-head">
 <p class="eyebrow">GitBills PR Receipt ${MIDDOT} Replace &quot;hub&quot; with &quot;bills&quot; in any GitHub URL</p>
@@ -1270,7 +1361,7 @@ ${gist}
 <section aria-labelledby="checks-head">
 <h2 id="checks-head">${['Three', 'Four', 'Five'][cardCount - 3]} checks</h2>
 <ul class="badges receipt-cards">
-<li class="badge"><span class="label">${l1Heading}</span><span class="value ${l1.flagged ? 'verdict-flagged' : 'verdict-clean'}">${l1.score}/100${DOT}${l1.flagged ? 'flagged' : 'clean'}</span><span class="small">${l1.reasons.length ? `Rules: ${codes(l1.reasons)}` : 'Below the flag line (50 of 100).'}</span></li>
+<li class="badge"><span class="label">${l1Heading}</span><span class="value ${l1.flagged ? 'verdict-flagged' : 'verdict-clean'}">${l1Value}</span><span class="small">${l1.reasons.length ? `Rules: ${codes(l1.reasons)}` : 'Below the flag line (50 of 100).'}</span></li>
 <li class="badge"><span class="label">${DEEP_STATIC_RULE_IDS.length}-Rule Security X-Ray</span><span class="value ${sec.risk_grade === 'A' ? 'verdict-clean' : 'verdict-flagged'}">Grade ${esc(sec.risk_grade)}</span><span class="small">${plural(sec.signal_count, 'signal')}${DOT}risk score ${sec.risk_score}${DOT}${sec.secret_findings.length ? `secret patterns (values never shown): ${codes(sec.secret_findings)}` : 'no confirmed secret'}${sec.audit_findings.length ? `${DOT}audit: ${codes(sec.audit_findings)}` : ''}</span></li>
 <li class="badge"><span class="label">${standingHeading}</span><span class="value${v.standing.passes ? ' verdict-clean' : ''}">${esc(v.standing.label)}</span><span class="small">${vtSubline}GitHub role <code>${esc(v.author_association)}</code></span>${crossRepo}</li>
 ${policyCard}${reviewsCard}</ul>
@@ -1292,6 +1383,7 @@ ${vouch}${share}<section aria-labelledby="facts-head">
 ${nextSection}
 <p class="honesty">${honesty}</p>
 </article>`;
+  const footerGate = gitBills ? '' : `${DOT}<a href="/gate">PR Gate</a>`;
   return keepCodeWhole(`<!doctype html>
 <html lang="en">
 <head>
@@ -1329,7 +1421,7 @@ ${nextSection}
 <main id="main" class="bill">
 ${main}
 </main>
-<footer class="foot"><p>${PR_RECEIPT_PROTOCOL}${DOT}${engines}${DOT}audit: ${AUDIT_PROTOCOL}${DOT}${DEEP_STATIC_RULE_IDS.length} security rules${DOT}<a href="${esc(jsonPath)}">Data as JSON</a>${DOT}<a href="/triage">PR Queue Triage</a>${DOT}<a href="/gate">PR Gate</a></p></footer>
+<footer class="foot"><p>${PR_RECEIPT_PROTOCOL}${DOT}${engines}${DOT}audit: ${AUDIT_PROTOCOL}${DOT}${DEEP_STATIC_RULE_IDS.length} security rules${DOT}<a href="${esc(jsonPath)}">Data as JSON</a>${DOT}<a href="/triage">PR Queue Triage</a>${footerGate}</p></footer>
 </body>
 </html>`);
 }
@@ -1401,7 +1493,7 @@ function receiptCard(receipt, ref, {isGitBillsHost}) {
  * the PNG card is drawn once per entry and host and kept on it (the caller charges its read budget before it asks).
  */
 export async function prReceiptResponse(input, query, {kind = 'page', cache, admit = () => {}, evaluate, origin, isGitBillsHost = true, client = CLIENT,
-  authorGithubRecord = null, agentsPolicy = null, publicReviews = null, additionsWaitMs = PR_RECEIPT_ADDITIONS_WAIT_MS} = {}) {
+  authorGithubRecord = null, cachedAuthorGithubRecord = null, agentsPolicy = null, publicReviews = null, additionsWaitMs = PR_RECEIPT_ADDITIONS_WAIT_MS} = {}) {
   const gitBills = isGitBillsHost === true;
   const svg = kind === 'svg';
   const png = kind === 'png';
@@ -1437,8 +1529,15 @@ export async function prReceiptResponse(input, query, {kind = 'page', cache, adm
   const site = siteOrigin(origin, gitBills);
   const version = clientVersion(client);
   if (png) {
+    let cachedAuthor = null;
+    if (typeof cachedAuthorGithubRecord === 'function') {
+      try { cachedAuthor = authorRecordView(cachedAuthorGithubRecord(outcome.receipt), outcome.receipt, {origin: site, gitBills}); } catch { cachedAuthor = null; }
+    } else if (cachedAuthorGithubRecord) {
+      try { cachedAuthor = authorRecordView(cachedAuthorGithubRecord, outcome.receipt, {origin: site, gitBills}); } catch { cachedAuthor = null; }
+    }
     const pngCard = entryCard(entry, `receipt:${gitBills ? 'gitbills' : 'valun'}|${site}|${version}`,
-      () => renderPrReceiptPng(receiptView(outcome.receipt, ref, {origin: site, isGitBillsHost: gitBills, version})));
+      () => renderPrReceiptPng({...receiptView(outcome.receipt, ref, {origin: site, isGitBillsHost: gitBills, version}),
+        ...(cachedAuthor ? {author_github_record: cachedAuthor} : {})}));
     return sendableCard(200, pngCard);
   }
   const waitMs = Number.isSafeInteger(additionsWaitMs) && additionsWaitMs >= 1 && additionsWaitMs <= 60_000 ? additionsWaitMs : PR_RECEIPT_ADDITIONS_WAIT_MS;
@@ -1460,4 +1559,291 @@ export function prReceiptOfflineResponse(input, query, {kind = 'page', isGitBill
   const opts = {isGitBillsHost: gitBills, json, svg, png};
   if (!q || !ref) return png ? invalidPng() : svg ? invalidCard(opts) : invalidAnswer({...opts, kind: 'pr', code: q ? 'invalid_pr_url' : 'invalid_query'});
   return refusalAnswer(503, 'github_unavailable', ref, opts);
+}
+
+// ---------- 1-segment /<login>: Organization PR Queues vs User Track Record redirect ----------
+
+export const ORG_QUEUES_PROTOCOL = 'gitbills-org-queues/1';
+export const SWAP_REDIRECT_HEADERS = Object.freeze({
+  'Content-Type': 'text/plain; charset=utf-8',
+  'Cache-Control': NO_STORE,
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+});
+const ACCOUNT_USER_TTL_MS = 3_600_000;
+const ACCOUNT_NOT_FOUND_TTL_MS = 900_000;
+const ACCOUNT_REPOS_TTL_MS = 900_000;
+const ACCOUNT_MAX_REPOS = 12;
+
+function cleanPublicField(value, maxLen = 160) {
+  if (typeof value !== 'string') return '';
+  const cleaned = value.slice(0, 600).normalize('NFKD').replace(/[^\x20-\x7e]+/g, ' ')
+    .replace(FORBIDDEN_ALL, '').replace(/\bvalun\b/gi, '').replace(/\s+/g, ' ').trim();
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 3).trimEnd()}...` : cleaned;
+}
+
+async function readApiJson(res, maxBytes = META_MAX_BYTES) {
+  try {
+    const text = typeof res?.text === 'function' ? String(await res.text()) : '';
+    if (!text || Buffer.byteLength(text) > maxBytes) return null;
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+export function createGitHubAccountResolver({fetchImpl = defaultPublicGitHubFetch, userTtlMs = ACCOUNT_USER_TTL_MS,
+  notFoundTtlMs = ACCOUNT_NOT_FOUND_TTL_MS, reposTtlMs = ACCOUNT_REPOS_TTL_MS, maxUsers = 2048, maxOrgs = 512,
+  timeoutMs = 4500, clock = Date.now} = {}) {
+  const users = new Map();
+  const orgRepos = new Map();
+  const userFlights = new Map();
+  const repoFlights = new Map();
+  const remember = (map, max, key, val) => {
+    map.delete(key);
+    map.set(key, val);
+    while (map.size > max) map.delete(map.keys().next().value);
+  };
+  const apiGet = async pathName => {
+    try {
+      return await fetchImpl(`${GITHUB_API}${pathName}`, {
+        method: 'GET',
+        redirect: 'error',
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: {Accept: JSON_ACCEPT, 'User-Agent': `${ORG_QUEUES_PROTOCOL} (+https://gitbills.com)`, 'X-GitHub-Api-Version': '2022-11-28'},
+      });
+    } catch {
+      return null;
+    }
+  };
+  async function readAccount(login) {
+    if (typeof login !== 'string' || !ACCOUNT_LOGIN_RE.test(login) || RESERVED.has(login.toLowerCase())) return {kind: 'invalid'};
+    const key = login.toLowerCase(), now = clock();
+    const hit = users.get(key);
+    if (hit && now >= hit.at && now - hit.at < hit.ttl) {
+      remember(users, maxUsers, key, hit);
+      return hit.value;
+    }
+    const pending = userFlights.get(key);
+    if (pending) return pending;
+    const flight = (async () => {
+      const res = await apiGet(`/users/${encodeURIComponent(login)}`);
+      if (!res || !Number.isInteger(res.status)) return hit?.value ?? {kind: 'unavailable', login};
+      if (res.status === 404) {
+        const value = Object.freeze({kind: 'not_found', login});
+        remember(users, maxUsers, key, {value, at: now, ttl: notFoundTtlMs});
+        return value;
+      }
+      if (res.status !== 200) return hit?.value ?? {kind: 'unavailable', login};
+      const body = await readApiJson(res);
+      if (!plain(body) || typeof body.login !== 'string' || !ACCOUNT_LOGIN_RE.test(body.login)) return {kind: 'unavailable', login};
+      const type = body.type === 'Organization' ? 'Organization' : body.type === 'Bot' ? 'Bot' : 'User';
+      const value = Object.freeze({
+        kind: type === 'Organization' ? 'org' : 'user',
+        type,
+        login: body.login,
+        name: cleanPublicField(body.name, 80),
+        description: cleanPublicField(body.bio ?? body.description, 180),
+        public_repos: Number.isSafeInteger(body.public_repos) && body.public_repos >= 0 ? body.public_repos : null,
+      });
+      remember(users, maxUsers, key, {value, at: now, ttl: userTtlMs});
+      return value;
+    })().finally(() => { userFlights.delete(key); });
+    userFlights.set(key, flight);
+    return flight;
+  }
+  async function readOrgRepos(orgLogin) {
+    const key = orgLogin.toLowerCase(), now = clock();
+    const hit = orgRepos.get(key);
+    if (hit && now >= hit.at && now - hit.at < reposTtlMs) {
+      remember(orgRepos, maxOrgs, key, hit);
+      return hit.repos;
+    }
+    const pending = repoFlights.get(key);
+    if (pending) return pending;
+    const flight = (async () => {
+      const res = await apiGet(`/orgs/${encodeURIComponent(orgLogin)}/repos?type=public&sort=pushed&per_page=${ACCOUNT_MAX_REPOS}`);
+      if (!res || res.status !== 200) return hit?.repos ?? [];
+      const body = await readApiJson(res);
+      if (!Array.isArray(body)) return hit?.repos ?? [];
+      const repos = [];
+      for (const item of body) {
+        if (!plain(item) || item.private !== false || item.archived === true) continue;
+        if (typeof item.name !== 'string' || FORBIDDEN_RE.test(item.name)) continue;
+        const ref = strictRef(orgLogin, item.name);
+        if (!ref) continue;
+        repos.push(Object.freeze({
+          name: item.name,
+          full_name: ref.display,
+          description: cleanPublicField(item.description, 160),
+          language: cleanPublicField(item.language, 40),
+          stargazers_count: Number.isSafeInteger(item.stargazers_count) && item.stargazers_count >= 0 ? item.stargazers_count : 0,
+          open_issues_count: Number.isSafeInteger(item.open_issues_count) && item.open_issues_count >= 0 ? item.open_issues_count : 0,
+          pushed_at: typeof item.pushed_at === 'string' && REVIEW_TIME_RE.test(item.pushed_at) ? item.pushed_at.slice(0, 10) : null,
+        }));
+        if (repos.length >= ACCOUNT_MAX_REPOS) break;
+      }
+      const frozen = Object.freeze(repos);
+      remember(orgRepos, maxOrgs, key, {repos: frozen, at: now});
+      return frozen;
+    })().finally(() => { repoFlights.delete(key); });
+    repoFlights.set(key, flight);
+    return flight;
+  }
+  return Object.freeze({
+    readAccount,
+    readOrgRepos,
+    async resolve(login, {includeRepos = true} = {}) {
+      const acc = await readAccount(login);
+      if (acc.kind !== 'org' || !includeRepos) return acc;
+      const repos = await readOrgRepos(acc.login);
+      return Object.freeze({...acc, repos});
+    },
+  });
+}
+
+const ACCOUNT_RESOLVERS = new WeakMap();
+export function githubAccountResolverFor(fetchImpl = defaultPublicGitHubFetch) {
+  if (typeof fetchImpl !== 'function') return null;
+  let resolver = ACCOUNT_RESOLVERS.get(fetchImpl);
+  if (!resolver) {
+    resolver = createGitHubAccountResolver({fetchImpl});
+    ACCOUNT_RESOLVERS.set(fetchImpl, resolver);
+  }
+  return resolver;
+}
+
+export async function resolveGitHubAccount(login, {fetchImpl = defaultPublicGitHubFetch, resolver = null, includeRepos = true} = {}) {
+  const r = resolver ?? githubAccountResolverFor(fetchImpl);
+  if (!r) return {kind: 'unavailable', login};
+  return r.resolve(login, {includeRepos});
+}
+
+function renderOrgQueuesPage(p, {isGitBillsHost}) {
+  const gitBills = isGitBillsHost === true;
+  const brand = brandOf(gitBills);
+  const title = `${p.login} ${MIDDOT} Organization PR Queues | ${brand}`;
+  const description = `Live zero-checkout pull request queue triage across ${p.login}'s active public GitHub repositories.`;
+  const ogImage = `${p.origin}/og/gitbills.png`;
+  const rows = p.repositories.map(r => {
+    const meta = [r.language || null, r.stargazers_count > 0 ? `${r.stargazers_count.toLocaleString('en-US')} stars` : null,
+      r.pushed_at ? `pushed ${r.pushed_at}` : null].filter(Boolean).join(DOT);
+    return `<li class="badge"><span class="label"><a href="${esc(r.triage_path)}">${esc(r.full_name)}</a></span>`
+      + `<span class="small">${r.description ? `${esc(r.description)}<br>` : ''}${esc(meta || 'Public repository')}</span>`
+      + `<span class="small"><a href="${esc(r.triage_path)}">Triage open PRs &rarr;</a>${DOT}<a href="${esc(r.policy_path)}">AGENTS.md policy</a>${DOT}<a href="${esc(r.github_url)}" rel="noopener noreferrer">GitHub</a></span></li>`;
+  }).join('\n');
+  const list = p.repositories.length
+    ? `<ul class="badges">\n${rows}\n</ul>`
+    : '<p class="small">No active public repositories were returned by GitHub just now. Enter any <code>owner/repo</code> directly on <a href="/triage">PR Queue Triage</a>.</p>';
+  const main = `<article class="bill-card" aria-labelledby="org-queues-title">
+<header class="bill-head">
+<p class="eyebrow">GitHub Organization ${MIDDOT} Replace &quot;hub&quot; with &quot;bills&quot; in any GitHub URL</p>
+<h1 id="org-queues-title">@${esc(p.login)}${p.name && p.name.toLowerCase() !== p.login.toLowerCase() ? ` (${esc(p.name)})` : ''}: Organization PR Queues</h1>
+<p class="lede">${p.description ? `${esc(p.description)} ` : ''}Pick any public repository below to triage its newest open pull requests live with zero checkout.</p>
+<p class="small"><a href="${esc(p.github_url)}" rel="noopener noreferrer">github.com/${esc(p.login)}</a>${p.public_repos !== null ? `${DOT}${p.public_repos} public repositories` : ''}</p>
+</header>
+<section aria-labelledby="org-repos-head">
+<h2 id="org-repos-head">Active public repositories</h2>
+${list}
+</section>
+<section aria-labelledby="org-next-head">
+<h2 id="org-next-head">Org-wide zero-YAML PR checks</h2>
+<p class="cta"><a class="btn primary" href="/app">Install GitBills App (Free for OSS)</a> <a class="btn" href="/triage">Triage any repo</a></p>
+</section>
+</article>`;
+  return keepCodeWhole(`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="${esc(PR_RECEIPT_CSP)}">
+<meta name="referrer" content="no-referrer">
+<title>${esc(title)}</title>
+<meta name="description" content="${esc(description)}">
+<link rel="canonical" href="${esc(p.canonical_url)}">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="${brand}">
+<meta property="og:url" content="${esc(p.canonical_url)}">
+<meta property="og:title" content="${esc(title)}">
+<meta property="og:description" content="${esc(description)}">
+<meta property="og:image" content="${esc(ogImage)}">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${esc(title)}">
+<meta name="twitter:description" content="${esc(description)}">
+<meta name="twitter:image" content="${esc(ogImage)}">
+<link rel="stylesheet" href="/site.css">
+<link rel="stylesheet" href="/bill.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><a class="brand" href="/">${brand}</a><nav aria-label="Main">${nav(gitBills)}</nav></header>
+<main id="main" class="bill">
+${main}
+</main>
+<footer class="foot"><p>${ORG_QUEUES_PROTOCOL}${DOT}<a href="${esc(p.json_url)}">Data as JSON</a>${DOT}<a href="/triage">PR Queue Triage</a>${DOT}<a href="/app">Install hub</a></p></footer>
+</body>
+</html>`);
+}
+
+export function createUrlSwapAccountResponse(input, query, {account = null, origin, isGitBillsHost = true} = {}) {
+  const gitBills = isGitBillsHost === true;
+  const json = asksForJson(query);
+  const q = parseSwapQuery(query, {allowLimit: false});
+  const login = plain(input) && typeof input.login === 'string' && ACCOUNT_LOGIN_RE.test(input.login) && !RESERVED.has(input.login.toLowerCase())
+    ? input.login : null;
+  if (!q || !login) return invalidAnswer({isGitBillsHost: gitBills, json, kind: 'account', code: q ? 'invalid_account_url' : 'invalid_query'});
+  const prefixed = input.prefixed === true || !gitBills;
+  const prefix = prefixed ? '/gitbills' : '';
+  if (account && account.kind === 'not_found') {
+    const message = `Public GitHub account @${login} was not found.`;
+    if (json) return {status: 404, headers: {...PR_RECEIPT_JSON_HEADERS, 'Cache-Control': NO_STORE}, body: safeJson({error: 'account_not_found', message}), payload: null};
+    const main = `<article class="bill-card" aria-labelledby="account-missing-title">
+<h1 id="account-missing-title">GitHub account not found</h1>
+<p class="lede">${esc(message)}</p>
+<p class="cta"><a class="btn primary" href="${prefix}/contributors">Look up a contributor</a> <a class="btn" href="/triage">Triage a repository</a></p>
+</article>`;
+    return {status: 404, headers: {...PR_RECEIPT_HEADERS, 'Cache-Control': NO_STORE},
+      body: pageShell({title: `Account not found ${MIDDOT} ${brandOf(gitBills)}`, robots: true, isGitBillsHost: gitBills, main}), payload: null};
+  }
+  if (account && account.kind === 'org') {
+    const site = siteOrigin(origin, gitBills);
+    const canonicalLogin = account.login || login;
+    const accountPath = `${prefix}/${canonicalLogin}`;
+    const repos = (Array.isArray(account.repos) ? account.repos : []).map(r => ({
+      name: r.name,
+      full_name: r.full_name,
+      description: r.description,
+      language: r.language,
+      stargazers_count: r.stargazers_count,
+      open_issues_count: r.open_issues_count,
+      pushed_at: r.pushed_at,
+      triage_path: `${prefix}/${r.full_name}`,
+      triage_url: `${site}${prefix}/${r.full_name}`,
+      policy_path: `${prefix}/policy/${r.full_name}`,
+      github_url: `https://github.com/${r.full_name}`,
+    }));
+    const payload = {
+      protocol: ORG_QUEUES_PROTOCOL,
+      account_type: 'Organization',
+      login: canonicalLogin,
+      name: account.name || null,
+      description: account.description || null,
+      public_repos: account.public_repos ?? null,
+      github_url: `https://github.com/${canonicalLogin}`,
+      canonical_url: `${site}${accountPath}`,
+      json_url: `${site}${accountPath}?format=json`,
+      repositories: repos,
+      persisted: false,
+    };
+    if (json) return {status: 200, headers: PR_RECEIPT_JSON_HEADERS, body: safeJson(payload), payload};
+    return {status: 200, headers: PR_RECEIPT_HEADERS, body: renderOrgQueuesPage(payload, {isGitBillsHost: gitBills}), payload};
+  }
+  const targetLogin = account && typeof account.login === 'string' && ACCOUNT_LOGIN_RE.test(account.login) ? account.login : login;
+  const location = `${prefix}/contributors/${encodeURIComponent(targetLogin)}${q.format === 'json' ? '?format=json' : ''}`;
+  return {status: 302, headers: {...SWAP_REDIRECT_HEADERS, Location: location}, body: '', payload: null, location};
 }

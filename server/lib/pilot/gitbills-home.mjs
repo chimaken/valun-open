@@ -85,14 +85,15 @@ export const GITBILLS_PAGE_PATHS = deepFreeze({
 export const GITBILLS_APP_SLUG = 'gitbills-pr-gate';
 export const GITBILLS_APP_INSTALL_URL = `https://github.com/apps/${GITBILLS_APP_SLUG}/installations/new`;
 export const GITBILLS_REPO_URL = 'https://github.com/fitzss/gitbills';
-export const GITBILLS_RELEASE = 'v0.3.1';
-export const GITBILLS_RELEASE_COMMIT = '627472c4c573a6f1f093bc640abc2db43a84f1d4';
+export const GITBILLS_RELEASE = 'v0.3.2';
+export const GITBILLS_RELEASE_COMMIT = '8fd3a9d4e83734751de2eb3374edc9e44a8a5595';
 export const GITBILLS_CLI = `npx --yes github:fitzss/gitbills#${GITBILLS_RELEASE}`;
 export const GITBILLS_PREFLIGHT_COMMAND = `${GITBILLS_CLI} preflight`;
 export const GITBILLS_ACTION_USES = `fitzss/gitbills@${GITBILLS_RELEASE_COMMIT}`;
 // Wave 82: PyPI's `gitbills` (the same release; uv runs it with nothing installed), its MCP server for coding agents
 // (stdio; the official MCP Registry's io.github.fitzss/gitbills) and the standalone Hermes plugin.
 export const GITBILLS_UVX = 'uvx gitbills';
+export const GITBILLS_UVX_PROVE_COMMAND = `${GITBILLS_UVX} prove -- pytest tests/test_fix.py`;
 export const GITBILLS_UVX_PREFLIGHT_COMMAND = `${GITBILLS_UVX} preflight`;
 export const GITBILLS_MCP_COMMAND = `${GITBILLS_UVX} mcp`;
 export const GITBILLS_MCP_REGISTRY_NAME = 'io.github.fitzss/gitbills';
@@ -195,23 +196,36 @@ export function inspectPathOf(raw, prefix, reserved) {
   if (typeof raw !== 'string') return null;
   var s = raw.trim();
   if (!s || s.length > 300 || /[\s\x00-\x1f\x7f]/.test(s)) return null;
+  if (!Array.isArray(reserved) || (prefix !== '' && prefix !== '/gitbills')) return null;
+  if (s.charAt(0) === '/') return null;
+  var loginRe = /^@?([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)$/;
+  var clean = s.length > 1 && s.charAt(s.length - 1) === '/' && s.charAt(s.length - 2) !== '/' ? s.slice(0, -1) : s;
   var owner, repo, num = null, m, u;
-  if ((m = /^([A-Za-z0-9_.-]{1,39})\/([A-Za-z0-9_.-]{1,100})(?:#([0-9]{1,7}))?$/.exec(s))) {
+  if ((m = loginRe.exec(clean))) {
+    if (reserved.indexOf(m[1].toLowerCase()) !== -1) return null;
+    return prefix === '/gitbills' ? '/gitbills/contributors/' + m[1] : '/' + m[1];
+  }
+  if ((m = /^([A-Za-z0-9_.-]{1,39})\/([A-Za-z0-9_.-]{1,100})(?:#([0-9]{1,7}))?$/.exec(clean))) {
     owner = m[1]; repo = m[2]; num = m[3] || null;
-  } else if ((m = /^([A-Za-z0-9_.-]{1,39})\/([A-Za-z0-9_.-]{1,100})\/pulls?\/([0-9]{1,7})$/.exec(s))) {
+  } else if ((m = /^([A-Za-z0-9_.-]{1,39})\/([A-Za-z0-9_.-]{1,100})\/(?:pulls?|issues)\/([0-9]{1,7})(?:\/(?:files|changes|commits(?:\/[0-9a-f]{7,40})?|checks))?$/i.exec(clean))) {
     owner = m[1]; repo = m[2]; num = m[3];
   } else if ((m = /^(?:https?:\/\/)?(?:www\.)?(?:github|gitbills)\.com\/([^?#]*)(?:[?#].*)?$/i.exec(s))) {
     var rest = m[1].replace(/\/$/, '');
-    if ((u = /^([A-Za-z0-9_.-]{1,39})\/([A-Za-z0-9_.-]{1,100}?)(?:\.git)?(?:\/pulls)?$/.exec(rest))) {
+    if (!rest || /\/\/|(?:^|\/)\.\.?(?:\/|$)/.test(rest)) return null;
+    if ((u = loginRe.exec(rest))) {
+      if (reserved.indexOf(u[1].toLowerCase()) !== -1) return null;
+      return prefix === '/gitbills' ? '/gitbills/contributors/' + u[1] : '/' + u[1];
+    } else if ((u = /^([A-Za-z0-9_.-]{1,39})\/([A-Za-z0-9_.-]{1,100}?)(?:\.git)?(?:\/(?:pulls|issues|commits|releases|actions|discussions|branches|tags|stargazers|security|wiki))?$/.exec(rest))) {
       owner = u[1]; repo = u[2];
-    } else if ((u = /^([A-Za-z0-9_.-]{1,39})\/([A-Za-z0-9_.-]{1,100})\/pulls?\/([0-9]{1,7})(?:\/(?:files|commits|checks))?$/.exec(rest))) {
+    } else if ((u = /^([A-Za-z0-9_.-]{1,39})\/([A-Za-z0-9_.-]{1,100})\/(?:pulls?|issues)\/([0-9]{1,7})(?:\/(?:files|changes|commits(?:\/[0-9a-f]{7,40})?|checks))?$/i.exec(rest))) {
       owner = u[1]; repo = u[2]; num = u[3];
+    } else if ((u = /^([A-Za-z0-9_.-]{1,39})\/([A-Za-z0-9_.-]{1,100})\/(?:tree|blob|commits|releases|actions|discussions|branches|tags)\/.+$/.exec(rest))) {
+      owner = u[1]; repo = u[2];
     } else return null;
   } else return null;
   if (owner === '.' || owner === '..' || repo === '.' || repo === '..' || owner.charAt(0) === '-' || repo.charAt(0) === '-') return null;
-  if (!Array.isArray(reserved) || reserved.indexOf(owner.toLowerCase()) !== -1) return null;
+  if (reserved.indexOf(owner.toLowerCase()) !== -1) return null;
   if (num !== null && !/^[1-9][0-9]{0,6}$/.test(num)) return null;
-  if (prefix !== '' && prefix !== '/gitbills') return null;
   var path = prefix + '/' + owner + '/' + repo;
   return num === null ? path : path + '/pull/' + num;
 }
@@ -266,7 +280,7 @@ const FORMATS = new Set(['html', 'json']);
 const QUERY_MAX = 1024;
 const Q_MAX = 300;
 const FIELDS = {home: new Set(['format', 'q']), docs: new Set(['format']), pricing: new Set(['format'])};
-const ACCEPTED = 'owner/repo, owner/repo#123, or a github.com repository or pull request address';
+const ACCEPTED = 'owner/repo, owner/repo#123, @username, or a github.com repository, pull request, or profile address';
 const QUERY_HELP = Object.freeze({
   home: `Use only format=html or format=json and q= (${ACCEPTED}), each at most once.`,
   docs: 'Use only format=html or format=json, at most once.',
@@ -335,13 +349,14 @@ const EVIDENCE = deepFreeze({
   rejected_passed_diff_only_check: HOLDOUT.diff_structure.passed_diff_check.rejected,
   repos: HOLDOUT.distinct_oss_repos,
 });
-const EYEBROW = `GitBills ${MIDDOT} Standing for Pull Requests`;
-const HEADLINE = `Code is free now. Maintainer review isn${RSQUO}t.`;
-const LEDE_PITCH = 'Swap hub for bills on any GitHub PR to see diff security, AGENTS.md compliance, and the author\'s real cross-repo merge record';
-const LEDE_EVIDENCE = `built after a diff-only check missed ${EVIDENCE.rejected_passed_diff_only_check} of ${EVIDENCE.rejected_prs} rejected PRs in our ${EVIDENCE.blind_holdout_prs}-PR blind holdout.`;
-const DESCRIPTION = 'Code is free now. Maintainer review isn\'t. Swap hub for bills on any GitHub PR to see diff security, AGENTS.md compliance, and the author\'s real cross-repo merge record.';
-const OG_ALT = 'GitBills: Code is free now. Maintainer review isn\'t. Replace hub with bills in any GitHub pull request address.';
-const SWAP_RULE = 'Replace hub with bills on any public GitHub repo or pull request.';
+const EYEBROW = `GitBills ${MIDDOT} Zero-checkout PR receipts & execution proofs ${MIDDOT} MIT`;
+const HEADLINE = 'A clean bill of health for pull requests.';
+const LEDE_OPEN = 'AI made opening a PR free; reviewing one still costs maintainer hours.';
+const LEDE_PITCH = 'Swap hub for bills on any GitHub PR, repo, or @username to see 14-rule diff security, AGENTS.md policy compliance, and real cross-repo merge history';
+const LEDE_PROVE = 'or run uvx gitbills prove locally to prove your test fails on base and passes on HEAD.';
+const DESCRIPTION = 'A clean bill of health for pull requests. Swap hub for bills on any GitHub PR, repo, or @username to see diff security, AGENTS.md compliance, and real cross-repo merge history, or run uvx gitbills prove locally.';
+const OG_ALT = 'GitBills: A clean bill of health for pull requests. Replace hub with bills in any GitHub pull request, repository, or profile address.';
+const SWAP_RULE = 'Replace hub with bills on any public GitHub PR, repo, or @username.';
 
 export const GITBILLS_AGENTS_SNIPPET = [
   '## Pull requests from agents',
@@ -365,9 +380,23 @@ const AUDIENCES = deepFreeze([
     summary: 'Give Claude Code, Cursor, OpenAI Codex or Windsurf the GitBills MCP server, so your agent catches leaked secrets and broken repo policy before the pull request leaves the machine.'},
 ]);
 const SAMPLES = deepFreeze([
+  {label: 'mitmproxy#8284', pr: 'mitmproxy/mitmproxy/pull/8284'},
   {label: 'ghostty-org/ghostty', repo: 'ghostty-org/ghostty'},
-  {label: 'astral-sh/uv#23505', pr: 'astral-sh/uv/pull/23505'},
-  {label: 'Field report', page: 'report'},
+  {label: '@thomass-dev', contributor: 'thomass-dev'},
+  {label: '100-PR blind holdout', page: 'report'},
+]);
+
+const SKEPTIC_FAQ = deepFreeze([
+  {q: `Isn${RSQUO}t this just another AI bot grading AI slop?`,
+    a: 'Zero LLMs run here. Checks are deterministic <1ms rules (fitzss/gitbills, MIT, zero dependencies) plus gitbills prove worktree test runs. It never auto-closes PRs or posts unsolicited comments.'},
+  {q: `'GitBills' sounds like bounties, fees, or pay-to-review.`,
+    a: 'Think clean bill of health, not invoices. No coins, no bounties, no paywalls, and free forever on public repos.'},
+  {q: `Isn${RSQUO}t cross-repo history a social credit score that locks out newcomers?`,
+    a: `No opaque score or rank exists ${MDASH} just raw links to public GitHub searches so a veteran isn${RSQUO}t mislabeled FIRST_TIME_CONTRIBUTOR. True newcomers aren${RSQUO}t blocked; they run gitbills prove or get one commit-pinned /gitbills vouch <sha>.`},
+  {q: `Won${RSQUO}t static rules spam false positives?`,
+    a: `In our ${EVIDENCE.blind_holdout_prs}-PR blind holdout across ${EVIDENCE.repos} unseen repos, static rules flagged 0 of 50 merged PRs ${MDASH} and missed ${EVIDENCE.rejected_passed_diff_only_check} of ${EVIDENCE.rejected_prs} subtle rejections, which is why execution proofs and vouches exist.`},
+  {q: 'Does the Action or App execute untrusted fork code?',
+    a: `Never. Diffs are read via GitHub${RSQUO}s API with zero PR checkout.`},
 ]);
 
 const DIRECTIVES = deepFreeze([
@@ -377,7 +406,7 @@ const DIRECTIVES = deepFreeze([
   {key: 'require_linked_issue', values: ['true', 'false'], default: 'false', means: 'The title or body links an issue.'},
   {key: 'require_disclosure', values: ['true', 'false'], default: 'false', means: 'An agent pull request says it is agent-authored, or links its receipt.'},
   {key: 'require_tests_for_code', values: ['true', 'false'], default: 'false', means: 'A change to code also changes tests.'},
-  {key: 'commercial_vendor_prs', values: ['allow', 'require_vouch', 'require_bond'], default: 'require_vouch', means: 'What a vendor listing or SDK pull request needs.'},
+  {key: 'commercial_vendor_prs', values: ['allow', 'require_vouch'], default: 'require_vouch', means: 'What a vendor listing or SDK pull request needs.'},
   {key: 'scout_vouches', values: ['allow', 'disabled'], default: 'allow', means: 'Whether a scout co-sign that passed the gate counts where a vouch is required.'},
 ]);
 const VOUCH_COMMANDS = deepFreeze([
@@ -385,17 +414,11 @@ const VOUCH_COMMANDS = deepFreeze([
   {command: '/gitbills vouch <40-hex-sha> --scout', who: 'A contributor with standing, in a repository they do not maintain', does: 'Co-signs a clean newcomer pull request. A co-sign always names the full commit SHA.'},
   {command: '/gitbills unvouch', who: 'Whoever vouched', does: 'Drops an active vouch.'},
   {command: '/gitbills reject-slop', who: 'A repository owner, member or collaborator who is neither the author nor the co-signer', does: 'Judges the pull request\'s co-sign as slop, within 7 days of a close. It counts toward the co-signer\'s 22% limit.'},
-  {command: '/gitbills work-bill gbw_<16-hex>', who: 'The contributor who proposed the Review Credit, on their own pull request', does: 'Confirms the Review Credit, so it is listed.'},
 ]);
-// Co-signs and Review Credits in plain words (gitbills-standing.mjs: Scout Avals, the scout's carry on a funded issue,
-// the 22% circuit breaker, Reciprocal Work Bills).
-const CO_SIGNS = 'Co-signs (`--scout`): a contributor with standing in other repositories can co-sign a clean newcomer pull request. '
-  + 'When a funded issue\'s pull request merges with a co-sign on its commit, the co-signer earns a 10% Reviewer Share. Once 3 or more '
-  + 'of a contributor\'s co-signs are judged and more than 22% of them were rejected as slop, their co-signing stops automatically, for good.';
-const REVIEW_CREDITS = 'Review Credits: no cash? Offer work for a review (repro tests, issue triage, docs or types, a security review) in '
-  + 'exchange for a maintainer review or a co-sign. A credit is listed once its proposer confirms it with `/gitbills work-bill` on the pull '
-  + 'request it names.';
+const CO_SIGNS = 'Co-signs (`--scout`): a contributor with standing in other repositories can co-sign a clean newcomer pull request by full 40-character commit SHA. '
+  + 'Once 3 or more of a contributor\'s co-signs are judged and more than 22% of them were rejected as slop, their co-signing stops automatically, for good.';
 const CLI_COMMANDS = deepFreeze([
+  {command: `${GITBILLS_UVX} prove -- pytest`, does: 'Checks out your test in a detached temp worktree on base (must fail) then HEAD (must pass), rejecting tautological tests.'},
   {command: `${GITBILLS_CLI} preflight`, does: 'Offline security, slop and AGENTS.md checks on your branch, before you open a pull request.'},
   {command: GITBILLS_UVX_PREFLIGHT_COMMAND, does: 'The same offline preflight from PyPI\'s gitbills package, run by uv.'},
   {command: `${GITBILLS_CLI} triage owner/repo`, does: 'A repository\'s open pull requests in the four buckets.'},
@@ -408,6 +431,7 @@ const GH_EXTENSION_COMMANDS = deepFreeze([
   {command: 'gh bills', does: 'The current repository\'s open pull requests, triaged (gh bills owner/repo for another).'},
   {command: 'gh bills 123', does: 'Pull request 123: its security grade, AGENTS.md check and its author\'s cross-repo record.'},
   {command: GH_BILLS_PREFLIGHT, does: 'The offline security, slop and AGENTS.md checks on your branch, before you open a pull request.'},
+  {command: 'gh bills prove -- pytest', does: 'Detached-worktree execution proof: test must fail on base and pass on HEAD.'},
   {command: 'gh bills standing LOGIN', does: 'A contributor\'s public record across repositories.'},
 ]);
 const GH_EXTENSION_ALIAS_NOTE = 'gh will not install an extension over an alias of the same name.';
@@ -442,7 +466,7 @@ const MCP_JSON = ['{', '  "mcpServers": {', '    "gitbills": {"command": "uvx", 
 const MCP_TOML = ['[mcp_servers.gitbills]', 'command = "uvx"', 'args = ["gitbills", "mcp"]'].join('\n');
 const INTEGRATIONS = deepFreeze([
   {id: 'mcp', name: 'MCP server: Claude Code, Cursor, OpenAI Codex, Windsurf', command: GITBILLS_MCP_COMMAND,
-    how: `\`${GITBILLS_MCP_COMMAND}\` runs GitBills as an MCP server over stdio, straight from PyPI. In the MCP Registry it is \`${GITBILLS_MCP_REGISTRY_NAME}\`.`,
+    how: `\`${GITBILLS_MCP_COMMAND}\` runs GitBills as an MCP server over stdio, straight from PyPI (including \`gitbills_preflight\` and \`gitbills_prove\` detached-worktree execution proofs). In the MCP Registry it is \`${GITBILLS_MCP_REGISTRY_NAME}\`.`,
     snippets: [
       {label: 'Claude Code', text: `claude mcp add gitbills -- ${GITBILLS_MCP_COMMAND}`},
       {label: 'Cursor (.cursor/mcp.json) and Windsurf (mcp_config.json)', text: MCP_JSON},
@@ -476,6 +500,7 @@ const DOC_SECTIONS = deepFreeze([
 const SWAP_EXAMPLES = deepFreeze([
   {kind: 'repo_queue', from: 'github.com/fastapi/fastapi', path: '/fastapi/fastapi', opens: 'Its open pull requests, triaged.'},
   {kind: 'pr_receipt', from: 'github.com/vitejs/vite/pull/24292', path: '/vitejs/vite/pull/24292', opens: 'That pull request\'s receipt.'},
+  {kind: 'contributor_record', from: 'github.com/thomass-dev', path: '/contributors/thomass-dev', opens: 'That contributor\'s cross-repo merge record.'},
 ]);
 // What the browser overlay shows on a pull request (gitbills-userscript.mjs draws it from the receipt's JSON).
 const BROWSER_OVERLAY_SHOWS = deepFreeze(['verdict', 'security grade', 'diff tripwire', 'AGENTS.md check', 'author cross-repo record']);
@@ -483,15 +508,12 @@ const BROWSER_OVERLAY_SHOWS = deepFreeze(['verdict', 'security grade', 'diff tri
 const TIERS = deepFreeze([
   {id: 'open_source', name: 'Open Source & Public Repos', price: '$0', period: 'forever', status: 'Live', amount_usd: 0,
     features: ['Unlimited public repository triage', '1-click GitHub App', '`AGENTS.md` policy checks', '`/gitbills vouch` and `--scout` co-signing',
-      'Portable contributor standing receipts', 'Local CLI preflight with `npx` or `uvx`', 'MCP server for coding agents']},
+      'Public contributor merge records', 'Local CLI `preflight` and `prove` with `uvx` or `npx`', 'MCP server for coding agents']},
   {id: 'team', name: 'GitBills Team', price: '$49', period: 'per org, per month', status: 'Early access', amount_usd: 49,
     features: ['Private repositories', 'Org-wide `VOUCHED.td` and `AGENTS.md` policy inheritance', 'Slack and Discord "Attention required" digests',
       'Commit-pinned vouch audit exports for your SOC 2 evidence']},
-  {id: 'commercial', name: 'Commercial Lanes & Sponsored Newcomers', price: `5%${cp(0x2013)}10%`, period: 'clearing fee', status: 'Pilot', fee_pct: {min: 5, max: 10},
-    features: ['Refundable review bonds for commercial vendor SDK PRs: 100% refunded on review or after the 14-day SLA, forfeited on spam',
-      'DevRel-funded newcomer issues: 85% to the builder, a 10% Reviewer Share to the co-signer, 5% platform']},
 ]);
-const PRICING_NOTE = 'GitBills Team and commercial lanes are not self-serve yet. Everything on public repositories is free today.';
+const PRICING_NOTE = 'GitBills Team is in early access and not self-serve yet. Everything on public repositories is free forever.';
 
 // ------------------------------------------------------------------------------------------------ the payloads
 function installUrlOf(app) {
@@ -513,6 +535,7 @@ function links({origin, gitBills}) {
 function samplePathOf(s, {prefix, gitBills}) {
   if (s.repo) return `${prefix}/${s.repo}`;
   if (s.pr) return `${prefix}/${s.pr}`;
+  if (s.contributor) return pagePath(`contributors/${s.contributor}`, gitBills);
   if (s.page) return pagePath(s.page, gitBills);
   return s.path;
 }
@@ -523,10 +546,11 @@ function homePayload(ctx) {
     ...base('home', ctx),
     eyebrow: EYEBROW,
     headline: HEADLINE,
-    lede: `${LEDE_PITCH} ${MDASH} ${LEDE_EVIDENCE}`,
+    lede: `${LEDE_OPEN} ${LEDE_PITCH} ${MDASH} ${LEDE_PROVE}`,
     evidence: {...EVIDENCE, source_url: `${origin}/study`, report_url: `${origin}${pagePath('report', gitBills)}`},
     inspect: {method: 'GET', action: GITBILLS_PAGE_PATHS.home[gitBills ? 'gitbills' : 'valun'], field: 'q',
-      placeholder: 'owner/repo or https://github.com/owner/repo/pull/123', accepts: ['owner/repo', 'owner/repo#123', 'https://github.com/owner/repo', 'https://github.com/owner/repo/pull/123'],
+      placeholder: 'owner/repo/pull/123, owner/repo, or @username (or paste any github.com URL)',
+      accepts: ['owner/repo', 'owner/repo#123', '@username', 'https://github.com/owner/repo', 'https://github.com/owner/repo/pull/123', 'https://github.com/username'],
       samples: SAMPLES.map(s => {
         const p = samplePathOf(s, {prefix, gitBills});
         return {label: s.label, path: p, url: `${origin}${p}`};
@@ -534,9 +558,10 @@ function homePayload(ctx) {
     url_swap: {rule: SWAP_RULE, from: 'github.com/owner/repo/pull/42', to: 'gitbills.com/owner/repo/pull/42'},
     install: {label: 'Install GitHub App (Free, Zero YAML)', url: installUrlOf(ctx.app)},
     overlay: {label: 'Add inline receipts on github.com', url: GITBILLS_USERSCRIPT_URL},
-    preflight: {command: GITBILLS_PREFLIGHT_COMMAND, uvx_command: GITBILLS_UVX_PREFLIGHT_COMMAND, for: 'contributors and coding agents'},
+    preflight: {command: GITBILLS_PREFLIGHT_COMMAND, uvx_command: GITBILLS_UVX_PREFLIGHT_COMMAND, prove_command: GITBILLS_UVX_PROVE_COMMAND, for: 'contributors and coding agents'},
     audiences: AUDIENCES.map(a => ({id: a.id, title: a.title, summary: bare(a.summary), ...(a.command ? {command: a.command} : {}),
       ...(a.snippet ? {snippet: a.snippet} : {}), link: {label: a.link.label, url: `${origin}${pagePath(a.link.path, gitBills)}`}})),
+    skeptic_faq: SKEPTIC_FAQ.map(item => ({question: item.q, answer: item.a})),
     links: links(ctx),
     persisted: false,
   };
@@ -552,7 +577,7 @@ function docsPayload(ctx) {
         commands: GH_EXTENSION_COMMANDS.map(c => ({...c})), after_alias: {command: GITBILLS_GH_ALIAS_DELETE_COMMAND, why: GH_EXTENSION_ALIAS_NOTE}},
       browser_overlay: {userscript_url: GITBILLS_USERSCRIPT_URL, userscript_managers: ['Tampermonkey', 'Violentmonkey'], extension_url: GITBILLS_EXTENSION_URL,
         extension_browsers: ['Chrome', 'Edge', 'Brave', 'Arc'], shows: [...BROWSER_OVERLAY_SHOWS], private_repositories: 'never read'}},
-    github_app: {install_url: installUrlOf(ctx.app), commands: VOUCH_COMMANDS.map(v => ({...v})), co_signs: bare(CO_SIGNS), review_credits: bare(REVIEW_CREDITS)},
+    github_app: {install_url: installUrlOf(ctx.app), commands: VOUCH_COMMANDS.map(v => ({...v})), co_signs: bare(CO_SIGNS)},
     agents_md: {file: 'AGENTS.md', heading: '## Pull requests from agents', directives: DIRECTIVES.map(d => ({...d, values: [...d.values]})),
       snippet: GITBILLS_AGENTS_SNIPPET, exempt: 'Repository owners, members and collaborators.',
       badge: {svg_url: `${GITBILLS_SITE}${POLICY_BADGE_PREFIX}${POLICY_BADGE_EXAMPLE}.svg`, markdown: policyBadgeMarkdown(POLICY_BADGE_EXAMPLE),
@@ -585,7 +610,8 @@ const PAYLOADS = {home: homePayload, docs: docsPayload, pricing: pricingPayload}
 
 // ------------------------------------------------------------------------------------------------ the pages
 // The tab icon on gitbills.com: GitBills' own mark (an emerald G), as a data: URL, so the page names no other brand.
-const GITBILLS_ICON = `data:image/svg+xml,${encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='#3ddc97'/><path d='M41.6 20.5A15 15 0 1 0 47 32H34' fill='none' stroke='#07090e' stroke-width='7' stroke-linecap='round' stroke-linejoin='round'/></svg>")}`;
+export const GITBILLS_FAVICON_SVG = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='#3ddc97'/><path d='M41.6 20.5A15 15 0 1 0 47 32H34' fill='none' stroke='#07090e' stroke-width='7' stroke-linecap='round' stroke-linejoin='round'/></svg>";
+const GITBILLS_ICON = `data:image/svg+xml,${encodeURIComponent(GITBILLS_FAVICON_SVG)}`;
 
 function shell({p, title, description, ogTitle, gitBills, current, bodyClass, main, robots = false}) {
   const site = gitBills ? 'GitBills' : 'Valun';
@@ -639,11 +665,11 @@ function inspectForm({gitBills, origin, id = 'gb-q'}) {
   const prefix = swapPrefix(gitBills);
   const host = (() => { try { return new URL(origin).host; } catch { return 'gitbills.com'; } })();
   const action = GITBILLS_PAGE_PATHS.home[gitBills ? 'gitbills' : 'valun'];
-  return `<form class="gb-inspect" method="get" action="${action}" role="search" aria-label="Inspect a queue or pull request" data-gb-inspect data-gb-prefix="${prefix}" data-gb-error="${id}-error">
-<label class="gb-sr" for="${id}">Public GitHub repository or pull request</label>
+  return `<form class="gb-inspect" method="get" action="${action}" role="search" aria-label="Inspect a PR, repository queue, or GitHub username" data-gb-inspect data-gb-prefix="${prefix}" data-gb-error="${id}-error">
+<label class="gb-sr" for="${id}">Public GitHub PR, repository, or @username</label>
 <span class="gb-inspect-prefix" aria-hidden="true">${esc(host)}${prefix}/</span>
-<input class="gb-inspect-input" id="${id}" name="q" type="text" required maxlength="${Q_MAX}" placeholder="owner/repo or https://github.com/owner/repo/pull/123" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="${id}-error">
-<button class="gb-btn gb-btn-primary" type="submit">Inspect Queue or PR &rarr;</button>
+<input class="gb-inspect-input" id="${id}" name="q" type="text" required maxlength="${Q_MAX}" placeholder="owner/repo/pull/123, owner/repo, or @username (or paste any github.com URL)" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="${id}-error">
+<button class="gb-btn gb-btn-primary" type="submit">Inspect Live &rarr;</button>
 </form>
 <p class="gb-inspect-error" id="${id}-error" aria-live="polite" hidden>Use ${esc(ACCEPTED)}.</p>`;
 }
@@ -662,37 +688,70 @@ ${artifact}
   const samples = p.inspect.samples.map(s => `<a class="gb-pill" href="${esc(s.path)}">${esc(s.label)}</a>`).join(' ');
   const reportHref = pagePath('report', gitBills);
   const main = `<section class="gb-hero" aria-labelledby="gb-title">
-<p class="gb-eyebrow">GitBills &middot; Standing for Pull Requests</p>
-<h1 id="gb-title">Code is free now. Maintainer review isn&rsquo;t.</h1>
-<p class="gb-lede">Swap <code>hub</code> for <code>bills</code> on any GitHub PR to see diff security, <code>AGENTS.md</code> compliance, and the author&rsquo;s real cross-repo merge record &mdash; built after a diff-only check missed ${EVIDENCE.rejected_passed_diff_only_check} of ${EVIDENCE.rejected_prs} rejected PRs in our <a href="${esc(reportHref)}">${EVIDENCE.blind_holdout_prs}-PR blind holdout</a>.</p>
+<p class="gb-eyebrow">GitBills &middot; Zero-checkout PR receipts &amp; execution proofs &middot; MIT</p>
+<h1 id="gb-title">A clean bill of health for pull requests.</h1>
+<p class="gb-lede">AI made opening a PR free; reviewing one still costs maintainer hours. Swap <code>hub</code> for <code>bills</code> on any GitHub <strong>PR</strong>, <strong>repo</strong>, or <strong>@username</strong> to see 14-rule diff security, <code>AGENTS.md</code> policy compliance, and real cross-repo merge history &mdash; or run <code>uvx gitbills prove</code> locally to prove your test fails on <code>base</code> and passes on <code>HEAD</code>.</p>
 ${inspectForm({gitBills, origin: p.origin})}
-<p class="gb-samples"><span>Try</span> ${samples}</p>
+<p class="gb-samples"><span>Try live:</span> ${samples}</p>
 </section>
 <section class="gb-swap-section" aria-labelledby="gb-swap-title">
-<h2 id="gb-swap-title" class="gb-sr">The URL swap</h2>
+<h2 id="gb-swap-title" class="gb-sr">Two ways to use GitBills in 10 seconds</h2>
+<div class="gb-grid gb-two-col">
 <figure class="gb-swap">
+<figcaption class="gb-swap-kicker">1. Maintainers &amp; Reviewers &mdash; Zero-install URL swap</figcaption>
 <div class="gb-swap-diff">
 <p class="gb-swap-line gb-swap-del"><span class="gb-swap-sign" aria-hidden="true">-</span><code>git<del>hub</del>.com/owner/repo/pull/42</code></p>
 <p class="gb-swap-line gb-swap-add"><span class="gb-swap-sign" aria-hidden="true">+</span><code>git<ins>bills</ins>.com/owner/repo/pull/42</code></p>
 </div>
-<figcaption>Replace <strong>hub</strong> with <strong>bills</strong> on any public GitHub repo or pull request.</figcaption>
+<p class="gb-swap-sub">Replace <strong>hub</strong> with <strong>bills</strong> on any public <code>/owner/repo/pull/N</code>, <code>/owner/repo</code> queue, or <code>/@username</code>. Zero checkout, zero LLM calls, nothing posted.</p>
 </figure>
+<div class="gb-prove-box">
+<p class="gb-swap-kicker">2. Contributors &amp; Coding Agents &mdash; Prove it before <code>gh pr create</code></p>
+<div class="gb-cmds">
+${copyLine(p.preflight.prove_command)}
+${copyLine(p.preflight.uvx_command)}
+</div>
+<p class="gb-swap-sub"><code>prove</code> runs your test in a detached temp worktree on <code>base</code> (must fail) then <code>HEAD</code> (must pass), blocking tautological tests. <code>preflight</code> checks 14 security rules &amp; <code>AGENTS.md</code> offline in <code>&lt;1ms</code>.</p>
+</div>
+</div>
 <div class="gb-ctas">
 <a class="gb-btn gb-btn-primary gb-btn-lg" href="${esc(p.install.url)}" rel="noopener noreferrer">Install GitHub App (Free, Zero YAML)</a>
-<div class="gb-cmds">
-${copyLine(p.preflight.uvx_command)}
 ${copyLine(p.preflight.command)}
 </div>
-</div>
-<p class="gb-cta-note">Zero repo permissions needed? <a href="${esc(p.overlay.url)}" rel="noopener noreferrer">${esc(p.overlay.label)}</a> &middot; Or run one offline check before <code>gh pr create</code> with uv or Node.</p>
+<p class="gb-cta-note">Zero repo permissions needed? <a href="${esc(p.overlay.url)}" rel="noopener noreferrer">${esc(p.overlay.label)}</a> &middot; <a href="${esc(GITBILLS_EXTENSION_URL)}" rel="noopener noreferrer">Chrome extension</a>.</p>
 </section>
 <section class="gb-roles" aria-labelledby="gb-roles-title">
 <h2 id="gb-roles-title">What changes in your queue</h2>
 <div class="gb-grid">
 ${cards}
 </div>
+</section>
+<section class="gb-skeptic" aria-labelledby="gb-skeptic-title">
+<h2 id="gb-skeptic-title">What GitBills isn&rsquo;t</h2>
+<dl class="gb-faq">
+<div class="gb-faq-item">
+<dt>&#x201c;Isn&rsquo;t this just another AI bot grading AI slop?&#x201d;</dt>
+<dd>Zero LLMs run here. Checks are deterministic <code>&lt;1ms</code> rules (<a href="${esc(GITBILLS_REPO_URL)}" rel="noopener noreferrer"><code>fitzss/gitbills</code></a>, MIT, zero dependencies) plus <code>gitbills prove</code> worktree test runs. It never auto-closes PRs or posts unsolicited comments.</dd>
+</div>
+<div class="gb-faq-item">
+<dt>&#x201c;&#x2018;GitBills&rsquo; sounds like bounties, fees, or pay-to-review.&#x201d;</dt>
+<dd>Think <em>clean bill of health</em>, not invoices. No coins, no bounties, no paywalls, and free forever on public repos.</dd>
+</div>
+<div class="gb-faq-item">
+<dt>&#x201c;Isn&rsquo;t cross-repo history a social credit score that locks out newcomers?&#x201d;</dt>
+<dd>No opaque score or rank exists &mdash; just raw links to public GitHub searches so a veteran isn&rsquo;t mislabeled <code>FIRST_TIME_CONTRIBUTOR</code>. True newcomers aren&rsquo;t blocked; they run <code>gitbills prove</code> or get one commit-pinned <code>/gitbills vouch &lt;sha&gt;</code>.</dd>
+</div>
+<div class="gb-faq-item">
+<dt>&#x201c;Won&rsquo;t static rules spam false positives?&#x201d;</dt>
+<dd>In our <a href="${esc(reportHref)}">${EVIDENCE.blind_holdout_prs}-PR blind holdout</a> across ${EVIDENCE.repos} unseen repos, static rules flagged <strong>0 of 50</strong> merged PRs &mdash; and missed <strong>${EVIDENCE.rejected_passed_diff_only_check} of ${EVIDENCE.rejected_prs}</strong> subtle rejections, which is why execution proofs and vouches exist.</dd>
+</div>
+<div class="gb-faq-item">
+<dt>&#x201c;Does the Action or App execute untrusted fork code?&#x201d;</dt>
+<dd>Never. Diffs are read via GitHub&rsquo;s API with zero PR checkout.</dd>
+</div>
+</dl>
 </section>`;
-  return shell({p, title: `GitBills ${MIDDOT} Standing for Pull Requests`, description: DESCRIPTION, ogTitle: HEADLINE, gitBills, current: '/', bodyClass: 'gb-home', main});
+  return shell({p, title: `GitBills ${MIDDOT} A clean bill of health for pull requests`, description: DESCRIPTION, ogTitle: HEADLINE, gitBills, current: '/', bodyClass: 'gb-home', main});
 }
 
 function renderDocs(p, {gitBills}) {
@@ -743,7 +802,6 @@ ${ghRows}
 ${vouchRows}
 </tbody></table></div>
 <p id="co-signs">${rich(CO_SIGNS)}</p>
-<p id="review-credits">${rich(REVIEW_CREDITS)}</p>
 </section>
 <section class="gb-doc" id="agents-md" aria-labelledby="agents-md-title">
 <h2 id="agents-md-title">Executable AGENTS.md</h2>
@@ -800,13 +858,13 @@ ${i === 0 ? `<a class="gb-btn gb-btn-primary" href="${esc(p.install.url)}" rel="
 </article>`).join('\n');
   const main = `<header class="gb-page-head">
 <h1 id="gb-pricing-title">Free for open source.</h1>
-<p class="gb-lede">Every public repository gets all of GitBills at $0. Private repositories and commercial lanes pay for the extra work they bring.</p>
+<p class="gb-lede">Every public repository gets all of GitBills at $0 forever. Private repositories pay one flat org rate.</p>
 </header>
 <section class="gb-tiers" aria-labelledby="gb-pricing-title">
 ${tiers}
 </section>
 <p class="gb-pricing-note">${esc(PRICING_NOTE)}</p>`;
-  return shell({p, title: `Pricing ${MIDDOT} GitBills`, description: 'GitBills pricing: free forever for open source and public repositories, GitBills Team for private repositories, and a clearing fee for commercial lanes.',
+  return shell({p, title: `Pricing ${MIDDOT} GitBills`, description: 'GitBills pricing: $0 forever for open source and public repositories, and $49 per org per month for GitBills Team on private repositories.',
     ogTitle: 'GitBills pricing: free for open source', gitBills, current: '/pricing', bodyClass: 'gb-pricing-page', main});
 }
 const RENDERERS = {home: renderHome, docs: renderDocs, pricing: renderPricing};
@@ -864,4 +922,44 @@ export function createGitBillsDocsResponse(query, options = {}) {
 /** GET /pricing (GET /gitbills/pricing on valun.tech): the tiers, or with format=json their content. As above. */
 export function createGitBillsPricingResponse(query, options = {}) {
   return respond('pricing', query, options);
+}
+
+/** Pure 35-line GitBills /llms.txt served on Host: gitbills.com (zero Valun, bounty, or ledger references). */
+export function renderPureGitBillsLlmsTxt(origin = GITBILLS_SITE) {
+  const site = siteOrigin(origin, true);
+  return `# GitBills
+
+> A clean bill of health for pull requests. Zero-checkout PR receipts, live repository queue triage, cross-repo merge track records, executable AGENTS.md policies, and isolated detached-worktree test execution proofs (MIT).
+
+## 3-Way URL Swap (Zero Install)
+Replace \`hub\` with \`bills\` in any public GitHub pull request, repository, or profile URL:
+- Pull request receipt: ${site}/OWNER/REPO/pull/NUMBER (JSON: ?format=json)
+- Repository PR queue triage: ${site}/OWNER/REPO (JSON: ?format=json)
+- Contributor merge track record or org directory: ${site}/USERNAME (or ${site}/contributors/USERNAME)
+
+## CLI, Execution Proofs, & Pre-Flight (Python & Node, MIT)
+- Isolated fail-before / pass-after execution proof: \`${GITBILLS_UVX_PROVE_COMMAND}\`
+- Local <1ms unified-diff pre-flight check: \`${GITBILLS_UVX_PREFLIGHT_COMMAND}\`
+- Remote PR receipt from terminal: \`${GITBILLS_UVX} receipt OWNER/REPO#NUMBER\`
+- Live repo queue triage from terminal: \`${GITBILLS_UVX} triage OWNER/REPO\`
+- GitHub CLI extension: \`${GITBILLS_GH_EXTENSION_INSTALL_COMMAND}\` (\`gh bills triage\`, \`gh bills receipt\`, \`gh bills preflight\`, \`gh bills prove\`)
+- Source & Action: https://github.com/fitzss/gitbills (\`uses: fitzss/gitbills@v0\`)
+
+## Local MCP Server (${GITBILLS_MCP_REGISTRY_NAME})
+- Run over stdio: \`${GITBILLS_UVX} mcp\` (or \`${GITBILLS_MCP_COMMAND}\`)
+- Tools: \`gitbills_preflight\`, \`gitbills_prove\`, \`gitbills_parse_agents_md\`, \`gitbills_receipt\`, \`gitbills_triage\`, \`gitbills_standing\`
+
+## Executable AGENTS.md Policy
+- Inspect any public repo's AGENTS.md policy: ${site}/policy/OWNER/REPO
+- JSON policy endpoint: ${site}/api/v1/policy/OWNER/REPO
+- Supported directives: \`max_open_prs_per_author\`, \`require_linked_issue\`, \`require_tests_for_code_changes\`, \`max_diff_lines_unvouched\`, \`protected_paths\`, \`commercial_vendor_prs\`
+
+## Public Endpoints & Empirical Study
+- Documentation & CLI reference: ${site}/docs
+- 100-PR blind holdout report: ${site}/report (JSON: ?format=json)
+- PR queue triage API (POST {"repo":"OWNER/REPO","limit":15}): ${site}/pilot/v1/gate/triage-repo
+- Stateless unified-diff check API (POST {"diff":"..."}): ${site}/pilot/v1/check/diff
+- Contributor standing JSON API: ${site}/api/v1/standing/USERNAME
+- Browser userscript (inline receipts on github.com): ${site}/github.user.js
+`;
 }

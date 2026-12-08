@@ -22,7 +22,7 @@ async function withServer(fn) {
   const server = http.createServer(handler);
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const port = server.address().port;
-  const req = (method, route, {host = 'gitbills.com', body = null, contentType = 'application/json', headers = {}} = {}) =>
+  const req = (method, route, {host = 'valun.tech', body = null, contentType = 'application/json', headers = {}} = {}) =>
     new Promise((resolve, reject) => {
       const payload = body === null ? null : (typeof body === 'string' ? Buffer.from(body) : Buffer.from(JSON.stringify(body)));
       const r = http.request({
@@ -57,7 +57,7 @@ async function withServer(fn) {
 
 test('Wave55 live HTTP routes serve /claim, /claim.js, /gate, /cover, and /probe/preview on both hosts', async () => {
   await withServer(async req => {
-    for (const [host, prefix] of [['gitbills.com', ''], ['valun.tech', '/gitbills']]) {
+    for (const [host, prefix] of [['valun.tech', '/gitbills']]) {
       const claimRes = await req('GET', `${prefix}/claim?handle=thanhthiencoder`, {host});
       assert.equal(claimRes.status, 200, `${host} ${prefix}/claim`);
       assert.doesNotMatch(claimRes.text, FORBIDDEN_RE);
@@ -115,6 +115,17 @@ test('Wave55 live HTTP routes serve /claim, /claim.js, /gate, /cover, and /probe
       assert.doesNotMatch(specsPage.text, FORBIDDEN_RE);
       assert.match(specsPage.text, /gitbills_probe_preview/);
     }
+    for (const sealed of ['/claim?handle=thanhthiencoder', '/claim.js', '/cover?credits=10&merged_prs=3', '/probe/preview', '/probe', '/specialists']) {
+      const r = await req('GET', sealed, {host: 'gitbills.com'});
+      assert.equal(r.status, 404, `gitbills.com${sealed}`);
+      assert.doesNotMatch(r.text, FORBIDDEN_RE);
+    }
+    const gateRedirect = await req('GET', '/gate?repo=acme%2Fsdk', {host: 'gitbills.com'});
+    assert.equal(gateRedirect.status, 302);
+    assert.equal(gateRedirect.headers.location, '/acme/sdk');
+    const bareGateRedirect = await req('GET', '/gate', {host: 'gitbills.com'});
+    assert.equal(bareGateRedirect.status, 302);
+    assert.equal(bareGateRedirect.headers.location, '/triage');
   });
 });
 
@@ -159,11 +170,14 @@ test('Wave55 JSON /pilot/v1/gitbills/* endpoints return CORS * and zero chain ja
     assert.equal(badPrevJson.status, 400);
     assert.equal(badPrevJson.headers['access-control-allow-origin'], '*');
 
-    const llms = await req('GET', '/llms.txt', {host: 'gitbills.com'});
+    const llms = await req('GET', '/gitbills/llms.txt', {host: 'valun.tech'});
     assert.equal(llms.status, 200);
     assert.match(llms.text, /\/pilot\/v1\/gitbills\/claim-lookup/);
     assert.match(llms.text, /\/pilot\/v1\/gitbills\/probe-preview/);
     assert.match(llms.text, /\/pilot\/v1\/gitbills\/cover/);
     assert.match(llms.text, /\/pilot\/v1\/gitbills\/gate/);
+    const pureLlms = await req('GET', '/llms.txt', {host: 'gitbills.com'});
+    assert.equal(pureLlms.status, 200);
+    assert.doesNotMatch(pureLlms.text, /claim-lookup|valun/i);
   });
 });

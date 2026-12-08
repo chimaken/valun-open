@@ -34,6 +34,7 @@ import {cleanGateOrigin} from './slop-gate.mjs';
 import {keepCodeWhole} from '../code-words.mjs';
 
 export const REPORT_PROTOCOL = 'gitbills-report/1';
+export const GITBILLS_REPORT_OG_IMAGE_PATH = '/og/report.png';
 export const GITBILLS_REPORT_PATHS = Object.freeze({gitbills: '/report', valun: '/gitbills/report'});
 // The userscript Wave 84A serves (GET /github.user.js); readers install it from gitbills.com on either host.
 export const GITBILLS_USERSCRIPT_URL = 'https://gitbills.com/github.user.js';
@@ -305,7 +306,7 @@ function reportPayload({origin, gitBills, app}) {
     path,
     canonical_url: `${origin}${path}`,
     json_url: `${origin}${path}?format=json`,
-    og_image_url: `${origin}${GITBILLS_OG_IMAGE_PATH}`,
+    og_image_url: `${origin}${GITBILLS_REPORT_OG_IMAGE_PATH}`,
     headline: HEADLINE,
     lede: bare(LEDE),
     description: DESCRIPTION,
@@ -510,7 +511,7 @@ ${sectionHead(s)}
 <form class="gb-inspect" method="get" action="${esc(t.contributor.action)}" role="search" aria-labelledby="try-user">
 <label class="gb-sr" for="gb-report-user">GitHub username</label>
 <span class="gb-inspect-prefix" aria-hidden="true">${esc(host)}${esc(t.contributor.action)}/</span>
-<input class="gb-inspect-input" id="gb-report-user" name="${t.contributor.field}" type="text" required maxlength="40" placeholder="@username" autocomplete="off" autocapitalize="off" spellcheck="false">
+<input class="gb-inspect-input" id="gb-report-user" name="${t.contributor.field}" type="text" required maxlength="120" placeholder="@username" autocomplete="off" autocapitalize="off" spellcheck="false">
 <button class="gb-btn gb-btn-primary" type="submit">Check record &rarr;</button>
 </form>
 </li>

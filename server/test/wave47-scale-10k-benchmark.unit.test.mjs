@@ -214,7 +214,7 @@ function httpWorld(publicCacheMs = 60_000) {
   const handler = createHandler({service: {}, mcp: {handle: async () => null}, cfg, publicDir: path.join(ROOT, 'public'), pilotRoutes: routes});
   const call = async (url, method = 'GET') => {
     const req = Readable.from([]);
-    Object.assign(req, {method, url, headers: {host: 'gitbills.com'}, socket: {remoteAddress: '192.0.2.47'}});
+    Object.assign(req, {method, url, headers: {host: 'valun.tech'}, socket: {remoteAddress: '192.0.2.47'}});
     const res = {status: 0, headers: {}, text: '', writeHead(status, headers) { this.status = status; this.headers = headers; },
       end(body = '') { this.text = method === 'HEAD' ? '' : Buffer.from(body).toString('utf8'); }};
     await handler(req, res); return res;

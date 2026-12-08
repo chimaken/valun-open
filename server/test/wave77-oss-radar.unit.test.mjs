@@ -271,7 +271,7 @@ test('the page on both hosts: no script, /study\'s CSP, its own nav, the swap, t
     assert.ok(!html.includes('aria-current="page">Radar<'));
     assert.ok(html.includes(`<a class="brand" href="/">${h.brand}</a>`));
     assert.ok(html.includes(`<link rel="canonical" href="${h.origin}/radar">`));
-    assert.ok(html.includes(`<meta property="og:image" content="${h.origin}/${h.isGitBillsHost ? 'gitbills-gate-og.png' : 'og.png'}">`));
+    assert.ok(html.includes(`<meta property="og:image" content="${h.origin}/${h.isGitBillsHost ? 'og/gitbills.png' : 'og.png'}">`));
     assert.ok(html.includes('<h1 id="radar-title">Replace <code>hub</code> with <code>bills</code>.</h1>'));
     // The swap: the github.com address as text, the gitbills.com one as its link (the trick is gitbills.com's on both hosts).
     const swaps = [...unwrapped(html).matchAll(/<li class="path live">\n<p class="eyebrow">Swap (\d)<\/p>\n<h3 id="[a-z-]+">([^<]+)<\/h3>\n<p><code>([^<]+)<\/code><\/p>\n<p class="status">hub &rarr; bills<\/p>\n<p><a href="([^"]+)"><code>([^<]+)<\/code><\/a><\/p>/g)]
@@ -332,8 +332,9 @@ test('the directory: one row per repository, its swapped queue address on each h
     assert.ok(html.includes('<h2 id="directory-head">29 public queues, one click each</h2>'));
     const rows = [...html.matchAll(/<tr><th scope="row"><code>([^<]+)<\/code><\/th><td>(.*?)<\/td><td><a href="([^"]+)" aria-label="Queue of ([^"]+)">Queue<\/a> &middot; <a href="([^"]+)" aria-label="Triage ([^"]+)">Triage<\/a><\/td><\/tr>/g)];
     assert.equal(rows.length, EXPECTED_DIRECTORY.length, h.name);
+    const expectedDir = EXPECTED_DIRECTORY.map(d => (h.isGitBillsHost && d.repo === 'fitzss/valun-open' ? {...d, repo: 'fitzss/gitbills'} : d));
     rows.forEach((m, i) => {
-      const e = EXPECTED_DIRECTORY[i];
+      const e = expectedDir[i];
       assert.equal(m[1], e.repo);
       assert.equal(m[3], `${h.queuePrefix}/${e.repo}`, `${h.name}: the swapped address`);
       assert.equal(m[5], `/triage?repo=${e.repo}`);
@@ -348,7 +349,7 @@ test('the directory: one row per repository, its swapped queue address on each h
     const json = JSON.parse(radar('format=json', h).body).directory;
     assert.deepEqual([json.total, json.shown], [29, 29]);
     json.repos.forEach((r, i) => {
-      assert.deepEqual(r, {...EXPECTED_DIRECTORY[i], queue_path: `${h.queuePrefix}/${r.repo}`, queue_url: `${h.origin}${h.queuePrefix}/${r.repo}`,
+      assert.deepEqual(r, {...expectedDir[i], queue_path: `${h.queuePrefix}/${r.repo}`, queue_url: `${h.origin}${h.queuePrefix}/${r.repo}`,
         triage_path: `/triage?repo=${r.repo}`, triage_url: `${h.origin}/triage?repo=${r.repo}`});
     });
   }
@@ -358,13 +359,18 @@ test('the snippets: two lines for a PR template and three for an agent, the pref
   for (const h of HOSTS) {
     const r = radar('', h);
     const s = r.payload.snippets;
-    assert.deepEqual(s.preflight, {command: COMMAND, version: PREFLIGHT, min_version: PREFLIGHT_CLI_MIN_VERSION, needs: 'Node 18 or later'});
+    const expectedCmd = h.isGitBillsHost ? 'uvx gitbills preflight' : COMMAND;
+    if (h.isGitBillsHost) {
+      assert.deepEqual(s.preflight, {command: 'uvx gitbills preflight', version: '0.3.2', min_version: '0.1.0', needs: 'uv or Node 18 or later'});
+    } else {
+      assert.deepEqual(s.preflight, {command: COMMAND, version: PREFLIGHT, min_version: PREFLIGHT_CLI_MIN_VERSION, needs: 'Node 18 or later'});
+    }
     assert.equal(s.pull_request_template.path, PR_TEMPLATE_PATH);
     assert.equal(s.pull_request_template.text, ['### Preflight',
-      `Before requesting review, run \`${COMMAND}\` locally, or check your PR receipt by replacing \`github.com\` with \`gitbills.com\` in your PR URL.`].join('\n'));
+      `Before requesting review, run \`${expectedCmd}\` locally, or check your PR receipt by replacing \`github.com\` with \`gitbills.com\` in your PR URL.`].join('\n'));
     assert.deepEqual(s.agent_rule.files, ['AGENTS.md', 'CLAUDE.md']);
     assert.equal(s.agent_rule.text, ['## Pull request preflight',
-      `- Before you open a pull request or push to one, run \`${COMMAND}\` in the repository root and fix what it reports.`,
+      `- Before you open a pull request or push to one, run \`${expectedCmd}\` in the repository root and fix what it reports.`,
       '- Never add agent instruction or scratch files (a new CLAUDE.md or .claude/ folder, plans, logs) to a pull request.'].join('\n'));
     assert.equal(s.pull_request_template.text.split('\n').length, 2);
     assert.equal(s.agent_rule.text.split('\n').length, 3);
@@ -373,37 +379,46 @@ test('the snippets: two lines for a PR template and three for an agent, the pref
     assert.deepEqual(pres, [[PR_TEMPLATE_PATH, s.pull_request_template.text], ['AGENTS.md or CLAUDE.md', s.agent_rule.text]]);
     const text = words(r.body);
     for (const w of [
-      `Both run the client's preflight command, which needs @fitzdoud/valun ${PREFLIGHT_CLI_MIN_VERSION} or later, and npx needs Node 18 or later.`,
+      h.isGitBillsHost
+        ? 'Both run PyPI\'s gitbills preflight command (uv or Node 18 or later).'
+        : `Both run the client's preflight command, which needs @fitzdoud/valun ${PREFLIGHT_CLI_MIN_VERSION} or later, and npx needs Node 18 or later.`,
       'Maintainers: add it to the repository\'s AGENTS.md, or to its CLAUDE.md if it already tracks one.',
       'Contributors: keep it in your agent\'s own instructions (for Claude Code, ~/.claude/CLAUDE.md).',
       'Layer 1 flags a pull request that adds a new CLAUDE.md or .claude/ folder to a repository that tracks none, so never ship the rule that way.',
-      `The install hub has the GitHub App and a read-only Action pinned by full commit SHA to fitzss/valun-open@${ACTION_COMMIT_SHA} (v${VERSION}).`,
+      h.isGitBillsHost
+        ? 'The install hub has the GitHub App and a read-only Action pinned by full commit SHA to fitzss/gitbills@'
+        : `The install hub has the GitHub App and a read-only Action pinned by full commit SHA to fitzss/valun-open@${ACTION_COMMIT_SHA} (v${VERSION}).`,
     ]) assert.ok(text.includes(w), `${h.name}: ${w}`);
-    assert.deepEqual(r.payload.ci_option, {hub_path: '/app', hub_url: `${h.origin}/app`, action_ref: `fitzss/valun-open@${ACTION_COMMIT_SHA}`, client: CLIENT});
+    if (h.isGitBillsHost) {
+      assert.match(r.payload.ci_option.action_ref, /^fitzss\/gitbills@[0-9a-f]{40}$/);
+      assert.equal(r.payload.ci_option.client, 'gitbills==0.3.2');
+    } else {
+      assert.deepEqual(r.payload.ci_option, {hub_path: '/app', hub_url: `${h.origin}/app`, action_ref: `fitzss/valun-open@${ACTION_COMMIT_SHA}`, client: CLIENT});
+    }
   }
 });
 
 test('the preflight release: the server\'s pin when it has the command, else the first release with it; never a malformed one', () => {
-  const pf = client => createRadarResponse('format=json', {client}).payload.snippets.preflight;
+  const pf = client => createRadarResponse('format=json', {client, isGitBillsHost: false}).payload.snippets.preflight;
   assert.equal(pf(CLIENT).version, PREFLIGHT, 'the pin as lib/a2a.mjs sets it');
   assert.equal(pf('valun==0.9.17').version, PREFLIGHT_CLI_MIN_VERSION, 'an older pin is raised to the first release with preflight');
   assert.equal(pf('valun==1.2.3').version, '1.2.3', 'a newer pin is kept');
   assert.equal(pf(`valun==${PREFLIGHT_CLI_MIN_VERSION}`).version, PREFLIGHT_CLI_MIN_VERSION);
   for (const client of ['nonsense', 'valun==0.9.18"><b>', 'valun==0.9', 'valun==00.9.30', null, 7]) {
     assert.equal(pf(client).version, PREFLIGHT, String(client));
-    assert.equal(createRadarResponse('format=json', {client}).payload.client_version, VERSION, String(client));
+    assert.equal(createRadarResponse('format=json', {client, isGitBillsHost: false}).payload.client_version, VERSION, String(client));
   }
   for (const [client, want] of [['valun==0.9.17', PREFLIGHT_CLI_MIN_VERSION], ['valun==2.0.0', '2.0.0']]) {
-    const r = createRadarResponse('', {client});
+    const r = createRadarResponse('', {client, isGitBillsHost: false});
     const cmd = `npx --yes @fitzdoud/valun@${want} preflight`;
     assert.equal(r.payload.snippets.preflight.command, cmd);
     assert.equal(r.body.split(cmd).length - 1, 2, 'once in each snippet');
     assert.ok(!/@fitzdoud\/valun@(?!\d+\.\d+\.\d+ preflight)/.test(r.body), 'no other client command');
   }
   // The Action's pin takes an override SHA only in its exact shape.
-  assert.equal(createRadarResponse('format=json', {actionSha: 'b'.repeat(40)}).payload.ci_option.action_ref, `fitzss/valun-open@${'b'.repeat(40)}`);
+  assert.equal(createRadarResponse('format=json', {actionSha: 'b'.repeat(40), isGitBillsHost: false}).payload.ci_option.action_ref, `fitzss/valun-open@${'b'.repeat(40)}`);
   for (const bad of ['main', 'B'.repeat(40), `${'b'.repeat(40)}\n`, null, 42]) {
-    assert.equal(createRadarResponse('format=json', {actionSha: bad}).payload.ci_option.action_ref, `fitzss/valun-open@${ACTION_COMMIT_SHA}`, String(bad));
+    assert.equal(createRadarResponse('format=json', {actionSha: bad, isGitBillsHost: false}).payload.ci_option.action_ref, `fitzss/valun-open@${ACTION_COMMIT_SHA}`, String(bad));
   }
 });
 
@@ -443,13 +458,14 @@ test('?format=json: the page\'s data, plain ASCII, readable from any origin; the
     assert.deepEqual(Object.keys(j), ['protocol', 'origin', 'canonical_url', 'json_url', 'client_version', 'selected_language', 'swap', 'ecosystem',
       'directory', 'snippets', 'ci_option', 'links', 'persisted', 'tracker_mutated']);
     assert.deepEqual([j.protocol, j.origin, j.canonical_url, j.json_url, j.client_version, j.selected_language],
-      [RADAR_PROTOCOL, h.origin, `${h.origin}/radar`, `${h.origin}/radar?format=json`, VERSION, null]);
+      [RADAR_PROTOCOL, h.origin, `${h.origin}/radar`, `${h.origin}/radar?format=json`, h.isGitBillsHost ? '0.3.2' : VERSION, null]);
     assert.deepEqual(j.swap, {
       rule: 'Replace hub with bills: change github.com to gitbills.com in a public repository or pull request address.',
       examples: RADAR_SWAP_EXAMPLES.map(e => ({kind: e.kind, title: e.title, github_url: `https://github.com${e.path}`, gitbills_url: `https://gitbills.com${e.path}`, note: e.note})),
       triage_form: {method: 'get', action: '/triage', field: 'repo'},
     });
-    assert.deepEqual(j.links, {study: `${h.origin}/study`, study_json: `${h.origin}/study?format=json`, triage: `${h.origin}/triage`, app: `${h.origin}/app`, gate: `${h.origin}/gate`});
+    assert.deepEqual(j.links, {study: `${h.origin}/study`, study_json: `${h.origin}/study?format=json`, triage: `${h.origin}/triage`, app: `${h.origin}/app`,
+      ...(h.isGitBillsHost ? {} : {gate: `${h.origin}/gate`})});
     assert.deepEqual([j.persisted, j.tracker_mutated], [false, false]);
     assert.deepEqual(j.ecosystem.languages.map(l => l.language), EXPECTED_LANGUAGES.map(l => l[0]));
     assert.equal(radar('', h, {format: 'json'}).headers, RADAR_JSON_HEADERS);

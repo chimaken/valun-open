@@ -78,7 +78,8 @@ const seen = html => mainOf(html).replace(/<span class="nw">|<\/span>|<wbr>/g, '
 
 function assertCleanPage(html, h) {
   assert.ok(html.startsWith('<!doctype html>'));
-  assert.doesNotMatch(html, /<script\b|<style\b|\sstyle\s*=|\son[a-z]+\s*=|javascript:|<iframe|<object|<embed|<img\b/i);
+  const withoutBadgePreview = html.replace(/<img class="badge-preview" src="\/badge\/standing\/[^"]+\.svg" alt="[^"]+">/, '');
+  assert.doesNotMatch(withoutBadgePreview, /<script\b|<style\b|\sstyle\s*=|\son[a-z]+\s*=|javascript:|<iframe|<object|<embed|<img\b/i);
   const nav = h.isGitBillsHost ? gitBillsNav(CONTRIBUTORS_PATH) : productNav(CONTRIBUTORS_PATH);
   assert.ok(html.includes(nav), `${h.name}: the host's own nav`);
   assert.doesNotMatch(h.isGitBillsHost ? html : html.split(nav).join(''), FORBIDDEN_RE);
@@ -391,8 +392,8 @@ test('W85D the passport page on day 0: the lede, the co-sign capacity card and t
       + '2 active co-signs here: comment <code'), h.name);
     assert.ok(seen(html).includes('comment /gitbills vouch <40-hex head SHA> --scout on a clean pull request by someone else. They move nothing.'), h.name);
     assert.equal(html.includes('they open no co-sign capacity'), false);
-    assert.ok(html.includes('<meta name="description" content="@oss-veteran has no receipts on GitBills yet. GitHub&#39;s public search shows 24 merged pull '
-      + `requests by this login in repositories of other owners (92% of 26 resolved): ${STARTER}. Counts, no score.">`), h.name);
+    assert.ok(html.includes('<meta name="description" content="@oss-veteran: 24 merged pull requests across public GitHub repositories of other owners '
+      + `(92% of 26 resolved): ${STARTER}. Counts, no score.">`), h.name);
     assert.ok(html.indexOf('aria-labelledby="github-head"') < html.indexOf('aria-labelledby="counts-head"'), 'day 0: the record leads');
   }
 });

@@ -48,7 +48,7 @@ function world({noPilot = false, config = {}} = {}) {
     githubFetch: async () => assert.fail('public route fetched from GitHub')};
   const routes = noPilot ? null : createPilotRoutes({pilot, cfg, adminTokenHash: sha256(ADMIN)});
   const handler = createHandler({service: {}, mcp: {}, cfg, publicDir: path.join(ROOT, 'public'), pilotRoutes: routes});
-  const call = async (method, url, {body, raw, host = 'gitbills.com', ip = '192.0.2.50', headers = {}} = {}) => {
+  const call = async (method, url, {body, raw, host = 'valun.tech', ip = '192.0.2.50', headers = {}} = {}) => {
     const req = Readable.from(raw !== undefined ? [Buffer.from(raw)] : body !== undefined ? [Buffer.from(JSON.stringify(body))] : []);
     Object.assign(req, {method, url, headers: {host, ...(body !== undefined ? {'content-type': 'application/json'} : {}), ...headers}, socket: {remoteAddress: ip}});
     const res = {status: 0, headers: {}, text: '', writeHead(status, h = {}) { this.status = status; this.headers = h; },
@@ -56,7 +56,7 @@ function world({noPilot = false, config = {}} = {}) {
     await handler(req, res); return res;
   };
   const probeForm = (params = 'target_kind=openapi_url&target_url=https%3A%2F%2Fapi.example.com%2Fopenapi.json&pack=starter_20&invariants=Any+5xx+status',
-    {host = 'gitbills.com', url = '/probe', headers: extra = {}} = {}) =>
+    {host = 'valun.tech', url = '/gitbills/probe', headers: extra = {}} = {}) =>
     call('POST', url, {raw: params, host, headers: {origin: `https://${host}`, 'content-type': 'application/x-www-form-urlencoded', ...extra}});
   return {pilot, routes, handler, call, activity, probeForm};
 }
@@ -101,7 +101,7 @@ for (const noPilot of [false, true]) {
       for (const route of ['/gitbills/demo', '/demo']) {
         const get = await w.call('GET', route, {host});
         const head = await w.call('HEAD', route, {host});
-        if (route === '/demo' && !isBranded) {
+        if (isBranded || route === '/demo') {
           assert.equal(get.status, 404, `${host}${route}`); headParity(get, head); continue;
         }
         html(get); headParity(get, head);
@@ -113,7 +113,7 @@ for (const noPilot of [false, true]) {
 
   test(`Wave50 demo JSON ${mode}: /pilot/v1/gitbills/demo returns CORS JSON with protocol`, async () => {
     const w = world({noPilot});
-    for (const host of ['valun.tech', 'gitbills.com', 'unrecognized.example']) {
+    for (const host of ['valun.tech', 'unrecognized.example']) {
       const options = {host, headers: {authorization: AUTH}};
       const get = await w.call('GET', '/pilot/v1/gitbills/demo', options);
       const head = await w.call('HEAD', '/pilot/v1/gitbills/demo', options);
@@ -124,6 +124,7 @@ for (const noPilot of [false, true]) {
       assert.ok(payload.passport_preview);
       assert.ok(payload.three_doors);
     }
+    assert.equal((await w.call('GET', '/pilot/v1/gitbills/demo', {host: 'gitbills.com'})).status, 404);
   });
 
   test(`Wave50 demo JSON ${mode}: default catalog and three doors are served`, async () => {
@@ -147,7 +148,7 @@ test('Wave50 probe HTML: /gitbills/probe and branded /probe serve form with GET 
     for (const route of ['/gitbills/probe', '/probe']) {
       const get = await w.call('GET', route, {host});
       const head = await w.call('HEAD', route, {host});
-      if (route === '/probe' && !isBranded) {
+      if (isBranded || route === '/probe') {
         assert.equal(get.status, 404, `${host}${route}`); headParity(get, head); continue;
       }
       html(get); headParity(get, head);
@@ -170,11 +171,11 @@ test('Wave50 probe POST form: CSRF and 303 redirect on success', async () => {
   assert.equal(success.status, 303);
   const location = success.headers.Location;
   assert.ok(location, 'redirect must have Location');
-  assert.match(location, /\/probe\?id=vpq_[0-9a-f]{16}/);
-  const id = new URL(location, 'https://gitbills.com').searchParams.get('id');
+  assert.match(location, /\/gitbills\/probe\?id=vpq_[0-9a-f]{16}/);
+  const id = new URL(location, 'https://valun.tech').searchParams.get('id');
   assert.ok(PROBE_ID_RE.test(id));
 
-  const receipt = await w.call('GET', `/probe?id=${id}`);
+  const receipt = await w.call('GET', `/gitbills/probe?id=${id}`);
   html(receipt);
   assert.ok(receipt.text.includes(id));
 });
@@ -184,6 +185,7 @@ test('Wave50 probe POST form: valun.tech uses /gitbills/probe path', async () =>
   const success = await w.probeForm(undefined, {host: 'valun.tech', url: '/gitbills/probe'});
   assert.equal(success.status, 303);
   assert.match(success.headers.Location, /\/gitbills\/probe\?id=vpq_/);
+  assert.equal((await w.probeForm(undefined, {host: 'gitbills.com', url: '/probe'})).status, 404);
 });
 
 test('Wave50 probe POST form: cross-origin refusal', async () => {
@@ -194,8 +196,8 @@ test('Wave50 probe POST form: cross-origin refusal', async () => {
 
 test('Wave50 probe POST form: wrong content-type refusal', async () => {
   const w = world();
-  const bad = await w.call('POST', '/probe', {raw: '{}', host: 'gitbills.com',
-    headers: {origin: 'https://gitbills.com', 'content-type': 'application/json'}});
+  const bad = await w.call('POST', '/gitbills/probe', {raw: '{}', host: 'valun.tech',
+    headers: {origin: 'https://valun.tech', 'content-type': 'application/json'}});
   assert.equal(bad.status, 400);
 });
 
@@ -365,7 +367,7 @@ test('Wave52 specialists routes: HTML, gitbills.com root alias, HEAD parity, JSO
   headParity(valunHtml, head);
 
   const gbHtml = await w.call('GET', '/specialists', {host: 'gitbills.com'});
-  assert.equal(gbHtml.status, 200);
+  assert.equal(gbHtml.status, 404);
   assert.doesNotMatch(gbHtml.text, CHAIN);
   const nonGbRoot = await w.call('GET', '/specialists', {host: 'valun.tech'});
   assert.equal(nonGbRoot.status, 404);

@@ -283,7 +283,7 @@ test('constants: protocol, paths, reserved names, cache times and bounds, budget
   for (const ok of ['1', '42', '9999999']) assert.match(ok, PR_NUMBER_RE);
   for (const bad of ['0', '01', '10000000', '-1', '1.0', '1e3', ' 1', '']) assert.doesNotMatch(bad, PR_NUMBER_RE, bad);
   assert.deepEqual([PR_RECEIPT_CACHE_MS, PR_RECEIPT_NOT_FOUND_MS, PR_RECEIPT_RETRY_MS], [120_000, 300_000, 60_000]);
-  assert.deepEqual([PR_RECEIPT_CACHE_MAX, PR_RECEIPT_NEGATIVE_MAX, PR_RECEIPT_PER_MINUTE, PR_RECEIPT_MAX_GITHUB_REQUESTS], [512, 512, 30, 4]);
+  assert.deepEqual([PR_RECEIPT_CACHE_MAX, PR_RECEIPT_NEGATIVE_MAX, PR_RECEIPT_PER_MINUTE, PR_RECEIPT_MAX_GITHUB_REQUESTS], [512, 512, 120, 4]);
   assert.equal(PR_RECEIPT_CSP, STUDY_CSP);
   assert.equal(PR_RECEIPT_CSP, APP_CSP);
   assert.ok(PR_RECEIPT_CSP.includes("script-src 'none'") && PR_RECEIPT_CSP.includes("default-src 'none'"));
@@ -323,11 +323,16 @@ test('routing: the four forms at gitbills.com\'s root and under /gitbills/ every
   assert.deepEqual(gb('/a/b/pull/1%2F2'), pr('a', 'b', '1/2'));
   // What a segment holds is the answer's to check (a 400), not the match's.
   assert.deepEqual(gb('/a/b/pull/abc'), pr('a', 'b', 'abc'));
-  // Nothing else: other GitHub pages, trailing slashes, empty or extra segments, another host's root.
-  for (const p of ['/', '/fastapi', '/fastapi/', '/fastapi/fastapi/', '/fastapi//fastapi', '//fastapi/fastapi', '/fastapi/fastapi/pull',
-    '/fastapi/fastapi/pull/', '/fastapi/fastapi/pull/1/', '/fastapi/fastapi/pull/1/files', '/fastapi/fastapi/pull/1/commits', '/fastapi/fastapi/tree/main',
-    '/fastapi/fastapi/issues', '/fastapi/fastapi/issues/1', '/fastapi/fastapi/blob/main/README.md', '/fastapi/fastapi/Pulls', '/fastapi/fastapi/PULL/1',
-    '/fastapi/fastapi/actions', '/gitbills', '/gitbills/', '/gitbills/fastapi', '/gitbills/fastapi/fastapi/', `/${'a'.repeat(700)}/b`, '', 'fastapi/fastapi', null, 42]) {
+  // Wave 88: 1-segment accounts and real-world GitHub subpaths/trailing slashes match account or redirect; malformed paths stay null.
+  assert.deepEqual(gb('/fastapi'), {kind: 'account', login: 'fastapi', prefixed: false});
+  assert.equal(gb('/gitbills/fastapi'), null);
+  assert.deepEqual(gb('/fastapi/fastapi/'), {kind: 'redirect', location: '/fastapi/fastapi', prefixed: false});
+  assert.deepEqual(gb('/fastapi/fastapi/pull/1/files'), {kind: 'redirect', location: '/fastapi/fastapi/pull/1', prefixed: false});
+  assert.deepEqual(gb('/fastapi/fastapi/issues/1'), {kind: 'redirect', location: '/fastapi/fastapi/pull/1', prefixed: false});
+  assert.deepEqual(gb('/fastapi/fastapi/tree/main'), {kind: 'redirect', location: '/fastapi/fastapi', prefixed: false});
+  for (const p of ['/', '/fastapi//fastapi', '//fastapi/fastapi', '/fastapi/fastapi/pull',
+    '/fastapi/fastapi/pull/', '/fastapi/fastapi/Pulls', '/fastapi/fastapi/PULL/1',
+    '/gitbills', '/gitbills/', `/${'a'.repeat(700)}/b`, '', 'fastapi/fastapi', null, 42]) {
     assert.equal(gb(p), null, `gitbills.com ${String(p).slice(0, 60)}`);
   }
   // Never a reserved first segment, in any case, decoded or not, at the root or under /gitbills/.
@@ -816,11 +821,11 @@ test('receipt JSON: the receipt\'s fields, ASCII-safe, with the host\'s addresse
     assert.deepEqual([j.verdict, j.verdict_label, j.vouch_command], ['awaiting_maintainer_vouch', 'AWAITING MAINTAINER VOUCH', `/gitbills vouch ${HEAD_SHA}`]);
     assert.equal(j.preflight_command, h.isGitBillsHost ? 'uvx gitbills preflight'
       : `npx --yes @fitzdoud/valun@${VERSION} gate check --diff-file pr.diff --repo acme/widgets --security`);
-    // Wave 82: the line a contributor pastes into the description, the same from both hosts (test/wave82 holds the rest).
-    assert.equal(j.contributor_markdown, `**GitBills PR Receipt:** \`AWAITING MAINTAINER VOUCH\` at commit \`${HEAD_SHA.slice(0, 12)}\` | Security \`A\` | `
-      + 'Standing `No standing here yet` -- [Inspect PR & Repo Queue](https://gitbills.com/acme/widgets/pull/2)');
+    // Wave 82 / W88: dignified newcomer receipt line, and /gate link omitted on gitbills.com.
+    assert.equal(j.contributor_markdown, `**GitBills PR Receipt:** \`AWAITING MAINTAINER VOUCH\` at commit \`${HEAD_SHA.slice(0, 12)}\` | Diff check clean | Security \`A\` | `
+      + 'Needs maintainer vouch -- [Inspect PR & Repo Queue](https://gitbills.com/acme/widgets/pull/2)');
     assert.deepEqual(j.links, {repo_triage: h.isGitBillsHost ? `${h.origin}/acme/widgets` : `${h.origin}/triage?repo=acme/widgets`,
-      install: `${h.origin}/app?repo=acme/widgets`, gate: `${h.origin}/gate?pr=acme%2Fwidgets%232`});
+      install: `${h.origin}/app?repo=acme/widgets`, ...(h.isGitBillsHost ? {} : {gate: `${h.origin}/gate?pr=acme%2Fwidgets%232`})});
     assert.deepEqual(j.engines, {gate: 'valun-gate/1', layer1: j.layer1.protocol, security_rules: 14, audit: 'gitbills-pr-audit/1'});
     assert.deepEqual([j.cache_seconds, j.persisted, j.tracker_mutated, j.github_requests], [120, false, false, 3]);
     assert.equal(j.read_at, new Date(NOW).toISOString());
@@ -1131,13 +1136,19 @@ test('served: /<owner>/<repo> on gitbills.com and /gitbills/<owner>/<repo> on bo
       const bad = await req(port, 'GET', '/fastapi/fastapi?repo=x/y', {host: 'gitbills.com'});
       assert.deepEqual([bad.status, bad.headers['cache-control']], [400, 'no-store']);
       assert.equal((await req(port, 'GET', '/a%20b/c', {host: 'gitbills.com'})).status, 400);
-      // valun.tech's own root is never a repository; reserved names, other GitHub pages and trailing slashes are 404.
+      // valun.tech's own root is never a repository; reserved names stay 404; trailing slashes & GitHub subpaths 302-redirect.
       for (const [host, p] of [['valun.tech', '/fastapi/fastapi'], ['valun.tech', '/fastapi/fastapi/pull/1'], ['gitbills.com', '/pilot/x'],
-        ['gitbills.com', '/app/x'], ['gitbills.com', '/api/x'], ['gitbills.com', '/fastapi/fastapi/'], ['gitbills.com', '/fastapi/fastapi/issues'],
-        ['gitbills.com', '/fastapi/fastapi/tree/main'], ['gitbills.com', '/fastapi/fastapi/pull/1/files'], ['gitbills.com', '/fonts/nothing.woff2'],
-        ['gitbills.com', '/gitbills/app/x'], ['valun.tech', '/gitbills/fastapi'], ['gitbills.com', '/x']]) {
+        ['gitbills.com', '/app/x'], ['gitbills.com', '/api/x'], ['gitbills.com', '/fonts/nothing.woff2'], ['gitbills.com', '/gitbills/app/x']]) {
         const r = await req(port, 'GET', p, {host});
         assert.equal(r.status, 404, `${host}${p}`);
+      }
+      for (const [host, p, loc] of [['gitbills.com', '/fastapi/fastapi/', '/fastapi/fastapi'],
+        ['gitbills.com', '/fastapi/fastapi/issues', '/fastapi/fastapi'],
+        ['gitbills.com', '/fastapi/fastapi/tree/main', '/fastapi/fastapi'],
+        ['gitbills.com', '/fastapi/fastapi/pull/1/files', '/fastapi/fastapi/pull/1']]) {
+        const r = await req(port, 'GET', p, {host});
+        assert.equal(r.status, 302, `${host}${p}`);
+        assert.equal(r.headers.location, loc, `${host}${p}`);
       }
       assert.equal((await req(port, 'POST', '/fastapi/fastapi', {host: 'gitbills.com'})).status, 404, 'GET and HEAD only');
       // Existing routes win: /triage, /app, a badge, a font.

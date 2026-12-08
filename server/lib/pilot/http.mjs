@@ -48,17 +48,17 @@ import {createCheckResponse, evaluateDiffPlayground, CHECK_JSON_HEADERS, CHECK_R
 import {createTriageResponse, triagePublicGithubRepo, TRIAGE_PER_MINUTE, TRIAGE_REQUEST_MAX_BYTES, TRIAGE_RESULT_HEADERS} from './gitbills-triage.mjs';
 import {handleGithubPrGateWebhook, githubWebhookOptionsFromEnv, createGithubDeliveryCache, createGithubVouchStore} from './gitbills-app-webhook.mjs';
 import {createAppInfoResponse, createAppInstallResponse, createTriageBadgeCache, triageBadgeResponse, githubAppOptionsFromEnv, githubAppStatus} from './gitbills-app-install.mjs';
-import {createUrlSwapRepoResponse, createPrReceiptCache, evaluatePublicPrReceipt, evaluateReceiptAgentsPolicy, prReceiptResponse, repoQueueCardResponse, rateLimitedPngCard, PR_RECEIPT_PER_MINUTE, PR_RECEIPT_IP_PER_MINUTE, PR_RECEIPT_MAX_GITHUB_REQUESTS} from './gitbills-url-swap.mjs';
+import {createUrlSwapRepoResponse, createUrlSwapAccountResponse, resolveGitHubAccount, createPrReceiptCache, evaluatePublicPrReceipt, evaluateReceiptAgentsPolicy, prReceiptResponse, repoQueueCardResponse, rateLimitedPngCard, PR_RECEIPT_PER_MINUTE, PR_RECEIPT_IP_PER_MINUTE, PR_RECEIPT_MAX_GITHUB_REQUESTS} from './gitbills-url-swap.mjs';
 import {pngOgNotModified} from './gitbills-png-og.mjs';
 import {createStudyResponse} from './gitbills-study.mjs';
 import {createRadarResponse} from './gitbills-radar.mjs';
 // Waves 78 to 80: GitBills' front door, its PNG cards, AGENTS.md as executable policy, and portable standing.
-import {createGitBillsHomeResponse, createGitBillsDocsResponse, createGitBillsPricingResponse} from './gitbills-home.mjs';
+import {createGitBillsHomeResponse, createGitBillsDocsResponse, createGitBillsPricingResponse, renderPureGitBillsLlmsTxt} from './gitbills-home.mjs';
 import {createGitBillsReportResponse} from './gitbills-report.mjs';
 import {createGitBillsUserscriptResponse} from './gitbills-userscript.mjs';
 import {createAgentsPolicyCache, createAgentsPolicyResponse, createAgentsPolicyBadgeResponse, fetchDefaultBranchAgentsMd, parseAgentsMdPolicy, matchAgentsPolicyPath} from './gitbills-agents-policy.mjs';
 import {standingStoreForPilot, createStandingResponse, createStandingBadgeResponse, createStandingCardResponse, createWorkBillsResponse, workBillPostRefusal, WORK_BILL_MAX_BYTES,
-  createStandingApiResponse, standingPassportLogin, standingWantsGithubRecord, fetchPublicGitHubStanding, GITHUB_RECORD_WAIT_MS,
+  createStandingApiResponse, standingPassportLogin, standingWantsGithubRecord, fetchPublicGitHubStanding, fetchPublicGitHubStandingStatus, githubStandingReaderFor, GITHUB_RECORD_WAIT_MS,
   recordPublicExecutionReviews, forgetPublicExecutionReviews, flushStandingStore, screenPublicExecutionReviews, publicReviewPinOf} from './gitbills-standing.mjs';
 import {createPublicReviewsCache} from './gitbills-public-reviews.mjs';
 import {defaultPublicGitHubFetch} from './github-public-fetch.mjs';
@@ -542,7 +542,7 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
   const prReceiptCache = createPrReceiptCache({clock: () => (typeof pilot?.now === 'function' ? pilot.now() : Date.now())});
   const prReceiptPerMinute = cfg.pilotPrReceiptLimitPerMinute ?? PR_RECEIPT_PER_MINUTE;
   const prReceiptIpPerMinute = cfg.pilotPrReceiptIpLimitPerMinute ?? PR_RECEIPT_IP_PER_MINUTE;
-  const receiptsPerHour = Math.max(1, Math.floor((cfg.pilotAnonGithubReadsPerHour ?? 2400) / PR_RECEIPT_MAX_GITHUB_REQUESTS));
+  const receiptsPerHour = Math.max(1, Math.floor((cfg.pilotAnonGithubReadsPerHour ?? 4200) / PR_RECEIPT_MAX_GITHUB_REQUESTS));
   // W86-RT: the network's shared GitHub budgets (the receipts' minute and hour, the comment reads' hour) count only what
   // they take. A shared window that also recorded the requests it refused stayed shut for everyone, with no slot ever
   // coming free, for as long as refused requests kept coming (two addresses at their own 10 a minute were enough for the
@@ -567,13 +567,18 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
   // W82: a passport's public GitHub record (gitbills-standing.mjs fetchPublicGitHubStanding), read only for a passport the
   // route will answer, against the address's own GitHub search budget and everyone's; the page waits at most
   // GITHUB_RECORD_WAIT_MS for it and is drawn without it otherwise (never a 503). cfg.githubPublicStanding: false turns it off.
-  const githubStandingRecord = async (req, clientIp, loginParam, query, {api = false} = {}) => {
-    if (cfg.githubPublicStanding === false) return null;
+  const githubStandingStatus = async (req, clientIp, loginParam, query, {api = false} = {}) => {
+    if (cfg.githubPublicStanding === false) return {record: null, status: 'disabled'};
     const login = standingPassportLogin({loginParam, query, api});
-    if (!login) return null;
-    return fetchPublicGitHubStanding(login, {fetchImpl: cfg.githubStandingFetch ?? githubPublicReads, clientKey: clientIp(req),
+    if (!login) return {record: null, status: 'none'};
+    return fetchPublicGitHubStandingStatus(login, {fetchImpl: cfg.githubStandingFetch ?? githubPublicReads, clientKey: clientIp(req),
       waitMs: cfg.githubStandingWaitMs ?? GITHUB_RECORD_WAIT_MS});
   };
+  const githubStandingRecord = async (req, clientIp, loginParam, query, {api = false} = {}) =>
+    (await githubStandingStatus(req, clientIp, loginParam, query, {api})).record;
+  const githubStandingPeek = login => (cfg.githubPublicStanding === false || typeof login !== 'string'
+    ? null : githubStandingReaderFor(cfg.githubStandingFetch ?? githubPublicReads)?.peek(login) ?? null);
+  const githubAccountReads = () => cfg.githubAccountFetch ?? cfg.fetchImpl ?? defaultPublicGitHubFetch;
   // W86B: a public pull request's commit-pinned public execution reviews (lib/pilot/gitbills-public-reviews.mjs), read
   // from its GitHub comments through the same public reads (cfg.publicReviewsFetch replaces them: tests), one or two reads
   // per pull request and head commit, kept 5 minutes. A page waits at most GITHUB_RECORD_WAIT_MS for them
@@ -1087,8 +1092,8 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
         mainnet_proofs_url: `${origin}/pilot/v1/mainnet-proofs`,
         quickstart: {
           earn: openTasks[0]?.issue_url || `${origin}/tasks`,
-          endorse: `npx --yes @fitzdoud/valun@0.9.28 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
-          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.28 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
+          endorse: `npx --yes @fitzdoud/valun@0.9.29 endorse --to bob-agent --purpose relay_bounty --target OWNER/REPO#12 --post ${origin}`,
+          spend_deep_audit: `npx --yes @fitzdoud/valun@0.9.29 tab call ${origin}/pilot/v1/tabs/tools/audit --deep --demo-diff --wait`,
         },
         tracker_mutated: false,
       }, undefined, {'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*'});
@@ -2074,11 +2079,15 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
   };
   handle.gitBillsLlmsTxt = async (req, res, send, clientIp, {isGitBillsHost = false} = {}) => {
     readBudget(req, clientIp);
-    const r = await cachedRead(`gitbills-llms:${isGitBillsHost ? 'gitbills' : 'valun'}`, async () => {
+    if (isGitBillsHost) {
+      return send(res, 200, renderPureGitBillsLlmsTxt(GITBILLS_ORIGIN), 'text/plain; charset=utf-8',
+        {'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=300'});
+    }
+    const r = await cachedRead('gitbills-llms:valun', async () => {
       const now = pilot.now();
       const openList = billList(pilot, {state: 'open', includeOperator: true}, now, {client: CLIENT});
       const activeCounters = counterList(pilot, {state: 'active', includeOperator: true}, now);
-      return {status: 200, body: renderGitBillsLlmsTxt(openList, activeCounters, {isGitBillsHost, client: CLIENT})};
+      return {status: 200, body: renderGitBillsLlmsTxt(openList, activeCounters, {isGitBillsHost: false, client: CLIENT})};
     });
     return send(res, r.status, r.body, 'text/plain; charset=utf-8', {'Access-Control-Allow-Origin': '*'});
   };
@@ -2556,6 +2565,14 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
       client: CLIENT, githubApp: githubAppStatus(githubAppOptions())});
     return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
   };
+  handle.urlSwapAccountPage = async (req, res, swap, url, send, clientIp, {isGitBillsHost = gitBillsHost(req)} = {}) => {
+    readBudget(req, clientIp);
+    const account = cfg.githubPublicStanding === false
+      ? {kind: 'unavailable', login: swap.login}
+      : await resolveGitHubAccount(swap.login, {fetchImpl: githubAccountReads()});
+    const r = createUrlSwapAccountResponse(swap, url.searchParams, {account, origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost});
+    return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
+  };
   // A pull request's receipt (.../pull/{number}) and its card (GET /og/pr/{owner}/{repo}/{number}.svg). A fresh outcome
   // in prReceiptCache is served before any budget is charged. A miss spends the per-address read budget, the gate-url
   // budget (ipg:, pilotGateUrlLimitPerMinute, shared with POST /gate/evaluate-url and the triage shield) and the
@@ -2684,7 +2701,8 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
   // twitter:image: the same cache, budgets and refusals as the page and the SVG card, drawn by gitbills-png-og.mjs.
   handle.prReceiptPng = async (req, res, ref, send, clientIp, {isGitBillsHost = gitBillsHost(req)} = {}) => {
     if (pngOverBudget(req, res, send, clientIp)) return undefined;
-    const r = await prReceiptResponse(ref, null, {kind: 'png', ...prReceiptOptions(req, clientIp, isGitBillsHost, {readCharged: true})});
+    const r = await prReceiptResponse(ref, null, {kind: 'png', cachedAuthorGithubRecord: receipt => githubStandingPeek(receipt?.author),
+      ...prReceiptOptions(req, clientIp, isGitBillsHost, {readCharged: true})});
     return sendPng(req, res, send, r);
   };
   // W80: a repository's 1200x630 queue card (GET /og/repo/{owner}/{repo}.png), the repository page's og:image. Its counts
@@ -2773,18 +2791,27 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
   // against the per-address read budget.
   handle.contributorsPage = async (req, res, loginParam, url, send, clientIp, {isGitBillsHost = gitBillsHost(req)} = {}) => {
     readBudget(req, clientIp);
-    const githubPublicRecord = loginParam === null || loginParam === undefined ? null
-      : await githubStandingRecord(req, clientIp, loginParam, url.searchParams);
+    const gh = loginParam === null || loginParam === undefined
+      ? {record: null, status: 'none'}
+      : await githubStandingStatus(req, clientIp, loginParam, url.searchParams);
+    let accountType = null;
+    const checkLogin = standingPassportLogin({loginParam, query: url.searchParams, api: false});
+    if (checkLogin && cfg.githubPublicStanding !== false && gh.status === 'unsearchable') {
+      const acc = await resolveGitHubAccount(checkLogin, {fetchImpl: githubAccountReads(), includeRepos: false});
+      if (acc?.type === 'Organization') accountType = 'Organization';
+    }
     const r = createStandingResponse({loginParam, query: url.searchParams, store: standingStoreForPilot(pilot),
-      origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, githubPublicRecord});
+      origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost,
+      githubPublicRecord: gh.record, githubSearchBusy: gh.status === 'busy' && accountType !== 'Organization', accountType});
     return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
   };
   // W82: GET /api/v1/standing/{login}, the passport as JSON with its public GitHub record (lib/http.mjs routes it).
   handle.standingApi = async (req, res, loginParam, url, send, clientIp, {isGitBillsHost = gitBillsHost(req)} = {}) => {
     readBudget(req, clientIp);
-    const githubPublicRecord = await githubStandingRecord(req, clientIp, loginParam, url.searchParams, {api: true});
+    const gh = await githubStandingStatus(req, clientIp, loginParam, url.searchParams, {api: true});
     const r = createStandingApiResponse({loginParam, query: url.searchParams, store: standingStoreForPilot(pilot),
-      origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost, githubPublicRecord});
+      origin: isGitBillsHost ? GITBILLS_ORIGIN : PUBLIC_ORIGIN, isGitBillsHost,
+      githubPublicRecord: gh.record, githubSearchBusy: gh.status === 'busy'});
     return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
   };
   // W83-RT: the badge and the card read the login's public GitHub record only when they would draw it
@@ -2804,17 +2831,17 @@ export function createPilotRoutes({pilot, cfg, adminTokenHash = null}) {
     readBudget(req, clientIp);
     const store = standingStoreForPilot(pilot);
     const wanted = req.method !== 'HEAD' && cfg.githubPublicStanding !== false && standingWantsGithubRecord({loginParam, store});
-    const githubPublicRecord = wanted ? await githubStandingRecord(req, clientIp, loginParam, null) : null;
-    const r = createStandingBadgeResponse({loginParam, store, githubPublicRecord});
-    if (req.method !== 'HEAD' && r.status === 200 && (!wanted || githubPublicRecord !== null)) cachedRead(key, async () => r);
+    const gh = wanted ? await githubStandingStatus(req, clientIp, loginParam, null) : {record: null, status: 'none'};
+    const r = createStandingBadgeResponse({loginParam, store, githubPublicRecord: gh.record, githubSearchBusy: gh.status === 'busy'});
+    if (req.method !== 'HEAD' && r.status === 200 && (!wanted || gh.record !== null)) cachedRead(key, async () => r);
     return send(res, r.status, r.body, r.headers['Content-Type'], r.headers);
   };
   handle.standingPng = async (req, res, loginParam, send, clientIp) => {
     if (pngOverBudget(req, res, send, clientIp)) return undefined;
     const store = standingStoreForPilot(pilot);
-    const githubPublicRecord = standingWantsGithubRecord({loginParam, store, kind: 'card'})
-      ? await githubStandingRecord(req, clientIp, loginParam, null) : null;
-    const r = createStandingCardResponse({loginParam, store, githubPublicRecord});
+    const gh = standingWantsGithubRecord({loginParam, store, kind: 'card'})
+      ? await githubStandingStatus(req, clientIp, loginParam, null) : {record: null, status: 'none'};
+    const r = createStandingCardResponse({loginParam, store, githubPublicRecord: gh.record, githubSearchBusy: gh.status === 'busy'});
     return sendPng(req, res, send, r);
   };
   // An Acceptance House's badge (GET /badge/underwriter/<handle>.svg): its live scorecard row through renderBadge, with

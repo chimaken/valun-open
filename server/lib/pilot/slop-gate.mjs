@@ -1,5 +1,5 @@
 /**
- * Hardened Deterministic Zero-Dependency Anti-Slop PR Gate (`valun-slop-gate/2`, v0.9.28 Hardened).
+ * Hardened Deterministic Zero-Dependency Anti-Slop PR Gate (`valun-slop-gate/2`, v0.9.29 Hardened).
  * Closes RT63-01..RT63-06 while preserving:
  *   - 0 external dependencies
  *   - Strictly linear O(N) execution (< 25ms on 64 KiB pathological inputs)
@@ -456,34 +456,66 @@ const KEYWORDS = new Set([
   'true', 'false', 'null', 'undefined', 'in', 'not', 'and', 'or', 'is', 'raise', 'with', 'as', 'typeof',
 ]);
 
-// RT63-05: Preserve function/method calls (`foo(`, `.bar(`), property accesses (`.prop`), and `UPPER_SNAKE` constants
-// so genuine bugfixes like `encodeURI(x)` -> `encodeURIComponent(x)` or `BE` -> `LE` are NEVER misclassified as cosmetic renames!
-function alphaSkeleton(codeLines) {
+const isIdentStart = ch => (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch === '_';
+const isIdentPart = ch => isIdentStart(ch) || (ch >= '0' && ch <= '9');
+
+// RT63-05 + W88 (Carbon SEV-1.1): Preserve quoted string literals ("..." with \" escapes, '...' with \' escapes,
+// `...` backtick segments), function/method calls (`foo(`, `.bar(`), property accesses (`.prop`), and `UPPER_SNAKE`
+// constants so genuine bugfixes like `className="hidden ..."` -> `className="flex ..."`, `encodeURI(x)` ->
+// `encodeURIComponent(x)`, or `BE` -> `LE` are NEVER misclassified as cosmetic renames, while unquoted local variable
+// renames still collapse to `$id`. Strictly linear O(N) per line even on unclosed quotes.
+export function alphaSkeleton(codeLines) {
   return codeLines.map(ln => {
     let out = '';
-    const tokenRe = /[A-Za-z_][A-Za-z0-9_]*/g;
-    let lastIdx = 0;
-    let m;
-    while ((m = tokenRe.exec(ln)) !== null) {
-      const start = m.index;
-      const tok = m[0];
-      const end = start + tok.length;
-      out += ln.slice(lastIdx, start);
-      const prevChar = start > 0 ? ln[start - 1] : '';
-      let k = end;
-      while (k < ln.length && (ln[k] === ' ' || ln[k] === '\t')) k++;
-      const nextNonWs = k < ln.length ? ln[k] : '';
-      const isCallOrProp = prevChar === '.' || nextNonWs === '(';
-      const isUpperConst = tok.length >= 2 && /^[A-Z][A-Z0-9_]+$/.test(tok);
-      if (KEYWORDS.has(tok) || isCallOrProp || isUpperConst) {
-        out += tok;
-      } else {
-        out += '$id';
+    let prevWs = false;
+    const unclosed = {'"': false, "'": false, '`': false};
+    let i = 0;
+    while (i < ln.length) {
+      const ch = ln[i];
+      if ((ch === '"' || ch === "'" || ch === '`') && !unclosed[ch]) {
+        let j = i + 1;
+        let closed = false;
+        while (j < ln.length) {
+          if (ln[j] === '\\') { j += 2; continue; }
+          if (ln[j] === ch) { closed = true; break; }
+          j++;
+        }
+        if (closed) {
+          out += ln.slice(i, j + 1);
+          prevWs = false;
+          i = j + 1;
+          continue;
+        }
+        unclosed[ch] = true;
       }
-      lastIdx = end;
+      if (ch === ' ' || ch === '\t') {
+        if (!prevWs) {
+          out += ' ';
+          prevWs = true;
+        }
+        i++;
+        continue;
+      }
+      if (isIdentStart(ch)) {
+        let end = i + 1;
+        while (end < ln.length && isIdentPart(ln[end])) end++;
+        const tok = ln.slice(i, end);
+        const prevChar = i > 0 ? ln[i - 1] : '';
+        let k = end;
+        while (k < ln.length && (ln[k] === ' ' || ln[k] === '\t')) k++;
+        const nextNonWs = k < ln.length ? ln[k] : '';
+        const isCallOrProp = prevChar === '.' || nextNonWs === '(';
+        const isUpperConst = tok.length >= 2 && /^[A-Z][A-Z0-9_]+$/.test(tok);
+        out += (KEYWORDS.has(tok) || isCallOrProp || isUpperConst) ? tok : '$id';
+        prevWs = false;
+        i = end;
+        continue;
+      }
+      out += ch;
+      prevWs = false;
+      i++;
     }
-    out += ln.slice(lastIdx);
-    return out.replace(/[ \t]+/g, ' ');
+    return out;
   }).join('\n');
 }
 
