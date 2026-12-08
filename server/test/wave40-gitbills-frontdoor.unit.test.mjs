@@ -80,7 +80,7 @@ test('Wave 40 (Wave 78): gitbills.com\'s / is GitBills\' own front door; /bounti
   assert.match(res.headers['Content-Type'] ?? '', /^text\/html/);
   assert.match(res.text, /GitBills — Verified Pull Requests Paid in Compute-Backed Bearer Bills/);
   assert.match(res.text, new RegExp(`rel="canonical" href="${`${PUBLIC_ORIGIN}/gitbills`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`));
-  assert.match(res.text, /valun==0\.9\.29/);
+  assert.match(res.text, /valun==0\.9\.30/);
   assert.match(res.text, /accept-payout DEAL_ID --wait/);
   assert.match(res.text, /No crypto wallet, no gas fees, no tokens to buy\./);
   assert.match(res.text, /Signed locally with secp256k1/);

@@ -226,7 +226,7 @@ test('the front door footer keeps /pricing, /radar and /study one click away, on
   const hrefs = html => [...html.matchAll(/<a href="([^"]+)"/g)].map(m => m[1]);
   const gb = renderGitBillsFooter();
   const vt = renderGitBillsFooter({isGitBillsHost: false});
-  assert.deepEqual(hrefs(gb), ['/docs', '/report', '/pricing', '/triage', '/policy', '/contributors', '/app', 'https://github.com/fitzss/gitbills']);
+  assert.deepEqual(hrefs(gb), ['/docs', '/report', '/pricing', '/triage', '/check', '/policy', '/contributors', '/app', 'https://github.com/fitzss/gitbills']);
   assert.deepEqual(hrefs(vt), ['/gitbills/docs', '/gitbills/report', '/gitbills/pricing', '/radar', '/study', '/gitbills/contributors', '/app', 'https://github.com/fitzss/gitbills']);
   assert.ok(gb.includes(`<p>GitBills${DOT}Standing for pull requests. Free for open source.</p>`));
   assert.doesNotMatch(gb, /valun/i);

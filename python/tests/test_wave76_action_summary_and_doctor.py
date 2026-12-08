@@ -445,6 +445,7 @@ class Wave76GateInitReadOnlyTests(unittest.TestCase):
         sha_0926 = '8453335ea726b73ecc3d45bd6932dadd1c61e193'
         sha_0927 = '9ecb95cb4b42876bb1175097fe7d410faf3af119'
         sha_0928 = 'ed5e6f91367b2517675ce1da6b2e6c2dd6181537'
+        sha_0929 = 'cbfa875021e3a5c1a0e04d39e005b30b78fbb218'
         self.assertEqual(gate.GATE_ACTION_RELEASE_COMMITS, {'0.9.17': '2ab4b3cf9a5a002b8f1db7f65a9e5a8df2bdd6fb',
                                                             '0.9.18': SHA_0918,
                                                             '0.9.19': sha_0919,
@@ -456,7 +457,8 @@ class Wave76GateInitReadOnlyTests(unittest.TestCase):
                                                             '0.9.25': sha_0925,
                                                             '0.9.26': sha_0926,
                                                             '0.9.27': sha_0927,
-                                                            '0.9.28': sha_0928})
+                                                            '0.9.28': sha_0928,
+                                                            '0.9.29': sha_0929})
         self.assertEqual(gate.gate_action_release_pin('0.9.16'), None)
         self.assertEqual(gate.gate_action_release_pin('0.9.17')['sha'], '2ab4b3cf9a5a002b8f1db7f65a9e5a8df2bdd6fb')
         self.assertEqual(gate.gate_action_release_pin('0.9.19'), {'version': '0.9.19', 'sha': sha_0919})
@@ -468,9 +470,10 @@ class Wave76GateInitReadOnlyTests(unittest.TestCase):
         self.assertEqual(gate.gate_action_release_pin('0.9.26'), {'version': '0.9.26', 'sha': sha_0926})
         self.assertEqual(gate.gate_action_release_pin('0.9.27'), {'version': '0.9.27', 'sha': sha_0927})
         self.assertEqual(gate.gate_action_release_pin('0.9.28'), {'version': '0.9.28', 'sha': sha_0928})
-        # The 0.9.29 release (which cannot name its own commit) pins 0.9.28 by commit.
-        self.assertEqual(gate.gate_action_release_pin('0.9.29'), {'version': '0.9.28', 'sha': sha_0928})
-        self.assertEqual(gate.gate_action_release_pin('0.10.0'), {'version': '0.9.28', 'sha': sha_0928})
+        self.assertEqual(gate.gate_action_release_pin('0.9.29'), {'version': '0.9.29', 'sha': sha_0929})
+        # The 0.9.30 release (which cannot name its own commit) pins 0.9.29 by commit.
+        self.assertEqual(gate.gate_action_release_pin('0.9.30'), {'version': '0.9.29', 'sha': sha_0929})
+        self.assertEqual(gate.gate_action_release_pin('0.10.0'), {'version': '0.9.29', 'sha': sha_0929})
         self.assertEqual(gate.gate_action_release_pin('0.9.18-rc.1')['version'], '0.9.18')
         self.assertEqual(gate.gate_action_release_pin('0.9.19-rc.1')['version'], '0.9.19')
         self.assertIsNone(gate.gate_action_release_pin('v0.9.18'))
@@ -550,7 +553,7 @@ class Wave76GateDoctorTests(unittest.TestCase):
         written = Path(self.dir, '.github', 'workflows', 'valun-gate.yml').read_text(encoding='utf-8').split('\n')
         at = '.github/workflows/valun-gate.yml:%d' % (1 + next(i for i, s in enumerate(written) if 'uses: fitzss/valun-open@' in s))
         self.assertEqual(c[('workflow.pin', at)]['status'], 'pass', r['checks'])
-        self.assertIn('fitzss/valun-open@ed5e6f91367b... is pinned by full commit SHA (v0.9.28)', c[('workflow.pin', at)]['detail'])
+        self.assertIn('fitzss/valun-open@cbfa875021e3... is pinned by full commit SHA (v0.9.29)', c[('workflow.pin', at)]['detail'])
         self.assertEqual(c[('workflow.permissions', at)]['detail'], "contents: read, pull-requests: read (the workflow's "
                                                                     'permissions): no write permission (read-only, fork-safe)')
         self.assertEqual(c[('workflow.trigger', at)]['status'], 'pass')
@@ -568,8 +571,8 @@ class Wave76GateDoctorTests(unittest.TestCase):
         pin = [c for c in r['checks'] if c['id'] == 'workflow.pin'][0]
         self.assertEqual(pin['status'], 'warn')
         self.assertIn(f'fitzss/valun-open@v{__version__} is a tag pin', pin['detail'])
-        self.assertIn('uses: fitzss/valun-open@ed5e6f91367b2517675ce1da6b2e6c2dd6181537 # v0.9.28', pin['detail'])
-        self.assertEqual(r['next_commands'], ['valun gate init --action-sha ed5e6f91367b2517675ce1da6b2e6c2dd6181537 --write'])
+        self.assertIn('uses: fitzss/valun-open@cbfa875021e3a5c1a0e04d39e005b30b78fbb218 # v0.9.29', pin['detail'])
+        self.assertEqual(r['next_commands'], ['valun gate init --action-sha cbfa875021e3a5c1a0e04d39e005b30b78fbb218 --write'])
         perms = [c for c in r['checks'] if c['id'] == 'workflow.permissions'][0]
         self.assertEqual([perms['status'], perms['detail']], ['pass', "contents: read, pull-requests: write (the workflow's "
                                                                       'permissions): write only to post the sticky comment'])

@@ -202,7 +202,7 @@ const MAX_SIGNALS_SHOWN = 12;
 const MAX_PATHS_SHOWN = 12;
 const MAX_LOGINS_SHOWN = 100;
 const DIFF_CONCURRENCY = 6;
-const DEFAULT_VERSION = '0.9.29';
+const DEFAULT_VERSION = '0.9.30';
 const CLIENT_RE = /^valun==((?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,3}))$/;
 const OWNER_SEG_RE = /^[A-Za-z0-9_.-]{1,39}$/;
 const REPO_SEG_RE = /^[A-Za-z0-9_.-]{1,100}$/;
@@ -243,8 +243,8 @@ const clientVersion = client => (typeof client === 'string' && CLIENT_RE.exec(cl
 const initCommand = version => `npx --yes @fitzdoud/valun@${version} gate init --write`;
 const WORKFLOW_PATH = '.github/workflows/valun-gate.yml';
 const GITBILLS_WORKFLOW_PATH = '.github/workflows/gitbills.yml';
-const STANDALONE_RELEASE = 'v0.3.2';
-const STANDALONE_RELEASE_COMMIT = '8fd3a9d4e83734751de2eb3374edc9e44a8a5595';
+const STANDALONE_RELEASE = 'v0.3.3';
+const STANDALONE_RELEASE_COMMIT = '9322594ec3c0b35d3a68bace190cf9f473dfa6e1';
 const STANDALONE_APP_INSTALL_URL = 'https://github.com/apps/gitbills-pr-gate/installations/new';
 const STANDALONE_GH_EXTENSION_INSTALL_COMMAND = 'gh extension install fitzss/gh-bills';
 const isGitBillsOrigin = origin => {
@@ -1011,7 +1011,7 @@ export async function triagePublicGithubRepo(pilot, body, {
   now,
   fetchImpl = defaultPublicGitHubFetch,
   githubToken,
-  client = 'valun==0.9.29',
+  client = 'valun==0.9.30',
   actionSha,
   cache = null,
   cacheTtlMs = 60_000,
@@ -1889,7 +1889,7 @@ ${p.github_app ? `<p class="note" id="triage-app"><span class="label">Zero YAML<
 // /gitbills/owner/repo, CANONICAL_PATH_RE; anything else is ignored) becomes canonical_url and json_url; with
 // urlSwapBanner true and a repo, the page takes urlSwapView's titles, headline, banner and form attribute, and the
 // descriptor a url_swap object. Left out, the page and its JSON are byte for byte as before.
-export function createTriageResponse(query, {origin, isGitBillsHost = true, format = 'html', client = 'valun==0.9.29', actionSha, githubApp = null,
+export function createTriageResponse(query, {origin, isGitBillsHost = true, format = 'html', client = 'valun==0.9.30', actionSha, githubApp = null,
   canonicalPath = null, urlSwapBanner = false} = {}) {
   const gitBills = isGitBillsHost === true;
   const fallbackFormat = FORMATS.has(format) ? format : 'html';

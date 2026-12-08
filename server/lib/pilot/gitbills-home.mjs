@@ -85,8 +85,8 @@ export const GITBILLS_PAGE_PATHS = deepFreeze({
 export const GITBILLS_APP_SLUG = 'gitbills-pr-gate';
 export const GITBILLS_APP_INSTALL_URL = `https://github.com/apps/${GITBILLS_APP_SLUG}/installations/new`;
 export const GITBILLS_REPO_URL = 'https://github.com/fitzss/gitbills';
-export const GITBILLS_RELEASE = 'v0.3.2';
-export const GITBILLS_RELEASE_COMMIT = '8fd3a9d4e83734751de2eb3374edc9e44a8a5595';
+export const GITBILLS_RELEASE = 'v0.3.3';
+export const GITBILLS_RELEASE_COMMIT = '9322594ec3c0b35d3a68bace190cf9f473dfa6e1';
 export const GITBILLS_CLI = `npx --yes github:fitzss/gitbills#${GITBILLS_RELEASE}`;
 export const GITBILLS_PREFLIGHT_COMMAND = `${GITBILLS_CLI} preflight`;
 export const GITBILLS_ACTION_USES = `fitzss/gitbills@${GITBILLS_RELEASE_COMMIT}`;
@@ -95,12 +95,15 @@ export const GITBILLS_ACTION_USES = `fitzss/gitbills@${GITBILLS_RELEASE_COMMIT}`
 export const GITBILLS_UVX = 'uvx gitbills';
 export const GITBILLS_UVX_PROVE_COMMAND = `${GITBILLS_UVX} prove -- pytest tests/test_fix.py`;
 export const GITBILLS_UVX_PREFLIGHT_COMMAND = `${GITBILLS_UVX} preflight`;
+export const GITBILLS_UVX_HOOK_COMMAND = `${GITBILLS_UVX} hook install`;
+export const GITBILLS_HOMEBREW_TAP_URL = 'https://github.com/fitzss/homebrew-tap';
+export const GITBILLS_BREW_INSTALL_COMMAND = 'brew install fitzss/tap/gitbills';
+export const GITBILLS_BREW_GH_BILLS_COMMAND = 'brew install fitzss/tap/gh-bills';
 export const GITBILLS_MCP_COMMAND = `${GITBILLS_UVX} mcp`;
 export const GITBILLS_MCP_REGISTRY_NAME = 'io.github.fitzss/gitbills';
 export const GITBILLS_HERMES_PLUGIN_REPO = 'fitzss/hermes-plugin-gitbills';
-// Hermes installs a plugin straight from its GitHub repository; the bare name (`hermes plugins install gitbills`) works
-// only once Hermes' own plugin catalog lists GitBills, which it does not yet, so /docs names the repository's address.
-export const GITBILLS_HERMES_INSTALL_COMMAND = `hermes plugins install https://github.com/${GITBILLS_HERMES_PLUGIN_REPO}`;
+// Listed in Hermes' official plugin catalog (NousResearch/hermes-agent; source: fitzss/hermes-plugin-gitbills).
+export const GITBILLS_HERMES_INSTALL_COMMAND = 'hermes plugins install gitbills';
 // Wave 83: a GitHub CLI alias, so `gh bills` prints the current repository's GitBills address (`gh bills owner/repo` for
 // another). gh splits an alias as a shell does, and drops the backslash of a \n inside double quotes (the address would
 // end in a stray n), so the template holds no space, quote or backslash: {{println}} ends the line. One pair of double
@@ -421,6 +424,7 @@ const CLI_COMMANDS = deepFreeze([
   {command: `${GITBILLS_UVX} prove -- pytest`, does: 'Checks out your test in a detached temp worktree on base (must fail) then HEAD (must pass), rejecting tautological tests.'},
   {command: `${GITBILLS_CLI} preflight`, does: 'Offline security, slop and AGENTS.md checks on your branch, before you open a pull request.'},
   {command: GITBILLS_UVX_PREFLIGHT_COMMAND, does: 'The same offline preflight from PyPI\'s gitbills package, run by uv.'},
+  {command: GITBILLS_UVX_HOOK_COMMAND, does: 'Installs a local pre-push git hook that runs the offline preflight before git push.'},
   {command: `${GITBILLS_CLI} triage owner/repo`, does: 'A repository\'s open pull requests in the four buckets.'},
   {command: `${GITBILLS_CLI} policy owner/repo`, does: 'The repository\'s AGENTS.md policy, parsed.'},
   {command: `${GITBILLS_CLI} standing LOGIN`, does: 'A contributor\'s verified merges, co-signed merges and circuit breaker.'},
@@ -473,7 +477,7 @@ const INTEGRATIONS = deepFreeze([
       {label: 'OpenAI Codex (~/.codex/config.toml)', text: MCP_TOML},
     ]},
   {id: 'hermes', name: 'Hermes', command: GITBILLS_HERMES_INSTALL_COMMAND,
-    how: `Install the standalone GitBills plugin, \`${GITBILLS_HERMES_PLUGIN_REPO}\`, straight from its GitHub repository. The preflight skill alone installs from \`fitzss/gitbills\`.`,
+    how: `Install the standalone GitBills plugin from Hermes' official catalog (source: \`${GITBILLS_HERMES_PLUGIN_REPO}\`). The preflight skill alone installs from \`fitzss/gitbills\`.`,
     snippets: [{label: 'The skill alone', text: 'hermes skills install fitzss/gitbills'}]},
   {id: 'openclaw', name: 'OpenClaw', how: 'Add the `gitbills` skill from ClawHub. Its `SKILL.md` sits at the root of `fitzss/gitbills`.', command: null, snippets: []},
   {id: 'claude_code', name: 'Claude Code hook', how: 'Add the `PreToolUse` hook from `integrations/claude-code` in `fitzss/gitbills` to `.claude/settings.json`: it runs the preflight before any `gh pr create`.', command: null, snippets: []},
@@ -529,7 +533,7 @@ function base(page, {origin, gitBills}) {
 }
 function links({origin, gitBills}) {
   const at = path => `${origin}${pagePath(path, gitBills)}`;
-  return {docs: at('docs'), report: at('report'), pricing: at('pricing'), triage: at(TRIAGE_PAGE_PATH), radar: at('/radar'), standing: at('contributors'),
+  return {docs: at('docs'), report: at('report'), pricing: at('pricing'), triage: at(TRIAGE_PAGE_PATH), check: at('/check'), radar: at('/radar'), standing: at('contributors'),
     evidence: at('/study'), install_hub: at('/app'), repository: GITBILLS_REPO_URL};
 }
 function samplePathOf(s, {prefix, gitBills}) {
@@ -582,7 +586,8 @@ function docsPayload(ctx) {
       snippet: GITBILLS_AGENTS_SNIPPET, exempt: 'Repository owners, members and collaborators.',
       badge: {svg_url: `${GITBILLS_SITE}${POLICY_BADGE_PREFIX}${POLICY_BADGE_EXAMPLE}.svg`, markdown: policyBadgeMarkdown(POLICY_BADGE_EXAMPLE),
         says: ['AGENTS.md enforced', 'AGENTS.md active', 'live PR queue']}},
-    cli: {needs: 'Node 18 or later (npx), or uv (uvx)', uvx: `Each npx command also runs as ${GITBILLS_UVX} <command>.`, commands: CLI_COMMANDS.map(c => ({...c})),
+    cli: {needs: `Node 18 or later (npx), uv (uvx), or Homebrew (${GITBILLS_BREW_INSTALL_COMMAND}; ${GITBILLS_BREW_GH_BILLS_COMMAND})`,
+      uvx: `Each npx command also runs as ${GITBILLS_UVX} <command>.`, commands: CLI_COMMANDS.map(c => ({...c})),
       editor_extension: {...EDITOR_EXTENSION, editors: [...EDITOR_EXTENSION.editors]}},
     action: {uses: GITBILLS_ACTION_USES, release: GITBILLS_RELEASE, workflow: ACTION_WORKFLOW},
     integrations: INTEGRATIONS.map(i => ({id: i.id, name: i.name, how: bare(i.how), command: i.command, snippets: i.snippets.map(s => ({...s}))})),
@@ -718,7 +723,7 @@ ${copyLine(p.preflight.uvx_command)}
 <a class="gb-btn gb-btn-primary gb-btn-lg" href="${esc(p.install.url)}" rel="noopener noreferrer">Install GitHub App (Free, Zero YAML)</a>
 ${copyLine(p.preflight.command)}
 </div>
-<p class="gb-cta-note">Zero repo permissions needed? <a href="${esc(p.overlay.url)}" rel="noopener noreferrer">${esc(p.overlay.label)}</a> &middot; <a href="${esc(GITBILLS_EXTENSION_URL)}" rel="noopener noreferrer">Chrome extension</a>.</p>
+<p class="gb-cta-note">Zero repo permissions needed? <a href="${esc(p.overlay.url)}" rel="noopener noreferrer">${esc(p.overlay.label)}</a> &middot; <a href="${esc(GITBILLS_EXTENSION_URL)}" rel="noopener noreferrer">Chrome extension</a> &middot; Paste a raw diff in the <a href="/check">Diff X-Ray sandbox</a>.</p>
 </section>
 <section class="gb-roles" aria-labelledby="gb-roles-title">
 <h2 id="gb-roles-title">What changes in your queue</h2>
@@ -817,6 +822,9 @@ ${directiveRows}
 <section class="gb-doc" id="cli" aria-labelledby="cli-title">
 <h2 id="cli-title">CLI and GitHub Action</h2>
 <p>The CLI runs with Node 18 or later, or with uv from PyPI, and needs no install. Each <code>npx</code> command below also runs as <code>${esc(GITBILLS_UVX)} &lt;command&gt;</code>.</p>
+<p id="homebrew">On macOS or Linux with Homebrew (<a href="${esc(GITBILLS_HOMEBREW_TAP_URL)}" rel="noopener noreferrer"><code>fitzss/homebrew-tap</code></a>), install <code>gitbills</code> and the <code>gh-bills</code> GitHub CLI extension globally:</p>
+${copyLine(GITBILLS_BREW_INSTALL_COMMAND)}
+${copyLine(GITBILLS_BREW_GH_BILLS_COMMAND)}
 <ul class="gb-cli">
 ${cliRows}
 </ul>

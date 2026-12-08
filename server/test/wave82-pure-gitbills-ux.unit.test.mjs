@@ -309,13 +309,10 @@ test('plain English on /, /docs and /pricing, on both hosts: co-sign, Reviewer S
 });
 
 test('uvx, MCP and Hermes: real gitbills subcommands only, the pinned npx form under Node, and the registry and plugin names', () => {
-  // Hermes installs a plugin from its GitHub repository at once; `hermes plugins install gitbills` needs the plugin in
-  // Hermes' own catalog first (an entry not merged yet), so no page names that form.
   assert.deepEqual([GITBILLS_UVX, GITBILLS_UVX_PREFLIGHT_COMMAND, GITBILLS_MCP_COMMAND, GITBILLS_MCP_REGISTRY_NAME, GITBILLS_HERMES_PLUGIN_REPO, GITBILLS_HERMES_INSTALL_COMMAND],
     ['uvx gitbills', 'uvx gitbills preflight', 'uvx gitbills mcp', 'io.github.fitzss/gitbills', 'fitzss/hermes-plugin-gitbills',
-      'hermes plugins install https://github.com/fitzss/hermes-plugin-gitbills']);
-  // The subcommands PyPI's gitbills 0.1.2 has (cli.py _COMMANDS), and mcp, which its 0.2.0 adds.
-  const SUBCOMMANDS = new Set(['preflight', 'prove', 'policy', 'triage', 'receipt', 'vouch', 'standing', 'mcp']);
+      'hermes plugins install gitbills']);
+  const SUBCOMMANDS = new Set(['preflight', 'prove', 'hook', 'policy', 'triage', 'receipt', 'vouch', 'standing', 'mcp']);
   const bodies = [];
   for (const h of HOSTS) {
     for (const [, make] of PAGES) for (const q of ['', 'format=json']) bodies.push(make(q, {origin: h.origin, isGitBillsHost: h.isGitBillsHost}).body);
@@ -335,11 +332,10 @@ test('uvx, MCP and Hermes: real gitbills subcommands only, the pinned npx form u
   // /docs#agents: the MCP server for each client, the plugin and the skill
   const docs = createGitBillsDocsResponse('').body;
   const agents = unwrapped(/<section class="gb-doc" id="agents"[\s\S]*?<\/section>/.exec(docs)[0]);
-  for (const copy of ['uvx gitbills mcp', 'claude mcp add gitbills -- uvx gitbills mcp', `hermes plugins install https://github.com/${GITBILLS_HERMES_PLUGIN_REPO}`,
+  for (const copy of ['uvx gitbills mcp', 'claude mcp add gitbills -- uvx gitbills mcp', 'hermes plugins install gitbills',
     'hermes skills install fitzss/gitbills']) {
     assert.ok(agents.includes(`data-copy="${copy}"`), copy);
   }
-  for (const body of bodies) assert.doesNotMatch(body, /hermes plugins install gitbills\b/, 'never the catalog name: Hermes cannot install it by name yet');
   for (const client of ['Claude Code', 'Cursor', 'OpenAI Codex', 'Windsurf']) assert.ok(agents.includes(client), client);
   assert.ok(agents.includes(`<code>${GITBILLS_MCP_REGISTRY_NAME}</code>`) && agents.includes(`<code>${GITBILLS_HERMES_PLUGIN_REPO}</code>`));
 });

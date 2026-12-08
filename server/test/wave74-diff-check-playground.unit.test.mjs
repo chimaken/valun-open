@@ -388,7 +388,7 @@ test('the page on gitbills.com and valun.tech: strict CSP, one external script, 
       assert.equal(pres[1], 'uvx gitbills preflight');
       assert.ok(text.includes('.github/workflows/gitbills.yml'));
     } else {
-      const gate = buildGatePayload({query: {}, client: 'valun==0.9.29', origin, isGitBillsHost: false});
+      const gate = buildGatePayload({query: {}, client: 'valun==0.9.30', origin, isGitBillsHost: false});
       assert.equal(pres[0], gate.workflow_yaml);
       assert.equal(pres[1], gate.init_command);
       assert.ok(text.includes('.github/workflows/valun-gate.yml'));
@@ -466,8 +466,8 @@ test('JSON mode (option or ?format=json): the exact descriptor, every preset, 14
       } else {
         assert.equal(j.install.workflow_path, '.github/workflows/valun-gate.yml');
         assert.equal(j.install.action_ref, `fitzss/valun-open@${ACTION_COMMIT_SHA}`);
-        assert.ok(j.install.workflow_yaml.includes(pinnedUses('0.9.29')));
-        assert.equal(j.install.workflow_yaml, buildGatePayload({query: {}, client: 'valun==0.9.29'}).workflow_yaml);
+        assert.ok(j.install.workflow_yaml.includes(pinnedUses('0.9.30')));
+        assert.equal(j.install.workflow_yaml, buildGatePayload({query: {}, client: 'valun==0.9.30'}).workflow_yaml);
         assert.deepEqual(j.links, {gate: `${h.opts.origin}/gate`, study: `${h.opts.origin}/study`});
       }
     }
@@ -478,9 +478,9 @@ test('JSON mode (option or ?format=json): the exact descriptor, every preset, 14
   assert.deepEqual(html.payload, createCheckResponse('format=json').payload);
   // The client pin reaches the install commands only as X.Y.Z.
   assert.ok(createCheckResponse('', {client: 'valun==1.2.3', isGitBillsHost: false}).body.includes(pinnedUses('1.2.3')));
-  for (const client of ['valun==0.9', 'pip install valun', 'valun==0.9.29"><b>x</b>', '', null, 42]) {
+  for (const client of ['valun==0.9', 'pip install valun', 'valun==0.9.30"><b>x</b>', '', null, 42]) {
     const r = createCheckResponse('', {client, isGitBillsHost: false});
-    assert.equal(r.payload.client_version, '0.9.29', String(client));
+    assert.equal(r.payload.client_version, '0.9.30', String(client));
     assert.doesNotMatch(r.body, /<b>/);
   }
 });
@@ -541,7 +541,7 @@ test('no forbidden word, private word or raw hidden character in any page, the s
     ...CHECK_PRESETS.flatMap(p => [`preset=${p.id}`, `format=json&preset=${p.id}`])];
   for (const h of HOSTS) {
     for (const q of queries) {
-      for (const client of ['valun==0.9.29', 'valun==10.20.300', 'nonsense']) where(`${h.name} ?${q} ${client}`, checkedText(createCheckResponse(q, {...h.opts, client}).body, h));
+      for (const client of ['valun==0.9.30', 'valun==10.20.300', 'nonsense']) where(`${h.name} ?${q} ${client}`, checkedText(createCheckResponse(q, {...h.opts, client}).body, h));
     }
   }
   where('/check.js', renderCheckClientScript());
@@ -550,9 +550,12 @@ test('no forbidden word, private word or raw hidden character in any page, the s
     where(`${p.id} result`, JSON.stringify(r));
     where(`${p.id} preset text`, JSON.stringify({label: p.label, summary: p.summary, title: p.title, body: p.body}));
   }
-  // The source keeps the presets' hidden characters as escapes, never raw; and holds no private word.
+  // The source keeps the presets' hidden characters as escapes, never raw; is plain ASCII; and holds no private word.
+  assert.match(MODULE_SOURCE, /^[\x09\x0a\x0d\x20-\x7e]*$/, 'gitbills-check.mjs is plain ASCII');
   assert.deepEqual(hiddenIn(MODULE_SOURCE), []);
   assert.equal(privateHit(MODULE_SOURCE), null);
+  const invalidGb = createCheckResponse('bogus=1', {origin: 'https://gitbills.com', isGitBillsHost: true});
+  assert.doesNotMatch(invalidGb.body, /valun|href="\/gate"/i, 'gitbills.com invalid-query page has zero Valun or /gate leak');
   const ownSource = fs.readFileSync(new URL(import.meta.url), 'utf8');
   assert.equal(privateHit(ownSource), null, 'this test file holds no private word whole');
   assert.deepEqual(hiddenIn(ownSource), []);
@@ -606,7 +609,7 @@ class FakeNode {
   * walk() { for (const c of this.children) { yield c; if (c instanceof FakeNode) yield* c.walk(); } }
 }
 
-function loadClient({search = '', hold = false} = {}) {
+function loadClient({search = '', hold = false, host = 'gitbills.com'} = {}) {
   const nodes = {};
   for (const [id, tag] of [['check-form', 'form'], ['check-diff', 'textarea'], ['check-pr-title', 'input'], ['check-pr-body', 'textarea'],
     ['check-run', 'button'], ['check-bytes', 'p'], ['check-preset-summary', 'p'], ['check-result', 'div']]) nodes[id] = new FakeNode(tag);
@@ -615,10 +618,10 @@ function loadClient({search = '', hold = false} = {}) {
   const created = [];
   const urls = [];
   const requests = [];
-  const location = {href: `https://gitbills.com/check${search}`, search};
+  const location = {href: `https://${host}/check${search}`, hostname: host, search};
   const window = {location, history: {replaceState(state, title, url) {
     urls.push(url);
-    location.href = `https://gitbills.com${url}`;
+    location.href = `https://${host}${url}`;
     location.search = new URL(location.href).search;
   }}};
   const document = {
@@ -671,15 +674,23 @@ test('/check.js on a fake page: a preset fills the form and runs; results render
   assert.equal(result.getAttribute('aria-busy'), null);
   const text = result.textContent;
   for (const s of ['Blocked: security risk', 'Security grade', `Risk 85 of 100${' ' + DOT + ' '}3 signals${' ' + DOT + ' '}14 rules`, 'curl_pipe_shell',
-    'package.json:8', 'supply_chain_install_hook', 'package.json:7', 'Layer 1 slop score', 'No slop rule matched (valun-slop-gate/2).',
-    'No known secret pattern matched.', 'Sensitive paths: package.json', 'Scan a live GitHub repo on /gate', 'Read the 452-PR study on /study',
+    'package.json:8', 'supply_chain_install_hook', 'package.json:7', 'Layer 1 slop score', 'No slop rule matched (gitbills-slop-gate/2).',
+    'No known secret pattern matched.', 'Sensitive paths: package.json', 'Triage a live GitHub repo', 'Read the 452-PR study on /study',
     'nothing stored']) assert.ok(text.includes(s), s);
+  assert.doesNotMatch(text, /valun|\/gate/i, 'gitbills.com /check.js renders zero Valun or /gate');
   assert.match(text, /^Checked in \d+(?:\.\d{1,2})? ms /, 'the server\'s own elapsed time, in ms');
   for (const sig of run(p).security.signals) assert.ok(text.includes(sig.remediation), sig.rule);
   const grade = [...result.walk()].find(n => n instanceof FakeNode && n.className.startsWith('amount'));
   assert.deepEqual([grade.textContent, grade.className], ['F', 'amount verdict-flagged'], 'the big grade badge');
   const links = [...result.walk()].filter(n => n instanceof FakeNode && n.tagName === 'A');
-  assert.deepEqual(links.map(a => a.getAttribute('href')), ['/gate', '/study']);
+  assert.deepEqual(links.map(a => a.getAttribute('href')), ['/triage', '/study']);
+  // On valun.tech, /check.js preserves valun-slop-gate/2 and the /gate CTA.
+  const vtClient = loadClient({host: 'valun.tech', search: '?preset=supply_chain_postinstall'});
+  await settle();
+  const vtText = vtClient.nodes['check-result'].textContent;
+  assert.ok(vtText.includes('No slop rule matched (valun-slop-gate/2).') && vtText.includes('Scan a live GitHub repo on /gate'));
+  const vtLinks = [...vtClient.nodes['check-result'].walk()].filter(n => n instanceof FakeNode && n.tagName === 'A');
+  assert.deepEqual(vtLinks.map(a => a.getAttribute('href')), ['/gate', '/study']);
 
   // The visitor's own diff: the preset's title and description leave with it, and the address bar drops the preset.
   const own = hunk('src/k.js', [`export const k = '${AWS_KEY}';`]);

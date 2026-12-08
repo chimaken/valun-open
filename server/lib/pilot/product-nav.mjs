@@ -43,7 +43,7 @@ export function renderGitBillsTopHeader(current = '', {isGitBillsHost = true} = 
 // pure GitBills pages; on valun.tech it adds where the signed receipts come from. GitBills-only pages are /gitbills/<name>
 // on valun.tech.
 const GITBILLS_FOOTER_LINKS = Object.freeze([
-  ['docs', 'Docs'], ['report', 'Report'], ['pricing', 'Pricing'], ['/triage', 'Triage'], ['/policy', 'AGENTS.md'], ['contributors', 'Standing'], ['/app', 'Install'],
+  ['docs', 'Docs'], ['report', 'Report'], ['pricing', 'Pricing'], ['/triage', 'Triage'], ['/check', 'Diff X-Ray'], ['/policy', 'AGENTS.md'], ['contributors', 'Standing'], ['/app', 'Install'],
 ].map(Object.freeze));
 const VALUN_FOOTER_LINKS = Object.freeze([
   ['docs', 'Docs'], ['report', 'Report'], ['pricing', 'Pricing'], ['/radar', 'Radar'], ['/study', 'Evidence'], ['contributors', 'Standing'], ['/app', 'Install'],

@@ -33,7 +33,7 @@ import {parseCodeownersLogins, triageDisplayText} from './triage.js';
 import {DEEP_STATIC_RULE_REMEDIATIONS} from './security_scan.js';
 
 export const MARKER_SCAN_MAX = 65_536;
-export const CLIENT_PIN = 'valun==0.9.29';
+export const CLIENT_PIN = 'valun==0.9.30';
 export const GITHUB_API = 'https://api.github.com';
 export const GITHUB_HOST = 'api.github.com';
 export const GITHUB_ANSWER_MAX = 4_000_000;

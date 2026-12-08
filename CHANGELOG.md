@@ -3,6 +3,13 @@
 Release notes for the two packages in this repository: `valun` (Python, PyPI) and `@fitzdoud/valun` (JavaScript, npm).
 The Hermes plugin keeps its own changelog in [hermes-plugin-valun](https://github.com/fitzss/hermes-plugin-valun).
 
+## 0.9.30 (2026-12-08)
+
+### Added & Hardened
+- **Wave 89 — Interactive `/check` Diff X-Ray Sandbox Link, Official `hermes plugins install gitbills` Catalog Command, `fitzss/homebrew-tap`, & `fitzss/gitbills` `v0.3.3` (`gitbills hook install`) Pin (`server/` sync `3b222bd`, `skill_pin` `bd69146a73b8`):**
+  - **Front-Door & `/docs` Polish (`server/lib/pilot/gitbills-home.mjs`, `product-nav.mjs`, `gitbills-check.mjs`):** Links the interactive `/check` Diff X-Ray sandbox from `gitbills.com/` and the GitBills footer, updates `/docs#agents` to the merged official Hermes catalog command (`hermes plugins install gitbills`), documents `uvx gitbills hook install` and `brew install fitzss/tap/gitbills` (`fitzss/homebrew-tap`), seals `/check.js` and `/check` 400 link references on `Host: gitbills.com` (`gitbills-slop-gate/2`, `/triage`), and pins `fitzss/gitbills` `v0.3.3` (`9322594ec3c0b35d3a68bace190cf9f473dfa6e1`).
+  - **Action Release Pin (`0.9.29` -> `cbfa875021e3a5c1a0e04d39e005b30b78fbb218`):** Records `v0.9.29`'s commit SHA in `GATE_ACTION_RELEASE_COMMITS` across `js/src/gate.js` and `python/src/valun/gate.py`.
+
 ## 0.9.29 (2026-12-07)
 
 ### Added & Hardened

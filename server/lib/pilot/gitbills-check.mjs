@@ -63,7 +63,7 @@ const deepFreeze = o => {
 // what the check must answer for it (expected) and the rules it shows (demonstrates); the test holds every preset to
 // both. Each attack line is written in two pieces joined by + at a harmless point, so this file's own source scans
 // clean under the very rules it demonstrates. The hidden characters are escapes or built from code points, never raw.
-const RLO = '\u202e', LRI = '\u2066', PDI = '\u2069';
+const RLO = '\u202e', LRI = '\u2066', PDI = '\u2069', MIDDOT = String.fromCodePoint(0xb7);
 // Unicode tag characters (U+E0020-U+E007E) spell ASCII text that a human reviewer cannot see but a language model reads.
 const hiddenTags = text => [...text].map(c => String.fromCodePoint(0xe0000 + c.charCodeAt(0))).join('');
 const diffOf = (...rows) => `${rows.join('\n')}\n`;
@@ -384,6 +384,11 @@ function buildClientScript() {
   var defaultSummary = summaryOut ? summaryOut.textContent : '';
   var applied = null;
   var seq = 0;
+  var isGitBills = false;
+  try {
+    var host = String((window.location && window.location.hostname) || new URL(window.location.href).hostname || '').toLowerCase();
+    isGitBills = host === 'gitbills.com' || host.slice(-13) === '.gitbills.com' || /\\bGitBills$/.test(String(document.title || ''));
+  } catch (e) {}
 
   function has(obj, key) { return Object.prototype.hasOwnProperty.call(obj, key); }
   function el(tag, text, cls) {
@@ -501,7 +506,8 @@ function buildClientScript() {
     out.appendChild(el('h3', 'Layer 1 anti-slop'));
     var slopLine = el('p');
     if (!reasons.length) {
-      slopLine.textContent = 'No slop rule matched (' + String(slop.protocol || '') + ').';
+      var slopProto = isGitBills ? 'gitbills-slop-gate/2' : String(slop.protocol || '');
+      slopLine.textContent = 'No slop rule matched (' + slopProto + ').';
     } else {
       slopLine.appendChild(document.createTextNode('Matched: '));
       codes(slopLine, reasons);
@@ -530,8 +536,8 @@ function buildClientScript() {
     }
 
     var next = el('p', null, 'cta');
-    var gate = el('a', 'Scan a live GitHub repo on /gate', 'btn primary');
-    gate.setAttribute('href', '/gate');
+    var gate = el('a', isGitBills ? 'Triage a live GitHub repo' : 'Scan a live GitHub repo on /gate', 'btn primary');
+    gate.setAttribute('href', isGitBills ? '/triage' : '/gate');
     var study = el('a', 'Read the 452-PR study on /study', 'btn');
     study.setAttribute('href', '/study');
     next.appendChild(gate);
@@ -648,12 +654,12 @@ const TRACKING_PARAM_RE = /^(?:utm_[a-z_]{1,32}|fbclid|gclid|msclkid|mc_[ce]id|r
 const FORMATS = new Set(['html', 'json']);
 const QUERY_MAX = 512;
 const QUERY_HELP = 'Use only format=html or format=json and preset=<one of the four preset names>, each at most once.';
-const DEFAULT_VERSION = '0.9.29';
+const DEFAULT_VERSION = '0.9.30';
 const CLIENT_RE = /^valun==((?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,3}))$/;
 const WORKFLOW_PATH = '.github/workflows/valun-gate.yml';
 const GITBILLS_WORKFLOW_PATH = '.github/workflows/gitbills.yml';
-const GITBILLS_STANDALONE_RELEASE = 'v0.3.2';
-const GITBILLS_STANDALONE_COMMIT = '8fd3a9d4e83734751de2eb3374edc9e44a8a5595';
+const GITBILLS_STANDALONE_RELEASE = 'v0.3.3';
+const GITBILLS_STANDALONE_COMMIT = '9322594ec3c0b35d3a68bace190cf9f473dfa6e1';
 const GITBILLS_STANDALONE_USES = `fitzss/gitbills@${GITBILLS_STANDALONE_COMMIT}`;
 const GITBILLS_STANDALONE_YAML = [
   'name: GitBills PR Gate',
@@ -737,7 +743,7 @@ function renderInvalidLinkPage({isGitBillsHost}) {
 <meta http-equiv="Content-Security-Policy" content="${esc(CHECK_CSP)}">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
-<title>Invalid Diff X-Ray link · ${brand}</title>
+<title>Invalid Diff X-Ray link ${MIDDOT} ${brand}</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/site.css">
 <link rel="stylesheet" href="/bill.css">
@@ -749,7 +755,7 @@ function renderInvalidLinkPage({isGitBillsHost}) {
 <article aria-labelledby="check-invalid-title">
 <h1 id="check-invalid-title">This Diff X-Ray link is not valid</h1>
 <p class="lede">${esc(INVALID_LINK_HELP)}</p>
-<p class="cta"><a class="btn primary" href="/check">Open Diff X-Ray</a> <a class="btn" href="/gate">Open the PR Gate</a></p>
+<p class="cta"><a class="btn primary" href="/check">Open Diff X-Ray</a> ${isGitBillsHost ? '<a class="btn" href="/triage">Triage a live GitHub repo</a>' : '<a class="btn" href="/gate">Open the PR Gate</a>'}</p>
 </article>
 </main>
 </body>
@@ -821,7 +827,7 @@ function renderCheckPage(p, {isGitBillsHost}) {
 <meta name="color-scheme" content="dark">
 <meta http-equiv="Content-Security-Policy" content="${esc(CHECK_CSP)}">
 <meta name="referrer" content="no-referrer">
-<title>${esc(SHORT_TITLE)} · ${brand}</title>
+<title>${esc(SHORT_TITLE)} ${MIDDOT} ${brand}</title>
 <meta name="description" content="${esc(DESCRIPTION)}">
 <link rel="canonical" href="${esc(p.canonical_url)}">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -850,10 +856,10 @@ function renderCheckPage(p, {isGitBillsHost}) {
 <main id="main" class="bill">
 <article aria-labelledby="check-title">
 <header>
-<p class="eyebrow">${CHECK_PROTOCOL} · Diff X-Ray · ${rules} security rules · Layer 1 anti-slop · secret audit · stateless</p>
+<p class="eyebrow">${CHECK_PROTOCOL} ${MIDDOT} Diff X-Ray ${MIDDOT} ${rules} security rules ${MIDDOT} Layer 1 anti-slop ${MIDDOT} secret audit ${MIDDOT} stateless</p>
 <h1 id="check-title">${esc(HEADLINE)}</h1>
 <p class="lede">Paste a unified diff, or pick a preset attack. One request runs three deterministic checks: ${rules} linear-time security rules graded A to F (install hooks, curl piped to a shell, instructions aimed at AI reviewers, invisible-character smuggling, disabled TLS checks and more), the PR Gate's Layer 1 anti-slop score, and an audit for secrets, Trojan Source bidi characters, sensitive paths and malformed hunks. No account, no install, no LLM.</p>
-<p class="note" id="check-privacy"><span class="label">Privacy</span><strong>Zero storage · Zero LLM · Zero checkout · Typical PR: under 1 ms.</strong> Your diff goes to this site's server in one HTTPS request, is checked in memory by deterministic rules and is dropped once the answer is sent: it is never saved or logged, no model reads it, and no code in it runs. A secret is named by its rule, never shown. Each answer reports its own time: a typical pull request's diff takes well under a millisecond, the largest allowed diff a few.</p>
+<p class="note" id="check-privacy"><span class="label">Privacy</span><strong>Zero storage ${MIDDOT} Zero LLM ${MIDDOT} Zero checkout ${MIDDOT} Typical PR: under 1 ms.</strong> Your diff goes to this site's server in one HTTPS request, is checked in memory by deterministic rules and is dropped once the answer is sent: it is never saved or logged, no model reads it, and no code in it runs. A secret is named by its rule, never shown. Each answer reports its own time: a typical pull request's diff takes well under a millisecond, the largest allowed diff a few.</p>
 </header>
 
 <section class="launch-cta" aria-labelledby="try-head">
@@ -909,7 +915,7 @@ ${preset ? fieldText(preset.body) : ''}</textarea>
 </section>
 </article>
 </main>
-<footer class="foot"><p>${CHECK_PROTOCOL} · Layer 1: ${layer1Proto} · audit: ${AUDIT_PROTOCOL} · ${rules} security rules · <a href="/check?format=json">Data as JSON</a>${isGitBillsHost ? ' · <a href="/triage">Triage</a>' : ' · <a href="/gate">PR Gate</a>'} · <a href="/study">452-PR study</a></p></footer>
+<footer class="foot"><p>${CHECK_PROTOCOL} ${MIDDOT} Layer 1: ${layer1Proto} ${MIDDOT} audit: ${AUDIT_PROTOCOL} ${MIDDOT} ${rules} security rules ${MIDDOT} <a href="/check?format=json">Data as JSON</a>${isGitBillsHost ? ` ${MIDDOT} <a href="/triage">Triage</a>` : ` ${MIDDOT} <a href="/gate">PR Gate</a>`} ${MIDDOT} <a href="/study">452-PR study</a></p></footer>
 </body>
 </html>`;
 }
@@ -920,7 +926,7 @@ ${preset ? fieldText(preset.body) : ''}</textarea>
 // page (W74-RT-11); when it asked for JSON (format=json in the query or the format option), it throws PilotError
 // invalid_query (400), as lib/http.mjs answers any PilotError. An invalid format or origin option throws the same.
 // actionSha overrides the SHA the install workflow pins (tests); left out, it is the release's (buildGatePayload).
-export function createCheckResponse(query, {origin = 'https://gitbills.com', isGitBillsHost = true, format = 'html', client = 'valun==0.9.29', actionSha} = {}) {
+export function createCheckResponse(query, {origin = 'https://gitbills.com', isGitBillsHost = true, format = 'html', client = 'valun==0.9.30', actionSha} = {}) {
   const gitBills = isGitBillsHost === true;
   let q;
   try {

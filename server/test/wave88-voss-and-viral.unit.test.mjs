@@ -78,6 +78,8 @@ const PRIVATE_PATTERNS = [
 const ASCII_FILES = [
   'lib/pilot/gitbills-png-og.mjs',
   'lib/pilot/gitbills-home.mjs',
+  'lib/pilot/gitbills-check.mjs',
+  'lib/pilot/product-nav.mjs',
   'lib/pilot/gitbills-standing.mjs',
   'lib/pilot/gitbills-url-swap.mjs',
   'lib/pilot/gitbills-report.mjs',
@@ -303,6 +305,7 @@ test('W88 Carbon Deliverables A & B + SEV-0.5/0.6: 5-second Hero, 167-word Voss 
   assert.ok(home.body.includes('/ghostty-org/ghostty'));
   assert.ok(home.body.includes('/thomass-dev'));
   assert.ok(home.body.includes('/report'));
+  assert.ok(home.body.includes('href="/check"'));
   assert.ok(home.body.includes('<section class="gb-skeptic"'));
   assert.ok(/What GitBills isn(?:'|&#39;|&#x27;|&rsquo;)t/.test(home.body));
   for (const item of [
@@ -332,6 +335,10 @@ test('W88 Carbon Deliverables A & B + SEV-0.5/0.6: 5-second Hero, 167-word Voss 
   const docs = createGitBillsDocsResponse('', {isGitBillsHost: true});
   assert.equal(docs.status, 200);
   assert.ok(docs.body.includes('uvx gitbills prove -- pytest'));
+  assert.ok(docs.body.includes('uvx gitbills hook install'));
+  assert.ok(docs.body.includes('brew install fitzss/tap/gitbills'));
+  assert.ok(docs.body.includes('brew install fitzss/tap/gh-bills'));
+  assert.ok(docs.body.includes('hermes plugins install gitbills'));
   assert.ok(docs.body.includes('gh bills prove -- pytest'));
   assert.ok(docs.body.includes('gitbills_prove'));
   for (const leak of ['Reviewer Share', 'Review Credits', 'work-bill', 'require_bond']) {
