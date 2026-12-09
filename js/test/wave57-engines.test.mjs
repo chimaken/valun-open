@@ -159,3 +159,32 @@ test('Wave 57 JS bond & coop: signing, verification, gate evaluation, 3-way loop
   assert.equal(await runCli(['coop', 'capabilities', '--json'], {out: s => lines.push(s)}), 0);
   assert.deepEqual(JSON.parse(lines.pop()).capabilities, [...COOP_CAPABILITIES]);
 });
+
+test('vmt_tab_header_b64: reject padded base64url, non-zero trailing bits, >16KiB header, and invalid UTF-8 / lone surrogates', () => {
+  const valid = encodeTabHeader({a: 1});
+  assert.deepEqual(decodeTabHeader(valid), {a: 1});
+
+  // 1. Padded base64url (with '=' padding) rejected
+  const padded = valid + '='.repeat((4 - (valid.length % 4)) % 4 || 4);
+  assert.throws(() => decodeTabHeader(padded), /invalid tab header/);
+
+  // 2. Non-zero trailing padding bits rejected
+  const b64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  const lastIdx = b64.indexOf(valid[valid.length - 1]);
+  const nonZeroPadBits = valid.slice(0, -1) + b64[lastIdx ^ 1];
+  assert.notEqual(nonZeroPadBits, valid);
+  assert.throws(() => decodeTabHeader(nonZeroPadBits), /invalid tab header/);
+
+  // 3. Oversized (>16KiB) header rejected
+  const oversized = encodeTabHeader({pad: 'x'.repeat(13000)});
+  assert.ok(oversized.length > 16384);
+  assert.throws(() => decodeTabHeader(oversized), /invalid tab header/);
+
+  // 4. Invalid UTF-8 bytes (0xff 0xfe) and raw lone-surrogate UTF-8 (0xed 0xa0 0x80 = U+D800) rejected
+  const invalidUtf8 = Buffer.from([0x7b, 0x22, 0x61, 0x22, 0x3a, 0x22, 0xff, 0xfe, 0x22, 0x7d]).toString('base64url');
+  assert.throws(() => decodeTabHeader(invalidUtf8), /invalid tab header|encoded data was not valid/i);
+  const rawLoneSurrogate = Buffer.from([0x7b, 0x22, 0x61, 0x22, 0x3a, 0x22, 0xed, 0xa0, 0x80, 0x22, 0x7d]).toString('base64url');
+  assert.throws(() => decodeTabHeader(rawLoneSurrogate), /invalid tab header|encoded data was not valid/i);
+  const nonCanonicalEscape = Buffer.from('{"a":"\\uD800"}', 'utf8').toString('base64url');
+  assert.throws(() => decodeTabHeader(nonCanonicalEscape), /noncanonical tab header|invalid tab header/);
+});
