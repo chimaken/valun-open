@@ -198,6 +198,7 @@ class Wave57EnginesTest(unittest.TestCase):
         self.assertTrue(passport_gate['pass'])
         self.assertEqual(passport_gate['reason'], 'clean_pr_passport')
         self.assertEqual(passport_gate['required_bond_units'], 0)
+
     def test_vmt_tab_header_b64(self):
         import base64
         valid = tab.encode_tab_header({'a': 1})
@@ -232,6 +233,53 @@ class Wave57EnginesTest(unittest.TestCase):
         non_canonical_escape = base64.urlsafe_b64encode(b'{"a":"\\uD800"}').decode().rstrip('=')
         with self.assertRaisesRegex(ValueError, 'invalid tab header'):
             tab.decode_tab_header(non_canonical_escape)
+
+    def test_vmt_tab_402_replay(self):
+        import concurrent.futures
+        import time
+        secret = basis.generate_secret()
+        pk = basis.public_key(secret).hex()
+        challenge = tab.create_tab_challenge(payee_handle='replay-py', unit_price=50_000, mandate_cap=100_000, expires_at=FUTURE)
+        store = {}
+        runs = {'n': 0}
+
+        def handler(inp, _ctx):
+            time.sleep(0.02)
+            runs['n'] += 1
+            return {'ok': inp['n'], 'run': runs['n']}
+
+        wrapped = tab.with_valun_tab(handler, payer_public_key=pk, store=store, **challenge)
+
+        # 1. Concurrent calls with identical call_seq=1 settle at most once
+        v1 = tab.sign_tab_voucher(dict(challenge, payer_handle='agent-race', call_seq=1, cumulative_amount=50_000), secret)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+            f1 = ex.submit(wrapped, {'n': 1}, {'voucher': v1})
+            f2 = ex.submit(wrapped, {'n': 1}, {'voucher': v1})
+            res = [f1.result(), f2.result()]
+        self.assertEqual([r['status'] for r in res].count(200), 1)
+        self.assertEqual([r['status'] for r in res].count(402), 1)
+        self.assertEqual(runs['n'], 1)
+        state_after_1 = dict(store[challenge['tab_id']])
+
+        # 2. Out-of-order call_seq rejected without mutating tab state
+        ooo = wrapped({'n': 2}, {'voucher': v1})
+        self.assertEqual(ooo['status'], 402)
+        self.assertEqual(ooo['error'], 'replay_or_rollback')
+        self.assertEqual(store[challenge['tab_id']], state_after_1)
+
+        # 3. Valid call_seq=2 hits mandate_cap; cumulative_amount > mandate_cap refused
+        v2 = tab.sign_tab_voucher(dict(
+            challenge, payer_handle='agent-race', call_seq=2, cumulative_amount=100_000,
+            deliverable_sha256=state_after_1['deliverable_sha256'],
+        ), secret)
+        r2 = wrapped({'n': 2}, {'voucher': v2})
+        self.assertEqual(r2['status'], 200)
+        self.assertEqual(r2['receipt']['cumulative_amount'], 100_000)
+        with self.assertRaisesRegex(ValueError, 'mandate cap exceeded'):
+            tab.sign_tab_voucher(dict(
+                challenge, payer_handle='agent-race', call_seq=3, cumulative_amount=150_000,
+                deliverable_sha256=r2['receipt']['deliverable_sha256'],
+            ), secret)
 
 if __name__ == '__main__':
     unittest.main()

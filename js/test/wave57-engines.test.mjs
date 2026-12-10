@@ -224,6 +224,8 @@ test('vmt_bond_expiry_edge: exact expires_at == nowMs refusal, backer cap < minB
   assert.equal(passportGate.pass, true);
   assert.equal(passportGate.reason, 'clean_pr_passport');
   assert.equal(passportGate.required_bond_units, 0);
+});
+
 test('vmt_tab_header_b64: reject padded base64url, non-zero trailing bits, >16KiB header, and invalid UTF-8 / lone surrogates', () => {
   const valid = encodeTabHeader({a: 1});
   assert.deepEqual(decodeTabHeader(valid), {a: 1});
@@ -251,4 +253,44 @@ test('vmt_tab_header_b64: reject padded base64url, non-zero trailing bits, >16Ki
   assert.throws(() => decodeTabHeader(rawLoneSurrogate), /invalid tab header|encoded data was not valid/i);
   const nonCanonicalEscape = Buffer.from('{"a":"\\uD800"}', 'utf8').toString('base64url');
   assert.throws(() => decodeTabHeader(nonCanonicalEscape), /noncanonical tab header|invalid tab header/);
+});
+
+test('vmt_tab_402_replay: concurrent same call_seq settles once, out-of-order rejected without state mutation, and cumulative_amount <= mandate_cap', async () => {
+  const secret = generateSecret();
+  const pk = Buffer.from(publicKey(secret)).toString('hex');
+  const challenge = createTabChallenge({payee_handle: 'replay-mcp', unit_price: 50_000, mandate_cap: 100_000, expires_at: FUTURE});
+  const store = new Map();
+  let runs = 0;
+  const wrapped = withValunTab(async (inp) => {
+    await new Promise(r => setTimeout(r, 15));
+    runs += 1;
+    return {ok: inp.n, run: runs};
+  }, {payerPublicKey: pk, store, ...challenge});
+
+  // 1. Parallel calls with identical call_seq=1 settle at most once
+  const v1 = signTabVoucher({...challenge, payer_handle: 'agent-race', call_seq: 1, cumulative_amount: 50_000}, secret);
+  const [a, b] = await Promise.all([wrapped({n: 1}, {voucher: v1}), wrapped({n: 1}, {voucher: v1})]);
+  assert.equal([a.status, b.status].filter(s => s === 200).length, 1);
+  assert.equal([a.status, b.status].filter(s => s === 402).length, 1);
+  assert.equal(runs, 1);
+  const stateAfter1 = {...store.get(challenge.tab_id)};
+
+  // 2. Out-of-order call_seq=1 replay rejected without mutating tab state
+  const ooo = await wrapped({n: 2}, {voucher: v1});
+  assert.equal(ooo.status, 402);
+  assert.equal(ooo.error, 'replay_or_rollback');
+  assert.deepEqual(store.get(challenge.tab_id), stateAfter1);
+
+  // 3. Valid call_seq=2 reaches mandate_cap; cumulative_amount > mandate_cap rejected
+  const v2 = signTabVoucher({
+    ...challenge, payer_handle: 'agent-race', call_seq: 2, cumulative_amount: 100_000,
+    deliverable_sha256: stateAfter1.deliverable_sha256,
+  }, secret);
+  const r2 = await wrapped({n: 2}, {voucher: v2});
+  assert.equal(r2.status, 200);
+  assert.equal(r2.receipt.cumulative_amount, 100_000);
+  assert.throws(() => signTabVoucher({
+    ...challenge, payer_handle: 'agent-race', call_seq: 3, cumulative_amount: 150_000,
+    deliverable_sha256: r2.receipt.deliverable_sha256,
+  }, secret), /mandate cap exceeded/);
 });
