@@ -397,18 +397,21 @@ def render_pr_gate_markdown(verdict_report, client_pin=CLIENT_PIN):
 
 
 # ---------- bounty-comment parser (#17): the inverse of the renderers above ----------
-# Boundary lookahead: a 17+ hex run is a malformed lookalike, not a valid
-# id followed by junk (the loose scan below catches it).
-_BILL_ID_TOKEN_RE = re.compile(r'vb_[0-9a-f]{16}(?![0-9A-Za-z])')
-_DEAL_ID_TOKEN_RE = re.compile(r'vd_[0-9a-f]{16}(?![0-9A-Za-z])')
-_COUNTER_ID_TOKEN_RE = re.compile(r'vctr_[0-9a-f]{16}(?![0-9A-Za-z])')
+# Word boundaries on both ends: a 17+ hex run is a malformed lookalike, not
+# a valid id followed by junk (the loose scan below catches it), and a
+# prefix glued inside a larger word (xvb_…) is not an id in this comment.
+_BILL_ID_TOKEN_RE = re.compile(r'\bvb_[0-9a-f]{16}(?![0-9A-Za-z])')
+_DEAL_ID_TOKEN_RE = re.compile(r'\bvd_[0-9a-f]{16}(?![0-9A-Za-z])')
+_COUNTER_ID_TOKEN_RE = re.compile(r'\bvctr_[0-9a-f]{16}(?![0-9A-Za-z])')
 # Malformed lookalikes: the prefix is right but the hex is not (uppercase,
 # short, long, or non-hex) — found so they refuse as 'malformed' instead of
 # silently reading as "no id". Bare template placeholders (`vb_<16 hex
 # digits>`, `YOUR-HANDLE`) carry no hex run and never match.
-_BILL_ID_LOOSE_RE = re.compile(r'\bvb_[0-9A-Za-z]+')
-_DEAL_ID_LOOSE_RE = re.compile(r'\bvd_[0-9A-Za-z]+')
-_COUNTER_ID_LOOSE_RE = re.compile(r'\bvctr_[0-9A-Za-z]+')
+# No leading \b here (unlike the strict tokens): a prefix glued inside a
+# larger word (`xvb_…`) is a lookalike we refuse, never an id we accept.
+_BILL_ID_LOOSE_RE = re.compile(r'vb_[0-9A-Za-z]+')
+_DEAL_ID_LOOSE_RE = re.compile(r'vd_[0-9A-Za-z]+')
+_COUNTER_ID_LOOSE_RE = re.compile(r'vctr_[0-9A-Za-z]+')
 _ISSUE_REF_RE = re.compile(r'([A-Za-z0-9_.-]{1,39})/([A-Za-z0-9_.-]{1,100})#([1-9][0-9]{0,9})')
 _KIND_HEADS = (
     ('bounty_bill', '## Bounty bill for '),
@@ -426,7 +429,16 @@ def _scan_one_id(text, token_re, loose_re, first_ok=False):
     `**Payout deal:** …`). The FIRST in text order is the funded-by escrow
     deal — deterministic in both clients, never a guess between equals.
     """
-    found = token_re.findall(text)
+    found = [m.group(0) for m in token_re.finditer(text)]
+    # A malformed lookalike refuses even beside a valid id: a comment that
+    # prints one good bill id and one broken one is never silently read as
+    # the good half. Loose matches covered by a strict match are the valid
+    # id itself; template placeholders (`vb_<16 hex digits>`) are not ids.
+    covered = {m.span() for m in token_re.finditer(text)}
+    for m in loose_re.finditer(text):
+        if m.span() in covered or m.group(0).startswith(('vb_<', 'vd_<', 'vctr_<')):
+            continue
+        return None, 'malformed'
     if first_ok and found:
         return found[0], 'ok'
     valid = set(found)
@@ -434,11 +446,6 @@ def _scan_one_id(text, token_re, loose_re, first_ok=False):
         return None, 'ambiguous'
     if valid:
         return next(iter(valid)), 'ok'
-    # No valid token: any loose lookalike is a malformed attempt.
-    for m in loose_re.finditer(text):
-        if m.group(0).startswith(('vb_<', 'vd_<', 'vctr_<')):
-            continue
-        return None, 'malformed'
     return None, 'absent'
 
 
@@ -470,10 +477,16 @@ def parse_bounty_comment(text):
     if len(text) > COMMENT_MAX:
         out['code'] = 'too_long'
         return out
-    kind = next((k for k, head in _KIND_HEADS if head in text), None)
-    if kind is None:
+    kinds = [k for k, head in _KIND_HEADS if head in text]
+    if not kinds:
         out['code'] = 'not_valun_comment'
         return out
+    if len(kinds) > 1:
+        # Two different kind headings in one comment: never guess which
+        # comment this is (a valid renderer output carries exactly one).
+        out['code'] = 'ambiguous'
+        return out
+    kind = kinds[0]
     out['kind'] = kind
 
     bill_id, bill_state = _scan_one_id(text, _BILL_ID_TOKEN_RE, _BILL_ID_LOOSE_RE)

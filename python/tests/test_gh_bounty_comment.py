@@ -59,5 +59,35 @@ class TestParseBountyComment(unittest.TestCase):
         self.assertEqual(r["issue"], 9)
 
 
+    def test_two_kind_heads_are_ambiguous(self):
+        r = parse_bounty_comment(
+            "## Bounty bill for `o/r#1`\n\nbill `vb_0123456789abcdef`\n\n"
+            "## Valun PR gate: bond requested\n")
+        self.assertEqual(r["code"], "ambiguous")
+        self.assertFalse(r["ok"])
+        self.assertIsNone(r["kind"])
+
+    def test_malformed_beside_valid_refuses(self):
+        r = parse_bounty_comment(
+            "## Bounty bill for `o/r#1`\n\nbill `vb_0123456789abcdef` "
+            "(typo copy: `vb_0123456789ABCDEF`)\n")
+        self.assertEqual(r["code"], "malformed")
+
+    def test_glued_prefix_is_not_an_id(self):
+        r = parse_bounty_comment(
+            "## Bounty bill for `o/r#1`\n\nref `xvb_0123456789abcdef`\n")
+        # glued prefix: no valid id, and the loose scan still refuses it as
+        # a malformed lookalike rather than reading a bill out of it.
+        self.assertIsNone(r["bill_id"])
+        self.assertEqual(r["code"], "malformed")
+
+    def test_same_head_twice_is_one_kind(self):
+        r = parse_bounty_comment(
+            "## Bounty bill for `o/r#1`\n\nbill `vb_0123456789abcdef`\n\n"
+            "see also ## Bounty bill for `o/r#1` above\n")
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["bill_id"], BILL)
+
+
 if __name__ == "__main__":
     unittest.main()

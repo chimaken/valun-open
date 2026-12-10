@@ -576,12 +576,12 @@ export function renderPrGateMarkdown(verdictReport, clientPin = CLIENT_PIN) {
 }
 
 // ---------- bounty-comment parser (#17): the inverse of the renderers above ----------
-const BILL_ID_TOKEN_RE = /vb_[0-9a-f]{16}(?![0-9A-Za-z])/g;
-const DEAL_ID_TOKEN_RE = /vd_[0-9a-f]{16}(?![0-9A-Za-z])/g;
-const COUNTER_ID_TOKEN_RE = /vctr_[0-9a-f]{16}(?![0-9A-Za-z])/g;
-const BILL_ID_LOOSE_RE = /\bvb_[0-9A-Za-z]+/g;
-const DEAL_ID_LOOSE_RE = /\bvd_[0-9A-Za-z]+/g;
-const COUNTER_ID_LOOSE_RE = /\bvctr_[0-9A-Za-z]+/g;
+const BILL_ID_TOKEN_RE = /\bvb_[0-9a-f]{16}(?![0-9A-Za-z])/g;
+const DEAL_ID_TOKEN_RE = /\bvd_[0-9a-f]{16}(?![0-9A-Za-z])/g;
+const COUNTER_ID_TOKEN_RE = /\bvctr_[0-9a-f]{16}(?![0-9A-Za-z])/g;
+const BILL_ID_LOOSE_RE = /vb_[0-9A-Za-z]+/g;
+const DEAL_ID_LOOSE_RE = /vd_[0-9A-Za-z]+/g;
+const COUNTER_ID_LOOSE_RE = /vctr_[0-9A-Za-z]+/g;
 const ISSUE_REF_RE = /([A-Za-z0-9_.-]{1,39})\/([A-Za-z0-9_.-]{1,100})#([1-9][0-9]{0,9})/;
 const KIND_HEADS = Object.freeze([
   ['bounty_bill', '## Bounty bill for '],
@@ -591,16 +591,22 @@ const KIND_HEADS = Object.freeze([
 ]);
 
 function scanOneId(text, tokenRe, looseRe, firstOk = false) {
-  const found = text.match(tokenRe) ?? [];
+  const strict = [...text.matchAll(tokenRe)].map(m => [m[0], m.index]);
+  const found = strict.map(([id]) => id);
+  // A malformed lookalike refuses even beside a valid id (see gh.py): loose
+  // matches covered by a strict match are the valid id itself; template
+  // placeholders (`vb_<16 hex digits>`) are not ids.
+  const covered = new Set(strict.map(([, i]) => i));
+  for (const m of text.matchAll(looseRe)) {
+    if (covered.has(m.index)) continue;
+    if (m[0].startsWith('vb_<') || m[0].startsWith('vd_<') || m[0].startsWith('vctr_<')) continue;
+    return [null, 'malformed'];
+  }
   // claim_payout prints escrow deal then payout deal: first in text wins.
   if (firstOk && found.length) return [found[0], 'ok'];
   const valid = new Set(found);
   if (valid.size > 1) return [null, 'ambiguous'];
   if (valid.size === 1) return [[...valid][0], 'ok'];
-  for (const m of text.matchAll(looseRe)) {
-    if (m[0].startsWith('vb_<') || m[0].startsWith('vd_<') || m[0].startsWith('vctr_<')) continue;
-    return [null, 'malformed'];
-  }
   return [null, 'absent'];
 }
 
@@ -614,9 +620,10 @@ export function parseBountyComment(text) {
     counter_id: null, repo: null, issue: null};
   if (typeof text !== 'string') { out.code = 'not_text'; return out; }
   if (text.length > COMMENT_MAX) { out.code = 'too_long'; return out; }
-  const found = KIND_HEADS.find(([, head]) => text.includes(head));
-  if (!found) { out.code = 'not_valun_comment'; return out; }
-  out.kind = found[0];
+  const found = KIND_HEADS.filter(([, head]) => text.includes(head));
+  if (!found.length) { out.code = 'not_valun_comment'; return out; }
+  if (found.length > 1) { out.code = 'ambiguous'; return out; }
+  out.kind = found[0][0];
   const [billId, billState] = scanOneId(text, BILL_ID_TOKEN_RE, BILL_ID_LOOSE_RE);
   const [dealId, dealState] = scanOneId(text, DEAL_ID_TOKEN_RE, DEAL_ID_LOOSE_RE, out.kind === 'claim_payout');
   const [counterId, counterState] = scanOneId(text, COUNTER_ID_TOKEN_RE, COUNTER_ID_LOOSE_RE);

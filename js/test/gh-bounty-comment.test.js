@@ -55,3 +55,30 @@ test('claim payout takes first deal id', () => {
   assert.equal(r.repo, 'o/r');
   assert.equal(r.issue, 9);
 });
+
+test('two kind heads refuse as ambiguous', () => {
+  const r = parseBountyComment(
+    '## Bounty bill for `o/r#1`\n\nbill `vb_0123456789abcdef`\n\n## Valun PR gate: bond requested\n');
+  assert.equal(r.code, 'ambiguous');
+  assert.equal(r.ok, false);
+  assert.equal(r.kind, null);
+});
+
+test('malformed lookalike beside a valid id refuses', () => {
+  const r = parseBountyComment(
+    '## Bounty bill for `o/r#1`\n\nbill `vb_0123456789abcdef` (typo copy: `vb_0123456789ABCDEF`)\n');
+  assert.equal(r.code, 'malformed');
+});
+
+test('glued prefix is not an id', () => {
+  const r = parseBountyComment('## Bounty bill for `o/r#1`\n\nref `xvb_0123456789abcdef`\n');
+  assert.equal(r.bill_id, null);
+  assert.equal(r.code, 'malformed');
+});
+
+test('same head twice is one kind', () => {
+  const r = parseBountyComment(
+    '## Bounty bill for `o/r#1`\n\nbill `vb_0123456789abcdef`\n\nsee also ## Bounty bill for `o/r#1` above\n');
+  assert.equal(r.ok, true);
+  assert.equal(r.bill_id, BILL);
+});
