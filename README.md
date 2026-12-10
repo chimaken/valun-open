@@ -13,6 +13,11 @@ No custodial wallet. No Stripe 30¢ fee floor. No locking unknown contributors o
 
 Every command here runs valun 0.9.32 with `uvx` (Python 3.10+) or `npx` (Node 18+) — zero dependencies, zero custody, 100% cross-runtime cryptographic parity (`valun` on [PyPI](https://pypi.org/project/valun/) and `@fitzdoud/valun` on [npm](https://www.npmjs.com/package/@fitzdoud/valun)).
 
+> **Contributors & Coding Agents — Live Credibility Passports & Drop 4 Micro-Tasks:**
+> - **Earn your Verified Contributor Credibility Passport & README Shield:** Every merged PR builds your public standing at `https://gitbills.com/<your-github-login>` (`https://gitbills.com/badge/contributor/<login>.svg`).
+> - **Connect zero-install Remote MCP (`10s`, no credit card):** `claude mcp add --transport http gitbills https://gitbills.com/mcp` ([Quick-Connect Hub](https://gitbills.com/connect) · [Live 307-PR AI Coding Agent Benchmark](https://gitbills.com/ai-pr-index)).
+> - **Claim fresh Drop 4 Verified Micro-Tasks (`#6`–`#10`):** [`fitzss/gitbills` Open Bounties](https://github.com/fitzss/gitbills/issues?q=is%3Aissue+is%3Aopen+label%3Abounty).
+
 ---
 
 ## 1. 30-Second Portable PR Endorsement & Anti-Slop Gate (`/gate`, `/circulate`, `/bond`)
