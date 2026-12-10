@@ -130,6 +130,14 @@ test('MAX_BYTES, MAX_ROWS, pagination truncation, and duplicate bill_id/counter_
     assert.equal(r.grade, 'misconfigured');
   }
 
+  for (const extra of [{ has_more: true }, { next_cursor: 'p2' }, { total: 5 }]) {
+    const o = baseline();
+    o.presentments = { presentments: [], ...extra };
+    const r = await doctorRepository(o);
+    assert.equal(checkMap(r)['counter.sla'].status, 'fail');
+    assert.equal(r.grade, 'misconfigured');
+  }
+
   // Duplicate bill_id & counter_id
   const dupB = baseline();
   dupB.bills = [dupB.bills[0], clone(dupB.bills[0])];
@@ -207,11 +215,12 @@ test('Python and JS doctorRepository agree byte-for-byte on Unicode/fence/commen
     'import json, sys',
     `sys.path.insert(0, ${JSON.stringify(path.join(ROOT, 'python', 'src'))})`,
     'from valun.gh_doctor import doctor_repository, report_json',
-    'cases = json.loads(sys.argv[1])',
+    'cases = json.loads(sys.stdin.read())',
     'out = [report_json(doctor_repository(**c)) for c in cases]',
     'print(json.dumps(out))',
   ].join('\n');
-  const pyOut = JSON.parse(execFileSync('python3', ['-B', '-c', pyCode, JSON.stringify(cases)], { encoding: 'utf8' }));
+  const pyBin = process.platform === 'win32' ? 'python' : 'python3';
+  const pyOut = JSON.parse(execFileSync(pyBin, ['-B', '-c', pyCode], { input: JSON.stringify(cases), encoding: 'utf8' }));
   for (let i = 0; i < cases.length; i += 1) {
     const jsJson = reportJson(await doctorRepository(cases[i]));
     assert.equal(jsJson, pyOut[i]);

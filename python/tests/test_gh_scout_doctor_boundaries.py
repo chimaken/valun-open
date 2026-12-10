@@ -247,17 +247,20 @@ class GhScoutDoctorBoundaryTests(unittest.TestCase):
             {**_baseline(), 'bills': [_baseline()['bills'][0], _baseline()['bills'][0]]},
         ]
         script = (
+            "import { readFileSync } from 'node:fs';\n"
             "import { doctorRepository, reportJson } from './js/src/gh_doctor.js';\n"
-            "const cases = JSON.parse(process.argv[1]);\n"
+            "const cases = JSON.parse(readFileSync(0, 'utf8'));\n"
             "const out = [];\n"
             "for (const c of cases) out.push(reportJson(await doctorRepository(c)));\n"
             "process.stdout.write(JSON.stringify(out));\n"
         )
         proc = subprocess.run(
-            [node, '--input-type=module', '-e', script, json.dumps(cases)],
+            [node, '--input-type=module', '-e', script],
+            input=json.dumps(cases, ensure_ascii=False),
             cwd=str(ROOT),
             capture_output=True,
             text=True,
+            encoding='utf-8',
             check=True,
         )
         js_outputs = json.loads(proc.stdout)
