@@ -215,12 +215,26 @@ test('Python and JS doctorRepository agree byte-for-byte on Unicode/fence/commen
     'import json, sys',
     `sys.path.insert(0, ${JSON.stringify(path.join(ROOT, 'python', 'src'))})`,
     'from valun.gh_doctor import doctor_repository, report_json',
-    'cases = json.loads(sys.stdin.read())',
-    'out = [report_json(doctor_repository(**c)) for c in cases]',
-    'print(json.dumps(out))',
+    'def _no_net(*_a, **_k):',
+    '    raise AssertionError("unexpected network call in offline parity test")',
+    'cases = json.loads(sys.stdin.buffer.read().decode("utf-8"))',
+    'out = [report_json(doctor_repository(**c, request_json=_no_net)) for c in cases]',
+    'sys.stdout.buffer.write(json.dumps(out, ensure_ascii=False).encode("utf-8"))',
   ].join('\n');
   const pyBin = process.platform === 'win32' ? 'python' : 'python3';
-  const pyOut = JSON.parse(execFileSync(pyBin, ['-B', '-c', pyCode], { input: JSON.stringify(cases), encoding: 'utf8' }));
+  const pyEnv = { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' };
+  let pyOut;
+  try {
+    pyOut = JSON.parse(execFileSync(pyBin, ['-B', '-c', pyCode], {
+      input: JSON.stringify(cases),
+      encoding: 'utf8',
+      env: pyEnv,
+      timeout: 30_000,
+    }));
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return;
+    throw err;
+  }
   for (let i = 0; i < cases.length; i += 1) {
     const jsJson = reportJson(await doctorRepository(cases[i]));
     assert.equal(jsJson, pyOut[i]);
