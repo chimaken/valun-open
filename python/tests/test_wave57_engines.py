@@ -198,6 +198,40 @@ class Wave57EnginesTest(unittest.TestCase):
         self.assertTrue(passport_gate['pass'])
         self.assertEqual(passport_gate['reason'], 'clean_pr_passport')
         self.assertEqual(passport_gate['required_bond_units'], 0)
+    def test_vmt_tab_header_b64(self):
+        import base64
+        valid = tab.encode_tab_header({'a': 1})
+        self.assertEqual(tab.decode_tab_header(valid), {'a': 1})
+
+        # 1. Padded base64url rejected
+        padded = valid + ('=' * ((-len(valid) % 4) or 4))
+        with self.assertRaisesRegex(ValueError, 'invalid tab header'):
+            tab.decode_tab_header(padded)
+
+        # 2. Trailing non-zero padding bits rejected
+        alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+        last_idx = alphabet.index(valid[-1])
+        non_zero_pad = valid[:-1] + alphabet[last_idx ^ 1]
+        self.assertNotEqual(non_zero_pad, valid)
+        with self.assertRaisesRegex(ValueError, 'invalid tab header'):
+            tab.decode_tab_header(non_zero_pad)
+
+        # 3. Oversized (>16KiB) header rejected
+        oversized = tab.encode_tab_header({'pad': 'x' * 13000})
+        self.assertGreater(len(oversized), 16384)
+        with self.assertRaisesRegex(ValueError, 'invalid tab header'):
+            tab.decode_tab_header(oversized)
+
+        # 4. Invalid UTF-8 bytes and raw lone-surrogate UTF-8 (U+D800) rejected
+        invalid_utf8 = base64.urlsafe_b64encode(b'{"a":"\xff\xfe"}').decode().rstrip('=')
+        with self.assertRaisesRegex(ValueError, 'invalid tab header'):
+            tab.decode_tab_header(invalid_utf8)
+        raw_lone_surrogate = base64.urlsafe_b64encode(b'{"a":"\xed\xa0\x80"}').decode().rstrip('=')
+        with self.assertRaisesRegex(ValueError, 'invalid tab header'):
+            tab.decode_tab_header(raw_lone_surrogate)
+        non_canonical_escape = base64.urlsafe_b64encode(b'{"a":"\\uD800"}').decode().rstrip('=')
+        with self.assertRaisesRegex(ValueError, 'invalid tab header'):
+            tab.decode_tab_header(non_canonical_escape)
 
 if __name__ == '__main__':
     unittest.main()
