@@ -208,7 +208,9 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _default_fetch(request, timeout):
-    return urllib.request.build_opener(_NoRedirect()).open(request, timeout=timeout)
+    # Give the socket a small margin past _probe_live_402's outer deadline so a stalled
+    # server reports 'timeout' instead of racing socket.timeout -> 'network_error' on macOS.
+    return urllib.request.build_opener(_NoRedirect()).open(request, timeout=timeout + 0.5)
 
 
 def _round_ms(ms):

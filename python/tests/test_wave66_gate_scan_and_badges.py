@@ -31,7 +31,7 @@ class TestWave66GateScanAndBadges(unittest.TestCase):
             f"const r = evaluateUnifiedPrGate({{repo:'fitzss/valun-open', pr_number:52, pr_title:'Fixes #9', pr_body:'Autonomous fix by RIZQ AI agent', diff:{json.dumps(diff)}}});\n"
             "console.log(JSON.stringify({sha: r.gate_sha256, comment: r.pr_comment}));\n"
         )
-        proc = subprocess.run(['node', '--input-type=module', '-e', js_code], cwd=str(ROOT), capture_output=True, text=True, check=True)
+        proc = subprocess.run(['node', '--input-type=module', '-e', js_code], cwd=str(ROOT), capture_output=True, text=True, encoding='utf-8', check=True)
         js_res = json.loads(proc.stdout)
         self.assertEqual(py_res['gate_sha256'], js_res['sha'])
         self.assertEqual(py_res['pr_comment'], js_res['comment'])
